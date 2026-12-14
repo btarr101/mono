@@ -1,165 +1,156 @@
 ---
 name: coding-preferences
-description: Use when writing or reviewing code in this user's projects. Encodes personal preferences for explicit domain-qualified names, file layout with the primary type first, Strum-derived variant enums, exhaustive top-level matches, variant-owned behavior and UI, preserving per-variant state, generic iterator inputs, presentation-agnostic domain errors, small named helpers for repeated state transitions, pooled transient vectors, and tests focused on behavior over wiring.
+description: Language-agnostic coding preferences and engineering principles. Use for any code change or review in any language. Covers design philosophy, smallest targeted changes, functional-over-imperative and strict typing, naming, file/type layout, closed-union dispatch, making invalid states unrepresentable, API shape (cardinality, boolean returns/arguments, domain errors), call-site preconditions, state helpers, unidirectional UI (MVU/MVI), and tests.
 ---
 
 # Coding Preferences
 
-## Prefer explicit names
+Language-agnostic. Applies to code in any language. Rust-specific idioms live in
+`rust-idioms`.
 
-- Name types and functions for the domain they act on, not just their shape. `RoomEditorPaintKind` is clearer than `PaintKind`; `RoomEditorIntent` is clearer than `Intent`.
-- Keep the concrete domain noun: `WorldDataEditorModal`, not `WorldEditorModal`; the editor edits world _data_, not the world itself. Do not shorten an established domain name for brevity.
-- Don't overload a variant or a type to mean an unrelated action. If deletion isn't navigation, give the response a separate `deleted_current_asset` outcome instead of adding `DeletedCurrentAsset` to `NavRequest` (or overloading `Open(None)`).
-- Qualify action/result/outcome types with the component that owns them: `DeleteRoomModalAction`, not `DeleteRoomAction`; `NewRoomModalAction`, not `NewRoomAction`. A bare `XAction` doesn't say whether it acts on X or is produced by X.
-- Keep parallel types qualified consistently (`NewRoomModalAction` / `DeleteRoomModalAction`), even when only one was flagged.
-- Avoid bare suffixes like `Kind`, `Type`, `Data`, `Info`, `Manager`, `Helper`, or `Config` without a domain qualifier.
+## Design philosophy
+
+1. Prefer simplicity over generality.
+2. Prefer composition over unnecessary abstraction.
+3. Avoid introducing concepts that aren't justified by actual requirements.
+4. Prefer extending existing patterns over introducing new ones.
+5. Minimize indirection. A reader should be able to follow the flow of execution naturally.
+6. Avoid unnecessary state, configuration, and boilerplate.
+7. Prefer removing complexity over adding abstractions to manage it.
+8. Prefer the active theme and framework defaults over hardcoded numbers, sizes, and colors.
+9. Prefer functional over imperative: expressions over statements, `map`/`filter`/`fold` over
+   hand-written loops and mutation, pure helpers over shared mutable state.
+10. Treat the type system as the primary correctness tool: prefer precise static types over
+    `any`/dynamic, encode invariants in types (newtypes, enums, optionals) instead of comments or
+    runtime checks, and let the compiler enforce constraints.
+11. Express preconditions at the call site. If an operation only applies in some state, call it
+    only in that state instead of relying on a no-op early return. A call should mean the work
+    happened; don't make readers inspect a body to discover that a call does nothing. Keep internal
+    guards for invariants, but don't use them to hide irrelevant calls.
+
+## Small, targeted changes
+
+- Implement the smallest change that solves exactly what was asked.
+- Don't add extra APIs, optional features, validation, assertions, abstractions, or refactors
+  unless requested.
+- Reuse existing fields and dependencies before adding new parameters.
+- Keep public signatures short and ergonomic.
+- When several approaches are valid, choose the one with the fewest moving parts.
+- Preserve behavior outside the requested scope.
+- Keep explanations brief: apply the change, report the files touched and any validation run, and
+  skip design discussion unless asked.
+
+## Naming
+
+- Name types and functions for the domain they act on, not just their shape. `RoomEditorPaintKind`
+  is clearer than `PaintKind`; `WorldDataEditorModal`, not `WorldEditorModal`.
+- Keep the concrete domain noun; don't shorten an established name for brevity.
+- Don't reuse a name for an unrelated action; give it a distinct result/outcome instead of
+  overloading an existing variant or type.
+- Qualify outcome/action types with the component that owns them (`NewRoomModalAction`, not
+  `NewRoomAction`), consistently across siblings.
+- Avoid bare suffixes (`Kind`, `Type`, `Data`, `Info`, `Manager`, `Helper`, `Config`) without a
+  domain qualifier.
 - If a reviewer has to ask "what does this apply to?", the name is too vague; rename it.
-- Short local names are fine when the type and scope make them obvious (`brush`, `cell`, `ui`). The rule targets type-level and cross-module names that readers encounter away from their definition.
+- Name functions by their real action. A function that constructs or returns data builds it
+  (`build_*`/`compute_*`/`make_*`) — it doesn't `display_*`/`draw_*` it. Rendering verbs imply
+  rendering. `build_lines` for a function returning the lines, `draw_lines` only if it draws.
+- Short local names are fine when the type and scope make them obvious (`brush`, `cell`, `ui`).
+- Mark intentionally unused inputs explicitly (`_` in Rust; `_name` when the name documents why).
 
-## Prefer `_` for unused inputs
+## File and type layout
 
-- If a closure or pattern input is not used, bind it as `_`: `map(|_| ...)`, not `map(|()| ...)` or `map(|value| ...)`.
-- Use `_name` only when the value is intentionally unused but the name documents why (e.g. `_engine`).
+- Split cohesive concepts into separate files; the file tree should communicate the structure.
+- Put the primary type (the one the file/module is named for, or that owns the state) at the top;
+  supporting types (intents, actions, payloads, forms) follow.
+- Declarations before implementations; keep helpers close to the type they serve.
 
-## File and module layout
+## Dispatch over closed sets
 
-- Split cohesive concepts into separate files. The file tree should communicate the structure.
-- Use `mod.rs` for module roots that own child modules: prefer `foo/mod.rs` with `foo/bar.rs` over `foo.rs` with `foo/bar.rs`.
-- In a file with one primary type (usually the type named after the file/module, or the type owning the file's state), put that type at the top. Supporting types (intents, actions, payloads, forms) follow.
-- Put impl blocks after the type declarations; keep helpers close to the type they serve.
+- Dispatch over a closed set of variants with one exhaustive match/switch at the top level of the
+  behavior; don't scatter type checks across the function.
+- Include no-op cases explicitly; adding a variant should be a compile error everywhere it matters.
+- Keep variant order consistent across all dispatches for the same type.
+- Don't collapse a set of variants into a boolean predicate that erases them (e.g. Rust's `matches!`).
+  Prefer an exhaustive `match`, an `if let` for a genuinely single case, or a named predicate method
+  on the type. A predicate call site hides which cases exist and keeps compiling when a variant is
+  added.
+- Prefer a closed enum/sealed union over an open polymorphism hierarchy for a small, fixed set.
+- Preserve per-variant state: switching variants must not silently reset another variant's data.
 
-## Prefer one top-level match per behavior
+## Make invalid states unrepresentable
 
-When a type has variants, dispatch with a single exhaustive `match` at the top level of the function. Do not scatter `if let` or `matches!` checks to decide what a variant does.
+- Prefer one closed enum/union whose variants carry the data for each legal state over several
+  independent `Option`/`bool` fields that can disagree. A struct where two flags can both be true
+  admits states the code never means to handle.
+- Collapse mutually exclusive fields into a single state value: `Applying { job, source }` /
+  `Failed { source, error }` / `Applied { source }` instead of separate `Option` fields for the job,
+  source, error, and last result.
+- Move data into the variant that owns it, so it can't be read in the wrong state and can't exist
+  without the state that gives it meaning.
+- Encode invariants in the type when cheap: non-empty collections for data that must not be empty,
+  newtypes for validated values, optionals instead of sentinel values, enums/ranges instead of magic
+  numbers.
+- If several fields must stay in sync, group them in a type that can only be constructed in a valid
+  combination.
+- Put transitions on the state type (`state.poll()`, `state.dismiss()`) so every legal transition is
+  in one place and illegal ones aren't expressible.
 
-- Include no-op variants explicitly. `Brush::Chasm | Brush::Ground | Brush::Wall => {}` is better than omitting them, because it proves the case was considered.
-- Adding a variant should be a compile error in every behavior that needs updating. Exhaustive matching is the extension mechanism.
-- Keep variant order consistent across all matches for the type (`label`, `paint`, `delete`, `settings`, ...). This makes the matches easy to compare.
-- Use `matches!` only for a boolean predicate in a guard or test, not for behavior dispatch.
+## API shape
 
-```rust
-// Preferred
-pub fn delete(self, cell: &mut RoomDataCell) {
-    match self {
-        Brush::Chasm | Brush::Ground | Brush::Wall => {}
-        Brush::Box { .. } => {
-            if let Some(RoomDataAboveGroundObject::Box { .. }) = cell.above_ground_object() {
-                cell.set_above_ground_object(None);
-            }
-        }
-    }
-}
-```
+- Match the data shape to cardinality: for at most one result, return an optional, not a collection.
+- A returned boolean must be self-describing; if the meaning isn't obvious from the name, return an
+  output struct with a named field instead.
+- Avoid boolean arguments. Pass the data the boolean would select, or use a named enum when the
+  callee genuinely switches between two behaviors.
+- Keep presentation out of domain errors: state what is wrong, not how it will be labeled; add
+  labels, colors, and wrapping at the view/display site.
+- Accept the most general abstraction for inputs you only traverse (an iterable/iterator) rather
+  than a concrete container.
+- When a function only reads a value, take a borrow (`&T`) rather than an owning handle or wrapper
+  (`H<T>` / `&H<T>`). Don't make callers surrender a handle just to read from it.
 
-```rust
-// Avoid for dispatch
-pub fn delete(self, cell: &mut RoomDataCell) {
-    if matches!(self, Brush::Box { .. })
-        && matches!(cell.above_ground_object(), Some(RoomDataAboveGroundObject::Box { .. }))
-    {
-        cell.set_above_ground_object(None);
-    }
-}
-```
+## State transitions
 
-## Prefer closed enums over traits
+- Encapsulate repeated state transitions in one named helper; call sites should say what they want
+  (`state.take_finished_ok()`), not restate the mechanics.
 
-- A small, closed set of variants is an enum. The compiler-enforced exhaustive matches are the point.
-- Reserve trait objects for genuinely open or plugin-like sets. Do not introduce a trait just so each variant can have its own UI or behavior.
-- Put variant-specific UI in a method on the enum with a top-level match, for example `Brush::settings(&mut self, ui)`. That keeps the UI next to the variant without losing exhaustiveness.
-- If a variant owns settings, keep them in the variant payload or in a container with one instance per variant. Do not extract a payload in a caller just to reconstruct the variant.
+## UI architecture: unidirectional data flow (MVU / MVI)
 
-```rust
-impl Brush {
-    pub fn settings(&mut self, ui: &mut egui::Ui) {
-        match self {
-            Brush::Chasm | Brush::Ground | Brush::Wall => {
-                ui.weak("No settings for this brush");
-            }
-            Brush::Box { blob_id } => {
-                ui.add(egui::DragValue::new(blob_id).range(0..=64));
-            }
-        }
-    }
-}
-```
+- Prefer Model–View–Update (The Elm Architecture) / Model–View–Intent — unidirectional data flow —
+  for any UI we control.
+- The view/draw phase reads state, may mutate view-local ephemeral session state (scroll, hover,
+  selection), and emits intents. It must not mutate the document/model or start side effects.
+- The update/apply phase consumes intents, mutates the document/model, and starts or polls effects.
+- Keep a single source of truth for the document, and keep the flow one-directional
+  (view → intent → update → model).
+- When a framework dictates the paradigm (e.g. React's component/state model), follow that framework
+  instead of forcing MVU.
 
-## Test behavior, not wiring
+## Tests
 
-- Do not add unit tests for one-line delegation, trivial getters/setters, or enum wrappers that just forward to an existing method. The test restates the implementation without protecting real behavior.
-- Prefer tests where logic branches, state survives across operations, parsing/validation happens, or a regression would be silent.
-- A few focused tests beat a suite that mirrors every method.
-- Leave data-only modules untested unless there is actual behavior to pin down. If a test only proves that `x.set_y()` calls `set_y`, delete it.
+- Test behavior, not wiring. Don't test one-line delegation or trivial getters/setters.
+- Prefer tests where logic branches, state survives across operations, or parsing/validation happens.
+- A few focused tests beat a suite that mirrors every method. Leave data-only modules untested
+  unless there is real behavior to pin down.
 
-## Derive variant enums with Strum
+## Implementation guidelines
 
-- Do not hand-write a parallel `FooKind`, `FooType`, or `FooVariant` enum. Derive `strum_macros::EnumDiscriminants` on the data-carrying enum and use the generated `FooDiscriminants`.
-- The generated enum mirrors the variants automatically, derives `Clone, Copy, Debug, PartialEq, Eq`, and propagates `#[default]` / `Default`.
-- Use `strum::IntoDiscriminant` (`value.discriminant()`) or the generated `From`/`Into` instead of maintaining a manual `kind()` match.
-- Use `#[strum_discriminants(name(...), vis(...), derive(...))]` only when a convention genuinely requires a different name or visibility.
+- Understand the existing architecture before making changes; keep changes focused; avoid unrelated
+  refactoring.
+- Don't introduce dependencies without a compelling reason; don't duplicate existing functionality.
+- Prefer small, cohesive interfaces. If a helper is only used by the methods of one type, make it an
+  associated (static) function on that type rather than a free function.
+- Don't preserve code merely because it already exists.
+- When the caller already knows a condition (a collection is non-empty, an error exists, a
+  confirmation is pending), make the call conditional and pass the data that proves it. Don't
+  re-read shared state inside the callee just to decide whether the call should have happened.
+- For UI, defer to the framework's styles (`visuals()`/`spacing()`/`style()`) rather than hardcoded
+  literals.
 
-## Preserve per-variant state
+## Before completing a task
 
-Switching between variants must not silently reset another variant's settings. Store one instance per variant (for example `Brushes([Brush; 4])` with `get(kind)` / `get_mut(kind)`), or keep the payload alive while the selection changes.
-
-## Match the data shape to the actual cardinality
-
-- If a function produces at most one item, return `Option<T>`, not `Vec<T>` or `PoolVec<T>` "for the future".
-- If it consumes a sequence, accept `impl IntoIterator` (see below).
-- Introduce a collection only when multiple items are real and a consumer needs them. Speculative collections add allocation, conversion, and ownership questions before they earn their keep.
-
-## Accept generic iteration, not concrete collections
-
-When a function only iterates its input, accept `impl IntoIterator` (or `impl Iterator`) rather than a concrete `Vec`, `PoolVec`, slice, or `&Vec`.
-
-- This lets callers pass arrays, slices, vecs, pooled vectors, or lazy iterators without allocating or converting.
-- When the function only reads the items, use `Item = &'a T` and call it with `collection.iter()`. This also keeps a `PoolVec` alive for the duration of the call so its buffer can return to the pool afterward.
-- Do not force callers to hand over ownership just to iterate, and do not accept `&Vec<T>` where `impl IntoIterator<Item = &T>` or `&[T]` would do.
-
-```rust
-// Preferred
-fn update<'a>(&mut self, intents: impl IntoIterator<Item = &'a Intent>) {
-    for intent in intents {
-        // ...
-    }
-}
-
-update(intents.iter());
-
-// Avoid
-fn update(&mut self, intents: PoolVec<Intent>) {
-    for intent in intents.iter() {
-        // ...
-    }
-}
-```
-
-## Keep presentation out of domain errors
-
-- Domain and validation errors should state what is wrong, not how it will be labeled in the UI. Return `"must end with .toml"`, not `"Path: must end with .toml"`.
-- Add field labels, prefixes, colors, and wrapping at the view/display site, where the surrounding UI provides the context.
-- Do not make error strings depend on a specific widget layout or label.
-
-## Encapsulate repeated state transitions
-
-- If the same take/match/put-back sequence appears at multiple call sites, add a small named helper or extension method and use it everywhere. The call site should say what it wants (`state.take_finished_ok()`), not restate the mechanics.
-- Document what the helper consumes, what it leaves in place, and what it returns. For example, `take_finished_ok` extracts `Finished(Ok(_))` but leaves `Loading` and `Finished(Err(_))` intact for the spinner/error UI.
-
-## Use `vecpool` for transient vectors
-
-For per-frame or per-phase scratch vectors, prefer the workspace's `vecpool` crate over `Vec::new()` or `vec![]`:
-
-- `vecpool::get()` for an empty scratch buffer.
-- `vecpool::with_capacity(n)` when a size is known up front.
-- `PoolVec<T>` in structs/enums that own a transient buffer.
-
-Let the `PoolVec` drop at the end of the phase so its allocation returns to the thread-local pool. Avoid `.into_vec()` or consuming iteration when the buffer should be recycled.
-
-## Separate view state from document state
-
-For UI work, keep the two-phase split:
-
-- A `view`/draw phase takes `&Document`, may mutate editor/session state, and emits intents.
-- An `update`/apply phase takes `&mut Document`, applies intents, and starts or polls effects.
-
-Do not mutate the document or start asset-store effects while drawing.
+- Is this the simplest reasonable solution? Did we introduce unnecessary abstractions? Can any code
+  be eliminated? Does it fit naturally into the existing architecture? Would another experienced
+  developer find it pleasant to maintain?
+- Passing tests is a requirement, not the definition of completion.
