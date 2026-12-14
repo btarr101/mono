@@ -1,35 +1,33 @@
 ---
 name: crate-versioning
-description: Use whenever changing code in a workspace crate. Requires manually bumping that crate's version in its Cargo.toml and refreshing Cargo.lock so releases and downstream consumers don't silently drift.
+description: Use when bumping a crate's version on a branch. Version bumps are relative to main and set once per branch, not at every change. Bump an edited crate's version a single time relative to main's version, then leave it alone until the PR merges.
 ---
 
 # Crate Versioning
 
-Crates in this workspace version independently. There is no automatic version bump: when a
-crate's code changes, its `Cargo.toml` version must change in the same piece of work.
+Crates in this workspace version independently. A branch carries **one** version bump relative to
+`main` — decided once — and that bump stays put across subsequent commits. Do not re-bump on every
+change.
 
 ## Rules
 
-1. **Bump every crate whose code you changed.** Not just the top-level application.
-2. **Do not bump crates you did not change.** A version bump implies a release.
-3. **Use the smallest SemVer bump that matches the change:**
-    - Patch: internal fixes, performance, refactors, tests, docs with no public API or behavior change.
-    - Minor: any new, removed, or changed public API, or a behavior change. For `0.x` crates, breaking changes are also a minor bump (there is no stable API yet).
-    - Major: only once the crate is at `1.0.0` or above.
-4. **Transitive changes count.** If a library change requires a dependent crate's code to change,
-   bump both. If only a dependency's version requirement needs updating, update that too.
-5. **Refresh the lockfile.** Run `cargo check` (or `cargo build`/`cargo test`) after the bump so
-   the lockfile records the new versions.
-6. **Ignore generated changelogs.** Changelog files are produced by the release tooling. Do not
+1. **One bump per branch, relative to main.** When you first change a crate on a branch, bump its
+   `version` once from main's version using the smallest SemVer bump that fits the overall change
+   (patch for internal fixes/refactors, minor for any public API or behavior change; for `0.x`
+   crates breaking changes are also a minor bump).
+2. **Do not keep bumping.** Later commits on the same branch must not increment the version again.
+   If the version is already bumped relative to main, leave it.
+3. **Do not bump crates you did not change.** A version bump implies a release.
+4. **Refresh the lockfile** (`cargo check`/`build`/`test`) so `Cargo.lock` records the bumped
+   versions. Only touch `Cargo.lock` for this version bump, not for re-resolving unrelated deps.
+5. **Ignore generated changelogs.** Changelog files are produced by the release tooling. Do not
    hand-edit them unless explicitly asked.
-7. **Path dependencies** do not need version edits. Only edit dependency versions if the
-   dependency is declared with an actual version requirement.
+6. **Path dependencies** do not need version edits. Only edit dependency versions if the dependency
+   is declared with an actual version requirement.
 
 ## Checklist
 
-Before finishing any crate change:
-
-- [ ] Every modified crate's `Cargo.toml` has a bumped `version`.
+- [ ] Each crate you changed is bumped exactly once, relative to its `main` version.
+- [ ] No crate is bumped again by a later commit on the same branch.
 - [ ] Unmodified crates are untouched.
-- [ ] The lockfile is updated via a cargo command.
-- [ ] The bump is in the same change/commit as the code change.
+- [ ] The lockfile records the bumped versions.
