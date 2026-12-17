@@ -61,6 +61,9 @@ Language-agnostic. Applies to code in any language. Rust-specific idioms live in
 ## File and type layout
 
 - Split cohesive concepts into separate files; the file tree should communicate the structure.
+- Nest modules by usage: if a child concept is only used by one module, make that module a
+  directory/package and put the child inside it. If several siblings share it, keep it at their
+  common parent.
 - Put the primary type (the one the file/module is named for, or that owns the state) at the top;
   supporting types (intents, actions, payloads, forms) follow.
 - Declarations before implementations; keep helpers close to the type they serve.
