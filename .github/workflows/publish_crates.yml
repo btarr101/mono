@@ -25,7 +25,11 @@ permissions:
 
 concurrency:
     group: publish-crates
-    cancel-in-progress: false
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+    CARGO_INCREMENTAL: 0
+    CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
     publish:
@@ -51,6 +55,14 @@ jobs:
               # Shared with mono-private; see
               # .github/actions/setup-cargo-smart-release/action.yml.
               uses: ./.github/actions/setup-cargo-smart-release
+
+            - name: Cache Cargo artifacts
+              uses: Swatinem/rust-cache@v2
+              with:
+                  workspaces: public
+                  # Distinct from the cache the setup action may restore on a
+                  # tool cache miss; both run in this job.
+                  key: public-workspace
 
             - name: Configure git identity
               run: |

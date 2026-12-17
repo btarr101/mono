@@ -2,6 +2,9 @@ on:
   workflow_call: {}
   workflow_dispatch: {}
 
+env:
+  CARGO_INCREMENTAL: 0
+
 jobs:
   build_server:
     name: 🔨 Build the people's edh bracket server
@@ -29,13 +32,10 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: actions/cache@v4
+      - uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-thepeoplesedhbracketclient-${{ hashFiles('public/Cargo.lock') }}
+          # The crate lives in the nested public workspace.
+          workspaces: public
 
       - run: cargo build --verbose --release --locked
         working-directory: ./public/apps/the_peoples_edh_bracket/the_peoples_edh_bracket_server

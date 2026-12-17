@@ -6,7 +6,8 @@ on:
 
 concurrency:
   group: ${{ github.ref_name }}
-  cancel-in-progress: false
+  # Branch pushes are superseded by the next push; keep deploys on main serialized.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   parse_changes:
