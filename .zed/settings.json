@@ -11,5 +11,17 @@
     },
     "edit_predictions": {
         "mode": "subtle"
+    },
+    "context_servers": {
+        "mtg-mcp": {
+            "command": "cargo",
+            "args": [
+                "run",
+                "--quiet",
+                "--manifest-path",
+                "public/apps/mtg-mcp/Cargo.toml"
+            ],
+            "env": {}
+        }
     }
 }

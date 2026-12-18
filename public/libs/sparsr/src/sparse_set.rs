@@ -1,3 +1,5 @@
+use vecpool::PoolVec;
+
 use crate::{
     sparse_set_entry::{SparseSetEntry, SparseSetOccupiedEntry, SparseSetVacantEntry},
     sparse_set_index::SparseSetIndex,
@@ -10,17 +12,17 @@ use crate::{
 /// so storring values where indices may be sparse or spread apart should have minimal consequence.
 pub struct SparseSet<T, I: SparseSetIndex = usize> {
     /// Mapping from sparse index to dense index
-    pub(crate) sparse: Vec<Option<usize>>,
+    pub(crate) sparse: PoolVec<Option<usize>>,
     /// Contains the raw data as well as the full sparse set index
-    pub(crate) dense: Vec<(I, T)>,
+    pub(crate) dense: PoolVec<(I, T)>,
 }
 
 impl<T, I: SparseSetIndex> SparseSet<T, I> {
     /// Creates a new sparse set
     pub fn new() -> Self {
         Self {
-            sparse: Vec::new(),
-            dense: Vec::new(),
+            sparse: PoolVec::new(),
+            dense: PoolVec::new(),
         }
     }
 
