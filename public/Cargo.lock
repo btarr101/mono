@@ -1909,6 +1909,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mtg-mcp"
+version = "0.1.0"
+
+[[package]]
 name = "names"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
