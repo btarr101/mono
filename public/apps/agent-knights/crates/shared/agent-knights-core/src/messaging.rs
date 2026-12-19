@@ -1,0 +1,62 @@
+use chrono::{DateTime, Utc};
+
+use crate::{
+    actions::PendingGameAction,
+    ids::{GameId, MessageId, MessageRoundId, SeatId, UpdateCursor},
+    metadata::{GameMetadata, GameOutcome, GameStatus},
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameMessage {
+    pub message_id: MessageId,
+    pub game_id: GameId,
+    pub seat: SeatId,
+    pub player_name: String,
+    pub text: String,
+    pub turn: u32,
+    pub phase: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageRoundView {
+    pub round_id: MessageRoundId,
+    pub current_responder: SeatId,
+    pub last_message_id: MessageId,
+    pub expires_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessagePage {
+    pub messages: Vec<GameMessage>,
+    pub next: Option<MessageId>,
+    pub round: Option<MessageRoundView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateEvent {
+    MessagePosted(GameMessage),
+    MessagePriority(MessageRoundView),
+    MessagePriorityExpired {
+        round_id: MessageRoundId,
+        seat: SeatId,
+        message_id: MessageId,
+        expires_at: DateTime<Utc>,
+    },
+    MessageRoundClosed {
+        round_id: MessageRoundId,
+    },
+    GameActionPending(PendingGameAction),
+    GameFinished {
+        outcome: Option<GameOutcome>,
+        error: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateBatch {
+    pub cursor: UpdateCursor,
+    pub events: Vec<UpdateEvent>,
+    pub metadata: GameMetadata,
+    pub status: GameStatus,
+}

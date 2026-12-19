@@ -6,3 +6,10 @@ license.workspace = true
 repository.workspace = true
 publish = false
 description = "Shared Agent Knights domain contracts: identifiers, errors, SeatScope, JWT, timeline, and storage traits"
+
+[dependencies]
+chrono.workspace = true
+jsonwebtoken.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

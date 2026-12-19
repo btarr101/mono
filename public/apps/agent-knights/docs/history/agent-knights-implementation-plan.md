@@ -90,49 +90,49 @@ Goal: shared domain types, typed errors, stateless JWT verification, and timelin
 
 ### P1.1 Identifiers, scope, errors
 
-- [ ] Add newtypes: `GameId`, `SeatId`, `GameActionId`, `MessageId`, `MessageRoundId`, `ThoughtId`, `UpdateCursor`, and a timeline sequence type.
-- [ ] Add `SeatScope { game_id, seat }`.
-- [ ] Add `CoreError` / domain errors (`GameNotFound`, `InvalidToken`, `ExpiredToken`, `WrongTokenScope`, `NotYourMessagePriority`, `MessageRoundBusy`, `MessagePriorityExpired`, `NoPendingGameAction`, `StaleGameAction`, `PendingPlayerMismatch`, `InvalidGameAction`, `GameFinished`, pagination errors, etc.) using `thiserror`.
-- [ ] Keep IDs/display/parse conversions tested.
+- [x] Add newtypes: `GameId`, `SeatId`, `GameActionId`, `MessageId`, `MessageRoundId`, `ThoughtId`, `UpdateCursor`, `TimelineSeq`, and `GameObjectId`.
+- [x] Add `SeatScope { game_id, seat }`.
+- [x] Add `CoreError` / domain errors (`GameNotFound`, `InvalidToken`, `ExpiredToken`, `WrongTokenScope`, `NotYourMessagePriority`, `MessageRoundBusy`, `MessagePriorityExpired`, `NoPendingGameAction`, `StaleGameAction`, `PendingPlayerMismatch`, `InvalidGameAction`, `GameFinished`, pagination errors, etc.) using `thiserror`.
+- [x] Keep IDs/display/parse conversions tested.
 
 ### P1.2 Stateless JWT tokens
 
-- [ ] Implement claims: `iss`, `game_id`, `role`, optional `seat`, `iat`, `exp`, `jti`.
-- [ ] Implement strict signer/verifier:
-    - HS256 (or chosen single algorithm) strictly validated.
+- [x] Implement claims: `iss`, `game_id`, `role`, optional `seat`, `iat`, `exp`, `jti`.
+- [x] Implement strict signer/verifier:
+    - HS256 only, strictly validated.
     - Verify signature, expiry, issuer, `game_id` match, role/seat consistency.
     - Reject tokens whose role/seat claims are inconsistent or whose game does not match the requested game.
-- [ ] Add typed token helpers/wrappers (`Token`, `SeatToken`, `SpectatorToken`, `AdminToken`) with redacted `Debug`.
-- [ ] Add signer configuration with issuer, TTL defaults, and signing secret source; support ephemeral per-process secret for local v1.
-- [ ] Tests: valid seat/spectator/admin tokens; wrong game; expired token; wrong algorithm; missing seat claim; seat token trying to become spectator/admin; token for another game.
+- [x] Add typed token helpers/wrappers (`Token`, `SeatToken`, `SpectatorToken`, `AdminToken`) with redacted `Debug`.
+- [x] Add signer configuration with issuer, TTL defaults, and ephemeral per-process secret for local v1.
+- [x] Tests: valid seat/spectator/admin tokens; wrong game; expired token; wrong algorithm; wrong issuer/secret/tampering; missing seat claim; spectator/admin rejected for seat operations.
 
 ### P1.3 Domain types
 
-- [ ] Role/view types: `SeatRole`, viewer/view selection types, `GameMetadata`, `GameListPage`.
-- [ ] State views: `GameStateView` tagged `Public` / `Seat` / `Full` with zone/player/stack/combat structures needed by the browser and MCP adapter.
-- [ ] Game action domain types:
-    - `PendingGameAction { action_id, seat, kind, prompt, choices/constraints }`.
+- [x] Role/view types: `TokenRole`, `ViewerRole`, viewer/view selection types, `GameMetadata`, `GameListPage`.
+- [x] State views: `GameStateView` tagged `Public` / `Seat` / `Full` with zone/player/stack/combat structures needed by the browser and MCP adapter.
+- [x] Game action domain types:
+    - `PendingGameAction { action_id, seat, prompt, choices }` with `kind()` derived from choices and `GameActionChoices` covering all decision shapes.
     - `GameActionsView` (`Pending`, `Waiting`, terminal status).
     - `GameActionPayload` typed enum for priority (`action_index`) and all decision shapes: `Boolean`, `Number`, `Text`, `Objects`, `Options`, `Targets`, `Attackers`, `Blockers`, `Distribution`, `Colors`, `Counters`, `Partition`, `Proliferate`, `ManaPayment`.
     - `SubmissionOutcome`.
-- [ ] Messaging/update types:
+- [x] Messaging/update types:
     - `GameMessage`, `MessagePage`, `MessagePageRequest`, `MessageRoundView`.
     - `UpdateEvent` (`MessagePosted`, `MessagePriority`, `MessagePriorityExpired`, `MessageRoundClosed`, `GameActionPending`, `GameFinished`), `UpdateBatch`, cursor type.
-- [ ] History/timeline types: `HistoryEvent`, visibility scope, `HistoryPageRequest`, `HistoryPage`, `ThoughtRecorded`.
-- [ ] Pagination request/response types for games, history, messages, thoughts.
+- [x] History/timeline types: `HistoryEvent`, visibility scope, `HistoryPageRequest`, `HistoryPage`, `ThoughtRecorded`.
+- [x] Pagination request/response types for games, history, messages, thoughts.
 
 ### P1.4 Timeline contract and filtering
 
-- [ ] Define `GameTimeline` append-only contract with monotonic sequencing per `game_id`.
-- [ ] Define event visibility (`Public`, `Seat(SeatId)`, full/hidden as needed) so role filtering is deterministic.
-- [ ] Provide an in-memory timeline implementation for tests/local use, plus role-filter helper for history queries.
-- [ ] Define storage traits needed by services (game setup/action log, thoughts, timeline, messages) in core, so concrete implementations live in `agent-knights-store` without services depending on the concrete store.
-- [ ] Tests: monotonic sequence, pagination boundaries, role filtering (public hides hands/private events/thoughts; seat sees own; spectator/admin see full).
+- [x] Define `GameTimeline` append-only contract with monotonic sequencing per `game_id`.
+- [x] Define event visibility (`Public`, `Seat(SeatId)`, full/hidden as needed) so role filtering is deterministic.
+- [x] Provide an in-memory timeline implementation for tests/local use, plus role-filter helper for history queries.
+- [x] Define storage traits needed by services (game setup/action log, thoughts, timeline, messages) in core, so concrete implementations live in `agent-knights-store` without services depending on the concrete store.
+- [x] Tests: monotonic sequence, pagination boundaries, role filtering (public hides hands/private events/thoughts; seat sees own; spectator/admin see full).
 
 ### P1.5 Build gate
 
-- [ ] Core tests cover token, filtering, pagination, and ID behavior.
-- [ ] `cargo check -p agent-knights-core` has no dependency on simulator/store/mcp crates.
+- [x] Core tests cover token, filtering, pagination, and ID behavior.
+- [x] `cargo check -p agent-knights-core` has no dependency on simulator/store/mcp crates.
 
 ## P2 — `agent-knights-mtg`
 
