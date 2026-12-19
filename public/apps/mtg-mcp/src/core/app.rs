@@ -1,7 +1,7 @@
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use anyhow::{Context, Result, anyhow, bail};
-use parking_lot::Mutex;
+use parking_lot::RwLock;
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -11,11 +11,12 @@ use super::{
     config::Config,
     decision::PendingDecisionView,
     deck::{DeckSnapshot, DeckValidation, validate_deck_text},
+    diagnostics::Diagnostics,
     game::{GameSummary, LogEvent},
     import::DeckImporter,
     interactive::{
         InteractiveGameRequest, InteractiveGameView, InteractiveGameViewResponse, InteractiveGames, InteractiveLogPage,
-        SeatController,
+        ResumeGameJobView, SeatController,
     },
     simulation::{SimulationConfig, SimulationDriver, SimulationView, build_simulation_view},
     store::{SimulationStore, SqliteStore},
@@ -23,10 +24,11 @@ use super::{
 
 pub struct AppState {
     pub store: Arc<dyn SimulationStore>,
-    pub catalog: Arc<Mutex<CardCatalog>>,
+    pub catalog: Arc<RwLock<CardCatalog>>,
     driver: SimulationDriver,
     importer: DeckImporter,
     games: InteractiveGames,
+    diagnostics_log_path: PathBuf,
 }
 
 pub struct SimulationRequest {
@@ -45,6 +47,12 @@ pub struct CreateGameRequest {
     pub controllers: Option<Vec<SeatController>>,
     pub base_seed: u64,
     pub max_turns: u32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct DiagnosticsLogView {
+    pub path: String,
+    pub lines: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -68,22 +76,31 @@ impl AppState {
             .with_context(|| format!("create data directory {}", config.mtg_mcp_data_dir.display()))?;
 
         let store: Arc<dyn SimulationStore> = Arc::new(SqliteStore::connect(&config.database_url()).await?);
-        let catalog = Arc::new(Mutex::new(CardCatalog::new(config.cards_json())));
+        let diagnostics_log_path = config.mtg_mcp_data_dir.join("mtg-mcp.log");
+        let diagnostics = Diagnostics::open(&diagnostics_log_path).unwrap_or_else(|error| {
+            eprintln!("failed to open diagnostics log {}: {error}", diagnostics_log_path.display());
+            Diagnostics::default()
+        });
+        let catalog = Arc::new(RwLock::new(
+            CardCatalog::new(config.cards_json()).with_diagnostics(diagnostics.clone()),
+        ));
         let importer = DeckImporter::new(&config.moxfield_user_agent)?;
-        let games = InteractiveGames::new(catalog.clone());
-        let driver = SimulationDriver::start(store.clone(), catalog.clone());
+        let games = InteractiveGames::new(catalog.clone()).with_store(store.clone());
+        games.resume_games().await?;
+        let driver = SimulationDriver::start(store.clone(), catalog.clone(), diagnostics);
         Ok(Arc::new(Self {
             store,
             catalog,
             driver,
             importer,
             games,
+            diagnostics_log_path,
         }))
     }
 
     pub async fn validate_deck(&self, deck_input: &str) -> Result<DeckValidation> {
         let resolved = self.importer.resolve(deck_input, "Deck").await?;
-        let mut catalog = self.catalog.lock();
+        let mut catalog = self.catalog.write();
         Ok(validate_deck_text(&mut catalog, &resolved.text))
     }
 
@@ -186,6 +203,10 @@ impl AppState {
 
     pub fn end_game(&self, id: &str) -> Result<InteractiveGameView> { self.games.end_game(id) }
 
+    pub async fn resume_game(&self, id: &str) -> Result<ResumeGameJobView> { self.games.resume_game(id).await }
+
+    pub fn get_resume_job(&self, job_id: &str) -> Result<ResumeGameJobView> { self.games.get_resume_job(job_id) }
+
     pub fn get_interactive_game_log(&self, id: &str, offset: usize, limit: usize) -> Option<InteractiveLogPage> {
         self.games.get(id).ok().map(|game| game.log_page(offset, limit))
     }
@@ -196,6 +217,28 @@ impl AppState {
         };
         let games = self.store.list_games(id).await?;
         Ok(Some(build_simulation_view(&row, &games)?))
+    }
+
+    pub fn get_diagnostics_log(&self, lines: usize, filter: Option<&str>) -> Result<DiagnosticsLogView> {
+        let contents = match std::fs::read_to_string(&self.diagnostics_log_path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => {
+                return Err(error).with_context(|| format!("read diagnostics log {}", self.diagnostics_log_path.display()));
+            }
+        };
+        let mut matching: Vec<String> = contents
+            .lines()
+            .filter(|line| filter.is_none_or(|needle| line.contains(needle)))
+            .map(str::to_string)
+            .collect();
+        if matching.len() > lines {
+            matching = matching.split_off(matching.len() - lines);
+        }
+        Ok(DiagnosticsLogView {
+            path: self.diagnostics_log_path.display().to_string(),
+            lines: matching,
+        })
     }
 
     pub async fn get_game_log(&self, game_id: &str, offset: usize, limit: usize) -> Result<Option<GameLogPage>> {
@@ -244,7 +287,7 @@ impl AppState {
             resolved.push(deck);
         }
 
-        let mut catalog = self.catalog.lock();
+        let mut catalog = self.catalog.write();
         resolved
             .into_iter()
             .enumerate()

@@ -4,6 +4,7 @@ pub mod card_sync;
 pub mod config;
 pub mod decision;
 pub mod deck;
+pub mod diagnostics;
 pub mod game;
 pub mod import;
 pub mod interactive;

@@ -14,13 +14,15 @@
     },
     "context_servers": {
         "mtg-mcp": {
-            "command": "cargo",
+            "command": "/usr/sbin/cargo",
             "args": [
                 "run",
+                "--release",
                 "--quiet",
                 "--manifest-path",
-                "public/apps/mtg-mcp/Cargo.toml"
+                "/home/btarr/dev/mono/public/apps/mtg-mcp/Cargo.toml"
             ],
+            "remote": true,
             "env": {}
         }
     }

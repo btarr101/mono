@@ -43,6 +43,14 @@ struct GetSimulationRequest {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct GetDiagnosticsLogRequest {
+    /// Number of trailing log lines to return. Defaults to 200, clamped to 2000.
+    lines: Option<usize>,
+    /// Optional substring filter, such as a simulation ID.
+    contains: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct GetGameLogRequest {
     game_id: String,
     /// Event offset for pagination.
@@ -73,6 +81,12 @@ struct ListGamesRequest {}
 #[derive(Deserialize, schemars::JsonSchema)]
 struct GameIdRequest {
     game_id: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ResumeJobRequest {
+    /// Resume job ID returned by resume_game.
+    job_id: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -246,6 +260,37 @@ impl MtgMcpServer {
     #[tool(description = "End or abandon an interactive game")]
     fn end_game(&self, Parameters(request): Parameters<GameIdRequest>) -> Result<String, String> {
         let view = self.state.end_game(&request.game_id).map_err(|error| error.to_string())?;
+        serde_json::to_string(&view).map_err(|error| error.to_string())
+    }
+
+    #[tool(
+        description = "Start resuming a persisted interactive game from its last committed decision; returns a resume job id and ETA to poll with get_resume_job"
+    )]
+    async fn resume_game(&self, Parameters(request): Parameters<GameIdRequest>) -> Result<String, String> {
+        let view = self
+            .state
+            .resume_game(&request.game_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        serde_json::to_string(&view).map_err(|error| error.to_string())
+    }
+
+    #[tool(description = "Poll a resume job for replay progress, ETA, and the resulting game state")]
+    fn get_resume_job(&self, Parameters(request): Parameters<ResumeJobRequest>) -> Result<String, String> {
+        let view = self
+            .state
+            .get_resume_job(&request.job_id)
+            .map_err(|error| error.to_string())?;
+        serde_json::to_string(&view).map_err(|error| error.to_string())
+    }
+
+    #[tool(description = "Read recent diagnostics log lines: card compilation progress and live simulation/policy tracing")]
+    fn get_diagnostics_log(&self, Parameters(request): Parameters<GetDiagnosticsLogRequest>) -> Result<String, String> {
+        let lines = request.lines.unwrap_or(200).clamp(1, 2000);
+        let view = self
+            .state
+            .get_diagnostics_log(lines, request.contains.as_deref())
+            .map_err(|error| error.to_string())?;
         serde_json::to_string(&view).map_err(|error| error.to_string())
     }
 

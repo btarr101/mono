@@ -106,6 +106,17 @@ fn mcp_server_runs_simulation_and_interactive_game() {
     );
     client.notify("notifications/initialized");
 
+    let tools = client.request("tools/list", Some(json!({})));
+    let tool_names: Vec<_> = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    for expected in ["create_game", "get_legal_actions", "take_action", "submit_decision"] {
+        assert!(tool_names.contains(&expected), "missing tool {expected}: {tool_names:?}");
+    }
+
     let deck_text = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
     let validation = client.call("validate_deck", json!({"deck": deck_text}));
     assert_eq!(validation["valid"], true);

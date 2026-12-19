@@ -11,16 +11,81 @@ use ironsmith::{
     game_state::{GameState, Target},
 };
 
+use super::diagnostics::Diagnostics;
+
 #[derive(Clone, Debug, Default)]
-pub struct BasicCommanderPolicy;
+pub struct BasicCommanderPolicy {
+    trace: Option<PolicyTrace>,
+}
+
+#[derive(Clone, Debug)]
+struct PolicyTrace {
+    label: String,
+    diagnostics: Diagnostics,
+    priority_steps: u64,
+}
 
 impl BasicCommanderPolicy {
-    pub fn new() -> Self { Self }
+    pub fn new() -> Self { Self::default() }
+
+    pub fn with_trace(label: &str, diagnostics: Diagnostics) -> Self {
+        Self {
+            trace: Some(PolicyTrace {
+                label: label.to_string(),
+                diagnostics,
+                priority_steps: 0,
+            }),
+        }
+    }
+
+    fn trace_line(&self, message: impl FnOnce() -> String) {
+        if let Some(trace) = &self.trace {
+            trace.diagnostics.log(format!("{} {}", trace.label, message()));
+        }
+    }
+
+    fn trace_priority(&mut self, game: &GameState, ctx: &PriorityContext, chosen: &LegalAction) {
+        let Some(trace) = &mut self.trace else {
+            return;
+        };
+        trace.priority_steps += 1;
+        let log_step = match chosen {
+            LegalAction::PassPriority => trace.priority_steps % 100 == 0,
+            LegalAction::KeepOpeningHand
+            | LegalAction::TakeMulligan
+            | LegalAction::ChoosePregameTeammate { .. }
+            | LegalAction::ContinuePregame
+            | LegalAction::BeginGame
+            | LegalAction::UsePregameAction { .. }
+            | LegalAction::CastSpell { .. }
+            | LegalAction::ActivateAbility { .. }
+            | LegalAction::PlayLand { .. }
+            | LegalAction::PlayLandBackFace { .. }
+            | LegalAction::ActivateManaAbility { .. }
+            | LegalAction::TurnFaceUp { .. }
+            | LegalAction::SpecialAction(_)
+            | LegalAction::OpenExiledCardForPlay { .. }
+            | LegalAction::CastExiledCardFaceDown { .. }
+            | LegalAction::ShortcutLoop => true,
+        };
+        if !log_step {
+            return;
+        }
+        trace.diagnostics.log(format!(
+            "{} policy priority turn={} player={} actions={} step={} choose={}",
+            trace.label,
+            game.turn.turn_number,
+            ctx.player.index(),
+            ctx.actions.len(),
+            trace.priority_steps,
+            describe_priority_action(game, chosen)
+        ));
+    }
 }
 
 impl DecisionMaker for BasicCommanderPolicy {
     fn decide_priority(&mut self, game: &GameState, ctx: &PriorityContext) -> LegalAction {
-        if let Some(land) = ctx.actions.iter().find(|action| match action {
+        let chosen = if let Some(land) = ctx.actions.iter().find(|action| match action {
             LegalAction::PlayLand { .. } | LegalAction::PlayLandBackFace { .. } => true,
             LegalAction::PassPriority
             | LegalAction::KeepOpeningHand
@@ -38,50 +103,51 @@ impl DecisionMaker for BasicCommanderPolicy {
             | LegalAction::CastExiledCardFaceDown { .. }
             | LegalAction::ShortcutLoop => false,
         }) {
-            return land.clone();
-        }
+            land.clone()
+        } else {
+            let best_cast = ctx
+                .actions
+                .iter()
+                .filter_map(|action| match action {
+                    LegalAction::CastSpell { spell_id, from_zone, .. } => {
+                        let mana_value = game
+                            .object(*spell_id)
+                            .and_then(|object| object.mana_cost.as_ref())
+                            .map(|cost| cost.mana_value())
+                            .unwrap_or(0);
+                        let score = if *from_zone == Zone::Command {
+                            10_000 + mana_value
+                        } else {
+                            mana_value
+                        };
+                        Some((score, action))
+                    }
+                    LegalAction::PassPriority
+                    | LegalAction::KeepOpeningHand
+                    | LegalAction::TakeMulligan
+                    | LegalAction::ChoosePregameTeammate { .. }
+                    | LegalAction::ContinuePregame
+                    | LegalAction::BeginGame
+                    | LegalAction::UsePregameAction { .. }
+                    | LegalAction::ActivateAbility { .. }
+                    | LegalAction::PlayLand { .. }
+                    | LegalAction::PlayLandBackFace { .. }
+                    | LegalAction::ActivateManaAbility { .. }
+                    | LegalAction::TurnFaceUp { .. }
+                    | LegalAction::SpecialAction(_)
+                    | LegalAction::OpenExiledCardForPlay { .. }
+                    | LegalAction::CastExiledCardFaceDown { .. }
+                    | LegalAction::ShortcutLoop => None,
+                })
+                .max_by_key(|(score, _)| *score);
+            match best_cast {
+                Some((_, action)) => action.clone(),
+                None => LegalAction::PassPriority,
+            }
+        };
 
-        let best_cast = ctx
-            .actions
-            .iter()
-            .filter_map(|action| match action {
-                LegalAction::CastSpell { spell_id, from_zone, .. } => {
-                    let mana_value = game
-                        .object(*spell_id)
-                        .and_then(|object| object.mana_cost.as_ref())
-                        .map(|cost| cost.mana_value())
-                        .unwrap_or(0);
-                    let score = if *from_zone == Zone::Command {
-                        10_000 + mana_value
-                    } else {
-                        mana_value
-                    };
-                    Some((score, action))
-                }
-                LegalAction::PassPriority
-                | LegalAction::KeepOpeningHand
-                | LegalAction::TakeMulligan
-                | LegalAction::ChoosePregameTeammate { .. }
-                | LegalAction::ContinuePregame
-                | LegalAction::BeginGame
-                | LegalAction::UsePregameAction { .. }
-                | LegalAction::ActivateAbility { .. }
-                | LegalAction::PlayLand { .. }
-                | LegalAction::PlayLandBackFace { .. }
-                | LegalAction::ActivateManaAbility { .. }
-                | LegalAction::TurnFaceUp { .. }
-                | LegalAction::SpecialAction(_)
-                | LegalAction::OpenExiledCardForPlay { .. }
-                | LegalAction::CastExiledCardFaceDown { .. }
-                | LegalAction::ShortcutLoop => None,
-            })
-            .max_by_key(|(score, _)| *score);
-
-        if let Some((_, action)) = best_cast {
-            return action.clone();
-        }
-
-        LegalAction::PassPriority
+        self.trace_priority(game, ctx, &chosen);
+        chosen
     }
 
     fn decide_targets(&mut self, game: &GameState, ctx: &TargetsContext) -> Vec<Target> {
@@ -103,19 +169,38 @@ impl DecisionMaker for BasicCommanderPolicy {
             });
             targets.extend(candidates.into_iter().take(needed));
         }
+        self.trace_line(|| {
+            format!(
+                "policy targets turn={} player={} context={:?} requirements={} chosen={}",
+                game.turn.turn_number,
+                ctx.player.index(),
+                ctx.context,
+                ctx.requirements.len(),
+                targets.len()
+            )
+        });
         targets
     }
 
-    fn decide_objects(&mut self, _game: &GameState, ctx: &SelectObjectsContext) -> Vec<ObjectId> {
-        if let Some(selection) = ctx.default_alternative_selection() {
-            return selection;
-        }
-        ctx.candidates
-            .iter()
-            .filter(|candidate| candidate.legal)
-            .map(|candidate| candidate.id)
-            .take(ctx.min)
-            .collect()
+    fn decide_objects(&mut self, game: &GameState, ctx: &SelectObjectsContext) -> Vec<ObjectId> {
+        let selection = ctx.default_alternative_selection().unwrap_or_else(|| {
+            ctx.candidates
+                .iter()
+                .filter(|candidate| candidate.legal)
+                .map(|candidate| candidate.id)
+                .take(ctx.min)
+                .collect()
+        });
+        self.trace_line(|| {
+            format!(
+                "policy objects turn={} player={} candidates={} chosen={}",
+                game.turn.turn_number,
+                ctx.player.index(),
+                ctx.candidates.len(),
+                selection.len()
+            )
+        });
+        selection
     }
 
     fn decide_attackers(&mut self, game: &GameState, ctx: &AttackersContext) -> Vec<AttackerDeclaration> {
@@ -147,10 +232,19 @@ impl DecisionMaker for BasicCommanderPolicy {
                 });
             }
         }
+        self.trace_line(|| {
+            format!(
+                "policy attackers turn={} player={} options={} chosen={}",
+                game.turn.turn_number,
+                ctx.player.index(),
+                ctx.attacker_options.len(),
+                declarations.len()
+            )
+        });
         declarations
     }
 
-    fn decide_blockers(&mut self, _game: &GameState, ctx: &BlockersContext) -> Vec<BlockerDeclaration> {
+    fn decide_blockers(&mut self, game: &GameState, ctx: &BlockersContext) -> Vec<BlockerDeclaration> {
         let mut used = HashSet::new();
         let mut declarations = Vec::new();
         for option in &ctx.blocker_options {
@@ -172,10 +266,19 @@ impl DecisionMaker for BasicCommanderPolicy {
                 });
             }
         }
+        self.trace_line(|| {
+            format!(
+                "policy blockers turn={} player={} options={} chosen={}",
+                game.turn.turn_number,
+                ctx.player.index(),
+                ctx.blocker_options.len(),
+                declarations.len()
+            )
+        });
         declarations
     }
 
-    fn decide_distribute(&mut self, _game: &GameState, ctx: &DistributeContext) -> Vec<(Target, u32)> {
+    fn decide_distribute(&mut self, game: &GameState, ctx: &DistributeContext) -> Vec<(Target, u32)> {
         let mut remaining = ctx.total;
         let mut allocation = Vec::new();
         for target in &ctx.targets {
@@ -192,6 +295,57 @@ impl DecisionMaker for BasicCommanderPolicy {
                 allocation.push((target.target, remaining));
             }
         }
+        self.trace_line(|| {
+            format!(
+                "policy distribute turn={} player={} total={} targets={} chosen={}",
+                game.turn.turn_number,
+                ctx.player.index(),
+                ctx.total,
+                ctx.targets.len(),
+                allocation.len()
+            )
+        });
         allocation
+    }
+}
+
+fn describe_priority_action(game: &GameState, action: &LegalAction) -> String {
+    let object_name = |id: ObjectId| {
+        game.object(id)
+            .map(|object| object.name.to_string())
+            .unwrap_or_else(|| format!("object {}", id.0))
+    };
+    match action {
+        LegalAction::PassPriority => "PassPriority".to_string(),
+        LegalAction::KeepOpeningHand => "KeepOpeningHand".to_string(),
+        LegalAction::TakeMulligan => "TakeMulligan".to_string(),
+        LegalAction::ChoosePregameTeammate { player } => {
+            format!("ChoosePregameTeammate(seat={})", player.index())
+        }
+        LegalAction::ContinuePregame => "ContinuePregame".to_string(),
+        LegalAction::BeginGame => "BeginGame".to_string(),
+        LegalAction::UsePregameAction { card_id, ability_index } => {
+            format!("UsePregameAction({}#{ability_index})", object_name(*card_id))
+        }
+        LegalAction::CastSpell { spell_id, from_zone, .. } => {
+            format!("CastSpell({} from {from_zone:?})", object_name(*spell_id))
+        }
+        LegalAction::ActivateAbility { source, ability_index } => {
+            format!("ActivateAbility({}#{ability_index})", object_name(*source))
+        }
+        LegalAction::PlayLand { land_id } => format!("PlayLand({})", object_name(*land_id)),
+        LegalAction::PlayLandBackFace { land_id } => format!("PlayLandBackFace({})", object_name(*land_id)),
+        LegalAction::ActivateManaAbility { source, ability_index } => {
+            format!("ActivateManaAbility({}#{ability_index})", object_name(*source))
+        }
+        LegalAction::TurnFaceUp { creature_id, .. } => format!("TurnFaceUp({})", object_name(*creature_id)),
+        LegalAction::SpecialAction(special) => format!("SpecialAction({special:?})"),
+        LegalAction::OpenExiledCardForPlay { card_id, .. } => {
+            format!("OpenExiledCardForPlay({})", object_name(*card_id))
+        }
+        LegalAction::CastExiledCardFaceDown { card_id, .. } => {
+            format!("CastExiledCardFaceDown({})", object_name(*card_id))
+        }
+        LegalAction::ShortcutLoop => "ShortcutLoop".to_string(),
     }
 }

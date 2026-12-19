@@ -1,17 +1,19 @@
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::Arc,
+    time::Instant,
 };
 
 use anyhow::{Result, anyhow, bail};
-use parking_lot::Mutex;
+use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use super::{
     card_catalog::CardCatalog,
     deck::DeckSnapshot,
-    game::{GameOutcome, GameSetup, GameSummary, PlayerSummary, run_game},
+    diagnostics::Diagnostics,
+    game::{GameOutcome, GameSetup, GameSummary, PlayerSummary, prepare_shared_commander_game, run_prepared_game},
     store::{GameRow, SimulationRow, SimulationStore, StoredGame},
 };
 
@@ -90,19 +92,19 @@ pub struct SimulationDriver {
 }
 
 impl SimulationDriver {
-    pub fn start(store: Arc<dyn SimulationStore>, catalog: Arc<Mutex<CardCatalog>>) -> Self {
+    pub fn start(store: Arc<dyn SimulationStore>, catalog: Arc<RwLock<CardCatalog>>, diagnostics: Diagnostics) -> Self {
         let (sender, mut receiver) = mpsc::unbounded_channel::<String>();
         tokio::spawn(async move {
             match store.simulations_to_resume().await {
                 Ok(ids) => {
                     for id in ids {
-                        process_simulation(store.as_ref(), &catalog, &id).await;
+                        process_simulation(store.as_ref(), &catalog, &diagnostics, &id).await;
                     }
                 }
                 Err(error) => eprintln!("failed to load resumable simulations: {error}"),
             }
             while let Some(id) = receiver.recv().await {
-                process_simulation(store.as_ref(), &catalog, &id).await;
+                process_simulation(store.as_ref(), &catalog, &diagnostics, &id).await;
             }
         });
         Self { sender }
@@ -220,7 +222,12 @@ pub fn build_simulation_view(row: &SimulationRow, games: &[GameRow]) -> Result<S
     })
 }
 
-async fn process_simulation(store: &dyn SimulationStore, catalog: &Arc<Mutex<CardCatalog>>, simulation_id: &str) {
+async fn process_simulation(
+    store: &dyn SimulationStore,
+    catalog: &Arc<RwLock<CardCatalog>>,
+    diagnostics: &Diagnostics,
+    simulation_id: &str,
+) {
     let Some(row) = store.get_simulation(simulation_id).await.ok().flatten() else {
         return;
     };
@@ -228,17 +235,27 @@ async fn process_simulation(store: &dyn SimulationStore, catalog: &Arc<Mutex<Car
         return;
     }
 
-    if let Err(error) = run_simulation(store, catalog, &row).await {
+    if let Err(error) = run_simulation(store, catalog, diagnostics, &row).await {
+        diagnostics.log(format!("sim={} failed: {error}", row.id));
         let _ = store
             .update_simulation_status(simulation_id, "failed", Some(&error.to_string()))
             .await;
     }
 }
 
-async fn run_simulation(store: &dyn SimulationStore, catalog: &Arc<Mutex<CardCatalog>>, row: &SimulationRow) -> Result<()> {
+async fn run_simulation(
+    store: &dyn SimulationStore,
+    catalog: &Arc<RwLock<CardCatalog>>,
+    diagnostics: &Diagnostics,
+    row: &SimulationRow,
+) -> Result<()> {
     let config: SimulationConfig = serde_json::from_str(&row.config_json)?;
     config.validate()?;
     store.update_simulation_status(&row.id, "running", None).await?;
+    diagnostics.log(format!(
+        "sim={} run games={} max_turns={} base_seed={}",
+        row.id, config.games, config.max_turns, config.base_seed
+    ));
 
     let player_names = config.resolved_player_names();
 
@@ -254,7 +271,13 @@ async fn run_simulation(store: &dyn SimulationStore, catalog: &Arc<Mutex<CardCat
             seed,
             max_turns: config.max_turns,
         };
-        let outcome = run_game_blocking(catalog, setup, &player_names).await;
+        let label = format!("sim={} game={}", row.id, game_index);
+        diagnostics.log(format!("{label} starting seed={seed}"));
+        let outcome = run_game_blocking(catalog, setup, &player_names, &label, diagnostics).await;
+        diagnostics.log(format!(
+            "{label} finished status={} winner={:?} turns={} reason={:?}",
+            outcome.summary.status, outcome.summary.winner_seat, outcome.summary.turns, outcome.summary.reason
+        ));
 
         let stored = StoredGame {
             id: format!("{}:{}", row.id, game_index),
@@ -268,15 +291,32 @@ async fn run_simulation(store: &dyn SimulationStore, catalog: &Arc<Mutex<CardCat
     }
 
     store.update_simulation_status(&row.id, "completed", None).await?;
+    diagnostics.log(format!("sim={} completed", row.id));
     Ok(())
 }
 
-async fn run_game_blocking(catalog: &Arc<Mutex<CardCatalog>>, setup: GameSetup, player_names: &[String]) -> GameOutcome {
+async fn run_game_blocking(
+    catalog: &Arc<RwLock<CardCatalog>>,
+    setup: GameSetup,
+    player_names: &[String],
+    label: &str,
+    diagnostics: &Diagnostics,
+) -> GameOutcome {
     let catalog = catalog.clone();
     let names = player_names.to_vec();
+    let label = label.to_string();
+    let diagnostics = diagnostics.clone();
     match tokio::task::spawn_blocking(move || {
-        let mut catalog = catalog.lock();
-        match catch_unwind(AssertUnwindSafe(|| run_game(&mut catalog, &setup))) {
+        let started = Instant::now();
+        match catch_unwind(AssertUnwindSafe(|| {
+            let game = prepare_shared_commander_game(&catalog, &setup)?;
+            diagnostics.log(format!(
+                "{label} setup in {}ms (seed={})",
+                started.elapsed().as_millis(),
+                setup.seed
+            ));
+            run_prepared_game(game, &setup, Some((&label, &diagnostics)))
+        })) {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(error)) => GameOutcome {
                 summary: aborted_summary(&names, error),

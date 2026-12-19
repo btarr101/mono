@@ -27,6 +27,17 @@ pub trait SimulationStore: Send + Sync {
     async fn insert_game(&self, game: &StoredGame) -> Result<()>;
     async fn list_games(&self, simulation_id: &str) -> Result<Vec<GameRow>>;
     async fn get_game(&self, id: &str) -> Result<Option<GameRow>>;
+    async fn insert_interactive_game(&self, id: &str, setup_json: &str) -> Result<()>;
+    async fn save_interactive_decisions(&self, id: &str, decisions_json: &str) -> Result<()>;
+    async fn update_interactive_status(
+        &self,
+        id: &str,
+        status: &str,
+        summary_json: Option<&str>,
+        error: Option<&str>,
+    ) -> Result<()>;
+    async fn get_interactive_game(&self, id: &str) -> Result<Option<InteractiveGameRow>>;
+    async fn interactive_games_to_resume(&self) -> Result<Vec<InteractiveGameRow>>;
 }
 
 #[derive(Clone, Debug)]
@@ -57,6 +68,16 @@ pub struct GameRow {
     pub seed: u64,
     pub summary_json: String,
     pub log_json: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct InteractiveGameRow {
+    pub id: String,
+    pub setup_json: String,
+    pub decisions_json: String,
+    pub status: String,
+    pub summary_json: Option<String>,
+    pub error: Option<String>,
 }
 
 impl SqliteStore {
@@ -93,6 +114,15 @@ impl SqliteStore {
                 UNIQUE(simulation_id, game_index)
             )",
             "CREATE INDEX IF NOT EXISTS idx_games_simulation ON games(simulation_id, game_index)",
+            "CREATE TABLE IF NOT EXISTS interactive_games (
+                id TEXT PRIMARY KEY,
+                setup_json TEXT NOT NULL,
+                decisions_json TEXT NOT NULL,
+                status TEXT NOT NULL,
+                summary_json TEXT,
+                error TEXT,
+                updated_at INTEGER NOT NULL
+            )",
         ] {
             sqlx::query(statement)
                 .execute(&pool)
@@ -217,6 +247,100 @@ impl SimulationStore for SqliteStore {
         .context("get game")?;
 
         row.map(game_row).transpose()
+    }
+
+    async fn insert_interactive_game(&self, id: &str, setup_json: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO interactive_games (id, setup_json, decisions_json, status, updated_at)
+             VALUES (?1, ?2, '[]', 'running', ?3)",
+        )
+        .bind(id)
+        .bind(setup_json)
+        .bind(unix_timestamp())
+        .execute(&self.pool)
+        .await
+        .context("insert interactive game")?;
+        Ok(())
+    }
+
+    async fn save_interactive_decisions(&self, id: &str, decisions_json: &str) -> Result<()> {
+        sqlx::query("UPDATE interactive_games SET decisions_json = ?1, updated_at = ?2 WHERE id = ?3")
+            .bind(decisions_json)
+            .bind(unix_timestamp())
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .context("save interactive decisions")?;
+        Ok(())
+    }
+
+    async fn update_interactive_status(
+        &self,
+        id: &str,
+        status: &str,
+        summary_json: Option<&str>,
+        error: Option<&str>,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE interactive_games
+             SET status = ?1, summary_json = ?2, error = ?3, updated_at = ?4
+             WHERE id = ?5",
+        )
+        .bind(status)
+        .bind(summary_json)
+        .bind(error)
+        .bind(unix_timestamp())
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .context("update interactive status")?;
+        Ok(())
+    }
+
+    async fn get_interactive_game(&self, id: &str) -> Result<Option<InteractiveGameRow>> {
+        let row = sqlx::query(
+            "SELECT id, setup_json, decisions_json, status, summary_json, error
+             FROM interactive_games WHERE id = ?1",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .context("get interactive game")?;
+
+        row.map(|row| {
+            Ok(InteractiveGameRow {
+                id: row.try_get("id")?,
+                setup_json: row.try_get("setup_json")?,
+                decisions_json: row.try_get("decisions_json")?,
+                status: row.try_get("status")?,
+                summary_json: row.try_get("summary_json")?,
+                error: row.try_get("error")?,
+            })
+        })
+        .transpose()
+    }
+
+    async fn interactive_games_to_resume(&self) -> Result<Vec<InteractiveGameRow>> {
+        let rows = sqlx::query(
+            "SELECT id, setup_json, decisions_json, status, summary_json, error
+             FROM interactive_games WHERE status IN ('running', 'stalled') ORDER BY updated_at",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .context("list resumable interactive games")?;
+
+        rows.into_iter()
+            .map(|row| {
+                Ok(InteractiveGameRow {
+                    id: row.try_get("id")?,
+                    setup_json: row.try_get("setup_json")?,
+                    decisions_json: row.try_get("decisions_json")?,
+                    status: row.try_get("status")?,
+                    summary_json: row.try_get("summary_json")?,
+                    error: row.try_get("error")?,
+                })
+            })
+            .collect()
     }
 }
 

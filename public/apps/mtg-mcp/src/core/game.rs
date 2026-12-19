@@ -1,10 +1,13 @@
+use std::time::Instant;
+
 use ironsmith::{
     ExecutionProgress, GameResult,
     engine::prelude::{CombatState, GameState, PlayerId, TriggerQueue, Zone, execute_turn_with},
 };
+use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
-use super::{card_catalog::CardCatalog, deck::DeckSnapshot, policy::BasicCommanderPolicy};
+use super::{card_catalog::CardCatalog, deck::DeckSnapshot, diagnostics::Diagnostics, policy::BasicCommanderPolicy};
 
 #[derive(Clone, Debug)]
 pub struct GameSetup {
@@ -58,7 +61,7 @@ pub struct GameOutcome {
     pub log: Vec<LogEvent>,
 }
 
-pub fn setup_commander_game(catalog: &mut CardCatalog, setup: &GameSetup) -> Result<GameState, String> {
+pub fn ensure_game_cards(catalog: &mut CardCatalog, setup: &GameSetup) -> Result<(), String> {
     let all_names: Vec<&str> = setup
         .decks
         .iter()
@@ -67,8 +70,10 @@ pub fn setup_commander_game(catalog: &mut CardCatalog, setup: &GameSetup) -> Res
                 .chain(deck.mainboard.iter().map(|entry| entry.name.as_str()))
         })
         .collect();
-    catalog.ensure_cards(all_names).map_err(|error| error.to_string())?;
+    catalog.ensure_cards(all_names).map_err(|error| error.to_string())
+}
 
+pub fn build_commander_game(catalog: &CardCatalog, setup: &GameSetup) -> Result<GameState, String> {
     let player_names = setup.resolved_player_names();
     let mut game = GameState::new(player_names, 40);
     game.set_random_seed(setup.seed);
@@ -102,11 +107,37 @@ pub fn setup_commander_game(catalog: &mut CardCatalog, setup: &GameSetup) -> Res
     Ok(game)
 }
 
+pub fn prepare_shared_commander_game(catalog: &RwLock<CardCatalog>, setup: &GameSetup) -> Result<GameState, String> {
+    {
+        let mut catalog = catalog.write();
+        ensure_game_cards(&mut catalog, setup)?;
+    }
+    let catalog = catalog.read();
+    build_commander_game(&catalog, setup)
+}
+
+pub fn setup_commander_game(catalog: &mut CardCatalog, setup: &GameSetup) -> Result<GameState, String> {
+    ensure_game_cards(catalog, setup)?;
+    build_commander_game(catalog, setup)
+}
+
 pub fn run_game(catalog: &mut CardCatalog, setup: &GameSetup) -> Result<GameOutcome, String> {
-    let mut game = setup_commander_game(catalog, setup)?;
+    let game = setup_commander_game(catalog, setup)?;
+    run_prepared_game(game, setup, None)
+}
+
+pub fn run_prepared_game(
+    mut game: GameState,
+    setup: &GameSetup,
+    trace: Option<(&str, &Diagnostics)>,
+) -> Result<GameOutcome, String> {
+    let started = Instant::now();
     let player_names = setup.resolved_player_names();
 
-    let mut policy = BasicCommanderPolicy::new();
+    let mut policy = match trace {
+        Some((label, diagnostics)) => BasicCommanderPolicy::with_trace(label, diagnostics.clone()),
+        None => BasicCommanderPolicy::new(),
+    };
     let mut combat = CombatState::default();
     let mut trigger_queue = TriggerQueue::new();
     let mut events = Vec::new();
@@ -119,8 +150,30 @@ pub fn run_game(catalog: &mut CardCatalog, setup: &GameSetup) -> Result<GameOutc
         }
         turns_played += 1;
         let active_turn = game.turn.turn_number;
+        if let Some((label, diagnostics)) = trace {
+            diagnostics.log(format!(
+                "{label} turn={active_turn} active={} begin",
+                game.turn.active_player.index()
+            ));
+        }
+        let turn_started = Instant::now();
 
-        match execute_turn_with(&mut game, &mut combat, &mut trigger_queue, &mut policy) {
+        let outcome = execute_turn_with(&mut game, &mut combat, &mut trigger_queue, &mut policy);
+        if let Some((label, diagnostics)) = trace {
+            let outcome_label = match &outcome {
+                Ok(ExecutionProgress::Complete(())) => "complete",
+                Ok(ExecutionProgress::GameOver(_)) => "game_over",
+                Ok(ExecutionProgress::Pending(_)) => "pending",
+                Err(_) => "error",
+            };
+            diagnostics.log(format!(
+                "{label} turn={active_turn} end={outcome_label} in {}ms events={}",
+                turn_started.elapsed().as_millis(),
+                game.turn_store.turn_history.event_records.len()
+            ));
+        }
+
+        match outcome {
             Ok(ExecutionProgress::Complete(())) => {
                 collect_turn_events(&game, active_turn, &mut events);
                 game.next_turn();
@@ -141,6 +194,16 @@ pub fn run_game(catalog: &mut CardCatalog, setup: &GameSetup) -> Result<GameOutc
     };
 
     let summary = summarize_game(&game, &player_names, turns_played, result, events.len() as u32);
+    if let Some((label, diagnostics)) = trace {
+        diagnostics.log(format!(
+            "{label} result status={} winner={:?} turns={} reason={:?} elapsed={}ms",
+            summary.status,
+            summary.winner_seat,
+            summary.turns,
+            summary.reason,
+            started.elapsed().as_millis()
+        ));
+    }
     Ok(GameOutcome { summary, log: events })
 }
 

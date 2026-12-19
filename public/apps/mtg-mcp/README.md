@@ -29,11 +29,19 @@ The `data/` directory is ignored by git.
 Run the server directly with:
 
 ```sh
-cargo run --quiet --manifest-path public/apps/mtg-mcp/Cargo.toml
+cargo run --release --quiet --manifest-path public/apps/mtg-mcp/Cargo.toml
 ```
 
 The project-local `.zed/settings.json` registers this command as the `mtg-mcp` context
-server.
+server. The tools are available in normal Agent Panel chat; mention `mtg-mcp` in the
+prompt to help the model choose them.
+
+In Zed:
+
+1. Run `agent: open settings` → **Settings → AI → MCP Servers** and confirm `mtg-mcp` has a
+   green active indicator. If it was just added, reload the window or restart the server
+   from that page.
+2. Prompt the agent to use `mtg-mcp` tools (for example, "Use mtg-mcp to validate this deck").
 
 ## MCP tools
 
@@ -52,11 +60,17 @@ Interactive games:
 - `take_action` — choose a priority action by index from `get_legal_actions`.
 - `pass_priority` — shortcut for the `pass_priority` priority action.
 - `submit_decision` — answer any non-priority decision with a decision-shaped JSON response.
+- `resume_game` — reload a persisted interactive game from its last committed decision.
 - `end_game` — abandon a live game.
 
 Shared logs:
 
 - `get_game_log` — page through a simulated or interactive game's typed event log.
+- `get_diagnostics_log` — read recent server diagnostics lines: card catalog compilation progress and live simulation turn/policy tracing. Optional `lines` tail size and `contains` substring filter.
+
+Diagnostics are appended to `<data dir>/mtg-mcp.log` while the server runs, so a
+simulation that is still running (or stuck mid-turn) can be inspected before it
+finishes.
 
 Decklists are MTGO/Arena text with a `Commander` section:
 
@@ -80,6 +94,12 @@ Deck
 
 A stale or mismatched `request_id` is rejected. The engine validates every priority
 action and the session validates decision responses before resuming the game thread.
+
+Interactive games are persisted to the SQLite store as their setup plus a committed
+decision log. Running or stalled games are replayed and resumed automatically when
+the server starts. If a decision takes longer than 30 seconds to advance the engine,
+the game is marked `stalled` without committing that reply; `resume_game` restarts it
+from the previous committed decision so a stuck engine action doesn't lose the game.
 
 `submit_decision` response shapes, selected by the pending decision `kind`:
 

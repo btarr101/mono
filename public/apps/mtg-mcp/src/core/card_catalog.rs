@@ -1,9 +1,11 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeSet, HashMap},
     fs::File,
     io::BufReader,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
+    time::Instant,
 };
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -18,10 +20,13 @@ use serde::{
 };
 use serde_json::Value;
 
+use super::diagnostics::Diagnostics;
+
 pub struct CardCatalog {
     cards_json: PathBuf,
     registry: CardRegistry,
     aliases: HashMap<String, String>,
+    diagnostics: Diagnostics,
 }
 
 impl CardCatalog {
@@ -30,7 +35,13 @@ impl CardCatalog {
             cards_json,
             registry: CardRegistry::new(),
             aliases: HashMap::new(),
+            diagnostics: Diagnostics::default(),
         }
+    }
+
+    pub fn with_diagnostics(mut self, diagnostics: Diagnostics) -> Self {
+        self.diagnostics = diagnostics;
+        self
     }
 
     pub fn cards_json_path(&self) -> &Path { &self.cards_json }
@@ -64,14 +75,26 @@ impl CardCatalog {
                 self.cards_json.display()
             )
         })?;
+        let started = Instant::now();
+        self.diagnostics.log(format!(
+            "catalog: loading {} cards ({} missing)",
+            requested.len(),
+            missing.len()
+        ));
         let reader = BufReader::new(file);
         let mut visit = |card: &Value| {
-            if let Err(error) = self.load_card_value(card, &missing) {
-                eprintln!(
-                    "failed to load {} from {}: {error}",
-                    card.get("name").and_then(Value::as_str).unwrap_or("?"),
-                    self.cards_json.display()
-                );
+            let name = card.get("name").and_then(Value::as_str).unwrap_or("?");
+            let card_started = Instant::now();
+            match self.load_card_value(card, &missing) {
+                Ok(true) => self.diagnostics.log(format!(
+                    "catalog: compiled {name} in {}ms",
+                    card_started.elapsed().as_millis()
+                )),
+                Ok(false) => {}
+                Err(error) => {
+                    self.diagnostics.log(format!("catalog: failed {name}: {error}"));
+                    eprintln!("failed to load {name} from {}: {error}", self.cards_json.display());
+                }
             }
         };
         let mut deserializer = serde_json::Deserializer::from_reader(reader);
@@ -87,16 +110,19 @@ impl CardCatalog {
             .cloned()
             .collect();
         if !unresolved.is_empty() {
+            self.diagnostics
+                .log(format!("catalog: unresolved cards: {}", unresolved.join(", ")));
             bail!("unknown or unsupported cards: {}", unresolved.join(", "));
         }
+        self.diagnostics.log(format!(
+            "catalog: loaded {} requested cards in {}ms",
+            requested.len(),
+            started.elapsed().as_millis()
+        ));
         Ok(())
     }
 
     fn load_card_value(&mut self, card: &Value, requested: &BTreeSet<String>) -> Result<bool> {
-        if card.get("digital").and_then(Value::as_bool) == Some(true) {
-            return Ok(false);
-        }
-
         let names = card_names(card);
         let matched: Vec<String> = names
             .iter()
@@ -106,6 +132,14 @@ impl CardCatalog {
         if matched.is_empty() || matched.iter().all(|name| self.aliases.contains_key(name)) {
             return Ok(false);
         }
+
+        let display_name = card.get("name").and_then(Value::as_str).unwrap_or("unknown card");
+        self.diagnostics.log(format!("catalog: compiling {display_name}"));
+
+        let Some(card) = Self::paper_printing(card) else {
+            return Ok(false);
+        };
+        let card = card.as_ref();
 
         let no_includes = BTreeSet::new();
         if RegistryCardInput::from_card(card, &no_includes).is_none() {
@@ -123,6 +157,22 @@ impl CardCatalog {
             self.load_single_face_card(card, &no_includes, &names)?;
         }
         Ok(true)
+    }
+
+    fn paper_printing(card: &Value) -> Option<Cow<'_, Value>> {
+        // Scryfall's oracle bulk sometimes picks a digital-only printing (e.g. MTGO
+        // Masters) for cards that exist in paper, marking the representative
+        // `digital: true`. Admit commander-legal cards regardless; Alchemy-only
+        // cards are `commander: not_legal` and stay excluded.
+        if card.get("digital").and_then(Value::as_bool) != Some(true) {
+            return Some(Cow::Borrowed(card));
+        }
+        if card.pointer("/legalities/commander").and_then(Value::as_str) != Some("legal") {
+            return None;
+        }
+        let mut card = card.clone();
+        card["digital"] = Value::Bool(false);
+        Some(Cow::Owned(card))
     }
 
     fn load_single_face_card(&mut self, card: &Value, included: &BTreeSet<String>, names: &[String]) -> Result<()> {

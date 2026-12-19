@@ -618,7 +618,7 @@ pub fn legal_action_kind(action: &LegalAction) -> &'static str {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum DecisionReply {
     Boolean(bool),
     Number(u32),
@@ -637,7 +637,7 @@ pub enum DecisionReply {
     ManaPayment(ManaPaymentInput),
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TargetInput {
     Player { seat: usize },
@@ -653,7 +653,7 @@ impl TargetInput {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AttackTargetInput {
     Player { seat: usize },
@@ -671,44 +671,44 @@ impl AttackTargetInput {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AttackerInput {
     pub creature: u64,
     pub target: AttackTargetInput,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BlockerInput {
     pub blocker: u64,
     pub attacker: u64,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DistributionInput {
     pub target: TargetInput,
     pub amount: u32,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProliferateInput {
     pub permanents: Vec<u64>,
     pub players: Vec<usize>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CounterAllocationInput {
     pub index: usize,
     pub count: u32,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ManaPaymentInput {
     pub action: ManaPaymentAction,
     pub source: Option<u64>,
     pub ability_index: Option<usize>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ManaPaymentAction {
     Confirm,
