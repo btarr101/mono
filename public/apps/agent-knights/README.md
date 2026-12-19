@@ -1,0 +1,64 @@
+# Agent Knights
+
+> AI-driven Magic: The Gathering Commander gameplay and video production system.
+
+Agent Knights runs controller-driven Commander games for humans and AI agents over a transport-neutral core, records them as artifacts, and turns recordings into episode scripts, animation timelines, and rendered video.
+
+## Status
+
+- P0 workspace scaffold complete.
+- P1 `agent-knights-core` contracts implemented and tested.
+- Simulator/game/thoughts/store/MCP/producer/renderer crates are still placeholders.
+
+See `docs/history/agent-knights-implementation-plan.md` for milestone progress.
+
+## Workspace layout
+
+```text
+public/apps/agent-knights/
+├── Cargo.toml
+├── docs/history/                 # architecture PRD and implementation plan
+├── crates/
+│   ├── shared/
+│   │   ├── agent-knights-core/   # domain contracts, JWT tokens, timeline/storage traits
+│   │   ├── agent-knights-mtg/    # cards, decks, Ironsmith bridge
+│   │   ├── agent-knights-artifacts/
+│   │   └── agent-knights-store/  # concrete persistence implementations
+│   ├── simulator/
+│   │   ├── agent-knights-simulator/
+│   │   ├── agent-knights-game/
+│   │   ├── agent-knights-thoughts/
+│   │   └── adapters/
+│   │       ├── agent-knights-mcp/
+│   │       └── agent-knights-web/
+│   ├── producer/
+│   │   ├── agent-knights-producer/
+│   │   └── stages/
+│   └── renderer/
+│       ├── agent-knights-renderer/
+│       └── backends/
+└── bins/                         # thin composition roots
+```
+
+## Getting started
+
+```bash
+cd public/apps/agent-knights
+cargo check --workspace
+cargo test --workspace
+cargo fmt --all --check
+```
+
+## Dependency boundaries
+
+- Shared crates (`crates/shared/`) never depend on subsystem crates.
+- `agent-knights-game` and `agent-knights-thoughts` stay independent; `agent-knights-simulator` composes them.
+- Adapters depend on core and simulator services, never the concrete store.
+- Producer and renderer consume artifacts, not simulator runtime state.
+- `bins/` are thin composition roots.
+
+## Documentation
+
+- [`docs/history/agent-knights-arch.md`](docs/history/agent-knights-arch.md) — architecture PRD
+- [`docs/history/agent-knights-implementation-plan.md`](docs/history/agent-knights-implementation-plan.md) — implementation milestones and checklists
+- [`crates/shared/agent-knights-core/README.md`](crates/shared/agent-knights-core/README.md) — core domain contracts

@@ -1,0 +1,59 @@
+# agent-knights-core
+
+> Shared, transport-neutral domain contracts for Agent Knights.
+
+This crate owns the types, auth rules, timeline contract, and storage traits shared by the simulator services and adapters. It is library-first and has no MCP, JSON-schema, wire DTO, or concrete store dependencies.
+
+## Responsibilities
+
+- Typed identifiers (`GameId`, `SeatId`, `GameActionId`, `MessageId`, `MessageRoundId`, `ThoughtId`, `UpdateCursor`, `TimelineSeq`, `GameObjectId`)
+- `SeatScope`, typed `CoreError` / `PaginationError` errors, pagination requests/helpers
+- Stateless HS256 JWT tokens: claims/signer/verifier and redacted typed token wrappers (`Token`, `SeatToken`, `SpectatorToken`, `AdminToken`)
+- Public metadata and role-filtered state views (`Public` / `Seat` / `Full`)
+- Game action choices, typed submissions, messaging/update events, and history types
+- Append-only `GameTimeline` contract with an in-memory implementation and role-filtered pagination
+- Storage traits (`GameStore`, `ThoughtStore`, `MessageStore`) implemented outside this crate
+
+## Boundaries
+
+- Must not depend on simulator, producer, renderer, adapter, or concrete store crates.
+- No MCP/wire DTOs or `serde_json::Value`; adapters own transport payloads and serialize core views.
+- No concrete persistence implementation; `agent-knights-store` implements the traits.
+
+## Modules
+
+| Module | Contents |
+| --- | --- |
+| `ids` | Newtype identifiers and display/parse conversions |
+| `error` | `CoreError`, `PaginationError` |
+| `scope` | `SeatScope` |
+| `roles` | `TokenRole`, `ViewerRole` |
+| `pagination` | Page request types and `next_offset` |
+| `setup` | `GameSetup` |
+| `metadata` | `GameStatus`, `GameOutcome`, `GameMetadata`, `GameListPage` |
+| `state` | Role-filtered game state view structures |
+| `actions` | Pending actions, choice shapes, typed payloads, `GameActionsView`, `SubmissionOutcome` |
+| `messaging` | Messages, message rounds, update events/batches |
+| `history` | Thoughts, history payloads, event visibility, history pages |
+| `timeline` | `GameTimeline`, `InMemoryGameTimeline`, role-filtered history queries |
+| `tokens` | JWT config, signer/verifier, claims, typed tokens |
+| `storage` | Persistence record types and storage traits |
+
+## Token model
+
+- Claims: `iss`, `game_id`, `role`, optional `seat` (seat role only), `iat`, `exp`, `jti`.
+- HS256 only; verification checks signature, expiry, issuer, game id, and role/seat consistency with zero leeway.
+- `TokenConfig::ephemeral()` generates a process-local signing secret for local v1; use an explicit secret for persistent/hosted deployments.
+- Token wrappers redact their values in `Debug` output.
+
+## Timeline and visibility
+
+- Events carry `EventVisibility` (`Public`, `Seat(SeatId)`, `FullOnly`); public viewers see only public events, seats see public plus their own events, and spectator/admin see everything.
+- `InMemoryGameTimeline` assigns monotonic `TimelineSeq` per game and filters before paginating so totals and `next_offset` reflect the caller's role.
+
+## Testing
+
+```bash
+cargo test -p agent-knights-core
+cargo fmt --all --check
+```
