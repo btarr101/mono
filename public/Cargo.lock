@@ -3,12 +3,6 @@
 version = 4
 
 [[package]]
-name = "adler2"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
-
-[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -100,15 +94,6 @@ name = "anyhow"
 version = "1.0.102"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
-
-[[package]]
-name = "ar_archive_writer"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "523e5e187fff36fcb8d1d19ccf0ca4ca43ec3d158316057f66dc6f72716bc5ec"
-dependencies = [
- "object",
-]
 
 [[package]]
 name = "async-trait"
@@ -345,12 +330,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
-name = "base64"
-version = "0.23.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
-
-[[package]]
 name = "bigdecimal"
 version = "0.4.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -377,15 +356,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "843867be96c8daad0d758b57df9392b6d8d271134fce549de6ce169ff98a92af"
 dependencies = [
  "serde_core",
-]
-
-[[package]]
-name = "bitmaps"
-version = "2.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "031043d04099746d8db04daf1fa424b2bc8bd69d92b25962dcde24da39ab64a2"
-dependencies = [
- "typenum",
 ]
 
 [[package]]
@@ -613,12 +583,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "const-oid"
-version = "0.10.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
-
-[[package]]
 name = "const_format"
 version = "0.2.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -721,15 +685,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "217698eaf96b4a3f0bc4f3662aaa55bdf913cd54d7204591faa790070c6d0853"
 
 [[package]]
-name = "crc32fast"
-version = "1.5.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
-dependencies = [
- "cfg-if",
-]
-
-[[package]]
 name = "cron"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -738,7 +693,7 @@ dependencies = [
  "chrono",
  "once_cell",
  "phf 0.11.3",
- "winnow 0.7.15",
+ "winnow",
 ]
 
 [[package]]
@@ -801,18 +756,8 @@ version = "0.20.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc7f46116c46ff9ab3eb1597a45688b6715c6e628b5c133e288e709a29bcb4ee"
 dependencies = [
- "darling_core 0.20.11",
- "darling_macro 0.20.11",
-]
-
-[[package]]
-name = "darling"
-version = "0.24.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed17f5901b6630b993ca003def43f2f8ef4014fc13b047b57aad617ff32bc2ec"
-dependencies = [
- "darling_core 0.24.1",
- "darling_macro 0.24.1",
+ "darling_core",
+ "darling_macro",
 ]
 
 [[package]]
@@ -830,38 +775,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "darling_core"
-version = "0.24.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6837e2cf7485aaae18f86181d2f0e9a7ed297a025e220aeabf63fdebd3a2ddff"
-dependencies = [
- "ident_case",
- "proc-macro2",
- "quote",
- "strsim 0.11.1",
- "syn 3.0.3",
-]
-
-[[package]]
 name = "darling_macro"
 version = "0.20.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc34b93ccb385b40dc71c6fceac4b2ad23662c7eeb248cf10d529b7e055b6ead"
 dependencies = [
- "darling_core 0.20.11",
+ "darling_core",
  "quote",
  "syn 2.0.117",
-]
-
-[[package]]
-name = "darling_macro"
-version = "0.24.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ac7135c3ef02b2f7833bbeb1be5ba7f966dcde8a87c6b87f65a778d71a02785"
-dependencies = [
- "darling_core 0.24.1",
- "quote",
- "syn 3.0.3",
 ]
 
 [[package]]
@@ -891,7 +812,7 @@ version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2d5bcf7b024d6835cfb3d473887cd966994907effbe9227e8c8219824d06c4e8"
 dependencies = [
- "darling 0.20.11",
+ "darling",
  "proc-macro2",
  "quote",
  "syn 2.0.117",
@@ -924,7 +845,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
  "block-buffer 0.12.0",
- "const-oid",
  "crypto-common 0.2.2",
  "ctutils",
 ]
@@ -951,12 +871,6 @@ name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
-
-[[package]]
-name = "dyn-clone"
-version = "1.0.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "either"
@@ -990,17 +904,6 @@ name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
-
-[[package]]
-name = "erased-serde"
-version = "0.4.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c54bb9649de9c5a40d6b8cca14d0f3d5e785b4351af73ba52de5e3b98809075"
-dependencies = [
- "serde",
- "serde_core",
- "typeid",
-]
 
 [[package]]
 name = "errno"
@@ -1044,17 +947,6 @@ name = "find-msvc-tools"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5baebc0774151f905a1a2cc41989300b1e6fbb29aff0ceffa1064fdd3088d582"
-
-[[package]]
-name = "flate2"
-version = "1.1.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
-dependencies = [
- "crc32fast",
- "miniz_oxide",
- "zlib-rs",
-]
 
 [[package]]
 name = "flume"
@@ -1707,20 +1599,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "im"
-version = "15.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0acd33ff0285af998aaf9b57342af478078f53492322fafc47450e09397e0e9"
-dependencies = [
- "bitmaps",
- "rand_core 0.6.4",
- "rand_xoshiro",
- "sized-chunks",
- "typenum",
- "version_check",
-]
-
-[[package]]
 name = "indexmap"
 version = "1.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1749,267 +1627,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d98f6fed1fde3f8c21bc40a1abb88dd75e67924f9cffc3ef95607bad8017f8e2"
 
 [[package]]
-name = "ironsmith-artifact-effect-decoder"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "ironsmith-compiled-artifact",
- "ironsmith-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "ironsmith-card-source"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "serde_json",
- "sha2 0.11.0",
-]
-
-[[package]]
-name = "ironsmith-compiled-artifact"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "ironsmith-core",
- "serde",
- "serde_json",
- "sha2 0.11.0",
-]
-
-[[package]]
-name = "ironsmith-compiler"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "ironsmith-compiler-api",
- "ironsmith-compiler-grammar",
- "ironsmith-compiler-lowering",
- "ironsmith-compiler-resolve",
- "ironsmith-compiler-semantic",
- "ironsmith-compiler-source",
- "ironsmith-compiler-syntax",
- "ironsmith-core",
-]
-
-[[package]]
-name = "ironsmith-compiler-api"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-
-[[package]]
-name = "ironsmith-compiler-ast"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "ironsmith-compiler-api",
- "ironsmith-compiler-source",
- "ironsmith-core",
-]
-
-[[package]]
-name = "ironsmith-compiler-grammar"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "erased-serde",
- "ironsmith-compiler-api",
- "ironsmith-compiler-ast",
- "ironsmith-compiler-resolve",
- "ironsmith-compiler-semantic",
- "ironsmith-compiler-source",
- "ironsmith-compiler-syntax",
- "ironsmith-core",
- "ironsmith-grammar-common",
- "serde",
- "winnow 1.0.5",
-]
-
-[[package]]
-name = "ironsmith-compiler-lowering"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "ironsmith-artifact-effect-decoder",
- "ironsmith-compiled-artifact",
- "ironsmith-compiler-api",
- "ironsmith-compiler-ast",
- "ironsmith-compiler-resolve",
- "ironsmith-compiler-semantic",
- "ironsmith-compiler-source",
- "ironsmith-compiler-syntax",
- "ironsmith-core",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "ironsmith-compiler-resolve"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "ironsmith-compiler-semantic",
- "ironsmith-compiler-source",
- "ironsmith-core",
-]
-
-[[package]]
-name = "ironsmith-compiler-runtime"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "ironsmith-compiled-artifact",
- "ironsmith-compiler",
- "ironsmith-core",
- "ironsmith-engine",
- "ironsmith-runtime-catalog",
- "ironsmith-text",
- "serde_json",
-]
-
-[[package]]
-name = "ironsmith-compiler-semantic"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "erased-serde",
- "ironsmith-compiler-api",
- "ironsmith-compiler-ast",
- "ironsmith-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "ironsmith-compiler-source"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "ironsmith-compiler-api",
- "ironsmith-compiler-syntax",
-]
-
-[[package]]
-name = "ironsmith-compiler-syntax"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "ironsmith-compiler-api",
- "logos",
- "winnow 1.0.5",
-]
-
-[[package]]
-name = "ironsmith-core"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "ironsmith-tag-walk-derive",
- "serde",
- "stacker",
-]
-
-[[package]]
-name = "ironsmith-engine"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "im",
- "ironsmith-core",
- "ironsmith-engine-macros",
- "rand 0.10.1",
- "rand_chacha 0.10.0",
- "rustc-hash",
- "serde",
- "serde_json",
- "stacker",
-]
-
-[[package]]
-name = "ironsmith-engine-macros"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
-name = "ironsmith-grammar-common"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "ironsmith-compiler-api",
- "ironsmith-compiler-semantic",
- "ironsmith-compiler-syntax",
- "ironsmith-core",
- "winnow 1.0.5",
-]
-
-[[package]]
-name = "ironsmith-registry"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "ironsmith-card-source",
- "ironsmith-compiler",
- "ironsmith-compiler-runtime",
- "ironsmith-core",
- "ironsmith-engine",
- "ironsmith-runtime-catalog",
-]
-
-[[package]]
-name = "ironsmith-runtime"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "ironsmith-engine",
- "ironsmith-runtime-catalog",
- "ironsmith-text",
-]
-
-[[package]]
-name = "ironsmith-runtime-catalog"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "ironsmith-artifact-effect-decoder",
- "ironsmith-compiled-artifact",
- "ironsmith-core",
- "ironsmith-engine",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "ironsmith-tag-walk-derive"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
-name = "ironsmith-text"
-version = "1.0.0"
-source = "git+https://github.com/Chiplis/ironsmith.git?rev=63a6297fb717e5f2516fe165aa4188d402482c3a#63a6297fb717e5f2516fe165aa4188d402482c3a"
-dependencies = [
- "ironsmith-compiled-artifact",
- "ironsmith-core",
- "ironsmith-engine",
- "memchr",
- "serde",
- "serde_json",
- "stacker",
-]
-
-[[package]]
 name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2029,41 +1646,6 @@ name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
-
-[[package]]
-name = "jiff"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
-dependencies = [
- "jiff-core",
- "jiff-static",
- "log",
- "portable-atomic",
- "portable-atomic-util",
- "serde_core",
-]
-
-[[package]]
-name = "jiff-core"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
-dependencies = [
- "log",
-]
-
-[[package]]
-name = "jiff-static"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
-dependencies = [
- "jiff-core",
- "proc-macro2",
- "quote",
- "syn 3.0.3",
-]
 
 [[package]]
 name = "jni"
@@ -2219,7 +1801,6 @@ version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b1f111c8c41e7c61a49cd34e44c7619462967221a6443b0ec299e0ac30cfb9b1"
 dependencies = [
- "cc",
  "pkg-config",
  "vcpkg",
 ]
@@ -2250,38 +1831,6 @@ name = "log"
 version = "0.4.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e5032e24019045c762d3c0f28f5b6b8bbf38563a65908389bf7978758920897"
-
-[[package]]
-name = "logos"
-version = "0.16.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43aa7fd33c3475f72ae40d32be4e4b317123328ccd0d82bc6e5d201255b43a2b"
-dependencies = [
- "logos-derive",
-]
-
-[[package]]
-name = "logos-codegen"
-version = "0.16.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b90b35c1a21797fd0906d863686fb868f7320207e4181c0806ed35492a8524a"
-dependencies = [
- "fnv",
- "proc-macro2",
- "quote",
- "regex-automata",
- "regex-syntax",
- "syn 3.0.3",
-]
-
-[[package]]
-name = "logos-derive"
-version = "0.16.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b915f4c80ef3d8d1108ceb52f698129f02f7d9c1b30b82b2c57b7aa391b4735"
-dependencies = [
- "logos-codegen",
-]
 
 [[package]]
 name = "lru-slab"
@@ -2343,16 +1892,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "miniz_oxide"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
-dependencies = [
- "adler2",
- "simd-adler32",
-]
-
-[[package]]
 name = "mio"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2361,32 +1900,6 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "mtg-mcp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "clap 4.6.1",
- "dotenvy",
- "flate2",
- "futures-util",
- "ironsmith-card-source",
- "ironsmith-registry",
- "ironsmith-runtime",
- "parking_lot",
- "reqwest 0.13.4",
- "rmcp",
- "schemars",
- "serde",
- "serde-envfile",
- "serde-inline-default",
- "serde_json",
- "sqlx",
- "tokio",
- "uuid",
 ]
 
 [[package]]
@@ -2468,15 +1981,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
-]
-
-[[package]]
-name = "object"
-version = "0.39.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
-dependencies = [
- "memchr",
 ]
 
 [[package]]
@@ -2685,21 +2189,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
 
 [[package]]
-name = "portable-atomic"
-version = "1.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
-
-[[package]]
-name = "portable-atomic-util"
-version = "0.2.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
-dependencies = [
- "portable-atomic",
-]
-
-[[package]]
 name = "potential_utf"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2786,16 +2275,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "psm"
-version = "0.1.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
-dependencies = [
- "ar_archive_writer",
- "cc",
 ]
 
 [[package]]
@@ -2928,16 +2407,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rand_chacha"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e6af7f3e25ded52c41df4e0b1af2d047e45896c2f3281792ed68a1c243daedb"
-dependencies = [
- "ppv-lite86",
- "rand_core 0.10.1",
-]
-
-[[package]]
 name = "rand_core"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2962,41 +2431,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
-name = "rand_xoshiro"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f97cdb2a36ed4183de61b2f824cc45c9f1037f28afe0a322e9fff4c108b5aaa"
-dependencies = [
- "rand_core 0.6.4",
-]
-
-[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
 dependencies = [
  "bitflags 2.11.0",
-]
-
-[[package]]
-name = "ref-cast"
-version = "1.0.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
-dependencies = [
- "ref-cast-impl",
-]
-
-[[package]]
-name = "ref-cast-impl"
-version = "1.0.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.3",
 ]
 
 [[package]]
@@ -3124,48 +2564,6 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "rmcp"
-version = "3.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0bd0df65c02a8f9ea22a93879a9dffb1636f1ec5fb248b932067c1f2d7e7e50"
-dependencies = [
- "base64 0.23.1",
- "chrono",
- "futures",
- "indexmap 2.13.0",
- "jiff",
- "libc",
- "pastey",
- "percent-encoding",
- "pin-project-lite",
- "rmcp-macros",
- "schemars",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "thiserror 2.0.18",
- "tokio",
- "tokio-util",
- "tracing",
- "unicode-general-category",
- "unicode-normalization",
- "uuid",
-]
-
-[[package]]
-name = "rmcp-macros"
-version = "3.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a56cadc8545b7f9a7e68a544a35da53bbed24a8c23a36720a3fbbe128292c4f"
-dependencies = [
- "darling 0.24.1",
- "proc-macro2",
- "quote",
- "serde_json",
- "syn 3.0.3",
 ]
 
 [[package]]
@@ -3354,32 +2752,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "schemars"
-version = "1.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
-dependencies = [
- "chrono",
- "dyn-clone",
- "ref-cast",
- "schemars_derive",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "schemars_derive"
-version = "1.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1c3a92094fa7d61aa124645844facb6b554dfc797136d0f5fd1f890e2bffc69"
-dependencies = [
- "proc-macro2",
- "quote",
- "serde_derive_internals",
- "syn 3.0.3",
-]
-
-[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3468,17 +2840,6 @@ name = "serde_derive"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.3",
-]
-
-[[package]]
-name = "serde_derive_internals"
-version = "0.30.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f852137cce035d6a4df67ccce505ff6b3e9fd3a10e3e52b24dc71e650bb1a9bd"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3587,12 +2948,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 
 [[package]]
-name = "simd-adler32"
-version = "0.3.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
-
-[[package]]
 name = "simd_cesu8"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3625,16 +2980,6 @@ name = "siphasher"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ee5873ec9cce0195efcb7a4e9507a04cd49aec9c83d0389df45b1ef7ba2e649"
-
-[[package]]
-name = "sized-chunks"
-version = "0.6.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16d69225bde7a69b235da73377861095455d298f2b970996eec25ddbb42b3d1e"
-dependencies = [
- "bitmaps",
- "typenum",
-]
 
 [[package]]
 name = "slab"
@@ -3875,19 +3220,6 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
-
-[[package]]
-name = "stacker"
-version = "0.1.25"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "707f49d46706bacf8a2b00d51dace3f9de527c13eec3778f570c411f89e69967"
-dependencies = [
- "cc",
- "cfg-if",
- "libc",
- "psm",
- "windows-sys 0.61.2",
-]
 
 [[package]]
 name = "stringprep"
@@ -4525,12 +3857,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "typeid"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc7d623258602320d5c55d1bc22793b57daff0ec7efc270ea7d55ce1d5f5471c"
-
-[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4547,12 +3873,6 @@ name = "unicode-bidi"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
-
-[[package]]
-name = "unicode-general-category"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b993bddc193ae5bd0d623b49ec06ac3e9312875fdae725a975c51db1cc1677f"
 
 [[package]]
 name = "unicode-ident"
@@ -4652,7 +3972,7 @@ version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7df16e474ef958526d1205f6dda359fdfab79d9aa6d54bafcb92dcd07673dca"
 dependencies = [
- "darling 0.20.11",
+ "darling",
  "once_cell",
  "proc-macro-error2",
  "proc-macro2",
@@ -5126,15 +4446,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "winnow"
-version = "1.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
-dependencies = [
- "memchr",
-]
-
-[[package]]
 name = "winreg"
 version = "0.50.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5340,12 +4651,6 @@ dependencies = [
  "quote",
  "syn 2.0.117",
 ]
-
-[[package]]
-name = "zlib-rs"
-version = "0.6.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
 
 [[package]]
 name = "zmij"
