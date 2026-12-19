@@ -4,3 +4,4 @@ target
 .envrc
 node_modules
 .vscode
+public/apps/mtg-mcp
