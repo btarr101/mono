@@ -17,6 +17,7 @@ schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+toon-format.workspace = true
 
 [dev-dependencies]
 agent-knights-mtg = { path = "../../../shared/agent-knights-mtg" }

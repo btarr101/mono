@@ -75,7 +75,7 @@ fn test_server() -> (AgentKnightsMcpServer, Arc<FakeEngineDriver>) {
 
 fn parse(result: Result<String, String>) -> Value {
     let text = result.expect("tool call failed");
-    serde_json::from_str(&text).unwrap_or_else(|error| panic!("tool returned non-JSON: {error}: {text}"))
+    toon_format::decode_default(&text).unwrap_or_else(|error| panic!("tool returned invalid TOON: {error}: {text}"))
 }
 
 fn expect_error(result: Result<String, String>) -> String { result.expect_err("expected tool error") }

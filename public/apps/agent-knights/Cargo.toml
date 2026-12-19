@@ -49,4 +49,5 @@ tokio = { version = "1", features = [
     "sync",
     "time",
 ] }
+toon-format = { version = "0.7.0", default-features = false }
 uuid = { version = "1", features = ["v4"] }

@@ -21,8 +21,8 @@ pub struct AgentKnightsMcpServer {
     thoughts: ThoughtService,
 }
 
-fn to_json<T: Serialize>(value: &T) -> Result<String, String> {
-    serde_json::to_string(value).map_err(|error| format!("serialize response: {error}"))
+fn to_toon<T: Serialize>(value: &T) -> Result<String, String> {
+    toon_format::encode_default(value).map_err(|error| format!("encode TOON response: {error}"))
 }
 
 fn parse_game_id(raw: &str) -> Result<GameId, String> {
@@ -68,7 +68,7 @@ impl AgentKnightsMcpServer {
             message_timeout,
         };
         let created = self.games.create_game(setup).await.map_err(|error| error.to_string())?;
-        to_json(&CreatedGameResponse::from(&created))
+        to_toon(&CreatedGameResponse::from(&created))
     }
 
     #[tool(description = "List games with status and metadata")]
@@ -76,7 +76,7 @@ impl AgentKnightsMcpServer {
         let page = CoreListGamesRequest::new(request.offset.unwrap_or(0), page_limit(request.limit))
             .map_err(|error| error.to_string())?;
         let page = self.games.games(page).map_err(|error| error.to_string())?;
-        to_json(&GameListPageDto::from(&page))
+        to_toon(&GameListPageDto::from(&page))
     }
 
     #[tool(description = "Read a game's public metadata and status")]
@@ -84,7 +84,7 @@ impl AgentKnightsMcpServer {
         let game_id = parse_game_id(&request.game_id)?;
         let game = self.games.game(game_id).map_err(|error| error.to_string())?;
         let metadata = game.metadata().map_err(|error| error.to_string())?;
-        to_json(&GameMetadataDto::from(&metadata))
+        to_toon(&GameMetadataDto::from(&metadata))
     }
 
     #[tool(
@@ -96,7 +96,7 @@ impl AgentKnightsMcpServer {
         let token = request.token.map(Token::new);
         let viewer = game.viewer(token.as_ref()).map_err(|error| error.to_string())?;
         let state = viewer.state().map_err(|error| error.to_string())?;
-        to_json(&GameStateViewDto::from(&state))
+        to_toon(&GameStateViewDto::from(&state))
     }
 
     #[tool(description = "Read a page of game history filtered by the supplied token's role")]
@@ -108,7 +108,7 @@ impl AgentKnightsMcpServer {
         let page =
             HistoryPageRequest::new(request.offset.unwrap_or(0), page_limit(request.limit)).map_err(|error| error.to_string())?;
         let history = viewer.history(page).map_err(|error| error.to_string())?;
-        to_json(&HistoryPageDto::from(&history))
+        to_toon(&HistoryPageDto::from(&history))
     }
 
     #[tool(description = "Read a page of the public game message board and any active message priority round")]
@@ -120,7 +120,7 @@ impl AgentKnightsMcpServer {
         let page = MessagePageRequest::new(request.after.map(MessageId::from_raw), page_limit(request.limit))
             .map_err(|error| error.to_string())?;
         let messages = viewer.messages(page).map_err(|error| error.to_string())?;
-        to_json(&MessagePageDto::from(&messages))
+        to_toon(&MessagePageDto::from(&messages))
     }
 
     #[tool(description = "Read this seat's pending game action, waiting state, or terminal result")]
@@ -131,7 +131,7 @@ impl AgentKnightsMcpServer {
             .seat(&SeatToken::new(request.seat_token))
             .map_err(|error| error.to_string())?;
         let actions = seat.get_game_actions().map_err(|error| error.to_string())?;
-        to_json(&GameActionsViewDto::from(&actions))
+        to_toon(&GameActionsViewDto::from(&actions))
     }
 
     #[tool(description = "Record a private thought in the seat token's journal")]
@@ -139,7 +139,7 @@ impl AgentKnightsMcpServer {
         let token = SeatToken::new(request.seat_token);
         let journal = self.thoughts.journal(&token).map_err(|error| error.to_string())?;
         let thought = journal.record(request.text).map_err(|error| error.to_string())?;
-        to_json(&ThoughtDto::from(&thought))
+        to_toon(&ThoughtDto::from(&thought))
     }
 
     #[tool(description = "Read a page of the seat token's private thoughts")]
@@ -149,7 +149,7 @@ impl AgentKnightsMcpServer {
         let page = ThoughtPageRequest::new(request.after.map(ThoughtId::from_raw), page_limit(request.limit))
             .map_err(|error| error.to_string())?;
         let thoughts = journal.entries(page).map_err(|error| error.to_string())?;
-        to_json(&ThoughtPageDto::from(&thoughts))
+        to_toon(&ThoughtPageDto::from(&thoughts))
     }
 
     #[tool(description = "Post a message to the game's public message board when this seat may post")]
@@ -160,7 +160,7 @@ impl AgentKnightsMcpServer {
             .seat(&SeatToken::new(request.seat_token))
             .map_err(|error| error.to_string())?;
         let message = seat.send_message(request.text).map_err(|error| error.to_string())?;
-        to_json(&GameMessageDto::from(&message))
+        to_toon(&GameMessageDto::from(&message))
     }
 
     #[tool(description = "Pass this seat's message priority turn, if it holds the active message prompt")]
@@ -174,7 +174,7 @@ impl AgentKnightsMcpServer {
             .seat(&SeatToken::new(request.seat_token))
             .map_err(|error| error.to_string())?;
         let round: Option<MessageRoundView> = seat.pass_message_priority().map_err(|error| error.to_string())?;
-        to_json(&PassMessagePriorityResponse::from(round))
+        to_toon(&PassMessagePriorityResponse::from(round))
     }
 
     #[tool(
@@ -194,7 +194,7 @@ impl AgentKnightsMcpServer {
             Ok(None) => empty_update_batch(&game, after)?,
             Err(_) => empty_update_batch(&game, after)?,
         };
-        to_json(&UpdateBatchDto::from(&batch))
+        to_toon(&UpdateBatchDto::from(&batch))
     }
 
     #[tool(description = "Submit a game action for this seat's pending action_id and return the outcome plus updated seat view")]
@@ -210,7 +210,7 @@ impl AgentKnightsMcpServer {
             .submit_game_action(action_id, payload)
             .map_err(|error| error.to_string())?;
         let view = seat.state().map_err(|error| error.to_string())?;
-        to_json(&SubmitGameActionResponse {
+        to_toon(&SubmitGameActionResponse {
             outcome: SubmissionOutcomeDto::from(&outcome),
             view: GameStateViewDto::from(&view),
         })
@@ -220,6 +220,6 @@ impl AgentKnightsMcpServer {
 #[tool_handler(
     name = "agent-knights",
     version = "0.1.0",
-    instructions = "Controller-driven Commander games: create games, inspect role-filtered state/history/messages, exchange table talk, record private thoughts, wait for seat updates, and submit game actions."
+    instructions = "Controller-driven Commander games: create games, inspect role-filtered state/history/messages, exchange table talk, record private thoughts, wait for seat updates, and submit game actions. Tool results are TOON-encoded (Token-Oriented Object Notation) rather than JSON."
 )]
 impl ServerHandler for AgentKnightsMcpServer {}
