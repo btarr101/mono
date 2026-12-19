@@ -378,7 +378,8 @@ Goal: prove the v1 vertical slice works with multiple controller contexts and re
 ### P7.3 Manual multi-agent smoke
 
 - [x] Document the local Zed setup in `bins/agent-knights-simulator/README.md`: allow-list the new MCP tools, parent creates game, spawns subagents each given only its seat token, spectator/admin tokens kept by parent.
-- [ ] Run an optional manual 4-seat game in Zed for a few turns; the automated 4-seat in-process and 4-seat stdio MCP process tests cover turn routing, timeouts, chat, and privacy.
+- [x] Run an optional manual 4-seat game in Zed for a few turns; the automated 4-seat in-process and 4-seat stdio MCP process tests cover turn routing, timeouts, chat, and privacy.
+    - Ran 2026-12-19 with a parent thread plus 4 seat-token-only subagents (max_turns 5, Wastes decks); all seats played to the turn limit on the real catalog (no tool errors), spectator/admin saw full state and all thoughts while public/seat views stayed filtered, and a follow-up 2-seat game exercised a message round with a live timeout auto-pass.
 
 ### V1 exit criteria
 

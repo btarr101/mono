@@ -3,7 +3,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     fs::File,
     io::BufReader,
-    panic::{AssertUnwindSafe, catch_unwind},
+    panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::{Mutex, RwLock, RwLockReadGuard},
 };
@@ -12,10 +12,10 @@ use ironsmith::{
     card::LinkedFaceLayout,
     cards::{CardDefinition, CardRegistry},
 };
-use ironsmith_card_source::{RegistryCardInput, build_parse_input, face_metadata_lines, normalize_lookup_name, value_to_string};
+use ironsmith_card_source::{build_parse_input, face_metadata_lines, normalize_lookup_name, value_to_string, RegistryCardInput};
 use serde::{
-    Deserializer,
     de::{SeqAccess, Visitor},
+    Deserializer,
 };
 use serde_json::Value;
 
@@ -173,8 +173,11 @@ fn load_card_record(card: &Value, requested: &BTreeSet<String>) -> MtgResult<Opt
         return Ok(None);
     };
     let card = card.as_ref();
-    let input = RegistryCardInput::from_card(card, requested)
-        .ok_or_else(|| MtgError::Catalog("card is not admitted by the card source".to_owned()))?;
+    // A card record rejected by the source (e.g. the art-series "Plains // Plains" shares the
+    // lookup key "plains" with the real card) must be skipped, not abort the whole load.
+    let Some(input) = RegistryCardInput::from_card(card, requested) else {
+        return Ok(None);
+    };
 
     let faces = card
         .get("card_faces")
@@ -349,6 +352,36 @@ mod tests {
         assert!(catalog.definition("PLAINS").is_some());
         assert!(catalog.definition("Isamaru, Hound of Konda").is_some());
         catalog.ensure_cards(["Plains"]).unwrap();
+    }
+
+    #[test]
+    fn skips_unadmitted_records_that_collide_with_a_requested_name() {
+        let path = std::env::temp_dir().join(format!("agent-knights-catalog-collision-{}.json", std::process::id()));
+        let cards = r#"[
+            {
+                "name": "Plains // Plains",
+                "layout": "art_series",
+                "card_faces": [
+                    { "name": "Plains", "type_line": "Card // Card" },
+                    { "name": "Plains", "type_line": "Card // Card" }
+                ],
+                "legalities": { "commander": "not_legal" }
+            },
+            {
+                "name": "Plains",
+                "layout": "normal",
+                "mana_cost": "",
+                "type_line": "Basic Land — Plains",
+                "oracle_text": "({T}: Add {W}.)",
+                "legalities": { "commander": "legal" }
+            }
+        ]"#;
+        std::fs::write(&path, cards).unwrap();
+        let catalog = CardCatalog::new(&path);
+        let result = catalog.ensure_cards(["Plains"]);
+        let _ = std::fs::remove_file(&path);
+        result.unwrap();
+        assert!(catalog.definition("Plains").is_some());
     }
 
     #[test]
