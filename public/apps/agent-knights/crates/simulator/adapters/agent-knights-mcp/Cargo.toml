@@ -11,3 +11,13 @@ description = "MCP stdio adapter exposing simulator services as tools"
 agent-knights-core = { path = "../../../shared/agent-knights-core" }
 agent-knights-game = { path = "../../agent-knights-game" }
 agent-knights-thoughts = { path = "../../agent-knights-thoughts" }
+chrono.workspace = true
+rmcp.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+agent-knights-mtg = { path = "../../../shared/agent-knights-mtg" }
+tokio = { workspace = true, features = ["test-util"] }

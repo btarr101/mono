@@ -1,4 +1,13 @@
-//! Simulator facade composing game, thoughts, the shared timeline, and
-//! persistence, and owning recording and snapshot orchestration.
+//! Simulator facade composing the game service, thought service, shared
+//! timeline, engine driver, and persistence for controller-driven games.
 //!
-//! Depends on subsystem services, not adapters, the producer, or the renderer.
+//! Must not depend on adapters, producer, or renderer.
+
+pub mod error;
+pub mod simulator;
+
+pub mod prelude {
+    pub use crate::{error::*, simulator::*};
+}
+
+pub use prelude::*;

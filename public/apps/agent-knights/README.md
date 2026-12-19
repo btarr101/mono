@@ -12,7 +12,8 @@ Agent Knights runs controller-driven Commander games for humans and AI agents ov
 - P3 `agent-knights-game` service, handles, actions, messaging rounds, update streams, and history wiring implemented.
 - P4 `agent-knights-thoughts` seat-scoped thought service and timeline integration implemented.
 - P5 `agent-knights-store` in-memory and SQLite persistence implementations implemented.
-- Simulator/MCP/producer/renderer crates are still placeholders.
+- P6 simulator facade, MCP stdio adapter (13 tools), and `agent-knights-simulator` CLI implemented.
+- Web adapter, producer, and renderer crates are still placeholders.
 
 See `docs/history/agent-knights-implementation-plan.md` for milestone progress.
 
