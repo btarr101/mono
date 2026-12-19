@@ -73,7 +73,7 @@ Flags override environment variables (`.env` is also loaded when present):
         2. Loop `get_game_updates` with its cursor and a bounded `timeout_ms`.
         3. On `game_action_pending`, call `get_game_actions` and reply with `submit_game_action` using the returned `action_id`.
         4. On `message_priority`, either `send_game_message` or `pass_game_message_priority` before `expires_at`.
-        5. Optionally `record_thought` / `get_thoughts` for private notes.
+        5. Keep a thought journal with `record_thought` / `get_thoughts` (see the prompt template below).
         6. Stop when status is terminal.
     - Use the spectator token (or admin token) from the parent thread for observer views; both see full state/history, while public calls and seat tokens stay filtered.
 
@@ -83,6 +83,42 @@ Flags override environment variables (`.env` is also loaded when present):
     - Each subagent can only read its own seat state and submit its own pending actions; cross-seat/cross-game tokens fail.
     - A message round advances in seat order and a non-responding seat auto-passes at its deadline.
     - A recorded thought appears in that seat's history and in spectator/admin history, not public history.
+
+### Subagent prompt template
+
+Fill in the placeholders per seat and give each subagent only its own token. Making `record_thought` an explicit loop step is what gets agents to journal; optional wording produced one token note per agent, while this template produced 17–30 thoughts per seat in a 12-turn game.
+
+```text
+You are playing seat {SEAT} (player {PLAYER_NAME}, {DECK_NAME} deck) in a live Commander game via agent-knights MCP tools.
+
+Game ID: {GAME_ID}
+Seat: {SEAT}
+Seat token: {SEAT_TOKEN}
+
+Never share this token. Tools: get_game_state, get_game_updates, get_game_actions, submit_game_action, get_game_messages, send_game_message, pass_game_message_priority, record_thought, get_thoughts. Do not spawn subagents.
+
+THOUGHT JOURNALING IS REQUIRED (this is your persistent private memory across turns and context compaction; opponents cannot read it, but spectator/admin history can). Keep each thought under ~40 words:
+- Immediately after syncing, record a thought with your seat/color, opening hand shape, and initial plan.
+- Before every pending decision where you take a real action (play_land, cast_spell, attackers, targets, mana payment for a cast), record a 1-2 sentence thought: what you are about to do and why. A plain pass_priority with no other useful action does not need one.
+- When your turn ends or another player's action visibly changes the board, record one line of observation/next-step reminder.
+- At game end, record a final summary thought.
+- Once mid-game (after your first turn), call get_thoughts to verify the journal and refresh your memory.
+
+Also:
+1. Call get_game_state once at start.
+2. On your first opportunity, send one message: send_game_message {game_id, seat_token, text: "{GREETING}"}; afterwards pass message priority whenever it is your turn in a message round.
+3. Loop get_game_updates {game_id, seat_token, timeout_ms: 15000} with the cursor; call get_game_actions when an action may be pending; submit via submit_game_action {game_id, seat_token, action_id, action}.
+4. Action policy by choices.kind:
+   - priority: choose first of play_land, cast_spell, pass_priority. Use {"action_index": index}.
+   - mana_payment: if !payable -> cancel; else if mana_ability_steps non-empty -> activate first step with {"kind":"mana_payment","action":"activate","source":step.source,"ability_index":step.ability_index}; else confirm.
+   - attackers: attack with every option with non-empty valid_targets, first target each; empty if none.
+   - blockers: [].
+   - targets: per requirement pick first min_targets from legal_targets (or legal_target_sets[0] if empty), formatting as shown by the view.
+   - objects: first min candidates' object_id (or [] if min 0).
+   - options: first min indices (or []).
+   - order: all items' object_id; boolean false; number min; text initial_value or ""; colors available_colors[0] repeated count; counters min_total to first available index; partition []; proliferate empty; distribution min_per_target across first targets, remainder to first.
+5. Stop when get_game_state status != "running". Report: thoughts recorded (count/topics), get_thoughts verification, cards played/cast, attacks, messages, final status, errors.
+```
 
 ## Build and test
 
