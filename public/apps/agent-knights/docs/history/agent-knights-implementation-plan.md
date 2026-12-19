@@ -265,21 +265,21 @@ Goal: independent seat-scoped thought journal sharing only core contracts and th
 
 ### P4.1 Service and handles
 
-- [ ] `ThoughtService::journal(&SeatToken) -> Result<ThoughtJournal>` verifies the seat token and binds `(game_id, seat)` from claims; reject public/spectator/admin with `WrongTokenScope`.
-- [ ] Ensure `agent-knights-thoughts/Cargo.toml` depends only on `agent-knights-core` (no game dependency).
+- [x] `ThoughtService::journal(&SeatToken) -> Result<ThoughtJournal>` verifies the seat token and binds `(game_id, seat)` from claims; reject public/spectator/admin with `WrongTokenScope`.
+- [x] Ensure `agent-knights-thoughts/Cargo.toml` depends only on `agent-knights-core` (no game dependency).
 
 ### P4.2 Record and read
 
-- [ ] `ThoughtJournal::record(text)` returns `Thought { thought_id, game_id, seat, text, created_at }` with monotonic per-seat id and appends `ThoughtRecorded` to the shared `GameTimeline`.
-- [ ] `ThoughtJournal::entries(page)` pages this seat's thoughts chronologically by `after`/`limit`; immediate, no long-poll.
-- [ ] Persist via shared storage trait if enabled (timeline already stores entries); no foreign-key lookup in `GameService`.
+- [x] `ThoughtJournal::record(text)` returns `Thought { thought_id, game_id, seat, text, created_at }` with monotonic per-seat id and appends `ThoughtRecorded` to the shared `GameTimeline`.
+- [x] `ThoughtJournal::entries(page)` pages this seat's thoughts chronologically by `after`/`limit`; immediate, no long-poll.
+- [x] Persist via shared storage trait if enabled (timeline already stores entries); no foreign-key lookup in `GameService`.
 
 ### P4.3 Tests
 
-- [ ] Token scope rejection matrix.
-- [ ] Seat isolation: one seat cannot read another seat's journal.
-- [ ] Timeline integration: recorded thought appears as `ThoughtRecorded` in the shared timeline.
-- [ ] Pagination and ordering.
+- [x] Token scope rejection matrix.
+- [x] Seat isolation: one seat cannot read another seat's journal.
+- [x] Timeline integration: recorded thought appears as `ThoughtRecorded` in the shared timeline.
+- [x] Pagination and ordering.
 
 ## P5 — `agent-knights-store`
 
