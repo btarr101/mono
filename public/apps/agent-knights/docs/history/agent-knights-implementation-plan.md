@@ -136,48 +136,46 @@ Goal: shared domain types, typed errors, stateless JWT verification, and timelin
 
 ## P2 — `agent-knights-mtg`
 
-Goal: port reusable MTG/Ironsmith pieces from `mtg-mcp` and expose a typed bridge to the game service.
+Goal: build fresh MTG/engine support in `agent-knights-mtg` with typed boundaries and performance-conscious catalog/event handling. Reference `mtg-mcp` only; do not port its simulation loop.
 
 ### P2.1 Card catalog and deck handling
 
-- [ ] Port and rename `card_catalog.rs`, `card_sync.rs`, `import.rs`, `deck.rs`.
-- [ ] Keep deck input support used by `create_game`: raw decklist text, file path, and supported deck URLs.
-- [ ] Return typed validation/resolution errors instead of ad-hoc strings/`anyhow` at the boundary.
-- [ ] Reuse existing fixtures (`tests/fixtures/cards_small.json`, pod/deck fixtures where suitable) or copy them into the new crate.
+- [x] Implement fresh `catalog`, `sync`, `deck`, and `import` modules.
+- [x] Keep deck input support used by `create_game`: raw decklist text, file path, Moxfield, and Archidekt URLs.
+- [x] Return typed validation/resolution errors (`MtgError`) instead of ad-hoc strings/`anyhow` at the boundary.
+- [x] Add a fixture catalog (`tests/fixtures/cards_small.json`) and test catalog/deck/import behavior.
 
 ### P2.2 Engine session bridge
 
-- [ ] Extract an engine-driver boundary in this crate so `agent-knights-game` can be tested without Ironsmith:
+- [x] Extract an engine-driver boundary in this crate so `agent-knights-game` can be tested without Ironsmith:
     - spawn a game session from prepared decks/setup/seed/max turns;
     - receive raw game events/progress/status;
     - receive blocking decision requests;
     - receive typed replies for each decision kind;
     - cancel/shutdown.
-- [ ] Implement the real Ironsmith backend, porting the thread/panic handling patterns from `mtg-mcp/src/core/interactive.rs`.
-- [ ] Keep the engine on its dedicated thread; bridge blocking `DecisionMaker` callbacks to async channels without blocking the Tokio runtime.
-- [ ] Do not port `simulation.rs`, `policy.rs`, or resume/log diagnostics behavior.
+- [x] Implement the real Ironsmith backend on a dedicated engine thread.
+- [x] Bridge blocking `DecisionMaker` callbacks to async channels/oneshot replies without blocking the Tokio runtime.
+- [x] Exclude simulation, built-in policy seats, resume, and diagnostics behavior.
 
 ### P2.3 Typed decision mapping
 
-- [ ] Port the decision contexts from `mtg-mcp/src/core/decision.rs` into core domain `PendingGameAction` choices and typed replies.
-- [ ] Replace `serde_json::Value` response parsing with exhaustive conversion from `GameActionPayload` to Ironsmith replies.
-- [ ] Ensure every decision kind round-trips:
-    - priority/action index (including pass as an explicit action index);
-    - boolean, number, text, objects, options, targets, attackers, blockers, distribution, colors, counters, partition, proliferate, mana payment.
-- [ ] Use exhaustive `match` without catch-all arms so new decision kinds fail compilation.
+- [x] Map Ironsmith decision contexts into core `GameActionChoices` / `PendingGameAction` shapes.
+- [x] Replace `serde_json::Value` response parsing with one exhaustive conversion from `GameActionPayload` to typed `EngineReply`.
+- [x] Cover priority/action index (including pass as an explicit action index), boolean, number, text, objects, options, order via objects, targets, attackers, blockers, distribution, colors, counters, partition, proliferate, and mana payment.
+- [x] Use exhaustive matches without catch-all arms so new decision kinds fail compilation.
 
 ### P2.4 State and event extraction
 
-- [ ] Port raw state extraction (`view.rs` concepts) into an engine snapshot type that the game service can filter by role.
-- [ ] Port turn/event log extraction into raw engine events that the game service maps to core `HistoryEvent` with visibility.
-- [ ] Keep role-specific redaction/filtering out of this crate; it belongs to `agent-knights-game`.
+- [x] Extract raw state into `EngineSnapshot` separated into public and hidden zones so the game service can filter by role.
+- [x] Extract raw engine events with an incremental cursor for mapping to core history with visibility.
+- [x] Keep role-specific redaction/filtering out of this crate; it belongs to `agent-knights-game`.
 
 ### P2.5 Tests
 
-- [ ] Deck import/validation tests.
-- [ ] Mapping round-trip tests for every decision kind.
-- [ ] Engine smoke test with fixture cards/decks.
-- [ ] Fake `EngineDriver` implementation usable by game-service tests.
+- [x] Deck parsing/import/validation and catalog cache tests.
+- [x] Decision choice/payload conversion tests and context-bound mappings.
+- [x] Engine smoke test with fixture cards/decks.
+- [x] Fake `EngineDriver` implementation usable by game-service tests.
 
 ## P3 — `agent-knights-game`
 
