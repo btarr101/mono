@@ -34,23 +34,35 @@ Flags override environment variables (`.env` is also loaded when present):
     cargo build -p agent-knights-simulator-cli --release
     ```
 
-2. Register it as a context server in Zed's settings. Zed launches one stdio server process for the project; all threads and subagents share it.
+2. Register it as a context server in project `.zed/settings.json`. Zed spawns local stdio context servers with the project root as the working directory, so repo-root-relative paths work without absolute paths. Zed launches one stdio server process for the project; all threads and subagents share it.
 
     ```json
     {
         "context_servers": {
             "agent-knights": {
-                "command": "path/to/agent-knights-simulator",
-                "args": ["server"],
+                "command": "cargo",
+                "args": [
+                    "run",
+                    "--release",
+                    "--quiet",
+                    "--manifest-path",
+                    "public/apps/agent-knights/Cargo.toml",
+                    "-p",
+                    "agent-knights-simulator-cli",
+                    "--",
+                    "server"
+                ],
+                "remote": true,
                 "env": {
-                    "AGENT_KNIGHTS_CARDS_PATH": "path/to/cards.json",
-                    "AGENT_KNIGHTS_SIGNING_SECRET": "pick-a-long-lived-secret",
-                    "AGENT_KNIGHTS_STORE_PATH": "path/to/agent-knights.sqlite3"
+                    "AGENT_KNIGHTS_CARDS_PATH": "public/apps/agent-knights/data/cards.json",
+                    "AGENT_KNIGHTS_STORE_PATH": "public/apps/agent-knights/data/manual-smoke.sqlite3"
                 }
             }
         }
     }
     ```
+
+    The `public/apps/agent-knights/data/` directory is gitignored; put your `cards.json` there (or symlink an existing catalog) and optionally set `AGENT_KNIGHTS_SIGNING_SECRET` in your user settings.
 
 3. Allow-list the 13 `agent-knights` MCP tools in Zed's tool permissions so autonomous subagents can call `get_game_updates` / `submit_game_action` without per-call approval.
 

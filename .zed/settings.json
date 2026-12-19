@@ -13,17 +13,24 @@
         "mode": "subtle"
     },
     "context_servers": {
-        "mtg-mcp": {
-            "command": "/usr/sbin/cargo",
+        "agent-knights": {
+            "command": "cargo",
             "args": [
                 "run",
                 "--release",
                 "--quiet",
                 "--manifest-path",
-                "/home/btarr/dev/mono/public/apps/mtg-mcp/Cargo.toml"
+                "public/apps/agent-knights/Cargo.toml",
+                "-p",
+                "agent-knights-simulator-cli",
+                "--",
+                "server"
             ],
             "remote": true,
-            "env": {}
+            "env": {
+                "AGENT_KNIGHTS_CARDS_PATH": "public/apps/agent-knights/data/cards.json",
+                "AGENT_KNIGHTS_STORE_PATH": "public/apps/agent-knights/data/manual-smoke.sqlite3"
+            }
         }
     }
 }
