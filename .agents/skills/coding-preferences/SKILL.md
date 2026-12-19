@@ -94,6 +94,9 @@ Language-agnostic. Applies to code in any language. Rust-specific idioms live in
 - Encode invariants in the type when cheap: non-empty collections for data that must not be empty,
   newtypes for validated values, optionals instead of sentinel values, enums/ranges instead of magic
   numbers.
+- Don't add a nullish/empty variant (`None`, `Unchanged`, `Empty`, ...) to an enum when `Option`
+  can carry that state; use `Option` instead. Nested `Option<Option<T>>` is fine when "no choice"
+  and "explicitly cleared" both matter.
 - If several fields must stay in sync, group them in a type that can only be constructed in a valid
   combination.
 - Put transitions on the state type (`state.poll()`, `state.dismiss()`) so every legal transition is
