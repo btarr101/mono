@@ -3,3 +3,16 @@
 //!
 //! This crate must not depend on thoughts, adapters, a concrete store, the
 //! producer, or the renderer.
+
+pub mod error;
+pub mod game;
+pub mod handle;
+pub mod service;
+pub mod state_view;
+pub mod updates;
+
+pub mod prelude {
+    pub use crate::{error::*, game::*, handle::*, service::*, state_view::*, updates::*};
+}
+
+pub use prelude::*;

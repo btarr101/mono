@@ -2,7 +2,31 @@
 
 > Game service and per-game handles for Agent Knights.
 
-Owns `GameService` and `GameHandle`/viewer/seat handles, engine lifecycle, pending game actions, message board and message priority rounds, per-seat update streams, and game history wiring.
+Owns `GameService` and `GameHandle`/viewer/seat handles, engine lifecycle, pending game actions, the message board and message priority rounds, per-seat update streams, and game history wiring.
+
+## Status
+
+P3 implemented and tested against the fake engine driver.
+
+## Modules
+
+| Module       | Contents                                                                                                              |
+| ------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `service`    | `GameService`, `GameServiceConfig`, `CreatedGame`, paginated game listing                                             |
+| `game`       | Per-game runtime state, engine task, pending action slot, message rounds/timers, update log, history writes, shutdown |
+| `handle`     | `GameHandle`, `Viewer`, `SeatHandle`, `SpectatorHandle`, `AdminHandle`, `PublicHandle`                                |
+| `state_view` | Role filtering/redaction of `EngineSnapshot` into public/seat/full views                                              |
+| `updates`    | Global update sequencing, audience filtering, cursor log                                                              |
+| `error`      | `GameError`, `GameResult`                                                                                             |
+
+## Behavior notes
+
+- Tokens are verified through the shared JWT verifier when building handles; seat/viewer capabilities are enforced by handle type and seat scope.
+- Public state hides hands, libraries, and face-down names; seat state adds the seat's own hand and pending action; full state includes all hidden zones and pending action.
+- `SeatHandle::pass_message_priority()` returns `Option<MessageRoundView>` where `None` means the round closed.
+- Message priority rounds use core-owned timers that auto-pass expired responders and emit `MessagePriorityExpired`; expired seats get `MessagePriorityExpired` on late calls.
+- `SeatHandle::subscribe_updates(after)` is cancellation-driven: dropping the `UpdateStream` cancels it. With `None`, the first batch bootstraps current pending action/message priority without replaying old chat.
+- Engine raw events map into history with draw events seat-scoped and other events public; thoughts from the shared timeline remain role-filtered.
 
 ## Boundaries
 
@@ -10,6 +34,10 @@ Owns `GameService` and `GameHandle`/viewer/seat handles, engine lifecycle, pendi
 - Must not depend on thoughts, adapters, concrete store, producer, or renderer.
 - Message rounds are independent from the rules engine.
 
-## Status
+## Testing
 
-Placeholder crate; implementation lands in milestone P3. See `docs/history/agent-knights-implementation-plan.md`.
+```bash
+cargo test -p agent-knights-game
+```
+
+Integration tests cover privacy/token scopes, pending action validation/submission, message round rotation/timeout/finish closure, update stream filtering/cursors/bootstrap, role-filtered history pagination, and game list pagination.

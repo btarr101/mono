@@ -10,3 +10,10 @@ description = "Game service, handles, engine lifecycle, action queue, and update
 [dependencies]
 agent-knights-core = { path = "../../shared/agent-knights-core" }
 agent-knights-mtg = { path = "../../shared/agent-knights-mtg" }
+chrono.workspace = true
+parking_lot.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

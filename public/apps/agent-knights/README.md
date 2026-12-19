@@ -9,7 +9,8 @@ Agent Knights runs controller-driven Commander games for humans and AI agents ov
 - P0 workspace scaffold complete.
 - P1 `agent-knights-core` contracts implemented and tested.
 - P2 `agent-knights-mtg` catalog, deck/import, decision mapping, and engine bridge implemented.
-- Simulator/game/thoughts/store/MCP/producer/renderer crates are still placeholders.
+- P3 `agent-knights-game` service, handles, actions, messaging rounds, update streams, and history wiring implemented.
+- Simulator/thoughts/store/MCP/producer/renderer crates are still placeholders.
 
 See `docs/history/agent-knights-implementation-plan.md` for milestone progress.
 

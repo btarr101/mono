@@ -1,0 +1,167 @@
+use std::{collections::HashMap, sync::Arc};
+
+use agent_knights_core::{
+    AdminToken, GameId, GameListPage, GameMetadata, GameRecord, GameSetup, GameStore, GameTimeline, ListGamesRequest,
+    MessageStore, SeatMetadata, SeatToken, SpectatorToken, TokenSigner, pagination::next_offset,
+};
+use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, prepare_engine_setup};
+use chrono::{Duration, Utc};
+use parking_lot::RwLock;
+
+use crate::{
+    error::{GameError, GameResult},
+    game::Game,
+    handle::GameHandle,
+};
+
+#[derive(Clone)]
+pub struct GameServiceConfig {
+    pub token_signer: TokenSigner,
+    pub catalog: Arc<CardCatalog>,
+    pub importer: DeckImporter,
+    pub engine_driver: Arc<dyn EngineDriver>,
+    pub timeline: Arc<dyn GameTimeline>,
+    pub game_store: Option<Arc<dyn GameStore>>,
+    pub message_store: Option<Arc<dyn MessageStore>>,
+    pub default_max_turns: u32,
+    pub default_message_timeout: Duration,
+}
+
+#[derive(Clone)]
+pub struct CreatedGame {
+    pub game: GameHandle,
+    pub metadata: GameMetadata,
+    pub seat_tokens: Vec<SeatToken>,
+    pub spectator_token: SpectatorToken,
+    pub admin_token: AdminToken,
+}
+
+#[derive(Clone)]
+pub struct GameService {
+    inner: Arc<ServiceInner>,
+}
+
+struct ServiceInner {
+    config: GameServiceConfig,
+    games: RwLock<HashMap<GameId, Arc<Game>>>,
+}
+
+impl GameService {
+    pub fn new(config: GameServiceConfig) -> Self {
+        Self {
+            inner: Arc::new(ServiceInner {
+                config,
+                games: RwLock::new(HashMap::new()),
+            }),
+        }
+    }
+
+    pub async fn create_game(&self, setup: GameSetup) -> GameResult<CreatedGame> {
+        let mut engine_setup = prepare_engine_setup(&self.inner.config.catalog, &self.inner.config.importer, &setup).await?;
+        engine_setup.max_turns = setup.max_turns.unwrap_or(self.inner.config.default_max_turns).max(1);
+
+        let game_id = GameId::new();
+        let now = Utc::now();
+        let seats = engine_setup
+            .seats
+            .iter()
+            .map(|prepared| SeatMetadata {
+                seat: prepared.seat,
+                player_name: prepared.player_name.clone(),
+                deck_name: prepared.deck.name.clone(),
+                commanders: prepared.deck.commander_names().map(str::to_owned).collect(),
+            })
+            .collect();
+        let metadata = GameMetadata {
+            game_id,
+            status: agent_knights_core::GameStatus::Running,
+            turn: 0,
+            phase: String::new(),
+            step: None,
+            active_seat: None,
+            priority_seat: None,
+            pending_seat: None,
+            seats,
+            outcome: None,
+            error: None,
+            created_at: now,
+            updated_at: now,
+        };
+
+        let mut seat_tokens = Vec::with_capacity(engine_setup.seats.len());
+        for prepared in &engine_setup.seats {
+            seat_tokens.push(self.inner.config.token_signer.issue_seat(game_id, prepared.seat)?);
+        }
+        let spectator_token = self.inner.config.token_signer.issue_spectator(game_id)?;
+        let admin_token = self.inner.config.token_signer.issue_admin(game_id)?;
+
+        if let Some(store) = &self.inner.config.game_store {
+            let record = GameRecord {
+                metadata: metadata.clone(),
+                setup: setup.clone(),
+            };
+            store.save_game(&record).map_err(GameError::Core)?;
+        }
+
+        let seed = engine_setup.seed;
+        let message_timeout = setup.message_timeout.unwrap_or(self.inner.config.default_message_timeout);
+        let game = Arc::new(Game::new(
+            game_id,
+            self.inner.config.token_signer.clone(),
+            self.inner.config.timeline.clone(),
+            self.inner.config.game_store.clone(),
+            self.inner.config.message_store.clone(),
+            metadata.clone(),
+            seed,
+            message_timeout,
+        ));
+        let session = self.inner.config.engine_driver.spawn(engine_setup)?;
+        self.inner.games.write().insert(game_id, game.clone());
+        game.attach_engine(session);
+        let handle = GameHandle::new(game);
+
+        Ok(CreatedGame {
+            game: handle,
+            metadata,
+            seat_tokens,
+            spectator_token,
+            admin_token,
+        })
+    }
+
+    pub fn games(&self, page: ListGamesRequest) -> GameResult<GameListPage> {
+        let page = ListGamesRequest::new(page.offset, page.limit)?;
+        let mut summaries: Vec<GameMetadata> = self.inner.games.read().values().map(|game| game.metadata()).collect();
+        summaries.sort_by(|left, right| {
+            right
+                .created_at
+                .cmp(&left.created_at)
+                .then_with(|| left.game_id.cmp(&right.game_id))
+        });
+        let total = summaries.len();
+        let games = summaries.into_iter().skip(page.offset).take(page.limit).collect();
+        let next_offset = next_offset(total, page.offset, page.limit);
+        Ok(GameListPage {
+            games,
+            total,
+            next_offset,
+        })
+    }
+
+    pub fn game(&self, game_id: GameId) -> GameResult<GameHandle> {
+        self.inner
+            .games
+            .read()
+            .get(&game_id)
+            .cloned()
+            .map(GameHandle::new)
+            .ok_or_else(|| GameError::Core(agent_knights_core::CoreError::GameNotFound(game_id)))
+    }
+
+    pub fn shutdown(&self) {
+        let games: Vec<Arc<Game>> = self.inner.games.read().values().cloned().collect();
+        for game in games {
+            game.shutdown();
+        }
+    }
+}
