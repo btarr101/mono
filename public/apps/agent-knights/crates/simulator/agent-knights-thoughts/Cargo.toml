@@ -1,0 +1,11 @@
+[package]
+name = "agent-knights-thoughts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Thought service and seat-scoped private thought journal"
+
+[dependencies]
+agent-knights-core = { path = "../../shared/agent-knights-core" }

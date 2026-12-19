@@ -1,0 +1,11 @@
+[package]
+name = "agent-knights-story"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Stage B story editor/script"
+
+[dependencies]
+agent-knights-artifacts = { path = "../../../shared/agent-knights-artifacts" }

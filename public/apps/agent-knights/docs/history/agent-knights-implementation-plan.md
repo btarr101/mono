@@ -6,20 +6,20 @@ Primary v1 target: a playable, controller-driven Commander game over local MCP s
 
 ## Milestone map
 
-| Milestone | Scope                                               | Crates                                                                 | Depends on |
-| --------- | --------------------------------------------------- | ---------------------------------------------------------------------- | ---------- |
-| P0        | Workspace scaffold and dependency boundaries        | all skeletons                                                          | —          |
-| P1        | Core domain, JWT auth, timeline contracts           | `agent-knights-core`                                                   | P0         |
-| P2        | MTG catalog, deck import, Ironsmith bridge          | `agent-knights-mtg`                                                    | P1         |
-| P3        | Game service, handles, actions, messages, updates   | `agent-knights-game`                                                   | P1, P2     |
-| P4        | Thoughts service and journal                        | `agent-knights-thoughts`                                               | P1         |
-| P5        | Persistence traits and SQLite/memory implementations| `agent-knights-store`                                                  | P1         |
-| P6        | Simulator facade, MCP stdio adapter, CLI bin        | `agent-knights-simulator`, `agent-knights-mcp`, `bins/agent-knights-simulator` | P3, P4, P5 |
-| P7        | End-to-end multi-agent validation                   | integration tests                                                      | P6         |
-| P8        | Recording artifacts                                 | `agent-knights-artifacts`, simulator recorder                          | P3, P5     |
-| P9        | Producer stages                                     | `agent-knights-producer`, stage crates                                 | P8         |
-| P10       | Renderer and backends                               | `agent-knights-renderer`, blender/ffmpeg crates                        | P9         |
-| P11       | Deferred hardening and hosted transport             | follow-ups                                                             | P6+        |
+| Milestone | Scope                                                | Crates                                                                         | Depends on |
+| --------- | ---------------------------------------------------- | ------------------------------------------------------------------------------ | ---------- |
+| P0        | Workspace scaffold and dependency boundaries         | all skeletons                                                                  | —          |
+| P1        | Core domain, JWT auth, timeline contracts            | `agent-knights-core`                                                           | P0         |
+| P2        | MTG catalog, deck import, Ironsmith bridge           | `agent-knights-mtg`                                                            | P1         |
+| P3        | Game service, handles, actions, messages, updates    | `agent-knights-game`                                                           | P1, P2     |
+| P4        | Thoughts service and journal                         | `agent-knights-thoughts`                                                       | P1         |
+| P5        | Persistence traits and SQLite/memory implementations | `agent-knights-store`                                                          | P1         |
+| P6        | Simulator facade, MCP stdio adapter, CLI bin         | `agent-knights-simulator`, `agent-knights-mcp`, `bins/agent-knights-simulator` | P3, P4, P5 |
+| P7        | End-to-end multi-agent validation                    | integration tests                                                              | P6         |
+| P8        | Recording artifacts                                  | `agent-knights-artifacts`, simulator recorder                                  | P3, P5     |
+| P9        | Producer stages                                      | `agent-knights-producer`, stage crates                                         | P8         |
+| P10       | Renderer and backends                                | `agent-knights-renderer`, blender/ffmpeg crates                                | P9         |
+| P11       | Deferred hardening and hosted transport              | follow-ups                                                                     | P6+        |
 
 ```mermaid
 graph TD
@@ -50,39 +50,39 @@ Goal: create the nested workspace and encode dependency directions before writin
 
 ### P0.1 Workspace manifests
 
-- [ ] Create root `Cargo.toml` with workspace members for the nested globs:
-  - `crates/shared/agent-knights-*`
-  - `crates/simulator/agent-knights-*`
-  - `crates/simulator/adapters/agent-knights-*`
-  - `crates/producer/agent-knights-*`
-  - `crates/producer/stages/agent-knights-*`
-  - `crates/renderer/agent-knights-*`
-  - `crates/renderer/backends/agent-knights-*`
-  - `bins/*`
-- [ ] Use edition 2024 and centralize shared dependency versions in `[workspace.dependencies]`.
-- [ ] Add `.gitignore` for `target/` and local data/db files.
+- [x] Create root `Cargo.toml` with workspace members for the nested globs:
+    - `crates/shared/agent-knights-*`
+    - `crates/simulator/agent-knights-*`
+    - `crates/simulator/adapters/agent-knights-*`
+    - `crates/producer/agent-knights-*`
+    - `crates/producer/stages/agent-knights-*`
+    - `crates/renderer/agent-knights-*`
+    - `crates/renderer/backends/agent-knights-*`
+    - `bins/*`
+- [x] Use edition 2024 and centralize shared dependency versions in `[workspace.dependencies]`.
+- [x] Add `.gitignore` for `target/` and local data/db files.
 
 ### P0.2 Crate skeletons
 
-- [ ] Create `lib.rs` / `main.rs` skeleton for every crate/package in the PRD layout.
-- [ ] Create thin `bins/` composition-root skeletons.
-- [ ] Wire allowed dependencies up front:
-  - `agent-knights-core`: minimal shared deps only; no subsystem crates.
-  - `agent-knights-mtg`: `core` + Ironsmith/card/deck dependencies.
-  - `agent-knights-artifacts`: serialization/time only; no subsystem crates.
-  - `agent-knights-store`: `core` + `artifacts` + persistence deps.
-  - `agent-knights-thoughts`: `core` only (no `agent-knights-game`).
-  - `agent-knights-game`: `core` + `agent-knights-mtg`.
-  - `agent-knights-simulator`: composes `core`, `mtg`, `game`, `thoughts`, `store`.
-  - `agent-knights-mcp`: `core`, `game`, `thoughts`; never the concrete store.
-  - Producer/renderer crates depend on artifacts, not simulator runtime.
-- [ ] Add crate-level `README.md` or module docs recording each crate's responsibility and forbidden dependencies.
+- [x] Create `lib.rs` / `main.rs` skeleton for every crate/package in the PRD layout.
+- [x] Create thin `bins/` composition-root skeletons.
+- [x] Wire allowed dependencies up front:
+    - `agent-knights-core`: minimal shared deps only; no subsystem crates.
+    - `agent-knights-mtg`: `core` + Ironsmith/card/deck dependencies.
+    - `agent-knights-artifacts`: serialization/time only; no subsystem crates.
+    - `agent-knights-store`: `core` + `artifacts` + persistence deps.
+    - `agent-knights-thoughts`: `core` only (no `agent-knights-game`).
+    - `agent-knights-game`: `core` + `agent-knights-mtg`.
+    - `agent-knights-simulator`: composes `core`, `mtg`, `game`, `thoughts`, `store`.
+    - `agent-knights-mcp`: `core`, `game`, `thoughts`; never the concrete store.
+    - Producer/renderer crates depend on artifacts, not simulator runtime.
+- [x] Add crate-level `README.md` or module docs recording each crate's responsibility and forbidden dependencies.
 
 ### P0.3 Verification
 
-- [ ] `cargo check --workspace` passes.
-- [ ] `cargo test --workspace` passes with empty/placeholder tests.
-- [ ] Confirm the workspace graph with `cargo tree` for the boundary-sensitive crates (`core`, `thoughts`, `mcp`, producer stages).
+- [x] `cargo check --workspace` passes.
+- [x] `cargo test --workspace` passes with empty/placeholder tests.
+- [x] Confirm the workspace graph with `cargo tree` for the boundary-sensitive crates (`core`, `thoughts`, `mcp`, producer stages).
 
 ## P1 — `agent-knights-core`
 
@@ -99,9 +99,9 @@ Goal: shared domain types, typed errors, stateless JWT verification, and timelin
 
 - [ ] Implement claims: `iss`, `game_id`, `role`, optional `seat`, `iat`, `exp`, `jti`.
 - [ ] Implement strict signer/verifier:
-  - HS256 (or chosen single algorithm) strictly validated.
-  - Verify signature, expiry, issuer, `game_id` match, role/seat consistency.
-  - Reject tokens whose role/seat claims are inconsistent or whose game does not match the requested game.
+    - HS256 (or chosen single algorithm) strictly validated.
+    - Verify signature, expiry, issuer, `game_id` match, role/seat consistency.
+    - Reject tokens whose role/seat claims are inconsistent or whose game does not match the requested game.
 - [ ] Add typed token helpers/wrappers (`Token`, `SeatToken`, `SpectatorToken`, `AdminToken`) with redacted `Debug`.
 - [ ] Add signer configuration with issuer, TTL defaults, and signing secret source; support ephemeral per-process secret for local v1.
 - [ ] Tests: valid seat/spectator/admin tokens; wrong game; expired token; wrong algorithm; missing seat claim; seat token trying to become spectator/admin; token for another game.
@@ -111,13 +111,13 @@ Goal: shared domain types, typed errors, stateless JWT verification, and timelin
 - [ ] Role/view types: `SeatRole`, viewer/view selection types, `GameMetadata`, `GameListPage`.
 - [ ] State views: `GameStateView` tagged `Public` / `Seat` / `Full` with zone/player/stack/combat structures needed by the browser and MCP adapter.
 - [ ] Game action domain types:
-  - `PendingGameAction { action_id, seat, kind, prompt, choices/constraints }`.
-  - `GameActionsView` (`Pending`, `Waiting`, terminal status).
-  - `GameActionPayload` typed enum for priority (`action_index`) and all decision shapes: `Boolean`, `Number`, `Text`, `Objects`, `Options`, `Targets`, `Attackers`, `Blockers`, `Distribution`, `Colors`, `Counters`, `Partition`, `Proliferate`, `ManaPayment`.
-  - `SubmissionOutcome`.
+    - `PendingGameAction { action_id, seat, kind, prompt, choices/constraints }`.
+    - `GameActionsView` (`Pending`, `Waiting`, terminal status).
+    - `GameActionPayload` typed enum for priority (`action_index`) and all decision shapes: `Boolean`, `Number`, `Text`, `Objects`, `Options`, `Targets`, `Attackers`, `Blockers`, `Distribution`, `Colors`, `Counters`, `Partition`, `Proliferate`, `ManaPayment`.
+    - `SubmissionOutcome`.
 - [ ] Messaging/update types:
-  - `GameMessage`, `MessagePage`, `MessagePageRequest`, `MessageRoundView`.
-  - `UpdateEvent` (`MessagePosted`, `MessagePriority`, `MessagePriorityExpired`, `MessageRoundClosed`, `GameActionPending`, `GameFinished`), `UpdateBatch`, cursor type.
+    - `GameMessage`, `MessagePage`, `MessagePageRequest`, `MessageRoundView`.
+    - `UpdateEvent` (`MessagePosted`, `MessagePriority`, `MessagePriorityExpired`, `MessageRoundClosed`, `GameActionPending`, `GameFinished`), `UpdateBatch`, cursor type.
 - [ ] History/timeline types: `HistoryEvent`, visibility scope, `HistoryPageRequest`, `HistoryPage`, `ThoughtRecorded`.
 - [ ] Pagination request/response types for games, history, messages, thoughts.
 
@@ -148,11 +148,11 @@ Goal: port reusable MTG/Ironsmith pieces from `mtg-mcp` and expose a typed bridg
 ### P2.2 Engine session bridge
 
 - [ ] Extract an engine-driver boundary in this crate so `agent-knights-game` can be tested without Ironsmith:
-  - spawn a game session from prepared decks/setup/seed/max turns;
-  - receive raw game events/progress/status;
-  - receive blocking decision requests;
-  - receive typed replies for each decision kind;
-  - cancel/shutdown.
+    - spawn a game session from prepared decks/setup/seed/max turns;
+    - receive raw game events/progress/status;
+    - receive blocking decision requests;
+    - receive typed replies for each decision kind;
+    - cancel/shutdown.
 - [ ] Implement the real Ironsmith backend, porting the thread/panic handling patterns from `mtg-mcp/src/core/interactive.rs`.
 - [ ] Keep the engine on its dedicated thread; bridge blocking `DecisionMaker` callbacks to async channels without blocking the Tokio runtime.
 - [ ] Do not port `simulation.rs`, `policy.rs`, or resume/log diagnostics behavior.
@@ -162,8 +162,8 @@ Goal: port reusable MTG/Ironsmith pieces from `mtg-mcp` and expose a typed bridg
 - [ ] Port the decision contexts from `mtg-mcp/src/core/decision.rs` into core domain `PendingGameAction` choices and typed replies.
 - [ ] Replace `serde_json::Value` response parsing with exhaustive conversion from `GameActionPayload` to Ironsmith replies.
 - [ ] Ensure every decision kind round-trips:
-  - priority/action index (including pass as an explicit action index);
-  - boolean, number, text, objects, options, targets, attackers, blockers, distribution, colors, counters, partition, proliferate, mana payment.
+    - priority/action index (including pass as an explicit action index);
+    - boolean, number, text, objects, options, targets, attackers, blockers, distribution, colors, counters, partition, proliferate, mana payment.
 - [ ] Use exhaustive `match` without catch-all arms so new decision kinds fail compilation.
 
 ### P2.4 State and event extraction
@@ -194,9 +194,9 @@ Goal: implement `GameService`, handles, engine lifecycle, game actions, messagin
 ### P3.2 `GameService` and lookups
 
 - [ ] `create_game(setup)`:
-  - validate/resolve decks via `agent-knights-mtg`;
-  - create/start game, persist setup, issue seat/spectator/admin tokens;
-  - return `{ game: GameHandle, seat_tokens, spectator_token, admin_token }` plus public metadata.
+    - validate/resolve decks via `agent-knights-mtg`;
+    - create/start game, persist setup, issue seat/spectator/admin tokens;
+    - return `{ game: GameHandle, seat_tokens, spectator_token, admin_token }` plus public metadata.
 - [ ] `games(page)` returns paginated public metadata sorted newest-first with stable game-id tie-break.
 - [ ] `game(game_id)` returns a handle.
 - [ ] Include config defaults: `max_turns`, `message_timeout_ms` default 30000, signing TTLs.
@@ -208,9 +208,9 @@ Goal: implement `GameService`, handles, engine lifecycle, game actions, messagin
 - [ ] `GameHandle::seat(&SeatToken)` rejects non-seat/wrong-game tokens.
 - [ ] `GameHandle::metadata()` returns public metadata only.
 - [ ] `Viewer::state()` role filtering:
-  - public: public zones/life/board, no hands/libraries;
-  - seat: own hand, scoped state, own pending action, no other hidden info;
-  - spectator/admin: full unredacted state.
+    - public: public zones/life/board, no hands/libraries;
+    - seat: own hand, scoped state, own pending action, no other hidden info;
+    - spectator/admin: full unredacted state.
 - [ ] `Viewer::history(page)` reads the shared timeline with role filtering; includes allowed `ThoughtRecorded` entries.
 - [ ] `Viewer::messages(page)` returns the public board page and current message round view.
 - [ ] Tests: privacy matrix, cross-game token rejection, wrong-role handle rejection, metadata never leaks hidden state.
@@ -221,24 +221,24 @@ Goal: implement `GameService`, handles, engine lifecycle, game actions, messagin
 - [ ] Emit `GameActionPending` only to the pending seat's update stream.
 - [ ] `SeatHandle::get_game_actions()` returns `Pending` / `Waiting` / terminal immediately.
 - [ ] `SeatHandle::submit_game_action(action_id, payload)`:
-  - reject no pending action, stale `action_id`, another seat's pending action, wrong payload kind;
-  - convert via mtg bridge, reply to engine, clear pending;
-  - persist committed action record;
-  - return `SubmissionOutcome`.
+    - reject no pending action, stale `action_id`, another seat's pending action, wrong payload kind;
+    - convert via mtg bridge, reply to engine, clear pending;
+    - persist committed action record;
+    - return `SubmissionOutcome`.
 - [ ] Tests: stale action id, cross-seat submission, payload kind mismatch, pass priority via action index, concurrent submit race resolves to one winner.
 
 ### P3.5 Message board and message priority rounds
 
 - [ ] Implement append-only per-game public message log with monotonic `message_id` and pagination (`after`/`limit`).
 - [ ] Implement message-round state machine independently from the engine:
-  - idle board: any seat `send_message` appends and creates a round whose responder is the next seat after the sender;
-  - only current responder may send or pass;
-  - send resets consecutive-pass count and advances responder;
-  - round closes after all seats pass consecutively since the last message;
-  - core-owned deadline `expires_at = now + message_timeout_ms`;
-  - timeout auto-passes responder, emits `MessagePriorityExpired`, advances normally, and late calls return `MessagePriorityExpired`;
-  - non-responder send returns `NotYourMessagePriority` / round busy as appropriate;
-  - game finish closes active round and rejects new sends with `GameFinished`.
+    - idle board: any seat `send_message` appends and creates a round whose responder is the next seat after the sender;
+    - only current responder may send or pass;
+    - send resets consecutive-pass count and advances responder;
+    - round closes after all seats pass consecutively since the last message;
+    - core-owned deadline `expires_at = now + message_timeout_ms`;
+    - timeout auto-passes responder, emits `MessagePriorityExpired`, advances normally, and late calls return `MessagePriorityExpired`;
+    - non-responder send returns `NotYourMessagePriority` / round busy as appropriate;
+    - game finish closes active round and rejects new sends with `GameFinished`.
 - [ ] Ensure message actions never touch engine state or pending game actions; a seat can hold a pending game action and message priority simultaneously.
 - [ ] Make deadline behavior testable deterministically (Tokio paused time or injected clock).
 - [ ] Tests: idle start, responder rotation, all-pass close, timeout auto-pass, late reply, non-responder rejection, simultaneous action + message prompt, finish closure.
@@ -247,11 +247,11 @@ Goal: implement `GameService`, handles, engine lifecycle, game actions, messagin
 
 - [ ] Implement per-game event sequencing and per-seat filtered update buffers/log.
 - [ ] `SeatHandle::subscribe_updates(after: Option<UpdateCursor>)`:
-  - cancellation-driven stream with no `timeout_ms` in core;
-  - `None` returns initial batch with current status/state plus current pending action/message priority for that seat, without replaying old chat;
-  - `Some(cursor)` replays only events after the cursor, filtered to that seat;
-  - events: public `MessagePosted`, seat-only `MessagePriority`, `MessagePriorityExpired`, `MessageRoundClosed`, seat-only `GameActionPending`, `GameFinished`;
-  - no missed events between cursor creation and subscription (replay from stored event sequence).
+    - cancellation-driven stream with no `timeout_ms` in core;
+    - `None` returns initial batch with current status/state plus current pending action/message priority for that seat, without replaying old chat;
+    - `Some(cursor)` replays only events after the cursor, filtered to that seat;
+    - events: public `MessagePosted`, seat-only `MessagePriority`, `MessagePriorityExpired`, `MessageRoundClosed`, seat-only `GameActionPending`, `GameFinished`;
+    - no missed events between cursor creation and subscription (replay from stored event sequence).
 - [ ] Tests: cursor continuity, filtering per seat, bootstrap semantics, subscriber cancellation/drop, multiple concurrent seats.
 
 ### P3.7 History wiring
@@ -290,11 +290,11 @@ Goal: concrete persistence implementations for the core storage/timeline traits.
 
 - [ ] Implement in-memory store/timeline for local/test use.
 - [ ] Implement SQLite store via `sqlx`:
-  - game setup metadata;
-  - committed game-action log;
-  - timeline/history entries (including `ThoughtRecorded`);
-  - message board entries;
-  - thoughts (if stored separately from timeline).
+    - game setup metadata;
+    - committed game-action log;
+    - timeline/history entries (including `ThoughtRecorded`);
+    - message board entries;
+    - thoughts (if stored separately from timeline).
 - [ ] Keep persistence records/DTOs inside this crate; do not leak row shapes into core.
 - [ ] Ensure append operations assign monotonic sequence values atomically.
 
@@ -326,19 +326,19 @@ Goal: run the local stdio MCP server over the simulator services.
 
 - [ ] Build rmcp stdio server with adapter-owned request/response DTOs and JSON schemas.
 - [ ] Implement exactly the v1 tool set from the PRD:
-  - `create_game`
-  - `list_games`
-  - `get_game`
-  - `get_game_state`
-  - `get_game_history`
-  - `get_game_messages`
-  - `get_game_actions`
-  - `record_thought`
-  - `get_thoughts`
-  - `send_game_message`
-  - `pass_game_message_priority`
-  - `get_game_updates`
-  - `submit_game_action`
+    - `create_game`
+    - `list_games`
+    - `get_game`
+    - `get_game_state`
+    - `get_game_history`
+    - `get_game_messages`
+    - `get_game_actions`
+    - `record_thought`
+    - `get_thoughts`
+    - `send_game_message`
+    - `pass_game_message_priority`
+    - `get_game_updates`
+    - `submit_game_action`
 - [ ] Map tool inputs to handles/core calls exactly as in the PRD table; map core errors to MCP errors.
 - [ ] `get_game_updates` bounds `subscribe_updates` with adapter-level `timeout_ms`; timeout returns an empty batch with unchanged cursor.
 - [ ] Do not expose calls for deferred features (`validate_deck`, `run_simulation`, `get_legal_actions`, etc.).
@@ -347,10 +347,10 @@ Goal: run the local stdio MCP server over the simulator services.
 ### P6.3 CLI bin
 
 - [ ] Implement `bins/agent-knights-simulator`:
-  - default mode serves MCP over stdio;
-  - keep stdout clean for protocol; send logs to stderr;
-  - add `sync-cards` mode ported from `mtg-mcp`;
-  - read config from env/flags (signing secret, store path, cards path, defaults).
+    - default mode serves MCP over stdio;
+    - keep stdout clean for protocol; send logs to stderr;
+    - add `sync-cards` mode ported from `mtg-mcp`;
+    - read config from env/flags (signing secret, store path, cards path, defaults).
 - [ ] Compose `Simulator` + MCP adapter only in the bin.
 - [ ] Smoke test that the binary starts, answers MCP initialize/tools/list, and exits cleanly on stdin close.
 

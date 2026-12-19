@@ -1,0 +1,11 @@
+[package]
+name = "agent-knights-director"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Stage C animation direction using semantic procedures"
+
+[dependencies]
+agent-knights-artifacts = { path = "../../../shared/agent-knights-artifacts" }

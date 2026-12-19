@@ -1,0 +1,43 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/shared/agent-knights-*",
+    "crates/simulator/agent-knights-*",
+    "crates/simulator/adapters/agent-knights-*",
+    "crates/producer/agent-knights-*",
+    "crates/producer/stages/agent-knights-*",
+    "crates/renderer/agent-knights-*",
+    "crates/renderer/backends/agent-knights-*",
+    "bins/*",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/btarr101/mono"
+
+[workspace.dependencies]
+anyhow = "1"
+async-trait = "0.1"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.6.1", features = ["derive"] }
+dotenvy = "0.15.7"
+futures-util = "0.3"
+parking_lot = "0.12"
+reqwest = { version = "0.13.4", features = ["json", "stream"] }
+rmcp = { version = "3.16.0", features = ["transport-io"] }
+schemars = "1.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.9.0", features = ["runtime-tokio", "sqlite"] }
+thiserror = "2"
+tokio = { version = "1", features = [
+    "fs",
+    "io-util",
+    "macros",
+    "rt-multi-thread",
+    "sync",
+    "time",
+] }
+uuid = { version = "1", features = ["v4"] }

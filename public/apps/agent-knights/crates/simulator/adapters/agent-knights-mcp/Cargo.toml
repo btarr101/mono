@@ -1,0 +1,13 @@
+[package]
+name = "agent-knights-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "MCP stdio adapter exposing simulator services as tools"
+
+[dependencies]
+agent-knights-core = { path = "../../../shared/agent-knights-core" }
+agent-knights-game = { path = "../../agent-knights-game" }
+agent-knights-thoughts = { path = "../../agent-knights-thoughts" }

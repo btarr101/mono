@@ -1,0 +1,15 @@
+[package]
+name = "agent-knights-simulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Simulator facade composing game, thoughts, timeline, and persistence"
+
+[dependencies]
+agent-knights-core = { path = "../../shared/agent-knights-core" }
+agent-knights-mtg = { path = "../../shared/agent-knights-mtg" }
+agent-knights-store = { path = "../../shared/agent-knights-store" }
+agent-knights-game = { path = "../agent-knights-game" }
+agent-knights-thoughts = { path = "../agent-knights-thoughts" }

@@ -1,0 +1,15 @@
+[package]
+name = "agent-knights-renderer-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Standalone Agent Knights renderer CLI."
+
+[[bin]]
+name = "agent-knights-renderer"
+path = "src/main.rs"
+
+[dependencies]
+agent-knights-renderer = { path = "../../crates/renderer/agent-knights-renderer" }

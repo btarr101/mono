@@ -1,0 +1,8 @@
+[package]
+name = "agent-knights-artifacts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Versioned artifact schemas shared across simulator, producer, and renderer"

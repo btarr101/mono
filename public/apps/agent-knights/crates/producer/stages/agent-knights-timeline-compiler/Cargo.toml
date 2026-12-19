@@ -1,0 +1,11 @@
+[package]
+name = "agent-knights-timeline-compiler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Stage D deterministic animation timeline compiler"
+
+[dependencies]
+agent-knights-artifacts = { path = "../../../shared/agent-knights-artifacts" }

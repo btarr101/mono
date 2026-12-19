@@ -1,0 +1,16 @@
+[package]
+name = "agent-knights-simulator-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Standalone Agent Knights simulator CLI."
+
+[[bin]]
+name = "agent-knights-simulator"
+path = "src/main.rs"
+
+[dependencies]
+agent-knights-mcp = { path = "../../crates/simulator/adapters/agent-knights-mcp" }
+agent-knights-simulator = { path = "../../crates/simulator/agent-knights-simulator" }

@@ -1,0 +1,15 @@
+[package]
+name = "agent-knights-producer-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Standalone Agent Knights producer CLI."
+
+[[bin]]
+name = "agent-knights-producer"
+path = "src/main.rs"
+
+[dependencies]
+agent-knights-producer = { path = "../../crates/producer/agent-knights-producer" }
