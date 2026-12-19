@@ -1,0 +1,760 @@
+use std::str::FromStr;
+
+use agent_knights_core::{
+    AttackTargetInput, AttackerInput, BlockerInput, CoreError, CounterAllocationInput, DistributionInput, GameActionPayload,
+    GameHistoryEvent, GameId, GameMetadata, GameObjectId, GameOutcome, GameSetup, GameStatus, HistoryPayload, ManaPaymentAction,
+    ManaPaymentInput, ProliferateInput, SeatId, SeatMetadata, TargetInput, ThoughtId, ThoughtRecorded,
+};
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::error::storage_error;
+
+fn dto_error(error: impl std::fmt::Display) -> CoreError { storage_error("persistence record conversion failed", error) }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum GameStatusDto {
+    Running,
+    Finished,
+    Aborted,
+}
+
+impl From<GameStatus> for GameStatusDto {
+    fn from(status: GameStatus) -> Self {
+        match status {
+            GameStatus::Running => GameStatusDto::Running,
+            GameStatus::Finished => GameStatusDto::Finished,
+            GameStatus::Aborted => GameStatusDto::Aborted,
+        }
+    }
+}
+
+impl From<GameStatusDto> for GameStatus {
+    fn from(status: GameStatusDto) -> Self {
+        match status {
+            GameStatusDto::Running => GameStatus::Running,
+            GameStatusDto::Finished => GameStatus::Finished,
+            GameStatusDto::Aborted => GameStatus::Aborted,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum GameOutcomeDto {
+    Winner { seat: usize, reason: String },
+    Draw { reason: String },
+}
+
+impl From<&GameOutcome> for GameOutcomeDto {
+    fn from(outcome: &GameOutcome) -> Self {
+        match outcome {
+            GameOutcome::Winner { seat, reason } => GameOutcomeDto::Winner {
+                seat: seat.index(),
+                reason: reason.clone(),
+            },
+            GameOutcome::Draw { reason } => GameOutcomeDto::Draw { reason: reason.clone() },
+        }
+    }
+}
+
+impl From<GameOutcomeDto> for GameOutcome {
+    fn from(outcome: GameOutcomeDto) -> Self {
+        match outcome {
+            GameOutcomeDto::Winner { seat, reason } => GameOutcome::Winner {
+                seat: SeatId::from_index(seat),
+                reason,
+            },
+            GameOutcomeDto::Draw { reason } => GameOutcome::Draw { reason },
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SeatMetadataDto {
+    pub seat: usize,
+    pub player_name: String,
+    pub deck_name: String,
+    pub commanders: Vec<String>,
+}
+
+impl From<&SeatMetadata> for SeatMetadataDto {
+    fn from(seat: &SeatMetadata) -> Self {
+        Self {
+            seat: seat.seat.index(),
+            player_name: seat.player_name.clone(),
+            deck_name: seat.deck_name.clone(),
+            commanders: seat.commanders.clone(),
+        }
+    }
+}
+
+impl From<SeatMetadataDto> for SeatMetadata {
+    fn from(seat: SeatMetadataDto) -> Self {
+        Self {
+            seat: SeatId::from_index(seat.seat),
+            player_name: seat.player_name,
+            deck_name: seat.deck_name,
+            commanders: seat.commanders,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GameMetadataDto {
+    pub game_id: String,
+    pub status: GameStatusDto,
+    pub turn: u32,
+    pub phase: String,
+    pub step: Option<String>,
+    pub active_seat: Option<usize>,
+    pub priority_seat: Option<usize>,
+    pub pending_seat: Option<usize>,
+    pub seats: Vec<SeatMetadataDto>,
+    pub outcome: Option<GameOutcomeDto>,
+    pub error: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl From<&GameMetadata> for GameMetadataDto {
+    fn from(metadata: &GameMetadata) -> Self {
+        Self {
+            game_id: metadata.game_id.to_string(),
+            status: GameStatusDto::from(metadata.status),
+            turn: metadata.turn,
+            phase: metadata.phase.clone(),
+            step: metadata.step.clone(),
+            active_seat: metadata.active_seat.map(SeatId::index),
+            priority_seat: metadata.priority_seat.map(SeatId::index),
+            pending_seat: metadata.pending_seat.map(SeatId::index),
+            seats: metadata.seats.iter().map(SeatMetadataDto::from).collect(),
+            outcome: metadata.outcome.as_ref().map(GameOutcomeDto::from),
+            error: metadata.error.clone(),
+            created_at: metadata.created_at,
+            updated_at: metadata.updated_at,
+        }
+    }
+}
+
+impl TryFrom<GameMetadataDto> for GameMetadata {
+    type Error = CoreError;
+
+    fn try_from(metadata: GameMetadataDto) -> Result<Self, Self::Error> {
+        Ok(Self {
+            game_id: GameId::from_str(&metadata.game_id).map_err(dto_error)?,
+            status: GameStatus::from(metadata.status),
+            turn: metadata.turn,
+            phase: metadata.phase,
+            step: metadata.step,
+            active_seat: metadata.active_seat.map(SeatId::from_index),
+            priority_seat: metadata.priority_seat.map(SeatId::from_index),
+            pending_seat: metadata.pending_seat.map(SeatId::from_index),
+            seats: metadata.seats.into_iter().map(SeatMetadata::from).collect(),
+            outcome: metadata.outcome.map(GameOutcome::from),
+            error: metadata.error,
+            created_at: metadata.created_at,
+            updated_at: metadata.updated_at,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GameSetupDto {
+    pub decks: Vec<String>,
+    pub deck_names: Option<Vec<String>>,
+    pub player_names: Option<Vec<String>>,
+    pub base_seed: Option<u64>,
+    pub max_turns: Option<u32>,
+    pub message_timeout_ms: Option<i64>,
+}
+
+impl From<&GameSetup> for GameSetupDto {
+    fn from(setup: &GameSetup) -> Self {
+        Self {
+            decks: setup.decks.clone(),
+            deck_names: setup.deck_names.clone(),
+            player_names: setup.player_names.clone(),
+            base_seed: setup.base_seed,
+            max_turns: setup.max_turns,
+            message_timeout_ms: setup.message_timeout.map(|duration| duration.num_milliseconds()),
+        }
+    }
+}
+
+impl From<GameSetupDto> for GameSetup {
+    fn from(setup: GameSetupDto) -> Self {
+        Self {
+            decks: setup.decks,
+            deck_names: setup.deck_names,
+            player_names: setup.player_names,
+            base_seed: setup.base_seed,
+            max_turns: setup.max_turns,
+            message_timeout: setup.message_timeout_ms.map(Duration::milliseconds),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum GameActionPayloadDto {
+    Priority { action_index: usize },
+    Boolean(bool),
+    Number(u32),
+    Text(String),
+    Objects(Vec<u64>),
+    Options(Vec<usize>),
+    Targets(Vec<TargetInputDto>),
+    Attackers(Vec<AttackerInputDto>),
+    Blockers(Vec<BlockerInputDto>),
+    Distribution(Vec<DistributionInputDto>),
+    Colors(Vec<String>),
+    Counters(Vec<CounterAllocationInputDto>),
+    Partition(Vec<u64>),
+    Proliferate(ProliferateInputDto),
+    ManaPayment(ManaPaymentInputDto),
+}
+
+impl From<&GameActionPayload> for GameActionPayloadDto {
+    fn from(payload: &GameActionPayload) -> Self {
+        match payload {
+            GameActionPayload::Priority { action_index } => GameActionPayloadDto::Priority {
+                action_index: *action_index,
+            },
+            GameActionPayload::Boolean(value) => GameActionPayloadDto::Boolean(*value),
+            GameActionPayload::Number(value) => GameActionPayloadDto::Number(*value),
+            GameActionPayload::Text(value) => GameActionPayloadDto::Text(value.clone()),
+            GameActionPayload::Objects(objects) => {
+                GameActionPayloadDto::Objects(objects.iter().map(|object| object.raw()).collect())
+            }
+            GameActionPayload::Options(options) => GameActionPayloadDto::Options(options.clone()),
+            GameActionPayload::Targets(targets) => {
+                GameActionPayloadDto::Targets(targets.iter().map(TargetInputDto::from).collect())
+            }
+            GameActionPayload::Attackers(attackers) => {
+                GameActionPayloadDto::Attackers(attackers.iter().map(AttackerInputDto::from).collect())
+            }
+            GameActionPayload::Blockers(blockers) => {
+                GameActionPayloadDto::Blockers(blockers.iter().map(BlockerInputDto::from).collect())
+            }
+            GameActionPayload::Distribution(distribution) => {
+                GameActionPayloadDto::Distribution(distribution.iter().map(DistributionInputDto::from).collect())
+            }
+            GameActionPayload::Colors(colors) => GameActionPayloadDto::Colors(colors.clone()),
+            GameActionPayload::Counters(counters) => {
+                GameActionPayloadDto::Counters(counters.iter().map(CounterAllocationInputDto::from).collect())
+            }
+            GameActionPayload::Partition(objects) => {
+                GameActionPayloadDto::Partition(objects.iter().map(|object| object.raw()).collect())
+            }
+            GameActionPayload::Proliferate(proliferate) => {
+                GameActionPayloadDto::Proliferate(ProliferateInputDto::from(proliferate))
+            }
+            GameActionPayload::ManaPayment(payment) => GameActionPayloadDto::ManaPayment(ManaPaymentInputDto::from(payment)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum TargetInputDto {
+    Player { seat: usize },
+    Object { object_id: u64 },
+}
+
+impl From<&TargetInput> for TargetInputDto {
+    fn from(target: &TargetInput) -> Self {
+        match target {
+            TargetInput::Player { seat } => TargetInputDto::Player { seat: seat.index() },
+            TargetInput::Object { object_id } => TargetInputDto::Object {
+                object_id: object_id.raw(),
+            },
+        }
+    }
+}
+
+impl From<TargetInputDto> for TargetInput {
+    fn from(target: TargetInputDto) -> Self {
+        match target {
+            TargetInputDto::Player { seat } => TargetInput::Player {
+                seat: SeatId::from_index(seat),
+            },
+            TargetInputDto::Object { object_id } => TargetInput::Object {
+                object_id: GameObjectId::from_raw(object_id),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum AttackTargetInputDto {
+    Player { seat: usize },
+    Planeswalker { object_id: u64 },
+    Battle { object_id: u64 },
+}
+
+impl From<&AttackTargetInput> for AttackTargetInputDto {
+    fn from(target: &AttackTargetInput) -> Self {
+        match target {
+            AttackTargetInput::Player { seat } => AttackTargetInputDto::Player { seat: seat.index() },
+            AttackTargetInput::Planeswalker { object_id } => AttackTargetInputDto::Planeswalker {
+                object_id: object_id.raw(),
+            },
+            AttackTargetInput::Battle { object_id } => AttackTargetInputDto::Battle {
+                object_id: object_id.raw(),
+            },
+        }
+    }
+}
+
+impl From<AttackTargetInputDto> for AttackTargetInput {
+    fn from(target: AttackTargetInputDto) -> Self {
+        match target {
+            AttackTargetInputDto::Player { seat } => AttackTargetInput::Player {
+                seat: SeatId::from_index(seat),
+            },
+            AttackTargetInputDto::Planeswalker { object_id } => AttackTargetInput::Planeswalker {
+                object_id: GameObjectId::from_raw(object_id),
+            },
+            AttackTargetInputDto::Battle { object_id } => AttackTargetInput::Battle {
+                object_id: GameObjectId::from_raw(object_id),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AttackerInputDto {
+    pub creature: u64,
+    pub target: AttackTargetInputDto,
+}
+
+impl From<&AttackerInput> for AttackerInputDto {
+    fn from(attacker: &AttackerInput) -> Self {
+        Self {
+            creature: attacker.creature.raw(),
+            target: AttackTargetInputDto::from(&attacker.target),
+        }
+    }
+}
+
+impl From<AttackerInputDto> for AttackerInput {
+    fn from(attacker: AttackerInputDto) -> Self {
+        Self {
+            creature: GameObjectId::from_raw(attacker.creature),
+            target: AttackTargetInput::from(attacker.target),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BlockerInputDto {
+    pub blocker: u64,
+    pub attacker: u64,
+}
+
+impl From<&BlockerInput> for BlockerInputDto {
+    fn from(blocker: &BlockerInput) -> Self {
+        Self {
+            blocker: blocker.blocker.raw(),
+            attacker: blocker.attacker.raw(),
+        }
+    }
+}
+
+impl From<BlockerInputDto> for BlockerInput {
+    fn from(blocker: BlockerInputDto) -> Self {
+        Self {
+            blocker: GameObjectId::from_raw(blocker.blocker),
+            attacker: GameObjectId::from_raw(blocker.attacker),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DistributionInputDto {
+    pub target: TargetInputDto,
+    pub amount: u32,
+}
+
+impl From<&DistributionInput> for DistributionInputDto {
+    fn from(distribution: &DistributionInput) -> Self {
+        Self {
+            target: TargetInputDto::from(&distribution.target),
+            amount: distribution.amount,
+        }
+    }
+}
+
+impl From<DistributionInputDto> for DistributionInput {
+    fn from(distribution: DistributionInputDto) -> Self {
+        Self {
+            target: TargetInput::from(distribution.target),
+            amount: distribution.amount,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CounterAllocationInputDto {
+    pub index: usize,
+    pub count: u32,
+}
+
+impl From<&CounterAllocationInput> for CounterAllocationInputDto {
+    fn from(counter: &CounterAllocationInput) -> Self {
+        Self {
+            index: counter.index,
+            count: counter.count,
+        }
+    }
+}
+
+impl From<CounterAllocationInputDto> for CounterAllocationInput {
+    fn from(counter: CounterAllocationInputDto) -> Self {
+        Self {
+            index: counter.index,
+            count: counter.count,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ProliferateInputDto {
+    pub permanents: Vec<u64>,
+    pub players: Vec<usize>,
+}
+
+impl From<&ProliferateInput> for ProliferateInputDto {
+    fn from(proliferate: &ProliferateInput) -> Self {
+        Self {
+            permanents: proliferate.permanents.iter().map(|object| object.raw()).collect(),
+            players: proliferate.players.iter().map(|seat| seat.index()).collect(),
+        }
+    }
+}
+
+impl From<ProliferateInputDto> for ProliferateInput {
+    fn from(proliferate: ProliferateInputDto) -> Self {
+        Self {
+            permanents: proliferate.permanents.into_iter().map(GameObjectId::from_raw).collect(),
+            players: proliferate.players.into_iter().map(SeatId::from_index).collect(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum ManaPaymentActionDto {
+    Confirm,
+    Cancel,
+    Activate,
+}
+
+impl From<ManaPaymentAction> for ManaPaymentActionDto {
+    fn from(action: ManaPaymentAction) -> Self {
+        match action {
+            ManaPaymentAction::Confirm => ManaPaymentActionDto::Confirm,
+            ManaPaymentAction::Cancel => ManaPaymentActionDto::Cancel,
+            ManaPaymentAction::Activate => ManaPaymentActionDto::Activate,
+        }
+    }
+}
+
+impl From<ManaPaymentActionDto> for ManaPaymentAction {
+    fn from(action: ManaPaymentActionDto) -> Self {
+        match action {
+            ManaPaymentActionDto::Confirm => ManaPaymentAction::Confirm,
+            ManaPaymentActionDto::Cancel => ManaPaymentAction::Cancel,
+            ManaPaymentActionDto::Activate => ManaPaymentAction::Activate,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ManaPaymentInputDto {
+    pub action: ManaPaymentActionDto,
+    pub source: Option<u64>,
+    pub ability_index: Option<usize>,
+}
+
+impl From<&ManaPaymentInput> for ManaPaymentInputDto {
+    fn from(payment: &ManaPaymentInput) -> Self {
+        Self {
+            action: ManaPaymentActionDto::from(payment.action),
+            source: payment.source.map(|object| object.raw()),
+            ability_index: payment.ability_index,
+        }
+    }
+}
+
+impl From<ManaPaymentInputDto> for ManaPaymentInput {
+    fn from(payment: ManaPaymentInputDto) -> Self {
+        Self {
+            action: ManaPaymentAction::from(payment.action),
+            source: payment.source.map(GameObjectId::from_raw),
+            ability_index: payment.ability_index,
+        }
+    }
+}
+
+impl TryFrom<GameActionPayloadDto> for GameActionPayload {
+    type Error = CoreError;
+
+    fn try_from(payload: GameActionPayloadDto) -> Result<Self, Self::Error> {
+        Ok(match payload {
+            GameActionPayloadDto::Priority { action_index } => GameActionPayload::Priority { action_index },
+            GameActionPayloadDto::Boolean(value) => GameActionPayload::Boolean(value),
+            GameActionPayloadDto::Number(value) => GameActionPayload::Number(value),
+            GameActionPayloadDto::Text(value) => GameActionPayload::Text(value),
+            GameActionPayloadDto::Objects(objects) => {
+                GameActionPayload::Objects(objects.into_iter().map(GameObjectId::from_raw).collect())
+            }
+            GameActionPayloadDto::Options(options) => GameActionPayload::Options(options),
+            GameActionPayloadDto::Targets(targets) => {
+                GameActionPayload::Targets(targets.into_iter().map(TargetInput::from).collect())
+            }
+            GameActionPayloadDto::Attackers(attackers) => {
+                GameActionPayload::Attackers(attackers.into_iter().map(AttackerInput::from).collect())
+            }
+            GameActionPayloadDto::Blockers(blockers) => {
+                GameActionPayload::Blockers(blockers.into_iter().map(BlockerInput::from).collect())
+            }
+            GameActionPayloadDto::Distribution(distribution) => {
+                GameActionPayload::Distribution(distribution.into_iter().map(DistributionInput::from).collect())
+            }
+            GameActionPayloadDto::Colors(colors) => GameActionPayload::Colors(colors),
+            GameActionPayloadDto::Counters(counters) => {
+                GameActionPayload::Counters(counters.into_iter().map(CounterAllocationInput::from).collect())
+            }
+            GameActionPayloadDto::Partition(objects) => {
+                GameActionPayload::Partition(objects.into_iter().map(GameObjectId::from_raw).collect())
+            }
+            GameActionPayloadDto::Proliferate(proliferate) => GameActionPayload::Proliferate(ProliferateInput::from(proliferate)),
+            GameActionPayloadDto::ManaPayment(payment) => GameActionPayload::ManaPayment(ManaPaymentInput::from(payment)),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GameHistoryEventDto {
+    pub turn: u32,
+    pub phase: Option<String>,
+    pub kind: String,
+    pub actor: Option<usize>,
+    pub object: Option<String>,
+    pub source: Option<String>,
+    pub summary: String,
+}
+
+impl From<&GameHistoryEvent> for GameHistoryEventDto {
+    fn from(event: &GameHistoryEvent) -> Self {
+        Self {
+            turn: event.turn,
+            phase: event.phase.clone(),
+            kind: event.kind.clone(),
+            actor: event.actor.map(SeatId::index),
+            object: event.object.clone(),
+            source: event.source.clone(),
+            summary: event.summary.clone(),
+        }
+    }
+}
+
+impl From<GameHistoryEventDto> for GameHistoryEvent {
+    fn from(event: GameHistoryEventDto) -> Self {
+        Self {
+            turn: event.turn,
+            phase: event.phase,
+            kind: event.kind,
+            actor: event.actor.map(SeatId::from_index),
+            object: event.object,
+            source: event.source,
+            summary: event.summary,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ThoughtRecordedDto {
+    pub thought_id: u64,
+    pub seat: usize,
+    pub text: String,
+    pub created_at: DateTime<Utc>,
+}
+
+impl From<&ThoughtRecorded> for ThoughtRecordedDto {
+    fn from(thought: &ThoughtRecorded) -> Self {
+        Self {
+            thought_id: thought.thought_id.raw(),
+            seat: thought.seat.index(),
+            text: thought.text.clone(),
+            created_at: thought.created_at,
+        }
+    }
+}
+
+impl From<ThoughtRecordedDto> for ThoughtRecorded {
+    fn from(thought: ThoughtRecordedDto) -> Self {
+        Self {
+            thought_id: ThoughtId::from_raw(thought.thought_id),
+            seat: SeatId::from_index(thought.seat),
+            text: thought.text,
+            created_at: thought.created_at,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum HistoryPayloadDto {
+    Game(GameHistoryEventDto),
+    ThoughtRecorded(ThoughtRecordedDto),
+}
+
+impl From<&HistoryPayload> for HistoryPayloadDto {
+    fn from(payload: &HistoryPayload) -> Self {
+        match payload {
+            HistoryPayload::Game(event) => HistoryPayloadDto::Game(GameHistoryEventDto::from(event)),
+            HistoryPayload::ThoughtRecorded(thought) => HistoryPayloadDto::ThoughtRecorded(ThoughtRecordedDto::from(thought)),
+        }
+    }
+}
+
+impl From<HistoryPayloadDto> for HistoryPayload {
+    fn from(payload: HistoryPayloadDto) -> Self {
+        match payload {
+            HistoryPayloadDto::Game(event) => HistoryPayload::Game(GameHistoryEvent::from(event)),
+            HistoryPayloadDto::ThoughtRecorded(thought) => HistoryPayload::ThoughtRecorded(ThoughtRecorded::from(thought)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+
+    use super::*;
+
+    fn round_trip_payload(payload: GameActionPayload) {
+        let serialized = serde_json::to_string(&GameActionPayloadDto::from(&payload)).unwrap();
+        let dto: GameActionPayloadDto = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(GameActionPayload::try_from(dto).unwrap(), payload);
+    }
+
+    #[test]
+    fn action_payload_dto_round_trips_every_kind() {
+        let object = GameObjectId::from_raw;
+        let seat = SeatId::from_index;
+        for payload in [
+            GameActionPayload::Priority { action_index: 3 },
+            GameActionPayload::Boolean(true),
+            GameActionPayload::Number(7),
+            GameActionPayload::Text("Sol Ring".to_owned()),
+            GameActionPayload::Objects(vec![object(1), object(2)]),
+            GameActionPayload::Options(vec![0, 2]),
+            GameActionPayload::Targets(vec![
+                TargetInput::Player { seat: seat(1) },
+                TargetInput::Object { object_id: object(6) },
+            ]),
+            GameActionPayload::Attackers(vec![
+                AttackerInput {
+                    creature: object(4),
+                    target: AttackTargetInput::Player { seat: seat(2) },
+                },
+                AttackerInput {
+                    creature: object(5),
+                    target: AttackTargetInput::Planeswalker { object_id: object(8) },
+                },
+                AttackerInput {
+                    creature: object(6),
+                    target: AttackTargetInput::Battle { object_id: object(9) },
+                },
+            ]),
+            GameActionPayload::Blockers(vec![BlockerInput {
+                blocker: object(1),
+                attacker: object(2),
+            }]),
+            GameActionPayload::Distribution(vec![DistributionInput {
+                target: TargetInput::Player { seat: seat(0) },
+                amount: 3,
+            }]),
+            GameActionPayload::Colors(vec!["R".to_owned()]),
+            GameActionPayload::Counters(vec![CounterAllocationInput { index: 2, count: 4 }]),
+            GameActionPayload::Partition(vec![object(3), object(4)]),
+            GameActionPayload::Proliferate(ProliferateInput {
+                permanents: vec![object(5)],
+                players: vec![seat(1)],
+            }),
+            GameActionPayload::ManaPayment(ManaPaymentInput {
+                action: ManaPaymentAction::Cancel,
+                source: Some(object(7)),
+                ability_index: Some(2),
+            }),
+        ] {
+            round_trip_payload(payload);
+        }
+    }
+
+    #[test]
+    fn game_record_and_history_dtos_round_trip() {
+        let now = Utc::now();
+        let game_id = GameId::new();
+        let seat = SeatId::from_index(0);
+        let metadata = GameMetadata {
+            game_id,
+            status: GameStatus::Finished,
+            turn: 4,
+            phase: "main_1".to_owned(),
+            step: Some("precombat_main".to_owned()),
+            active_seat: Some(seat),
+            priority_seat: Some(seat),
+            pending_seat: None,
+            seats: vec![SeatMetadata {
+                seat,
+                player_name: "player".to_owned(),
+                deck_name: "deck".to_owned(),
+                commanders: vec!["Isamaru, Hound of Konda".to_owned()],
+            }],
+            outcome: Some(GameOutcome::Winner {
+                seat,
+                reason: "damage".to_owned(),
+            }),
+            error: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let metadata_json = serde_json::to_string(&GameMetadataDto::from(&metadata)).unwrap();
+        let metadata_dto: GameMetadataDto = serde_json::from_str(&metadata_json).unwrap();
+        assert_eq!(GameMetadata::try_from(metadata_dto).unwrap(), metadata);
+
+        let setup = GameSetup {
+            decks: vec!["1 Isamaru, Hound of Konda".to_owned()],
+            deck_names: Some(vec!["Isamaru".to_owned()]),
+            player_names: Some(vec!["player".to_owned()]),
+            base_seed: Some(7),
+            max_turns: Some(20),
+            message_timeout: Some(Duration::milliseconds(1500)),
+        };
+        let setup_json = serde_json::to_string(&GameSetupDto::from(&setup)).unwrap();
+        let setup_dto: GameSetupDto = serde_json::from_str(&setup_json).unwrap();
+        assert_eq!(GameSetup::from(setup_dto), setup);
+
+        for payload in [
+            HistoryPayload::Game(GameHistoryEvent {
+                turn: 2,
+                phase: Some("main_1".to_owned()),
+                kind: "cast".to_owned(),
+                actor: Some(seat),
+                object: Some("Sol Ring".to_owned()),
+                source: Some("hand".to_owned()),
+                summary: "cast Sol Ring".to_owned(),
+            }),
+            HistoryPayload::ThoughtRecorded(ThoughtRecorded {
+                thought_id: ThoughtId::from_raw(4),
+                seat,
+                text: "keep mana open".to_owned(),
+                created_at: now,
+            }),
+        ] {
+            let payload_json = serde_json::to_string(&HistoryPayloadDto::from(&payload)).unwrap();
+            let payload_dto: HistoryPayloadDto = serde_json::from_str(&payload_json).unwrap();
+            assert_eq!(HistoryPayload::from(payload_dto), payload);
+        }
+    }
+}

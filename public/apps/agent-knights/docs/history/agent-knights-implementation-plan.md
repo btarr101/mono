@@ -287,27 +287,27 @@ Goal: concrete persistence implementations for the core storage/timeline traits.
 
 ### P5.1 Implementations
 
-- [ ] Implement in-memory store/timeline for local/test use.
-- [ ] Implement SQLite store via `sqlx`:
+- [x] Implement in-memory store/timeline for local/test use.
+- [x] Implement SQLite store via `rusqlite` (sync traits; `sqlx` is async-only and would need a worker-thread bridge):
     - game setup metadata;
     - committed game-action log;
     - timeline/history entries (including `ThoughtRecorded`);
     - message board entries;
-    - thoughts (if stored separately from timeline).
-- [ ] Keep persistence records/DTOs inside this crate; do not leak row shapes into core.
-- [ ] Ensure append operations assign monotonic sequence values atomically.
+    - thoughts (stored separately from timeline).
+- [x] Keep persistence records/DTOs inside this crate; do not leak row shapes into core.
+- [x] Ensure append operations assign monotonic sequence values atomically.
 
 ### P5.2 Schema and migrations
 
-- [ ] Add SQLite schema/migration setup and a configurable database path.
-- [ ] Keep no resume/replay API in this milestone; document that restart drops live games and chat unless replay is added later.
+- [x] Add SQLite schema/migration setup (`PRAGMA user_version`, transactional first migration) and a configurable database path.
+- [x] Keep no resume/replay API in this milestone; document that restart drops live games and chat unless replay is added later.
 
 ### P5.3 Tests
 
-- [ ] Memory and SQLite implementations pass the same contract tests.
-- [ ] Pagination/order/id tie-break tests.
-- [ ] Concurrent append sequence test.
-- [ ] Store failure propagates as typed core/storage error without corrupting live game state.
+- [x] Memory and SQLite implementations pass the same contract tests.
+- [x] Pagination/order/id tie-break tests.
+- [x] Concurrent append sequence test.
+- [x] Store failure propagates as typed core/storage error without corrupting live game state.
 
 ## P6 — Simulator facade, MCP adapter, and CLI
 
@@ -471,3 +471,4 @@ Goal: scale a hosted deployment past one node without replicating live game stat
 - Simulator facade: the PRD layout comment mentions `create_game/run_game/get_game_state`; v1 implements these through `GameService`/handles with no batch `run_game`. Update the PRD comment when touching it.
 - Shared timeline: `GameService` and `ThoughtService` must receive the same timeline instance (wired by `Simulator`) but remain independent crates.
 - Adapter serialization: core domain types stay transport-free; MCP DTOs and JSON shapes live in `agent-knights-mcp`, and store row formats live in `agent-knights-store`.
+- SQLite driver: the store uses `rusqlite` rather than `sqlx` because the core storage/timeline traits are synchronous; bridging async `sqlx` would add a worker thread and per-call channel round-trips. SQLite is local/single-writer for v1; a shared Postgres store can land later for multi-node deployments (see P12).

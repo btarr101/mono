@@ -2,14 +2,49 @@
 
 > Concrete persistence implementations for Agent Knights.
 
-Implements the shared game, timeline, thought, message, and artifact storage traits (SQLite/file/in-memory) defined outside this crate.
+Implements the core `GameStore`, `GameTimeline`, `MessageStore`, and `ThoughtStore` traits with an in-memory store for local/test use and a SQLite store for durable single-host persistence.
 
 ## Boundaries
 
 - Depends on `agent-knights-core` and `agent-knights-artifacts`.
 - Adapters never depend directly on this crate; the simulator facade composes it.
-- Persisted records stay private to this crate.
+- Persisted records/DTOs and row shapes stay private to this crate; core domain types stay transport/serde-free.
 
-## Status
+## API
 
-Placeholder crate; implementation lands in milestone P5. See `docs/history/agent-knights-implementation-plan.md`.
+- `MemoryStore::new()` — in-memory implementations of all store/timeline traits; timeline delegates to core `InMemoryGameTimeline`.
+- `SqliteStore::open(path)` — opens/creates a SQLite database, sets a busy timeout, and applies migrations (`PRAGMA user_version`).
+- `SqliteStore::open_in_memory()` — ephemeral SQLite database for tests.
+
+A single `SqliteStore` or `MemoryStore` can be shared as `Arc` and passed to `GameService` and `ThoughtService` as their timeline/store handles.
+
+## Persistence model
+
+- Live games remain in memory in `GameService`; persistence is write-through and does not imply resume/replay yet. Restarting the process drops live games and chat unless replay is added later.
+- Tables: `games` (setup + metadata), `game_actions` (committed action log), `timeline_events` (history/thought events with visibility and SQL-queryable thought keys), `messages`, and `thoughts`.
+- Timeline `seq` is assigned atomically per game inside an immediate transaction; concurrent appends get unique monotonic sequences.
+- Timestamps are stored as fixed-width UTC RFC3339 strings to preserve nanoseconds; JSON payload columns use private DTOs (`src/dto.rs`).
+- Store failures map to `CoreError::Storage` without mutating other tables.
+
+## Migrations
+
+`migrations/0001_init.sql` is embedded via `include_str!` and applied transactionally when `PRAGMA user_version` is below `schema.rs::SCHEMA_VERSION`. A database with a newer schema version fails with a typed storage error.
+
+## Modules
+
+| Module   | Contents                                                                |
+| -------- | ----------------------------------------------------------------------- |
+| `memory` | `MemoryStore` implementing the store and timeline traits                |
+| `sqlite` | `SqliteStore`, trait implementations, row mapping, timestamp/ID helpers |
+| `schema` | Schema version constant and transactional migration runner              |
+| `dto`    | Private serde persistence DTOs and core conversions                     |
+| `error`  | `CoreError::Storage` mapping helper                                     |
+
+## Testing
+
+```bash
+cargo test -p agent-knights-store
+cargo fmt --all --check
+```
+
+Memory and SQLite (in-memory and file-backed) run the same contract tests for game records, timeline visibility/pagination, messages, and thoughts, plus concurrent timeline sequence and store-failure tests.
