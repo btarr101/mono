@@ -11,5 +11,19 @@
     },
     "edit_predictions": {
         "mode": "subtle"
+    },
+    "context_servers": {
+        "mtg-mcp": {
+            "command": "/usr/sbin/cargo",
+            "args": [
+                "run",
+                "--release",
+                "--quiet",
+                "--manifest-path",
+                "/home/btarr/dev/mono/public/apps/mtg-mcp/Cargo.toml"
+            ],
+            "remote": true,
+            "env": {}
+        }
     }
 }

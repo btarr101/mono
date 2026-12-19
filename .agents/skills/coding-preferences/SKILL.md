@@ -40,6 +40,17 @@ Language-agnostic. Applies to code in any language. Rust-specific idioms live in
 - Keep explanations brief: apply the change, report the files touched and any validation run, and
   skip design discussion unless asked.
 
+## Whitespace and rhythm
+
+- Space code humanely: a blank line is a paragraph break in the function's prose. Use one between
+  distinct phases (setup, validation, computation, branch, result) so the eye can chunk the
+  function at a glance.
+- Don't split things that belong together, and remove existing blank lines that do: a binding and
+  the check/use immediately consuming it, a builder/setup and the loop or branch that fills it,
+  consecutive steps of one action. Those are one thought.
+- Format for the reader's rhythm, not symmetry. If a block feels like a cramped wall of text, break
+  it where the thought changes; if a gap breaks a single thought in half, close it.
+
 ## Naming
 
 - Name types and functions for the domain they act on, not just their shape. `RoomEditorPaintKind`
@@ -132,6 +143,23 @@ Language-agnostic. Applies to code in any language. Rust-specific idioms live in
   (view → intent → update → model).
 - When a framework dictates the paradigm (e.g. React's component/state model), follow that framework
   instead of forcing MVU.
+
+## Hot paths and allocations
+
+- Per-frame UI code and per-item loops are hot paths. Do not clone owned strings, paths, or
+  collections there just to read, compare, or edit them.
+- Borrow instead: `&str`, `&T`, slices, and iterators. Keep `&str`/`Option<&str>` in view
+  state rather than allocating display copies.
+- For editable text, keep a reusable buffer in editor state across frames and only copy it
+  when an edit actually changes the model. Don't rebuild the buffer from the model every
+  frame.
+- Cache derived collections (filtered/sorted/deduplicated lists) and rebuild them when the
+  source changes, not on every draw or update pass.
+- Allocate on discrete events (selection changes, finished loads, user edits), not on every
+  render/update tick.
+- When ownership genuinely needs to be cloned or shared, prefer cheap handles or compact
+  owned types (`Rc<str>`/`Arc<str>`, `Box<str>`, `Rc<[T]>`, handles) over deep-cloning
+  `String`/`Vec`. Move values out with `std::mem::take` when the old value isn't needed.
 
 ## Tests
 
