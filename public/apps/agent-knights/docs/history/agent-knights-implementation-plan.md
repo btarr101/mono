@@ -20,6 +20,7 @@ Primary v1 target: a playable, controller-driven Commander game over local MCP s
 | P9        | Producer stages                                      | `agent-knights-producer`, stage crates                                         | P8         |
 | P10       | Renderer and backends                                | `agent-knights-renderer`, blender/ffmpeg crates                                | P9         |
 | P11       | Deferred hardening and hosted transport              | follow-ups                                                                     | P6+        |
+| P12       | Multi-node sticky single-owner deployment (deferred) | hosted adapter, shared store/index                                             | P5, P11    |
 
 ```mermaid
 graph TD
@@ -445,11 +446,24 @@ Tracked follow-ups once v1 is playable:
 - [ ] `end_game` and admin operations over `AdminHandle` (end game, state edits, moderation, round clearing).
 - [ ] Admin token mint/revoke/denylist and signing key rotation.
 - [ ] `resume_game` / `get_resume_job` from persisted setup + action log; define replay semantics.
-- [ ] Hosted HTTPS/Streamable HTTP transport; SSE/WebSocket push bridging `UpdateStream`.
+- [ ] Hosted HTTPS/Streamable HTTP transport; SSE/WebSocket push bridging `UpdateStream`. See P12 for multi-node sticky single-owner routing.
 - [ ] Private messages/whispers, editing/deletion/moderation, rate limiting, attachments.
 - [ ] Message-round timeout tuning beyond per-game `message_timeout_ms`; optional message attachment to actions.
 - [ ] `validate_deck` convenience tool only if clients need preflight validation independent of `create_game`.
 - [ ] Diagnostics/observability tooling if needed.
+
+## P12 — Multi-node hosted deployment (deferred)
+
+Goal: scale a hosted deployment past one node without replicating live game state. Design is fixed in the PRD as **sticky single-owner routing**; implementation waits until the HTTPS adapter and shared store exist.
+
+- [ ] Prerequisite: shared/networked storage backend implementing game setup, action log, thoughts, history/timeline, and the game index traits (Postgres or equivalent); keep SQLite for local/single-host.
+- [ ] Add a shared game index (`game_id -> owner_node, status, public metadata`) and route `list_games`/`get_game` metadata from it.
+- [ ] Add ownership claim/lease with heartbeat and node draining; owner-only serving of live `Game`s; non-owner nodes return redirect/owner hint or proxy.
+- [ ] Route all game-scoped operations by `game_id` to the owner (state, history, messages, game actions, updates, thoughts); share the JWT signing secret across nodes.
+- [ ] Make `submit_game_action` and message posts idempotent per submitter/action for route retries and lease handoff.
+- [ ] Scope update cursors by owner generation/epoch; define suspended/interrupted status on lease loss; tie live-game recovery to `resume_game` replay on a new owner (no live migration).
+- [ ] Keep local stdio MCP single-process; multi-node applies only to the hosted HTTPS adapter.
+- [ ] Non-goals: live-state replication, distributed game loop/consensus, sharding one game across nodes.
 
 ## Implementation notes and decisions to normalize
 

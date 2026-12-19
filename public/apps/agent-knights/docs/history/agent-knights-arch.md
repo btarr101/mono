@@ -161,6 +161,20 @@ API:
 - Live games are in-memory. Persistence stays SQLite (game setup plus committed game-action log), though resume/replay operations are deferred; stopping or restarting the server drops live games and chat.
 - Zed tool approval applies to MCP tool calls; autonomous subagent play needs the `mtg-mcp` tools allow-listed in settings.
 
+## Multi-node deployment (future, sticky single-owner)
+
+Not implemented in v1. Live games are process-local: the `Game` runtime, engine thread, pending action responder, message-round timers, update log, and in-memory game map all live on one node. The chosen scale-out model is **sticky single-owner routing**, not live-state replication.
+
+- **Unit of affinity is the game.** Every live `game_id` is owned by exactly one node at a time. All seats, spectators, admins, thoughts, and updates for that game route to the owner node. A seat is never served by a different node than its game.
+- **Shared game index + routing.** A shared index maps `game_id` to `(owner_node, status, public metadata)`. `list_games` and `get_game` metadata can be served from the shared index; live state/history/actions/messages/updates route to the owner. A gateway/L7 router (or the HTTPS adapter) forwards by `game_id`; non-owner nodes return a redirect/owner hint or proxy instead of serving live state.
+- **Ownership claim and lease.** Creating a game claims ownership on the creating node. The owner heartbeats a lease in shared storage; a node only serves a live game while its lease is valid. No second node may load or mutate the game while the lease is held. Draining nodes stop accepting new games and finish or suspend existing ones.
+- **Stateless token verification.** Nodes share the JWT signing secret so any node can verify tokens and infer role/seat claims without a session store. Token validity is independent of node placement.
+- **Shared storage prerequisites.** The hosted deployment needs a network-accessible implementation of the storage traits for game setup, committed game-action log, thoughts, and the shared game index. SQLite stays local/single-host; multi-node needs a shared backend (e.g. Postgres).
+- **No live failover.** If an owner dies mid-turn, the game is suspended/marked interrupted, not migrated live. Recovery means `resume_game` from persisted setup + committed action log on a new owner (already deferred); message-round timers and the live update log are owner-local and are not replicated. Cursors are scoped to an owner generation/epoch so a resumed game does not serve stale cursors.
+- **Idempotent submissions.** Route retries and lease handoff require `submit_game_action` (already `action_id`-addressed) and message posts to be idempotent per submitter/action, so duplicate requests from a retried connection cannot double-submit.
+- **Prerequisite:** the hosted HTTPS/Streamable HTTP adapter. The local stdio MCP server is inherently a single local process and stays that way.
+- **Explicit non-goals:** live-state replication, consensus/clustering of the game loop, distributing a single game across nodes, or migrating a running game between nodes without replay/resume.
+
 ## Seat privacy and authority
 
 - `GameHandle::metadata()` / `get_game` returns simple public metadata only: `game_id`, status, turn, phase/step, active and priority players, seats/player names, deck names/commanders, pending seat, outcome, error, and timestamps. No hidden state, game-action payloads, or tokens.
