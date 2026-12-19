@@ -12,4 +12,4 @@ Orchestrates the narrative analysis, story editing, animation direction, and tim
 
 ## Status
 
-Placeholder crate; implementation lands in milestone P9. See `docs/history/agent-knights-implementation-plan.md`.
+Placeholder crate; implementation lands in milestone P11. See `docs/history/agent-knights-implementation-plan.md`.

@@ -12,4 +12,4 @@ Executes animation timelines and produces video through the Blender and FFmpeg b
 
 ## Status
 
-Placeholder crate; implementation lands in milestone P10. See `docs/history/agent-knights-implementation-plan.md`.
+Placeholder crate; implementation lands in milestone P12. See `docs/history/agent-knights-implementation-plan.md`.

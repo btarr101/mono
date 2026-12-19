@@ -156,7 +156,7 @@ API:
 ## Adapters
 
 - **MCP adapter (v1):** local stdio. Zed launches one process per project; all agent threads and subagents in that project share it. The adapter parses tool arguments into core types, constructs handles via `GameService`/`GameHandle`/`seat`/`viewer`, awaits `SeatHandle::subscribe_updates` with the caller's `timeout_ms`, and serializes domain results. The primary multi-agent setup is a parent thread that creates the game and spawns one subagent per seat, each given only `(game_id, seat_token)`.
-- **Browser adapter:** HTTP/JSON endpoints over the same handle API, rendering the public/seat/full state, message board/round state, and pending game actions in a web UI. Nested REST routes are natural here (`/games/{id}/state`, `/games/{id}/history`, `/games/{id}/messages`, `/games/{id}/game-action`). Session cookies, URL tokens, or bearer tokens become handles via `viewer`/`seat`. Long-poll works first; SSE/WebSocket can bridge `UpdateStream` later.
+- **Browser adapter (P9):** HTTP/JSON endpoints over the same handle API, serving a spectator/admin web frontend over public/spectator/admin views, message board/round state, history, thoughts, and pending game actions. Nested REST routes are natural here (`/games/{id}/state`, `/games/{id}/history`, `/games/{id}/messages`, `/games/{id}/game-action`). Session cookies, URL tokens, or bearer tokens become handles via `viewer`/`seat`. Spectators are read-only by default; an admin token unlocks admin controls (`end_game`, clear message round, resume persisted games). Long-poll works first; SSE/WebSocket bridges live updates.
 - **Hosted transport:** Streamable HTTP over HTTPS can be added later for cross-machine, external, or adversarial-isolation play, reusing the same core API and adapters. Stateless JWTs work across instances when the signing key and game state backend are shared.
 - Live games are in-memory. Persistence stays SQLite (game setup plus committed game-action log), though resume/replay operations are deferred; stopping or restarting the server drops live games and chat.
 - Zed tool approval applies to MCP tool calls; autonomous subagent play needs the `mtg-mcp` tools allow-listed in settings.
@@ -225,11 +225,11 @@ The core rejects invalid/expired/wrong-scope tokens when building handles and ma
 - `get_legal_actions`, `get_game_decision_choices` — folded into `get_game_actions` and `subscribe_updates` / `get_game_updates`.
 - `take_action`, `pass_priority` — folded into `submit_game_action`; priority actions use `{ "action_index": n }` and passing priority just picks the pass action's index.
 - Private messages/whispers, message editing/deletion/moderation, rate limiting, and attachments — follow-ups on top of the public board.
-- Message-round admin clearing and configurable timeout tuning beyond the per-game `message_timeout_ms` — follow-ups.
+- Configurable message-round timeout tuning beyond the per-game `message_timeout_ms` — follow-ups; admin round clearing lands with the P9 web admin controls.
 - Optional attaching a message to a game-action submission — messaging stays independent for now.
-- `end_game` — lifecycle convenience; admin handle will authorize it.
+- `end_game` — implemented with the P9 admin web controls; state edits and moderation remain follow-ups.
 - Admin token minting/revocation/denylist and key rotation — follow-ups once hosted/multi-user play needs them.
-- `resume_game`, `get_resume_job`, game-action-log replay — persistence recovery.
+- `resume_game` and action-log replay — planned in P8 (restore from persisted setup + committed action log; no live-state snapshots yet). Async resume jobs and snapshot acceleration remain deferred.
 - `get_game_log` — superseded by `game_history` / `get_game_history`.
 - `get_diagnostics_log` — observability and diagnostics.
 - Streamable HTTP / HTTPS hosted transport and SSE/WebSocket push — deferred until clients need cross-machine play, external agents, adversarial seat isolation, or push-based UI updates; long-poll `get_game_updates` works in the meantime.

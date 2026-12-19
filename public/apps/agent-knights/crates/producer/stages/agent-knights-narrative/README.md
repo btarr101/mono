@@ -11,4 +11,4 @@ Analyzes a completed game recording to identify key decisions, combos, political
 
 ## Status
 
-Placeholder crate; implementation lands in milestone P9. See `docs/history/agent-knights-implementation-plan.md`.
+Placeholder crate; implementation lands in milestone P11. See `docs/history/agent-knights-implementation-plan.md`.

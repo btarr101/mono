@@ -11,4 +11,4 @@ Translates scripted scenes into semantic animation procedures, character positio
 
 ## Status
 
-Placeholder crate; implementation lands in milestone P9. See `docs/history/agent-knights-implementation-plan.md`.
+Placeholder crate; implementation lands in milestone P11. See `docs/history/agent-knights-implementation-plan.md`.

@@ -11,4 +11,4 @@ Selects important moments, structures the episode, defines pacing, and produces 
 
 ## Status
 
-Placeholder crate; implementation lands in milestone P9. See `docs/history/agent-knights-implementation-plan.md`.
+Placeholder crate; implementation lands in milestone P11. See `docs/history/agent-knights-implementation-plan.md`.
