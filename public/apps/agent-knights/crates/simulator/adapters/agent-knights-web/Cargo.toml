@@ -14,6 +14,9 @@ agent-knights-thoughts = { path = "../../agent-knights-thoughts" }
 axum.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
+mime_guess.workspace = true
+percent-encoding.workspace = true
+rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

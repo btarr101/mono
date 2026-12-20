@@ -473,7 +473,7 @@ P9 implementation notes:
 - `agent-knights-web` serves JSON routes for `/api/games`, metadata, `/viewer`, `/state`, `/history`, `/messages`, `/actions` (seat-only), `/thoughts` (seat-only), admin `/admin/end` + `/admin/clear-message-round`, and `/resume` GET/POST (admin-only progress/token polling). Tokens resolve from query, `Authorization: Bearer`, or `ak_token` cookie; roles come from JWT claims; CORS allows GET/POST with authorization/content-type headers.
 - Live browser feed is SSE `/api/games/{game_id}/events`: the adapter polls metadata/state/messages every 500 ms and emits `update` events with keepalive comments instead of introducing a non-seat update log.
 - Simulator CLI `web` mode serves the adapter on `--web-addr` / `AGENT_KNIGHTS_WEB_ADDR` (default `127.0.0.1:8787`) using the same config flags as the MCP server.
-- Frontend assets (`assets/index.html`, `assets/app.js`, `assets/styles.css`) are compile-time embedded placeholders pending a design pass; P9.3 remains open.
+- Frontend is a React 19 + TypeScript + Vite 8 + Mantine 9 scaffold in `crates/simulator/adapters/agent-knights-web/client/` (matching the `the_peoples_edh_bracket` client stack: Mantine provider/theme, React Router 7 routes, TanStack Query, ky). `client/dist/` is embedded via `rust_embed` in `src/assets.rs` with SPA fallback; unknown `/api/*` paths stay 404. `client/dist` is gitignored and built with `pnpm build`; P9.3 remains open for the designed UI.
 - Tests: `crates/simulator/adapters/agent-knights-web/tests/p9_web.rs` covers static assets/CORS, role/privacy matrix across state/history/messages/actions/thoughts, pagination, admin control enforcement, SSE streaming, and persisted-game resume progress with fresh tokens.
 
 ## P10 — Recording artifacts

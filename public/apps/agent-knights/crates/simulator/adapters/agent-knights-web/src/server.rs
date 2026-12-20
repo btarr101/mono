@@ -25,9 +25,6 @@ use tower_http::cors::{Any, CorsLayer};
 
 use crate::dto::*;
 
-const INDEX_HTML: &str = include_str!("../assets/index.html");
-const APP_JS: &str = include_str!("../assets/app.js");
-const STYLES_CSS: &str = include_str!("../assets/styles.css");
 const SSE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 #[derive(Clone)]
@@ -54,10 +51,6 @@ impl AgentKnightsWeb {
             .allow_methods([Method::GET, Method::POST])
             .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
         Router::new()
-            .route("/", get(index))
-            .route("/index.html", get(index))
-            .route("/app.js", get(app_js))
-            .route("/styles.css", get(styles_css))
             .route("/api/health", get(health))
             .route("/api/games", get(list_games))
             .route("/api/games/{game_id}", get(get_game))
@@ -71,6 +64,7 @@ impl AgentKnightsWeb {
             .route("/api/games/{game_id}/admin/end", post(admin_end))
             .route("/api/games/{game_id}/admin/clear-message-round", post(admin_clear_round))
             .route("/api/thoughts", get(get_thoughts))
+            .fallback(crate::assets::client_assets_handler)
             .layer(cors)
             .with_state(self.state.clone())
     }
@@ -209,12 +203,6 @@ struct ThoughtsQuery {
     limit: Option<usize>,
     token: Option<String>,
 }
-
-async fn index() -> impl IntoResponse { ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], INDEX_HTML) }
-
-async fn app_js() -> impl IntoResponse { ([(header::CONTENT_TYPE, "application/javascript; charset=utf-8")], APP_JS) }
-
-async fn styles_css() -> impl IntoResponse { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLES_CSS) }
 
 async fn health() -> Json<Value> { Json(json!({"ok": true})) }
 

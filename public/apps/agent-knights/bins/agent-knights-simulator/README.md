@@ -7,7 +7,7 @@ Package name is `agent-knights-simulator-cli`; the executable target is `agent-k
 ## Modes
 
 - `server` (default): serves MCP over stdio. Stdout stays reserved for protocol messages; diagnostics go to stderr. On stdin close the server shuts down live games and exits.
-- `web`: serves the HTTP/JSON + SSE spectator/admin adapter (and placeholder frontend assets) on `--web-addr`. Uses the same cards, store, signing secret, and defaults as `server`; see `crates/simulator/adapters/agent-knights-web/README.md` for routes and auth.
+- `web`: serves the HTTP/JSON + SSE spectator/admin adapter and embedded Vite frontend build on `--web-addr`. Build the client (`pnpm build` in `crates/simulator/adapters/agent-knights-web/client`) before compiling if you want the embedded UI. Uses the same cards, store, signing secret, and defaults as `server`; see `crates/simulator/adapters/agent-knights-web/README.md` for routes and auth.
 - `sync-cards`: downloads Scryfall oracle cards to the configured cards path.
 
 MCP tool results are TOON-encoded (Token-Oriented Object Notation) by the adapter; the JSON-RPC envelope and tool arguments stay JSON.

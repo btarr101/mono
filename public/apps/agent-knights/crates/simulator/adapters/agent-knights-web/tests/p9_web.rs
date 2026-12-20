@@ -210,24 +210,33 @@ async fn get_json(web: &AgentKnightsWeb, request: Request<Body>) -> (StatusCode,
 async fn static_assets_health_and_cors() {
     let env = web_env(Vec::new());
 
-    for (path, content_type) in [
-        ("/", "text/html"),
-        ("/index.html", "text/html"),
-        ("/app.js", "application/javascript"),
-        ("/styles.css", "text/css"),
-    ] {
-        let response = send(&env.web, get(path, None)).await;
-        assert_eq!(response.status(), StatusCode::OK, "{path}");
-        let actual = response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_owned();
-        assert!(actual.starts_with(content_type), "{path}: {actual}");
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        assert!(!bytes.is_empty(), "{path} served an empty body");
+    let dist_built = Path::new(env!("CARGO_MANIFEST_DIR")).join("client/dist/index.html").exists();
+    if dist_built {
+        for path in ["/", "/index.html", "/games/example"] {
+            let response = send(&env.web, get(path, None)).await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let actual = response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            assert!(actual.starts_with("text/html"), "{path}: {actual}");
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            assert!(String::from_utf8_lossy(&bytes).contains("<div id=\"root\"></div>"), "{path}");
+        }
+        let response = send(&env.web, get("/assets/missing.js", None)).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    } else {
+        let response = send(&env.web, get("/", None)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "client/dist is not built in this checkout"
+        );
     }
+    let response = send(&env.web, get("/api/not-a-route", None)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     let response = send(&env.web, get("/api/health", None)).await;
     assert_eq!(response.status(), StatusCode::OK);

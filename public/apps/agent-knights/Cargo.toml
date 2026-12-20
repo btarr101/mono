@@ -25,6 +25,8 @@ chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.6.1", features = ["derive", "env"] }
 dotenvy = "0.15.7"
 flate2 = "1"
+mime_guess = "2"
+percent-encoding = "2"
 futures-util = "0.3"
 ironsmith = { package = "ironsmith-runtime", git = "https://github.com/Chiplis/ironsmith.git", rev = "63a6297fb717e5f2516fe165aa4188d402482c3a", default-features = false, features = [
     "serialization",
@@ -37,6 +39,7 @@ parking_lot = "0.12"
 reqwest = { version = "0.13.4", features = ["json", "stream"] }
 rmcp = { version = "3.16.0", features = ["transport-io"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
+rust-embed = "8"
 schemars = "1.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
