@@ -10,6 +10,22 @@ Owns `ThoughtService` and `ThoughtJournal` for recording and reading agent notes
 - Must not depend on the game crate or other simulator/subsystem crates.
 - Thoughts never touch game state or the message board.
 
-## Status
+## API
 
-Placeholder crate; implementation lands in milestone P4. See `docs/history/agent-knights-implementation-plan.md`.
+- `ThoughtServiceConfig { token_signer, timeline, thought_store }` — shared token verifier, shared `GameTimeline`, and optional write-through `ThoughtStore`.
+- `ThoughtService::journal(&SeatToken) -> Result<ThoughtJournal, CoreError>` — verifies the seat token and binds `(game_id, seat)` from the claims; spectator/admin tokens fail with `WrongTokenScope`.
+- `ThoughtJournal::record(text: String) -> Result<Thought, CoreError>` — assigns a monotonic per-seat `ThoughtId`, writes through to `ThoughtStore` when configured, and appends a seat-visible `ThoughtRecorded` event to the timeline.
+- `ThoughtJournal::entries(ThoughtPageRequest) -> Result<ThoughtPage, CoreError>` — immediate chronological page of this seat's thoughts from the shared timeline using an `after`/`limit` cursor.
+
+## Modules
+
+| Module    | Contents                                                   |
+| --------- | ---------------------------------------------------------- |
+| `service` | `ThoughtServiceConfig`, `ThoughtService`, `ThoughtJournal` |
+
+## Testing
+
+```bash
+cargo test -p agent-knights-thoughts
+cargo fmt --all --check
+```

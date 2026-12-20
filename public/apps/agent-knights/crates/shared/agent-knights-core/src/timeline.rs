@@ -5,10 +5,11 @@ use std::{
 
 use crate::{
     error::{CoreError, PaginationError},
-    history::{HistoryEvent, HistoryPage, NewHistoryEvent},
+    history::{HistoryEvent, HistoryPage, HistoryPayload, NewHistoryEvent, Thought, ThoughtPage},
     ids::{GameId, SeatId, TimelineSeq},
-    pagination::{HistoryPageRequest, next_offset},
+    pagination::{HistoryPageRequest, ThoughtPageRequest, next_offset},
     roles::ViewerRole,
+    scope::SeatScope,
 };
 
 pub trait GameTimeline: Send + Sync {
@@ -21,6 +22,8 @@ pub trait GameTimeline: Send + Sync {
         role: ViewerRole,
         viewer_seat: Option<SeatId>,
     ) -> Result<HistoryPage, CoreError>;
+
+    fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError>;
 }
 
 pub fn visible_history_events(events: &[HistoryEvent], role: ViewerRole, viewer_seat: Option<SeatId>) -> Vec<HistoryEvent> {
@@ -84,6 +87,37 @@ impl GameTimeline for InMemoryGameTimeline {
             next_offset: next_offset(total, page.offset, page.limit),
         })
     }
+
+    fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
+        let page = ThoughtPageRequest::new(page.after, page.limit)?;
+        let games = self.lock_games()?;
+        let events = games.get(&scope.game_id).map(Vec::as_slice).unwrap_or(&[]);
+        let mut thoughts: Vec<Thought> = events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                HistoryPayload::Game(_) => None,
+                HistoryPayload::ThoughtRecorded(recorded) => match recorded.seat == scope.seat {
+                    true => Some(Thought {
+                        thought_id: recorded.thought_id,
+                        game_id: scope.game_id,
+                        seat: recorded.seat,
+                        text: recorded.text.clone(),
+                        created_at: recorded.created_at,
+                    }),
+                    false => None,
+                },
+            })
+            .filter(|thought| page.after.map_or(true, |after| thought.thought_id.raw() > after.raw()))
+            .collect();
+        let has_more = thoughts.len() > page.limit;
+        thoughts.truncate(page.limit);
+        let next = if has_more {
+            thoughts.last().map(|thought| thought.thought_id)
+        } else {
+            None
+        };
+        Ok(ThoughtPage { thoughts, next })
+    }
 }
 
 #[cfg(test)]
@@ -94,6 +128,7 @@ mod tests {
     use crate::{
         history::{GameHistoryEvent, HistoryPayload, ThoughtRecorded},
         ids::ThoughtId,
+        scope::SeatScope,
     };
 
     fn game_payload(summary: &str) -> HistoryPayload {
@@ -236,6 +271,60 @@ mod tests {
             let full = timeline.history_page(game_id, &request, role, None).unwrap();
             assert_eq!(full.total, 5);
         }
+    }
+
+    #[test]
+    fn thoughts_page_filters_by_seat_and_paginates_by_thought_id() {
+        let timeline = InMemoryGameTimeline::new();
+        let game_id = GameId::new();
+        let seat_one = SeatId::from_index(0);
+        let seat_two = SeatId::from_index(1);
+        let now = Utc::now();
+
+        timeline
+            .append(game_id, NewHistoryEvent::public(now, game_payload("game event")))
+            .unwrap();
+        for (thought_id, seat, text) in [
+            (1, seat_one, "one"),
+            (2, seat_two, "other"),
+            (3, seat_one, "two"),
+            (4, seat_one, "three"),
+        ] {
+            let payload = HistoryPayload::ThoughtRecorded(ThoughtRecorded {
+                thought_id: ThoughtId::from_raw(thought_id),
+                seat,
+                text: text.to_owned(),
+                created_at: now,
+            });
+            timeline
+                .append(game_id, NewHistoryEvent::at_seat(now, seat, payload))
+                .unwrap();
+        }
+
+        let scope = SeatScope::new(game_id, seat_one);
+        let first = timeline.thoughts_page(scope, &ThoughtPageRequest::first(2).unwrap()).unwrap();
+        assert_eq!(
+            first.thoughts.iter().map(|thought| thought.text.as_str()).collect::<Vec<_>>(),
+            vec!["one", "two"]
+        );
+        assert_eq!(first.next.map(|id| id.raw()), Some(3));
+
+        let rest = timeline
+            .thoughts_page(scope, &ThoughtPageRequest::new(first.next, 2).unwrap())
+            .unwrap();
+        assert_eq!(
+            rest.thoughts.iter().map(|thought| thought.text.as_str()).collect::<Vec<_>>(),
+            vec!["three"]
+        );
+        assert_eq!(rest.next, None);
+        assert!(rest.thoughts.iter().all(|thought| thought.game_id == game_id));
+
+        assert_eq!(
+            timeline
+                .thoughts_page(scope, &ThoughtPageRequest { after: None, limit: 0 })
+                .unwrap_err(),
+            CoreError::InvalidPagination(PaginationError::ZeroLimit)
+        );
     }
 
     #[test]

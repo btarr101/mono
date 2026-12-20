@@ -11,7 +11,7 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 - Stateless HS256 JWT tokens: claims/signer/verifier and redacted typed token wrappers (`Token`, `SeatToken`, `SpectatorToken`, `AdminToken`)
 - Public metadata and role-filtered state views (`Public` / `Seat` / `Full`)
 - Game action choices, typed submissions, messaging/update events, and history types
-- Append-only `GameTimeline` contract with an in-memory implementation and role-filtered pagination
+- Append-only `GameTimeline` contract with an in-memory implementation, role-filtered history pagination, and seat-scoped thought queries
 - Storage traits (`GameStore`, `ThoughtStore`, `MessageStore`) implemented outside this crate
 
 ## Boundaries
@@ -22,22 +22,22 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 
 ## Modules
 
-| Module | Contents |
-| --- | --- |
-| `ids` | Newtype identifiers and display/parse conversions |
-| `error` | `CoreError`, `PaginationError` |
-| `scope` | `SeatScope` |
-| `roles` | `TokenRole`, `ViewerRole` |
-| `pagination` | Page request types and `next_offset` |
-| `setup` | `GameSetup` |
-| `metadata` | `GameStatus`, `GameOutcome`, `GameMetadata`, `GameListPage` |
-| `state` | Role-filtered game state view structures |
-| `actions` | Pending actions, choice shapes, typed payloads, `GameActionsView`, `SubmissionOutcome` |
-| `messaging` | Messages, message rounds, update events/batches |
-| `history` | Thoughts, history payloads, event visibility, history pages |
-| `timeline` | `GameTimeline`, `InMemoryGameTimeline`, role-filtered history queries |
-| `tokens` | JWT config, signer/verifier, claims, typed tokens |
-| `storage` | Persistence record types and storage traits |
+| Module       | Contents                                                                               |
+| ------------ | -------------------------------------------------------------------------------------- |
+| `ids`        | Newtype identifiers and display/parse conversions                                      |
+| `error`      | `CoreError`, `PaginationError`                                                         |
+| `scope`      | `SeatScope`                                                                            |
+| `roles`      | `TokenRole`, `ViewerRole`                                                              |
+| `pagination` | Page request types and `next_offset`                                                   |
+| `setup`      | `GameSetup`                                                                            |
+| `metadata`   | `GameStatus`, `GameOutcome`, `GameMetadata`, `GameListPage`                            |
+| `state`      | Role-filtered game state view structures                                               |
+| `actions`    | Pending actions, choice shapes, typed payloads, `GameActionsView`, `SubmissionOutcome` |
+| `messaging`  | Messages, message rounds, update events/batches                                        |
+| `history`    | Thoughts, history payloads, event visibility, history pages                            |
+| `timeline`   | `GameTimeline`, `InMemoryGameTimeline`, role-filtered history and seat thought queries |
+| `tokens`     | JWT config, signer/verifier, claims, typed tokens                                      |
+| `storage`    | Persistence record types and storage traits                                            |
 
 ## Token model
 
@@ -50,6 +50,7 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 
 - Events carry `EventVisibility` (`Public`, `Seat(SeatId)`, `FullOnly`); public viewers see only public events, seats see public plus their own events, and spectator/admin see everything.
 - `InMemoryGameTimeline` assigns monotonic `TimelineSeq` per game and filters before paginating so totals and `next_offset` reflect the caller's role.
+- `GameTimeline::thoughts_page` reads `ThoughtRecorded` entries for one `SeatScope`, ordered by `ThoughtId` and paged by `after`/`limit`.
 
 ## Testing
 

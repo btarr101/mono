@@ -172,6 +172,8 @@ name = "agent-knights-thoughts"
 version = "0.1.0"
 dependencies = [
  "agent-knights-core",
+ "chrono",
+ "parking_lot",
 ]
 
 [[package]]
