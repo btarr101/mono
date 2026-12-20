@@ -104,6 +104,10 @@ With a persistent store and an explicit signing secret, tokens stay valid across
 
 The prompt now lives in the MCP server as the `seat-agent` prompt, sourced from `crates/simulator/adapters/agent-knights-mcp/prompts/seat-agent-prompt.md` and embedded in the binary at compile time. The server's `instructions` (from `prompts/server-instructions.md`) and `submit_game_action` description (from `prompts/submit-game-action.md`) carry the protocol details; the per-seat prompt covers explicit per-call identity, play-to-win judgment, table-talk triggers, and journal expectations (a once-per-turn plan plus short per-action justifications).
 
+## Production deployment
+
+On `btarr.xyz`, the binary is installed at `/opt/agent_knights/bin/agent_knights` and run by `agent_knights.service` as `svc` from `/opt/agent_knights` with `AGENT_KNIGHTS_WEB_ADDR=127.0.0.1:8787` and `.env` at `/opt/agent_knights/.env` (written by Ansible). Deploy uses `agent_knights web` rather than `all`, since systemd supplies `/dev/null` on stdin and `all` would shut down when its stdio MCP client closes. `AGENT_KNIGHTS_STORE_PATH=/opt/agent_knights/data/agent_knights.sqlite3`, `AGENT_KNIGHTS_CARDS_PATH=/opt/agent_knights/data/cards.json`, and a cron job runs `sync-cards` daily. nginx serves `agentknights.btarr.xyz` with SSE-safe buffering settings. CI builds the frontend then the server in `.github/workflows/agent_knights.yml`.
+
 ## Build and test
 
 ```bash

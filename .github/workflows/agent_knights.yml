@@ -1,0 +1,88 @@
+on:
+    workflow_call: {}
+    workflow_dispatch: {}
+
+env:
+    CARGO_INCREMENTAL: 0
+
+jobs:
+    build_server:
+        name: 🔨 Build Agent Knights simulator server
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v5
+              with:
+                  sparse-checkout: |
+                      public/package.json
+                      public/pnpm-lock.yaml
+                      public/pnpm-workspace.yaml
+                      public/apps/agent-knights
+
+            - uses: pnpm/action-setup@v4
+              with:
+                  package_json_file: public/package.json
+                  run_install: |
+                      - cwd: ./public
+                        args: [--frozen-lockfile, --filter, "agent-knights-web-client"]
+
+            - name: Build Agent Knights web client
+              run: pnpm --filter agent-knights-web-client build
+              working-directory: ./public
+
+            - uses: dtolnay/rust-toolchain@stable
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  workspaces: public/apps/agent-knights
+
+            - name: Refresh embedded web assets
+              run: touch crates/simulator/adapters/agent-knights-web/src/assets.rs
+              working-directory: ./public/apps/agent-knights
+
+            - run: cargo build --verbose --release --locked
+              working-directory: ./public/apps/agent-knights
+
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: agent_knights_simulator
+                  path: ./public/apps/agent-knights/target/release/agent-knights-simulator
+
+    deploy:
+        name: 🚀 Deploy Agent Knights server
+        if: github.ref == 'refs/heads/main'
+        runs-on: ubuntu-latest
+        environment: prod
+        needs:
+            - build_server
+        steps:
+            - uses: actions/download-artifact@v4
+              with:
+                  name: agent_knights_simulator
+
+            - name: Upload new binary
+              uses: appleboy/scp-action@v0.1.7
+              with:
+                  host: btarr.xyz
+                  username: deployer
+                  key: ${{ secrets.DEPLOYER_SSH_PRIVATE_KEY }}
+                  source: ./agent-knights-simulator
+                  target: /tmp/agent_knights/
+                  overwrite: true
+
+            - name: Install new binary and restart service
+              uses: appleboy/ssh-action@v0.1.7
+              with:
+                  host: btarr.xyz
+                  username: deployer
+                  key: ${{ secrets.DEPLOYER_SSH_PRIVATE_KEY }}
+                  script: |
+                      set -eu
+                      sudo mkdir -p /opt/agent_knights/bin /opt/agent_knights/data
+                      sudo install -m 755 /tmp/agent_knights/agent-knights-simulator /opt/agent_knights/bin/agent_knights
+                      sudo chown -R svc:svc /opt/agent_knights/data
+                      if [ ! -s /opt/agent_knights/data/cards.json ]; then
+                        (cd /opt/agent_knights && sudo -u svc /opt/agent_knights/bin/agent_knights sync-cards)
+                      fi
+                      rm -rf /tmp/agent_knights
+                      sudo systemctl restart agent_knights.service
+                      sudo systemctl is-active agent_knights.service

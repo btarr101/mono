@@ -1,0 +1,75 @@
+# btarr.xyz infrastructure
+
+Deployment for services hosted on the `btarr.xyz` DigitalOcean droplet.
+
+## Layout
+
+```text
+public/services/btarr.xyz/
+├── deploy.sh                 # terraform apply + ansible playbook runner
+├── terraform/                # droplet, DNS, S3 backend, cloud-init
+└── ansible/
+    ├── group_vars/all.yml    # secret lookups from ansible/.env
+    ├── main.yml              # users, tools, services, nginx
+    ├── playbooks/            # service playbooks (one per service)
+    └── files/                # systemd units and nginx.conf
+```
+
+## Deployment flow
+
+CI runs `.github/workflows/btarr_xyz.yml` on `main` when
+`public/services/btarr.xyz/**` or that workflow changes. It applies Terraform
+and then `deploy.sh` runs the full Ansible playbook (`main.yml`) against the
+droplet. Service binaries are deployed separately by their own workflows
+(`controlmylights.yml`, `the_peoples_edh_bracket.yml`, `agent_knights.yml`)
+which SCP the release binary and restart the matching systemd unit.
+
+Services and hostnames:
+
+| Service                   | Domain                       | Local upstream    | Unit                            |
+| ------------------------- | ---------------------------- | ----------------- | ------------------------------- |
+| `controlmylights`         | `controlmylights.btarr.xyz`  | `127.0.0.1:3000`  | `controlmylights.service`       |
+| `the_peoples_edh_bracket` | `thepeoplesedhbracket.btarr.xyz` | `127.0.0.1:3001`  | `the_peoples_edh_bracket.service` |
+| `agent_knights`           | `agentknights.btarr.xyz`     | `127.0.0.1:8787`  | `agent_knights.service`         |
+
+Nginx uses the wildcard `*.btarr.xyz` Let's Encrypt certificate. The
+`agentknights.btarr.xyz` server block disables proxy buffering and raises
+`proxy_read_timeout` to `1h` for the SSE event stream.
+
+## Agent Knights service
+
+- Installed at `/opt/agent_knights/bin/agent_knights`.
+- Runs `agent_knights web` as user `svc` with `WorkingDirectory=/opt/agent_knights`
+  and `/opt/agent_knights/.env`. `web` mode serves the embedded React UI and
+  HTTP/SSE API without requiring an MCP stdio client; `all` mode would exit
+  under systemd because stdin is `/dev/null`.
+- State lives under `/opt/agent_knights/data/`:
+  - `agent_knights.sqlite3` — persisted games, action logs, histories, thoughts
+  - `cards.json` — Scryfall oracle catalog (~203 MB); synced daily by cron and
+    on first deploy when missing
+- Environment written to `/opt/agent_knights/.env` by
+  `ansible/playbooks/services/agent_knights.yml`:
+
+  | Ansible env var                   | Service env var               |
+  | --------------------------------- | ----------------------------- |
+  | `AGENT_KNIGHTS_SIGNING_SECRET`    | `AGENT_KNIGHTS_SIGNING_SECRET` |
+  | `AGENT_KNIGHTS_ADMIN_USERNAME`    | `AK_ADMIN_USERNAME`           |
+  | `AGENT_KNIGHTS_ADMIN_PASSWORD_HASH` | `AK_ADMIN_PASSWORD_HASH`    |
+
+  The playbook also sets `AGENT_KNIGHTS_STORE_PATH`,
+  `AGENT_KNIGHTS_CARDS_PATH`, and `AGENT_KNIGHTS_WEB_ADDR=127.0.0.1:8787`.
+
+CI runs `.github/workflows/agent_knights.yml` on `main` when
+`public/apps/agent-knights/**` or that workflow changes: it builds the Vite
+client, refreshes embedded assets (`touch .../assets.rs`), builds the Rust
+binary in release mode, uploads `agent-knights-simulator`, installs it on the
+droplet, syncs cards if needed, and restarts the service.
+
+The droplet is sized `s-2vcpu-4gb` in `terraform/droplet.tf` to accommodate the
+card catalog, persisted game state, and web/SSE polling load.
+
+## Configuration
+
+Copy `ansible/.env.example` to `ansible/.env` and fill in the values. Ansible
+reads them through the custom `dotenv` lookup plugin; GitHub Actions provides
+the same keys as secrets/vars (see `.github/workflows/btarr_xyz.yml`).

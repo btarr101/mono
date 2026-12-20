@@ -41,6 +41,10 @@ Admin login is configured from env:
 
 If neither password form is set (or the username is missing), admin login is disabled (`503` on login) and the UI stays spectator-only. Without login the adapter still allows admin JWT routes for token-based tests/automation.
 
+## Production deployment
+
+`btarr.xyz` serves this adapter at `https://agentknights.btarr.xyz` through nginx (`proxy_buffering off`, `proxy_read_timeout 1h` for SSE) to `127.0.0.1:8787`. The `agent_knights` systemd unit runs `/opt/agent_knights/bin/agent_knights web` from `/opt/agent_knights` as user `svc`; `/opt/agent_knights/.env` sets `AGENT_KNIGHTS_SIGNING_SECRET`, `AK_ADMIN_USERNAME`, `AK_ADMIN_PASSWORD_HASH`, the SQLite store path, cards path, and web address. CI builds the client and embeds it via the `agent_knights.yml` workflow; see `public/services/btarr.xyz/README.md` for infra details.
+
 ## Routes
 
 | Method | Path                                                    | Auth                   | Description                                                               |

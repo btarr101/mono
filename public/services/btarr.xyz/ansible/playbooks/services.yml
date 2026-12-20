@@ -6,3 +6,6 @@
 
 - name: Set up the_peoples_edh_bracket service
   import_playbook: services/the_peoples_edh_bracket.yml
+
+- name: Set up agent_knights service
+  import_playbook: services/agent_knights.yml
