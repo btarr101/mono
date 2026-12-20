@@ -34,6 +34,7 @@ pub struct GameServiceConfig {
     pub message_store: Option<Arc<dyn MessageStore>>,
     pub default_max_turns: u32,
     pub default_message_timeout: Duration,
+    pub default_action_timeout: Duration,
 }
 
 #[derive(Clone)]
@@ -184,8 +185,9 @@ impl GameService {
 
         let (seat_tokens, seat_handles, spectator_token, admin_token) = self.issue_tokens(game_id, &engine_setup.seats)?;
         let message_timeout = setup.message_timeout.unwrap_or(self.inner.config.default_message_timeout);
+        let action_timeout = setup.action_timeout.unwrap_or(self.inner.config.default_action_timeout);
         let table_talk = setup.table_talk.unwrap_or(TableTalkMode::Off);
-        let stored_setup = resolved_setup(&setup, &engine_setup, message_timeout, table_talk);
+        let stored_setup = resolved_setup(&setup, &engine_setup, message_timeout, action_timeout, table_talk);
 
         if let Some(store) = &self.inner.config.game_store {
             let record = GameRecord {
@@ -205,6 +207,7 @@ impl GameService {
             metadata.clone(),
             seed,
             message_timeout,
+            action_timeout,
             silent_seats,
             table_talk,
             SimulatorRevision::CURRENT,
@@ -413,6 +416,7 @@ impl GameService {
         let silent_seats = validate_silent_seats(&setup, engine_setup.seats.len())?;
         let seed = engine_setup.seed;
         let message_timeout = setup.message_timeout.unwrap_or(self.inner.config.default_message_timeout);
+        let action_timeout = setup.action_timeout.unwrap_or(self.inner.config.default_action_timeout);
         let table_talk = setup.table_talk.unwrap_or(TableTalkMode::Off);
 
         job.set_phase(ResumePhase::Replaying, Some(total_actions));
@@ -449,6 +453,7 @@ impl GameService {
             record.metadata,
             seed,
             message_timeout,
+            action_timeout,
             silent_seats,
             table_talk,
             SimulatorRevision::CURRENT,
@@ -627,6 +632,7 @@ fn resolved_setup(
     setup: &GameSetup,
     engine_setup: &EngineSetup,
     message_timeout: Duration,
+    action_timeout: Duration,
     table_talk: TableTalkMode,
 ) -> GameSetup {
     GameSetup {
@@ -636,6 +642,7 @@ fn resolved_setup(
         base_seed: Some(engine_setup.seed),
         max_turns: Some(engine_setup.max_turns),
         message_timeout: Some(message_timeout),
+        action_timeout: Some(action_timeout),
         greetings: setup.greetings.clone(),
         silent_seats: setup.silent_seats.clone(),
         table_talk: Some(table_talk),

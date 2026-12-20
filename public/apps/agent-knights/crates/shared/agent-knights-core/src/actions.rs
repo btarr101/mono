@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use chrono::{DateTime, Utc};
+
 use crate::{
     error::CoreError,
     ids::{GameActionId, GameObjectId, SeatId},
@@ -221,6 +223,7 @@ pub struct PendingGameAction {
     pub action_id: GameActionId,
     pub seat: SeatId,
     pub prompt: Option<String>,
+    pub expires_at: Option<DateTime<Utc>>,
     pub choices: GameActionChoices,
 }
 
@@ -231,8 +234,14 @@ impl PendingGameAction {
             action_id,
             seat,
             prompt,
+            expires_at: None,
             choices,
         }
+    }
+
+    pub fn with_expires_at(mut self, expires_at: DateTime<Utc>) -> Self {
+        self.expires_at = Some(expires_at);
+        self
     }
 
     pub fn kind(&self) -> GameActionKind { self.choices.kind() }
@@ -649,6 +658,177 @@ impl PendingGameAction {
             | GameActionKind::Targets => true,
         }
     }
+
+    /// Deterministic legal fallback used when a seat misses its action deadline.
+    /// Priority passes, optional choices decline, and multi-choice prompts take
+    /// the smallest legal choice.
+    pub fn default_submission(&self) -> GameActionPayload {
+        match &self.choices {
+            GameActionChoices::Priority { actions } => {
+                let action_index = actions
+                    .iter()
+                    .find(|action| action.kind == "pass_priority")
+                    .or_else(|| actions.first())
+                    .map(|action| action.index)
+                    .unwrap_or(0);
+                GameActionPayload::Priority { action_index }
+            }
+            GameActionChoices::Boolean { .. } => GameActionPayload::Boolean(false),
+            GameActionChoices::Number { min, .. } => GameActionPayload::Number(*min),
+            GameActionChoices::Text {
+                initial_value,
+                allowed_names,
+                ..
+            } => GameActionPayload::Text(
+                initial_value
+                    .clone()
+                    .or_else(|| allowed_names.as_ref().and_then(|names| names.first().cloned()))
+                    .unwrap_or_default(),
+            ),
+            GameActionChoices::Objects { candidates, min, .. } => GameActionPayload::Objects(
+                candidates
+                    .iter()
+                    .filter(|candidate| candidate.legal)
+                    .take(*min)
+                    .map(|candidate| candidate.object_id)
+                    .collect(),
+            ),
+            GameActionChoices::Options { options, min, .. } => {
+                let mut indices = Vec::new();
+                for option in options {
+                    if indices.len() >= *min {
+                        break;
+                    }
+                    if !option.legal {
+                        continue;
+                    }
+                    let limit = if option.repeatable {
+                        option.max_count.unwrap_or(u32::MAX)
+                    } else {
+                        1
+                    };
+                    let remaining = (*min - indices.len()) as u32;
+                    for _ in 0..limit.min(remaining) {
+                        indices.push(option.index);
+                    }
+                }
+                GameActionPayload::Options(indices)
+            }
+            GameActionChoices::Order { items, .. } => {
+                GameActionPayload::Objects(items.iter().map(|item| item.object_id).collect())
+            }
+            GameActionChoices::Attackers { options } => GameActionPayload::Attackers(
+                options
+                    .iter()
+                    .filter(|option| option.must_attack)
+                    .filter_map(|option| {
+                        option.valid_targets.first().map(|target| AttackerInput {
+                            creature: option.creature.object_id,
+                            target: attack_target_input(target),
+                        })
+                    })
+                    .collect(),
+            ),
+            GameActionChoices::Blockers { .. } => GameActionPayload::Blockers(Vec::new()),
+            GameActionChoices::Distribution {
+                total,
+                min_per_target,
+                targets,
+                ..
+            } => {
+                let mut remaining = *total;
+                let mut distribution = Vec::new();
+                for (index, target) in targets.iter().enumerate() {
+                    let targets_left = (targets.len() - index - 1) as u32;
+                    let reserved = min_per_target.saturating_mul(targets_left);
+                    let amount = remaining.saturating_sub(reserved).min(remaining);
+                    if amount > 0 {
+                        distribution.push(DistributionInput {
+                            target: target_input(&target.target),
+                            amount,
+                        });
+                    }
+                    remaining -= amount;
+                }
+                GameActionPayload::Distribution(distribution)
+            }
+            GameActionChoices::Colors {
+                count,
+                same_color,
+                distinct_colors,
+                available_colors,
+                ..
+            } => {
+                let count = *count as usize;
+                let mut colors = Vec::new();
+                if count > 0 && !available_colors.is_empty() {
+                    if *same_color {
+                        colors = vec![available_colors[0].clone(); count];
+                    } else if *distinct_colors {
+                        for index in 0..count {
+                            colors.push(available_colors.get(index).unwrap_or(&available_colors[0]).clone());
+                        }
+                    } else {
+                        for index in 0..count {
+                            colors.push(available_colors[index % available_colors.len()].clone());
+                        }
+                    }
+                }
+                GameActionPayload::Colors(colors)
+            }
+            GameActionChoices::Counters {
+                min_total, available, ..
+            } => {
+                let mut remaining = *min_total;
+                let mut counters = Vec::new();
+                for option in available {
+                    if remaining == 0 {
+                        break;
+                    }
+                    let count = u64::from(option.available).min(remaining);
+                    if count > 0 {
+                        counters.push(CounterAllocationInput {
+                            index: option.index,
+                            count: count as u32,
+                        });
+                        remaining -= count;
+                    }
+                }
+                GameActionPayload::Counters(counters)
+            }
+            GameActionChoices::Partition { .. } => GameActionPayload::Partition(Vec::new()),
+            GameActionChoices::Proliferate { .. } => GameActionPayload::Proliferate(ProliferateInput {
+                permanents: Vec::new(),
+                players: Vec::new(),
+            }),
+            GameActionChoices::Targets { requirements, .. } => {
+                let mut targets = Vec::new();
+                for requirement in requirements {
+                    let picked: Vec<TargetView> = if let Some(set) = requirement.legal_target_sets.first() {
+                        set.clone()
+                    } else {
+                        requirement
+                            .legal_targets
+                            .iter()
+                            .take(requirement.min_targets)
+                            .cloned()
+                            .collect()
+                    };
+                    let picked = match requirement.max_targets {
+                        Some(max) => picked.into_iter().take(max).collect::<Vec<_>>(),
+                        None => picked,
+                    };
+                    targets.extend(picked.iter().map(target_input));
+                }
+                GameActionPayload::Targets(targets)
+            }
+            GameActionChoices::ManaPayment { .. } => GameActionPayload::ManaPayment(ManaPaymentInput {
+                action: ManaPaymentAction::Auto,
+                source: None,
+                ability_index: None,
+            }),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -916,6 +1096,21 @@ pub struct SubmissionOutcome {
     pub seat: SeatId,
 }
 
+fn target_input(view: &TargetView) -> TargetInput {
+    match view {
+        TargetView::Player { seat, .. } => TargetInput::Player { seat: *seat },
+        TargetView::Object { object_id, .. } => TargetInput::Object { object_id: *object_id },
+    }
+}
+
+fn attack_target_input(view: &AttackTargetView) -> AttackTargetInput {
+    match view {
+        AttackTargetView::Player { seat, .. } => AttackTargetInput::Player { seat: *seat },
+        AttackTargetView::Planeswalker { object_id, .. } => AttackTargetInput::Planeswalker { object_id: *object_id },
+        AttackTargetView::Battle { object_id, .. } => AttackTargetInput::Battle { object_id: *object_id },
+    }
+}
+
 fn attack_target_matches(input: &AttackTargetInput, view: &AttackTargetView) -> bool {
     match (input, view) {
         (AttackTargetInput::Player { seat: input }, AttackTargetView::Player { seat: view, .. }) => input == view,
@@ -1148,6 +1343,72 @@ mod tests {
             },
         );
         assert!(mana.choices.is_mechanical_cost());
+    }
+
+    #[test]
+    fn default_submission_is_a_legal_fallback() {
+        let priority = PendingGameAction::new(
+            GameActionId::new(),
+            SeatId::from_index(0),
+            GameActionChoices::Priority {
+                actions: vec![
+                    PriorityActionView {
+                        index: 0,
+                        kind: "cast_spell".to_owned(),
+                        label: "Cast".to_owned(),
+                    },
+                    PriorityActionView {
+                        index: 1,
+                        kind: "pass_priority".to_owned(),
+                        label: "Pass".to_owned(),
+                    },
+                ],
+            },
+        );
+        let payload = priority.default_submission();
+        assert_eq!(payload, GameActionPayload::Priority { action_index: 1 });
+        assert!(priority.parse_submission(payload).is_ok());
+
+        let boolean = PendingGameAction::new(
+            GameActionId::new(),
+            SeatId::from_index(0),
+            GameActionChoices::Boolean {
+                description: "May draw?".to_owned(),
+                can_accept: true,
+                source: None,
+                source_name: None,
+            },
+        );
+        let payload = boolean.default_submission();
+        assert_eq!(payload, GameActionPayload::Boolean(false));
+        assert!(boolean.parse_submission(payload).is_ok());
+
+        let objects = PendingGameAction::new(
+            GameActionId::new(),
+            SeatId::from_index(0),
+            GameActionChoices::Objects {
+                description: "Discard".to_owned(),
+                source: None,
+                candidates: vec![
+                    SelectableObjectView {
+                        object_id: GameObjectId::from_raw(1),
+                        name: "A".to_owned(),
+                        legal: true,
+                    },
+                    SelectableObjectView {
+                        object_id: GameObjectId::from_raw(2),
+                        name: "B".to_owned(),
+                        legal: false,
+                    },
+                ],
+                min: 1,
+                max: Some(1),
+                allow_partial_completion: false,
+            },
+        );
+        let payload = objects.default_submission();
+        assert_eq!(payload, GameActionPayload::Objects(vec![GameObjectId::from_raw(1)]));
+        assert!(objects.parse_submission(payload).is_ok());
     }
 
     #[test]

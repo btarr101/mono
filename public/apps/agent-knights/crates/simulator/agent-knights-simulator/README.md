@@ -16,7 +16,8 @@ Composes the game service, thought service, shared timeline, engine driver, and 
     - `with_token_config(TokenConfig)` for signing secret / issuer / TTL
     - `with_store(StoreConfig::Memory | StoreConfig::Sqlite(path) | StoreConfig::Postgres(database_url))`
     - `with_default_max_turns(u32)`
-    - `with_default_message_timeout(chrono::Duration)`
+    - `with_default_message_timeout(chrono::Duration)` (default 60s)
+    - `with_default_action_timeout(chrono::Duration)` (default 120s; zero disables auto-resolution)
     - `with_deck_importer_user_agent(String)`
 - `Simulator::from_config(config).await` builds the default Ironsmith engine driver (async so Postgres storage can connect through its pool).
 - `Simulator::with_engine_driver(config, driver).await` builds the same services with an injected `EngineDriver` (used by tests).

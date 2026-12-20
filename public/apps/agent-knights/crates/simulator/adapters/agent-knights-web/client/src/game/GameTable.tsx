@@ -5,6 +5,7 @@ import type {
   HistoryEvent,
   PublicGameState,
 } from '../api/types'
+import { ActionTimer } from '../components/ActionTimer'
 import { CardArt } from '../components/CardArt'
 import { ProseText } from '../components/ProseText'
 import type { PileKind } from '../components/ZonePile'
@@ -108,6 +109,7 @@ export const GameTable = ({
               <span className={`pn pn-${(pendingSeat ?? 0) % 4}`}>{pendingSeatName}</span> is
               deciding
             </span>
+            {pendingAction?.expires_at && <ActionTimer expiresAt={pendingAction.expires_at} />}
             <span className="chev">›</span>
           </button>
         ) : (

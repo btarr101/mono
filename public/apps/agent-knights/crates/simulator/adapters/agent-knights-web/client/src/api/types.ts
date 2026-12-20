@@ -334,6 +334,7 @@ export interface PendingGameAction {
   seat: number
   prompt: string | null
   significant: boolean
+  expires_at?: string | null
   submission_template: unknown
   next_step: string
   choices: GameActionChoices

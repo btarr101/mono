@@ -19,6 +19,8 @@ pub struct CreateGameRequest {
     pub max_turns: Option<u32>,
     /// Optional message priority round timeout in milliseconds.
     pub message_timeout_ms: Option<u64>,
+    /// Optional pending-action deadline in milliseconds (default 120000; 0 disables).
+    pub action_timeout_ms: Option<u64>,
     /// Optional opening message per seat (index matches seat order).
     pub greetings: Option<Vec<String>>,
     /// Optional seat indices that should auto-pass message priority turns.

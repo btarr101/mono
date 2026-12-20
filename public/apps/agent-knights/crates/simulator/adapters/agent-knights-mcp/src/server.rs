@@ -238,7 +238,7 @@ impl AgentKnightsMcpServer {
     }
 
     #[tool(
-        description = "Start creating a live Commander game in the background from deck inputs; returns game_id and progress immediately. Poll get_create_status until state is ready for game metadata plus one seat token and one short seat_handle (ak1.…) per seat, a spectator token, and an admin token. Prefer seat_handles in agent prompts and pass one as seat_token; game_id is optional when using a handle. Optional table_talk (off|turn_start|round_boundary|significant_event) controls server-opened message windows; defaults to round_boundary."
+        description = "Start creating a live Commander game in the background from deck inputs; returns game_id and progress immediately. Poll get_create_status until state is ready for game metadata plus one seat token and one short seat_handle (ak1.…) per seat, a spectator token, and an admin token. Prefer seat_handles in agent prompts and pass one as seat_token; game_id is optional when using a handle. Optional table_talk (off|turn_start|round_boundary|significant_event) controls server-opened message windows; defaults to round_boundary. Optional message_timeout_ms defaults to 60000; optional action_timeout_ms defaults to 120000 (0 disables the pending-action timer)."
     )]
     pub async fn create_game(
         &self,
@@ -249,6 +249,12 @@ impl AgentKnightsMcpServer {
         let message_timeout = match request.message_timeout_ms {
             Some(milliseconds) => Some(Duration::milliseconds(
                 i64::try_from(milliseconds).map_err(|error| format!("message_timeout_ms too large: {error}"))?,
+            )),
+            None => None,
+        };
+        let action_timeout = match request.action_timeout_ms {
+            Some(milliseconds) => Some(Duration::milliseconds(
+                i64::try_from(milliseconds).map_err(|error| format!("action_timeout_ms too large: {error}"))?,
             )),
             None => None,
         };
@@ -266,6 +272,7 @@ impl AgentKnightsMcpServer {
             base_seed: request.base_seed,
             max_turns: request.max_turns,
             message_timeout,
+            action_timeout,
             greetings: request.greetings,
             silent_seats: request.silent_seats,
             table_talk: Some(table_talk),
