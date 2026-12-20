@@ -3,6 +3,7 @@ use std::{
     str::FromStr,
 };
 
+use serde::{Serialize, Serializer};
 use uuid::Uuid;
 
 macro_rules! uuid_id {
@@ -65,6 +66,10 @@ u64_id!(UpdateCursor, "Monotonic update cursor for a seat's update stream.");
 u64_id!(TimelineSeq, "Monotonic sequence number for an event in a game timeline.");
 u64_id!(GameObjectId, "Identifier for a game object in a state view.");
 
+impl Serialize for GameObjectId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> { serializer.serialize_u64(self.0) }
+}
+
 /// Zero-based seat index within a game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SeatId(usize);
@@ -77,6 +82,13 @@ impl SeatId {
 
 impl Display for SeatId {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result { self.0.fmt(f) }
+}
+
+impl Serialize for SeatId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let raw = u64::try_from(self.index()).map_err(|_| <S::Error as serde::ser::Error>::custom("seat index exceeds u64"))?;
+        serializer.serialize_u64(raw)
+    }
 }
 
 impl FromStr for SeatId {

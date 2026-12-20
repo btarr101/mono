@@ -9,6 +9,17 @@ pub enum TableTalkMode {
     SignificantEvent,
 }
 
+impl TableTalkMode {
+    pub const fn label(self) -> &'static str {
+        match self {
+            TableTalkMode::Off => "off",
+            TableTalkMode::TurnStart => "turn_start",
+            TableTalkMode::RoundBoundary => "round_boundary",
+            TableTalkMode::SignificantEvent => "significant_event",
+        }
+    }
+}
+
 /// How the engine bridge decides which priority windows to surface.
 ///
 /// Changing prompt skipping changes which actions appear in the committed
@@ -74,16 +85,20 @@ pub enum SimulatorRevision {
     /// one prompt, skip non-active seats during an active-player trigger batch,
     /// and emit an auto-resolved declaration note when blockers are auto-skipped.
     QaFixesV1,
+    /// `QaFixesV1` plus pacing tuning: only offer priority actions whose payment
+    /// was proven, so phantom unaffordable casts/activations stop waking seats.
+    PacingV1,
 }
 
 impl SimulatorRevision {
-    pub const CURRENT: Self = Self::QaFixesV1;
-    pub const ALL: [Self; 5] = [
+    pub const CURRENT: Self = Self::PacingV1;
+    pub const ALL: [Self; 6] = [
         Self::LegacyV1,
         Self::SkipPolicyV1,
         Self::AutoResolveV1,
         Self::BoundedMenuV1,
         Self::QaFixesV1,
+        Self::PacingV1,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -93,6 +108,7 @@ impl SimulatorRevision {
             SimulatorRevision::AutoResolveV1 => "auto_resolve_v1",
             SimulatorRevision::BoundedMenuV1 => "bounded_menu_v1",
             SimulatorRevision::QaFixesV1 => "qa_fixes_v1",
+            SimulatorRevision::PacingV1 => "pacing_v1",
         }
     }
 
@@ -103,20 +119,21 @@ impl SimulatorRevision {
             "auto_resolve_v1" => Some(SimulatorRevision::AutoResolveV1),
             "bounded_menu_v1" => Some(SimulatorRevision::BoundedMenuV1),
             "qa_fixes_v1" => Some(SimulatorRevision::QaFixesV1),
+            "pacing_v1" => Some(SimulatorRevision::PacingV1),
             _ => None,
         }
     }
 
     pub const fn uses_bounded_menu(self) -> bool {
         match self {
-            SimulatorRevision::BoundedMenuV1 | SimulatorRevision::QaFixesV1 => true,
+            SimulatorRevision::BoundedMenuV1 | SimulatorRevision::QaFixesV1 | SimulatorRevision::PacingV1 => true,
             SimulatorRevision::LegacyV1 | SimulatorRevision::SkipPolicyV1 | SimulatorRevision::AutoResolveV1 => false,
         }
     }
 
     pub const fn uses_qa_fixes(self) -> bool {
         match self {
-            SimulatorRevision::QaFixesV1 => true,
+            SimulatorRevision::QaFixesV1 | SimulatorRevision::PacingV1 => true,
             SimulatorRevision::LegacyV1
             | SimulatorRevision::SkipPolicyV1
             | SimulatorRevision::AutoResolveV1
@@ -129,7 +146,21 @@ impl SimulatorRevision {
     pub const fn uses_auto_passes(self) -> bool {
         match self {
             SimulatorRevision::LegacyV1 | SimulatorRevision::SkipPolicyV1 => false,
-            SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 | SimulatorRevision::QaFixesV1 => true,
+            SimulatorRevision::AutoResolveV1
+            | SimulatorRevision::BoundedMenuV1
+            | SimulatorRevision::QaFixesV1
+            | SimulatorRevision::PacingV1 => true,
+        }
+    }
+
+    pub const fn uses_proven_offers(self) -> bool {
+        match self {
+            SimulatorRevision::PacingV1 => true,
+            SimulatorRevision::LegacyV1
+            | SimulatorRevision::SkipPolicyV1
+            | SimulatorRevision::AutoResolveV1
+            | SimulatorRevision::BoundedMenuV1
+            | SimulatorRevision::QaFixesV1 => false,
         }
     }
 }
@@ -170,6 +201,10 @@ pub struct GameSetup {
     /// Simulator bridge revision for games created by this build; `None` on
     /// old persisted setups is inferred from `priority_prompt_policy`.
     pub simulator_revision: Option<SimulatorRevision>,
+    /// Original deck input source per seat when the deck was imported from a
+    /// URL or readable file (`None` for inline decklists). Kept for archive
+    /// export because `decks` stores the resolved canonical decklist.
+    pub deck_sources: Option<Vec<Option<String>>>,
     /// Explicit revision/profile segments for unversioned legacy action logs.
     /// Each segment applies from `from_action_index` (0-based committed action
     /// index) until the next segment.
@@ -199,6 +234,21 @@ const LEGACY_SKIP_POLICY_CUTOFF_UNIX: i64 = 1_797_732_918;
 const LEGACY_AUTO_RESOLVE_CUTOFF_UNIX: i64 = 1_797_737_198;
 
 impl GameSetup {
+    /// Deck inputs safe to expose outside the admin export: only public URL
+    /// sources survive; local file paths and other private values become `None`.
+    pub fn public_deck_sources(&self) -> Vec<Option<String>> {
+        self.deck_sources
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|source| {
+                let trimmed = source?.trim().to_owned();
+                let lower = trimmed.to_ascii_lowercase();
+                (lower.starts_with("http://") || lower.starts_with("https://")).then_some(trimmed)
+            })
+            .collect()
+    }
+
     pub fn resolved_priority_prompt_policy(&self) -> PriorityPromptPolicy { self.priority_prompt_policy.unwrap_or_default() }
 
     pub fn resolved_simulator_revision(&self) -> SimulatorRevision {
@@ -230,9 +280,10 @@ impl GameSetup {
                     .unwrap_or_else(|| match segment.simulator_revision {
                         SimulatorRevision::LegacyV1 => PriorityPromptPolicy::Legacy,
                         SimulatorRevision::SkipPolicyV1 => PriorityPromptPolicy::SkipEmptyStackPasses,
-                        SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 | SimulatorRevision::QaFixesV1 => {
-                            self.resolved_priority_prompt_policy()
-                        }
+                        SimulatorRevision::AutoResolveV1
+                        | SimulatorRevision::BoundedMenuV1
+                        | SimulatorRevision::QaFixesV1
+                        | SimulatorRevision::PacingV1 => self.resolved_priority_prompt_policy(),
                     });
                 return (segment.simulator_revision, policy);
             }
@@ -266,6 +317,7 @@ mod tests {
             table_talk: None,
             priority_prompt_policy: policy,
             simulator_revision: None,
+            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         }
@@ -298,21 +350,25 @@ mod tests {
 
     #[test]
     fn bounded_menu_revision_round_trips_and_keeps_legacy_cutoffs_old() {
-        assert_eq!(SimulatorRevision::CURRENT, SimulatorRevision::QaFixesV1);
-        assert_eq!(
-            SimulatorRevision::parse(SimulatorRevision::QaFixesV1.label()),
-            Some(SimulatorRevision::QaFixesV1)
-        );
+        assert_eq!(SimulatorRevision::CURRENT, SimulatorRevision::PacingV1);
+        for revision in SimulatorRevision::ALL {
+            assert_eq!(SimulatorRevision::parse(revision.label()), Some(revision));
+        }
         assert!(SimulatorRevision::BoundedMenuV1.uses_bounded_menu());
         assert!(SimulatorRevision::QaFixesV1.uses_bounded_menu());
+        assert!(SimulatorRevision::PacingV1.uses_bounded_menu());
         assert!(SimulatorRevision::QaFixesV1.uses_qa_fixes());
+        assert!(SimulatorRevision::PacingV1.uses_qa_fixes());
         assert!(!SimulatorRevision::BoundedMenuV1.uses_qa_fixes());
+        assert!(SimulatorRevision::PacingV1.uses_proven_offers());
+        assert!(!SimulatorRevision::QaFixesV1.uses_proven_offers());
         assert!(!SimulatorRevision::AutoResolveV1.uses_bounded_menu());
         assert!(!SimulatorRevision::LegacyV1.uses_auto_passes());
         assert!(!SimulatorRevision::SkipPolicyV1.uses_auto_passes());
         assert!(SimulatorRevision::AutoResolveV1.uses_auto_passes());
         assert!(SimulatorRevision::BoundedMenuV1.uses_auto_passes());
         assert!(SimulatorRevision::QaFixesV1.uses_auto_passes());
+        assert!(SimulatorRevision::PacingV1.uses_auto_passes());
 
         let setup = legacy_setup(Some(PriorityPromptPolicy::SkipEmptyStackPasses));
         assert_eq!(setup.resolved_simulator_revision(), SimulatorRevision::AutoResolveV1);

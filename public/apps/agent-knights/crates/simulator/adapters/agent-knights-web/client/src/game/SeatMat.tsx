@@ -67,7 +67,6 @@ export const SeatMat = ({
   const thinking = pendingSeat === seat
   const thoughtVisible = bubble?.visible === true
   const talkVisible = !thoughtVisible && talkBubble?.visible === true
-  const hasBoard = grouped.nonLands.length > 0 || grouped.lands.length > 0
   const handState: 'cards' | 'hidden' | 'empty' =
     hand.length > 0 ? 'cards' : hidden === undefined && player.hand_size > 0 ? 'hidden' : 'empty'
   const openCommandZone = () =>
@@ -216,9 +215,13 @@ export const SeatMat = ({
           </div>
         )}
 
-        {grouped.nonLands.length > 0 && (
-          <div className="board">
-            {grouped.nonLands.map((group, index) => {
+        <div className="board">
+          {grouped.nonLands.length === 0 ? (
+            <div className="empty-slot">
+              {player.eliminated ? 'Defeated — board cleared' : 'No permanents'}
+            </div>
+          ) : (
+            grouped.nonLands.map((group, index) => {
               const attachments = attachmentsByHost.get(group.card.object_id) ?? []
               return group.count === 1 && attachments.length > 0 ? (
                 <CardStackTile
@@ -237,10 +240,9 @@ export const SeatMat = ({
                   onOpen={onOpenCard}
                 />
               )
-            })}
-          </div>
-        )}
-        {!hasBoard && <div className="empty-slot">No permanents</div>}
+            })
+          )}
+        </div>
 
         <div className="mat-foot">
           {grouped.lands.length > 0 && (

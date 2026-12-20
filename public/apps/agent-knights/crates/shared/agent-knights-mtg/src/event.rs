@@ -1,5 +1,8 @@
 use agent_knights_core::SeatId;
-use ironsmith::game_state::GameState;
+use ironsmith::{
+    events::{LifeGainEvent, LifeLossEvent, LifePaidEvent},
+    game_state::GameState,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawGameEvent {
@@ -9,6 +12,16 @@ pub struct RawGameEvent {
     pub object: Option<String>,
     pub source: Option<String>,
     pub summary: String,
+    /// Numeric amount carried by life/damage events when the engine exposes one.
+    pub amount: Option<u32>,
+    /// Affected player's life total after this event when derivable.
+    pub life: Option<i32>,
+}
+
+struct ExtractedEvent {
+    event: RawGameEvent,
+    life_seat: Option<usize>,
+    actual_life_delta: Option<i32>,
 }
 
 /// Extract only event records that appeared since the last call.
@@ -21,7 +34,7 @@ pub fn extract_new_events(game: &GameState, cursor: &mut usize, turn: u32) -> Ve
         *cursor = 0;
     }
 
-    let events = records
+    let mut extracted: Vec<ExtractedEvent> = records
         .iter()
         .skip(*cursor)
         .map(|record| {
@@ -48,17 +61,128 @@ pub fn extract_new_events(game: &GameState, cursor: &mut usize, turn: u32) -> Ve
                 summary.push_str(source);
                 summary.push(')');
             }
-            RawGameEvent {
-                turn,
-                kind,
-                actor,
-                object,
-                source,
-                summary,
+
+            let mut amount = None;
+            let mut life_seat = None;
+            let mut actual_life_delta = None;
+            if let Some(loss) = event.downcast::<LifeLossEvent>() {
+                let delta = i32::try_from(loss.amount).unwrap_or(i32::MAX);
+                amount = Some(loss.amount);
+                life_seat = Some(loss.player.index());
+                actual_life_delta = Some(-delta);
+            } else if let Some(gain) = event.downcast::<LifeGainEvent>() {
+                let delta = i32::try_from(gain.amount).unwrap_or(i32::MAX);
+                amount = Some(gain.amount);
+                life_seat = Some(gain.player.index());
+                actual_life_delta = Some(delta);
+            } else if let Some(paid) = event.downcast::<LifePaidEvent>() {
+                let delta = i32::try_from(paid.amount).unwrap_or(i32::MAX);
+                amount = Some(paid.amount);
+                life_seat = Some(paid.player.index());
+                actual_life_delta = Some(-delta);
+            } else if let Some(damage) = event.downcast::<ironsmith::events::DamageEvent>() {
+                // Player damage emits a follow-up LifeLossEvent; letting that
+                // event own the life change keeps the reconstruction exact.
+                amount = Some(damage.amount);
+            }
+
+            ExtractedEvent {
+                event: RawGameEvent {
+                    turn,
+                    kind,
+                    actor,
+                    object,
+                    source,
+                    summary,
+                    amount,
+                    life: None,
+                },
+                life_seat,
+                actual_life_delta,
             }
         })
         .collect();
 
+    // The engine only keeps the current life totals, so walk life-changing
+    // events backwards from the observed total to recover each resulting life.
+    let mut lives: Vec<i32> = game.players.iter().map(|player| player.life).collect();
+    for extracted in extracted.iter_mut().rev() {
+        let Some(seat) = extracted.life_seat else {
+            continue;
+        };
+        let Some(life) = lives.get_mut(seat) else {
+            continue;
+        };
+        let Some(delta) = extracted.actual_life_delta else {
+            continue;
+        };
+        extracted.event.life = Some(*life);
+        *life = life.saturating_sub(delta);
+    }
+
     *cursor = records.len();
-    events
+    extracted.into_iter().map(|extracted| extracted.event).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use ironsmith::{
+        ObjectId, PlayerId, ProvNodeId,
+        events::{DamageEvent, DamageTarget, EventCause},
+        game_state::GameState,
+        triggers::TriggerEvent,
+    };
+
+    use super::*;
+
+    #[test]
+    fn life_events_capture_amount_and_resulting_life() {
+        let mut game = GameState::new(vec!["Alice".to_owned(), "Bob".to_owned()], 40);
+        let alice = PlayerId::from_index(0);
+        game.lose_life(alice, 3);
+        game.gain_life(alice, 5);
+        let loss = TriggerEvent::new_with_provenance(LifeLossEvent::from_effect(alice, 3), ProvNodeId::default());
+        let gain = TriggerEvent::new_with_provenance(LifeGainEvent::new(alice, 5), ProvNodeId::default());
+        game.turn_store.turn_history.record_event(&loss, None, None);
+        game.turn_store.turn_history.record_event(&gain, None, None);
+
+        let mut cursor = 0;
+        let events = extract_new_events(&game, &mut cursor, 4);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].kind, "LifeLoss");
+        assert_eq!(events[0].amount, Some(3));
+        assert_eq!(events[0].life, Some(37));
+        assert_eq!(events[1].kind, "LifeGain");
+        assert_eq!(events[1].amount, Some(5));
+        assert_eq!(events[1].life, Some(42));
+    }
+
+    #[test]
+    fn player_damage_does_not_double_count_life_loss() {
+        let mut game = GameState::new(vec!["Alice".to_owned(), "Bob".to_owned()], 40);
+        let bob = PlayerId::from_index(1);
+        game.lose_life(bob, 4);
+        let damage = DamageEvent::with_cause(
+            ObjectId::from_raw(1),
+            DamageTarget::Player(bob),
+            4,
+            true,
+            EventCause::combat_damage(ObjectId::from_raw(1)),
+        );
+        let loss = LifeLossEvent::new(bob, 4, true);
+        let damage = TriggerEvent::new_with_provenance(damage, ProvNodeId::default());
+        let loss = TriggerEvent::new_with_provenance(loss, ProvNodeId::default());
+        game.turn_store.turn_history.record_event(&damage, None, None);
+        game.turn_store.turn_history.record_event(&loss, None, None);
+
+        let mut cursor = 0;
+        let events = extract_new_events(&game, &mut cursor, 4);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].kind, "Damage");
+        assert_eq!(events[0].amount, Some(4));
+        assert_eq!(events[0].life, None);
+        assert_eq!(events[1].kind, "LifeLoss");
+        assert_eq!(events[1].amount, Some(4));
+        assert_eq!(events[1].life, Some(36));
+    }
 }

@@ -257,6 +257,76 @@ impl From<&GameMetadata> for GameMetadataDto {
 }
 
 #[derive(Serialize)]
+pub struct GameSetupSummaryDto {
+    pub table_talk: Option<String>,
+    pub message_timeout_ms: Option<i64>,
+    pub action_timeout_ms: Option<i64>,
+    pub silent_seats: Vec<usize>,
+    pub deck_sources: Vec<Option<String>>,
+    pub deck_names: Option<Vec<String>>,
+    pub player_names: Option<Vec<String>>,
+    pub base_seed: Option<u64>,
+    pub max_turns: Option<u32>,
+    pub priority_prompt_policy: Option<String>,
+    pub simulator_revision: Option<String>,
+}
+
+impl From<&GameSetup> for GameSetupSummaryDto {
+    fn from(setup: &GameSetup) -> Self {
+        Self {
+            table_talk: setup.table_talk.map(|mode| mode.label().to_owned()),
+            message_timeout_ms: setup.message_timeout.map(|timeout| timeout.num_milliseconds()),
+            action_timeout_ms: setup.action_timeout.map(|timeout| timeout.num_milliseconds()),
+            silent_seats: setup.silent_seats.clone().unwrap_or_default(),
+            deck_sources: setup.public_deck_sources(),
+            deck_names: setup.deck_names.clone(),
+            player_names: setup.player_names.clone(),
+            base_seed: setup.base_seed,
+            max_turns: setup.max_turns,
+            priority_prompt_policy: setup.priority_prompt_policy.map(|policy| policy.label().to_owned()),
+            simulator_revision: setup.simulator_revision.map(|revision| revision.label().to_owned()),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct CommittedGameActionDto {
+    pub action_id: String,
+    pub seat: usize,
+    pub payload: serde_json::Value,
+    pub committed_at: DateTime<Utc>,
+    pub simulator_revision: Option<String>,
+    pub priority_prompt_policy: Option<String>,
+}
+
+impl From<&CommittedGameAction> for CommittedGameActionDto {
+    fn from(action: &CommittedGameAction) -> Self {
+        Self {
+            action_id: action.action_id.to_string(),
+            seat: seat_index(action.seat),
+            payload: serde_json::to_value(&action.payload).expect("game action payload serializes"),
+            committed_at: action.committed_at,
+            simulator_revision: action.simulator_revision.map(|revision| revision.label().to_owned()),
+            priority_prompt_policy: action.priority_prompt_policy.map(|policy| policy.label().to_owned()),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct GameArchiveDto {
+    pub metadata: GameMetadataDto,
+    pub setup: Option<GameSetupSummaryDto>,
+    pub actions: Vec<CommittedGameActionDto>,
+}
+
+#[derive(Serialize)]
+pub struct GameDetailDto {
+    #[serde(flatten)]
+    pub metadata: GameMetadataDto,
+    pub setup: Option<GameSetupSummaryDto>,
+}
+
+#[derive(Serialize)]
 pub struct GameListPageDto {
     pub games: Vec<GameMetadataDto>,
     pub total: usize,
@@ -1386,6 +1456,8 @@ pub enum HistoryPayloadDto {
         object: Option<String>,
         source: Option<String>,
         summary: String,
+        amount: Option<u32>,
+        life: Option<i32>,
     },
     ThoughtRecorded {
         thought_id: u64,
@@ -1407,6 +1479,8 @@ impl From<&HistoryPayload> for HistoryPayloadDto {
                 object: event.object.clone(),
                 source: event.source.clone(),
                 summary: event.summary.clone(),
+                amount: event.amount,
+                life: event.life,
             },
             HistoryPayload::ThoughtRecorded(thought) => HistoryPayloadDto::ThoughtRecorded {
                 thought_id: thought.thought_id.raw(),

@@ -31,6 +31,7 @@ const GameRow = ({
       ? null
       : (players.find(player => player.seat === game.active_seat)?.player_name ??
         `seat ${game.active_seat}`)
+  const isLive = game.live && game.status === 'running'
   const resumable = !game.live && game.status === 'running'
   const gameOutcome = game.outcome
   const outcome =
@@ -43,7 +44,7 @@ const GameRow = ({
   return (
     <article className="game-row">
       <div className="game-top">
-        {game.live ? (
+        {isLive ? (
           <span className="live-pill">
             <i />
             Live
@@ -98,8 +99,8 @@ const GameRow = ({
             {resumePending ? 'Resuming…' : 'Resume'}
           </button>
         ) : (
-          <Link className={`btn ${game.live ? 'primary' : ''}`} to={`/games/${game.game_id}`}>
-            {game.live ? 'Watch table' : 'Open table'}
+          <Link className={`btn ${isLive ? 'primary' : ''}`} to={`/games/${game.game_id}`}>
+            {isLive ? 'Watch table' : 'Open table'}
           </Link>
         )}
       </div>
@@ -127,9 +128,9 @@ export const HomePage = () => {
   })
 
   const games = gamesQuery.data?.pages.flatMap(page => page.games) ?? []
-  const liveGames = games.filter(game => game.live)
+  const liveGames = games.filter(game => game.live && game.status === 'running')
   const resumableGames = games.filter(game => !game.live && game.status === 'running')
-  const finishedGames = games.filter(game => !game.live && game.status !== 'running')
+  const finishedGames = games.filter(game => game.status !== 'running')
   const loading = gamesQuery.isLoading
 
   return (

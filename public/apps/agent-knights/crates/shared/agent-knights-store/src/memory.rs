@@ -104,6 +104,10 @@ impl GameTimeline for MemoryStore {
         self.timeline.thoughts_page(scope, page).await
     }
 
+    async fn latest_thoughts(&self, scope: SeatScope, limit: usize) -> Result<Vec<Thought>, CoreError> {
+        self.timeline.latest_thoughts(scope, limit).await
+    }
+
     async fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError> {
         self.timeline.latest_thought_id(scope).await
     }

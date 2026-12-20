@@ -1,17 +1,17 @@
 use std::collections::BTreeMap;
 
 use agent_knights_core::{
-    turn_position, AttachmentTargetView, CommanderDamageView, GameObjectId, GameObjectView, PublicPlayerState, SeatId, ZoneKind,
+    AttachmentTargetView, CommanderDamageView, GameObjectId, GameObjectView, PublicPlayerState, SeatId, ZoneKind, turn_position,
 };
 use ironsmith::{
+    Ability, AbilityKind, ObjectId, PlayerId, StackEntry,
     game_state::{GameState, Target},
     mana::ManaSymbol,
     object::AttachmentTarget,
     runtime_display,
     snapshot::ObjectSnapshot,
-    triggers::{compute_trigger_identity, TriggerIdentity},
+    triggers::{TriggerIdentity, compute_trigger_identity},
     zone::Zone,
-    Ability, AbilityKind, ObjectId, PlayerId, StackEntry,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -434,11 +434,7 @@ fn format_mana_pips(pips: &[Vec<ManaSymbol>]) -> String {
             parts.push(format!("({alts})"));
         }
     }
-    if parts.is_empty() {
-        "0".to_owned()
-    } else {
-        parts.join("")
-    }
+    if parts.is_empty() { "0".to_owned() } else { parts.join("") }
 }
 
 fn format_symbol(symbol: &ManaSymbol) -> String {

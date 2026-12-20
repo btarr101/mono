@@ -1,12 +1,16 @@
 use std::{path::PathBuf, sync::Arc, time::Duration as StdDuration};
 
 use agent_knights_core::{
-    ActionRejection, GameActionChoices, GameActionId, GameActionPayload, GameOutcome, InMemoryGameTimeline,
-    InvalidAttackersReason, OptionView, PassUntil, PendingGameAction, PriorityActionView, SeatId, TokenConfig, TokenSigner,
+    ActionRejection, GameActionChoices, GameActionId, GameActionPayload, GameOutcome, GameStore, InMemoryGameTimeline,
+    InvalidAttackersReason, OptionView, PassUntil, PendingGameAction, PriorityActionView, PublicPlayerState, SeatId, TokenConfig,
+    TokenSigner,
 };
 use agent_knights_game::{GameService, GameServiceConfig};
 use agent_knights_mcp::{AdminAuthContext, AgentKnightsMcpServer, dto::*};
-use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, EngineOutcome, FakeEngineDriver, FakeEngineStep};
+use agent_knights_mtg::{
+    CardCatalog, DeckImporter, EngineDriver, EngineOutcome, EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep,
+};
+use agent_knights_store::MemoryStore;
 use agent_knights_thoughts::{ThoughtService, ThoughtServiceConfig};
 use chrono::Duration;
 use rmcp::handler::server::wrapper::Parameters;
@@ -41,6 +45,8 @@ fn test_server_with_steps(steps: Vec<FakeEngineStep>) -> (AgentKnightsMcpServer,
         Duration::seconds(3600),
     ));
     let timeline = Arc::new(InMemoryGameTimeline::new());
+    let store = Arc::new(MemoryStore::new());
+    let game_store: Arc<dyn GameStore> = store;
     let engine_driver: Arc<dyn EngineDriver> = driver.clone();
     let games = GameService::new(GameServiceConfig {
         token_signer: signer.clone(),
@@ -48,7 +54,7 @@ fn test_server_with_steps(steps: Vec<FakeEngineStep>) -> (AgentKnightsMcpServer,
         importer: DeckImporter::new("agent-knights-tests").expect("importer"),
         engine_driver,
         timeline: timeline.clone(),
-        game_store: None,
+        game_store: Some(game_store),
         message_store: None,
         default_max_turns: 200,
         default_message_timeout: Duration::milliseconds(1_000),
@@ -62,6 +68,39 @@ fn test_server_with_steps(steps: Vec<FakeEngineStep>) -> (AgentKnightsMcpServer,
     (AgentKnightsMcpServer::new(games, thoughts), driver)
 }
 
+fn snapshot_with_players(seats: usize) -> EngineSnapshot {
+    EngineSnapshot {
+        round: 0,
+        turn: 0,
+        phase: "main1".to_owned(),
+        step: None,
+        active_seat: Some(SeatId::from_index(0)),
+        priority_seat: Some(SeatId::from_index(0)),
+        players: (0..seats)
+            .map(|index| EnginePlayer {
+                public: PublicPlayerState {
+                    seat: SeatId::from_index(index),
+                    player_name: format!("Player {}", index + 1),
+                    eliminated: false,
+                    life: 40,
+                    hand_size: 0,
+                    library_size: 0,
+                    graveyard: Vec::new(),
+                    exile: Vec::new(),
+                    command_zone: Vec::new(),
+                    poison_counters: 0,
+                    commander_damage: Vec::new(),
+                },
+                hand: Vec::new(),
+                library: Vec::new(),
+            })
+            .collect(),
+        battlefield: Vec::new(),
+        stack: Vec::new(),
+        combat: None,
+    }
+}
+
 fn test_server() -> (AgentKnightsMcpServer, Arc<FakeEngineDriver>) {
     test_server_with_steps(vec![
         FakeEngineStep::Decision {
@@ -70,7 +109,7 @@ fn test_server() -> (AgentKnightsMcpServer, Arc<FakeEngineDriver>) {
                 SeatId::from_index(0),
                 priority_choices(&[("pass_priority", "Pass priority")]),
             ),
-            snapshot: None,
+            snapshot: Some(snapshot_with_players(2)),
         },
         FakeEngineStep::Finish {
             outcome: EngineOutcome {
@@ -556,6 +595,126 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
             .await,
     );
     assert!(zero_limit.contains("limit must be greater than zero"), "{zero_limit}");
+}
+
+#[tokio::test]
+async fn export_game_returns_committed_actions_and_setup() {
+    let (server, _driver) = test_server();
+    let created = create_game_ready(
+        &server,
+        CreateGameRequest {
+            decks: vec![DECK.to_owned(), DECK.to_owned()],
+            deck_names: None,
+            player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
+            base_seed: Some(7),
+            max_turns: Some(2),
+            message_timeout_ms: Some(1_000),
+            action_timeout_ms: None,
+            greetings: None,
+            silent_seats: None,
+            table_talk: Some(TableTalkModeRequest::Off),
+            lazy_priority_seats: None,
+        },
+    )
+    .await;
+    let game_id = created["game_id"].as_str().unwrap().to_owned();
+    let seat_zero = created["seat_tokens"][0].as_str().unwrap().to_owned();
+    let admin = created["admin_token"].as_str().unwrap().to_owned();
+
+    let metadata = parse(
+        server
+            .get_game(Parameters(GetGameRequest {
+                game_id: Some(game_id.clone()),
+            }))
+            .await,
+    );
+    assert_eq!(metadata["setup"]["table_talk"], "off");
+    assert_eq!(metadata["setup"]["message_timeout_ms"], 1_000);
+    assert_eq!(metadata["setup"]["deck_sources"], json!([null, null]));
+
+    let actions = wait_for_pending(&server, Some(game_id.clone()), Some(seat_zero.clone())).await;
+    let action_id = actions["action"]["action_id"].as_str().unwrap().to_owned();
+    parse(
+        server
+            .submit_game_action(Parameters(SubmitGameActionRequest {
+                game_id: Some(game_id.clone()),
+                seat_token: Some(seat_zero.clone()),
+                action_id,
+                action: request(json!({ "action_index": 0 })),
+                thought: None,
+            }))
+            .await,
+    );
+    let deadline = std::time::Instant::now() + StdDuration::from_secs(1);
+    loop {
+        let metadata = parse(
+            server
+                .get_game(Parameters(GetGameRequest {
+                    game_id: Some(game_id.clone()),
+                }))
+                .await,
+        );
+        if metadata["status"] == "finished" {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "game did not finish: {metadata}");
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    }
+
+    let archive = parse(
+        server
+            .export_game(
+                AdminAuthContext::local(),
+                Parameters(GetGameRequest {
+                    game_id: Some(game_id.clone()),
+                }),
+            )
+            .await,
+    );
+    assert_eq!(archive["metadata"]["status"], "finished");
+    assert_eq!(archive["metadata"]["outcome"]["kind"], "winner");
+    assert_eq!(archive["setup"]["table_talk"], "off");
+    assert_eq!(archive["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(archive["actions"][0]["seat"], 0);
+    assert_eq!(archive["actions"][0]["payload"]["kind"], "priority");
+    assert_eq!(archive["actions"][0]["payload"]["action_index"], 0);
+    assert!(archive.get("seat_tokens").is_none());
+    assert!(!format!("{archive}").contains(&admin));
+    assert!(!format!("{archive}").contains(&seat_zero));
+}
+
+#[tokio::test]
+async fn get_game_sanitizes_file_deck_sources() {
+    let (server, _driver) = test_server();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let deck_path = std::env::temp_dir().join(format!("agent-knights-mcp-deck-{}-{nanos}.txt", std::process::id()));
+    std::fs::write(&deck_path, DECK).unwrap();
+    let deck_path_text = deck_path.to_string_lossy().into_owned();
+    let created = create_game_ready(
+        &server,
+        CreateGameRequest {
+            decks: vec![deck_path_text.clone(), DECK.to_owned()],
+            deck_names: None,
+            player_names: None,
+            base_seed: Some(7),
+            max_turns: Some(1),
+            message_timeout_ms: Some(1_000),
+            action_timeout_ms: None,
+            greetings: None,
+            silent_seats: None,
+            table_talk: Some(TableTalkModeRequest::Off),
+            lazy_priority_seats: None,
+        },
+    )
+    .await;
+    let game_id = created["game_id"].as_str().unwrap().to_owned();
+    let metadata = parse(server.get_game(Parameters(GetGameRequest { game_id: Some(game_id) })).await);
+    assert_eq!(metadata["setup"]["deck_sources"], json!([null, null]));
+    assert!(!metadata.to_string().contains(&deck_path_text));
+    let _ = std::fs::remove_file(deck_path);
 }
 
 #[tokio::test]

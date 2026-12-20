@@ -54,10 +54,10 @@ If neither password form is set (or the username is missing), admin login is dis
 | POST   | `/api/auth/login`                                       | credentials in body    | Verify username/password, set `ak_admin_session` cookie                                                                                                                                                                                                                |
 | POST   | `/api/auth/logout`                                      | admin session cookie   | Destroy session and clear cookie                                                                                                                                                                                                                                       |
 | GET    | `/api/auth/me`                                          | optional session       | `{"admin": bool, "username": string \| null}`                                                                                                                                                                                                                          |
-| GET    | `/api/games?offset=&limit=`                             | none                   | Paginated live and persisted game metadata (`live`, `seat_lives`)                                                                                                                                                                                                      |
+| GET    | `/api/games?offset=&limit=`                             | none                   | Paginated live and persisted game metadata (`live` is true only for loaded non-terminal games; `seat_lives` for loaded games)                                                                                                                                          |
 | POST   | `/api/games`                                            | admin session + CSRF   | Start creating a game in the background (optional `message_timeout_ms`, default 60000; `action_timeout_ms`, default 120000 and `0` disables); returns `game_id` plus creation progress (`state`, `phase`, `progress_percent`, `message`; tokens/metadata once `ready`) |
 | GET    | `/api/games/{game_id}/creation`                         | admin session          | Poll creation progress for `game_id`; once `ready`, includes metadata and `seat_tokens`/`seat_handles` (never spectator/admin tokens)                                                                                                                                  |
-| GET    | `/api/games/{game_id}`                                  | none                   | Game metadata (`live`, `seat_lives`)                                                                                                                                                                                                                                   |
+| GET    | `/api/games/{game_id}`                                  | none                   | Game metadata, `live`, `seat_lives`, and sanitized creation `setup` (URL deck sources only)                                                                                                                                                                            |
 | POST   | `/api/games/{game_id}/watch`                            | none                   | Issue a game spectator token as an HttpOnly `ak_token` cookie                                                                                                                                                                                                          |
 | GET    | `/api/games/{game_id}/viewer?token=`                    | optional               | Inferred role (`public`, `seat`, `spectator`, `admin`) and seat                                                                                                                                                                                                        |
 | GET    | `/api/games/{game_id}/state?token=`                     | optional               | Role-filtered `GameStateView` (public, seat, or full)                                                                                                                                                                                                                  |
@@ -70,6 +70,7 @@ If neither password form is set (or the username is missing), admin login is dis
 | POST   | `/api/games/{game_id}/admin/end?token=`                 | admin token or session | Abort the game (`ended by admin`)                                                                                                                                                                                                                                      |
 | POST   | `/api/games/{game_id}/admin/clear-message-round?token=` | admin token or session | Close the active message priority round                                                                                                                                                                                                                                |
 | GET    | `/api/games/{game_id}/admin/handoff?token=`             | admin token or session | Fresh seat tokens for the agent handoff panel (no spectator/admin tokens)                                                                                                                                                                                              |
+| GET    | `/api/games/{game_id}/admin/export?token=`              | admin token or session | Archive export: metadata, sanitized setup, and committed action log with tagged payloads                                                                                                                                                                               |
 | GET    | `/api/cards/{name}`                                     | none                   | Card catalog lookup (name, mana cost, type line, oracle text, faces, art)                                                                                                                                                                                              |
 | GET    | `/api/thoughts?after=&limit=&token=`                    | seat token             | Seat-scoped thought journal entries                                                                                                                                                                                                                                    |
 
@@ -102,7 +103,7 @@ If neither password form is set (or the username is missing), admin login is dis
 
 `GET /events` is an SSE stream that polls the viewer-filtered state, metadata, and messages every 500 ms. It emits an `update` event containing `{metadata, state, messages}` whenever the payload changes and a keepalive comment otherwise. Seat-specific action updates still belong to the MCP seat tools; the web feed is for browser viewing. The client also polls `/history` on a short timer for thoughts/history and falls back to polling when SSE is unavailable.
 
-Object DTOs include per-object `attached_to` (`{kind: "object", object_id}` / `{kind: "player", seat}` / `null`), host `attachments` ids, concise `buffs` strings, and `command_tax` on command-zone commanders. Game list/detail entries also include `live` and live-only `seat_lives` (`[{seat, life}]` or `null`).
+Object DTOs include per-object `attached_to` (`{kind: "object", object_id}` / `{kind: "player", seat}` / `null`), host `attachments` ids, concise `buffs` strings, and `command_tax` on command-zone commanders. Game list/detail entries also include `live` (loaded and non-terminal) and `seat_lives` for loaded games (`[{seat, life}]` or `null`). History game payloads carry optional `amount` for damage/life events and resulting `life` for life events.
 
 ## Frontend
 
@@ -118,23 +119,8 @@ pnpm lint
 
 Implemented screens and flows:
 
-- `/` keyed live-table list with Live / Resumable / Finished sections, seat
-  lineups (with current life totals for live games), admin CTA, and admin login
-  modal from the header.
-- `/games/:id` mobile-first Commander table: seat strip/chips, wide seat rail,
-  shared table strip (pending decision, stack thumbnail/stack modal with ability
-  wording for stack abilities, combat
-  chip), four-corner/two-seat mats in counterclockwise seat order, card art tiles with Scryfall images and
-  catalog oracle text, attached equipment/aura stacks + Attached/Buffs & state
-  in the card detail sheet, lands row, fanned hand row, library/graveyard/exile
-  piles, command zone with command-tax badge, zone sheets, card detail sheet,
-  overlayed thought/talk bubbles (latest per seat, 10s auto-fade/pause, no mat
-  reflow, per-seat Thoughts modal newest first), newest-first Talk sheet,
-  reverse-chronological history/log with filters, active-turn mat outline,
-  read-only pending decision details, SSE live
-  updates with reconnect banner + polling fallback, and admin panel (end game,
-  clear message round, resume progress, on-demand handoff tokens/prompts,
-  diagnostics).
+- `/` keyed live-table list with Live / Resumable / Finished sections classified by terminal status first, seat lineups (with current life totals for live games), admin CTA, and admin login modal from the header.
+- `/games/:id` mobile-first Commander table: seat strip/chips, wide seat rail, shared table strip (pending decision, stack thumbnail/stack modal with ability wording for stack abilities, combat chip), four-corner/two-seat mats in counterclockwise seat order, card art tiles with Scryfall images and catalog oracle text, attached equipment/aura stacks + Attached/Buffs & state in the card detail sheet, lands row, fanned hand row, library/graveyard/exile piles, command zone with command-tax badge, zone sheets, card detail sheet, overlayed thought/talk bubbles (latest per seat, 10s auto-fade/pause, no mat reflow, per-seat Thoughts modal newest first with independent older-page loading/loading state/stale-response guards), newest-first Talk sheet, reverse-chronological history/log with filters, active-turn mat outline, read-only pending decision details, SSE live updates with reconnect banner + polling fallback, action timer that follows updated `expires_at` deadlines, board minimum heights with an explicit defeated/empty board slot for eliminated players, frozen turn/timer display and winner/draw banner for terminal games, and admin panel (end game, clear message round, resume progress, on-demand handoff tokens/prompts, diagnostics).
 - `/create` admin game creation (2–4 seats, deck URL/decklist input, table talk
   mode, timeout/max turns/seed) with background creation progress phases and a
   handoff screen (public watch link, seat token copy buttons, agent prompt
@@ -153,4 +139,4 @@ Brand SVGs from `docs/history/ui-design/` are copied into
 cargo test -p agent-knights-web
 ```
 
-`tests/p9_web.rs` covers static assets/SPA fallback (when `client/dist` is built), CORS, the role/privacy matrix across state/history/messages/actions/thoughts, pagination, admin control enforcement, SSE streaming, persisted-game resume progress/tokens, watch-session omniscient cookies, admin login/logout/session CSRF header checks, admin game creation/handoff, and card catalog lookup. Unit tests in `src/auth.rs` cover password verification, sessions, and rate limiting.
+`tests/p9_web.rs` covers static assets/SPA fallback (when `client/dist` is built), CORS, the role/privacy matrix across state/history/messages/actions/thoughts, pagination, admin control enforcement, SSE streaming, persisted-game resume progress/tokens, watch-session omniscient cookies, admin login/logout/session CSRF header checks, admin game creation/handoff, finished-game export/setup/history/list classification, file-path sanitization, health responsiveness during large setup, and card catalog lookup. Unit tests in `src/auth.rs` cover password verification, sessions, and rate limiting.

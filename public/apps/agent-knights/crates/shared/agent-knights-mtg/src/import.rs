@@ -1,5 +1,4 @@
 use std::{
-    fs,
     path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -48,8 +47,15 @@ impl DeckImporter {
             });
         }
 
-        if !trimmed.contains('\n') && Path::new(trimmed).is_file() {
-            let text = fs::read_to_string(trimmed).map_err(|error| MtgError::Io(format!("read {trimmed}: {error}")))?;
+        let is_file = !trimmed.contains('\n')
+            && tokio::fs::metadata(trimmed)
+                .await
+                .map(|metadata| metadata.is_file())
+                .unwrap_or(false);
+        if is_file {
+            let text = tokio::fs::read_to_string(trimmed)
+                .await
+                .map_err(|error| MtgError::Io(format!("read {trimmed}: {error}")))?;
             let suggested_name = Path::new(trimmed)
                 .file_stem()
                 .and_then(|stem| stem.to_str())

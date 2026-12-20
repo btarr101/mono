@@ -342,6 +342,8 @@ fn raw_event(summary: &str) -> RawGameEvent {
         object: Some(summary.to_owned()),
         source: None,
         summary: summary.to_owned(),
+        amount: None,
+        life: None,
     }
 }
 

@@ -39,8 +39,12 @@ export const useGameHistory = (gameId: string, enabled: boolean) => {
   const eventsRef = useRef<HistoryEvent[]>([])
   const knownTotalRef = useRef(0)
   const loadedOffsetRef = useRef(0)
+  const loadingOlderRef = useRef(false)
+  const requestGenerationRef = useRef(0)
 
   useEffect(() => {
+    requestGenerationRef.current += 1
+    loadingOlderRef.current = false
     if (!enabled) return
     let cancelled = false
     let timer: number | null = null
@@ -123,11 +127,14 @@ export const useGameHistory = (gameId: string, enabled: boolean) => {
   }, [gameId, enabled, reloadToken])
 
   const loadOlder = useCallback(async () => {
-    if (loadedOffsetRef.current <= 0) return
+    if (!enabled || loadingOlderRef.current || loadedOffsetRef.current <= 0) return
+    const generation = requestGenerationRef.current
+    const offset = Math.max(0, loadedOffsetRef.current - PAGE_SIZE)
+    loadingOlderRef.current = true
     setState(previous => ({ ...previous, loadingOlder: true }))
     try {
-      const offset = Math.max(0, loadedOffsetRef.current - PAGE_SIZE)
       const page = await fetchGameHistory(gameId, offset, PAGE_SIZE)
+      if (requestGenerationRef.current !== generation) return
       eventsRef.current = mergeEvents(page.events, eventsRef.current)
       knownTotalRef.current = Math.max(knownTotalRef.current, page.total)
       loadedOffsetRef.current = offset
@@ -140,14 +147,18 @@ export const useGameHistory = (gameId: string, enabled: boolean) => {
         error: null,
       }))
     } catch (error) {
+      if (requestGenerationRef.current !== generation) return
       const message = await apiErrorMessage(error)
+      if (requestGenerationRef.current !== generation) return
       setState(previous => ({
         ...previous,
         loadingOlder: false,
         error: message,
       }))
+    } finally {
+      if (requestGenerationRef.current === generation) loadingOlderRef.current = false
     }
-  }, [gameId])
+  }, [gameId, enabled])
 
   return { ...state, reload, loadOlder }
 }

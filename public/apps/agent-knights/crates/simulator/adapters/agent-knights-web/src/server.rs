@@ -91,6 +91,7 @@ impl AgentKnightsWeb {
             .route("/api/games/{game_id}/admin/end", post(admin_end))
             .route("/api/games/{game_id}/admin/clear-message-round", post(admin_clear_round))
             .route("/api/games/{game_id}/admin/handoff", get(admin_handoff))
+            .route("/api/games/{game_id}/admin/export", get(admin_export))
             .route("/api/cards/{name}", get(get_card))
             .route("/api/thoughts", get(get_thoughts))
             .fallback(crate::assets::client_assets_handler)
@@ -445,11 +446,12 @@ async fn list_games(State(state): State<WebState>, Query(query): Query<PageQuery
         .games
         .iter()
         .map(|metadata| {
-            let live = state.games.game(metadata.game_id).is_ok();
+            let loaded = state.games.game(metadata.game_id).is_ok();
+            let live = loaded && !metadata.status.is_terminal();
             GameListEntryDto {
                 metadata: GameMetadataDto::from(metadata),
                 live,
-                seat_lives: live.then(|| live_seat_lives(&state.games, metadata.game_id)).flatten(),
+                seat_lives: loaded.then(|| live_seat_lives(&state.games, metadata.game_id)).flatten(),
             }
         })
         .collect();
@@ -495,6 +497,7 @@ async fn create_game(
         table_talk: request.table_talk.map(TableTalkMode::from),
         priority_prompt_policy: None,
         simulator_revision: None,
+        deck_sources: None,
         simulator_revision_segments: None,
         lazy_priority_seats: None,
     };
@@ -541,11 +544,14 @@ async fn get_card(State(state): State<WebState>, Path(name): Path<String>) -> Re
 async fn get_game(State(state): State<WebState>, Path(game_id): Path<String>) -> Result<Json<GameDetailDto>, ApiError> {
     let game_id = parse_game_id(&game_id)?;
     let metadata = state.games.game_metadata(game_id).await?;
-    let live = state.games.game(game_id).is_ok();
+    let loaded = state.games.game(game_id).is_ok();
+    let live = loaded && !metadata.status.is_terminal();
+    let setup = state.games.game_setup(game_id).await?.as_ref().map(GameSetupSummaryDto::from);
     Ok(Json(GameDetailDto {
         metadata: GameMetadataDto::from(&metadata),
         live,
-        seat_lives: live.then(|| live_seat_lives(&state.games, game_id)).flatten(),
+        seat_lives: loaded.then(|| live_seat_lives(&state.games, game_id)).flatten(),
+        setup,
     }))
 }
 
@@ -754,6 +760,24 @@ async fn admin_handoff(
         game_id: game_id.to_string(),
         seat_tokens: tokens.seat_tokens.iter().map(|token| token.as_str().to_owned()).collect(),
         seat_handles: tokens.seat_handles.iter().map(|handle| handle.as_str().to_owned()).collect(),
+    }))
+}
+
+async fn admin_export(
+    State(state): State<WebState>,
+    Path(game_id): Path<String>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+) -> Result<Json<GameArchiveDto>, ApiError> {
+    let game_id = parse_game_id(&game_id)?;
+    let _ = require_admin_token(&state, game_id, &headers, query.token.as_deref(), false).await?;
+    let metadata = state.games.game_metadata(game_id).await?;
+    let setup = state.games.game_setup(game_id).await?.as_ref().map(GameSetupSummaryDto::from);
+    let actions = state.games.game_actions(game_id).await?;
+    Ok(Json(GameArchiveDto {
+        metadata: GameMetadataDto::from(&metadata),
+        setup,
+        actions: actions.iter().map(CommittedGameActionDto::from).collect(),
     }))
 }
 

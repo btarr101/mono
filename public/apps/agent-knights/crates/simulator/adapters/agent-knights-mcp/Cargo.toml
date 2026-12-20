@@ -22,4 +22,5 @@ toon-format.workspace = true
 
 [dev-dependencies]
 agent-knights-mtg = { path = "../../../shared/agent-knights-mtg" }
+agent-knights-store = { path = "../../../shared/agent-knights-store" }
 tokio = { workspace = true, features = ["test-util"] }

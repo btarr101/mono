@@ -72,6 +72,10 @@ pub struct GameHistoryEvent {
     pub object: Option<String>,
     pub source: Option<String>,
     pub summary: String,
+    /// Numeric amount carried by life/damage events when the engine exposes one.
+    pub amount: Option<u32>,
+    /// Affected player's life total after this event when derivable.
+    pub life: Option<i32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,6 +142,8 @@ mod tests {
             object: None,
             source: None,
             summary: "note".to_owned(),
+            amount: None,
+            life: None,
         })
     }
 

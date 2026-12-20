@@ -437,6 +437,36 @@ impl SqliteInner {
         Ok(ThoughtPage { thoughts, next })
     }
 
+    fn latest_thoughts(&self, scope: SeatScope, limit: usize) -> Result<Vec<Thought>, CoreError> {
+        let limit = to_usize_i64(limit, "thought history limit")?;
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare(
+                "SELECT payload_json FROM timeline_events
+                 WHERE game_id = ?1 AND payload_type = 'thought' AND thought_seat = ?2
+                 ORDER BY thought_id DESC LIMIT ?3",
+            )
+            .map_err(|error| storage_error("prepare latest thoughts query", error))?;
+        let payloads = stmt
+            .query_map(
+                params![
+                    scope.game_id.to_string(),
+                    to_usize_i64(scope.seat.index(), "thought scope seat")?,
+                    limit,
+                ],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(|error| storage_error("query latest thoughts", error))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|error| storage_error("read latest thought rows", error))?;
+        let mut thoughts = payloads
+            .iter()
+            .map(|payload_json| decode_thought_payload(scope.game_id, payload_json))
+            .collect::<Result<Vec<_>, _>>()?;
+        thoughts.reverse();
+        Ok(thoughts)
+    }
+
     fn remove_events_after(&self, game_id: GameId, cutoff: chrono::DateTime<Utc>) -> Result<usize, CoreError> {
         let conn = self.conn.lock();
         let cutoff = format_timestamp(cutoff);
@@ -661,6 +691,10 @@ impl GameTimeline for SqliteStore {
     async fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
         let page = *page;
         self.run(move |inner| inner.thoughts_page(scope, &page)).await
+    }
+
+    async fn latest_thoughts(&self, scope: SeatScope, limit: usize) -> Result<Vec<Thought>, CoreError> {
+        self.run(move |inner| inner.latest_thoughts(scope, limit)).await
     }
 
     async fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError> {

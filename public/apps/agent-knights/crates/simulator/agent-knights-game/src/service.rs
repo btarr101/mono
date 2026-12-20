@@ -4,9 +4,9 @@ use std::{
 };
 
 use agent_knights_core::{
-    AdminToken, CoreError, GameActionId, GameId, GameListPage, GameMetadata, GameRecord, GameSetup, GameStatus, GameStore,
-    GameTimeline, ListGamesRequest, MessageStore, PriorityPromptPolicy, SeatHandleToken, SeatId, SeatMetadata, SeatScope,
-    SeatToken, SimulatorRevision, SpectatorToken, TableTalkMode, Token, TokenClaims, TokenSigner,
+    AdminToken, CommittedGameAction, CoreError, GameActionId, GameId, GameListPage, GameMetadata, GameRecord, GameSetup,
+    GameStatus, GameStore, GameTimeline, ListGamesRequest, MessageStore, PriorityPromptPolicy, SeatHandleToken, SeatId,
+    SeatMetadata, SeatScope, SeatToken, SimulatorRevision, SpectatorToken, TableTalkMode, Token, TokenClaims, TokenSigner,
     pagination::{MAX_PAGE_LIMIT, next_offset},
 };
 use agent_knights_mtg::{
@@ -139,13 +139,17 @@ impl GameService {
             setup.simulator_revision = Some(SimulatorRevision::CURRENT);
         }
         let progress_job = job.cloned();
-        let mut engine_setup =
-            prepare_engine_setup_with_progress(&self.inner.config.catalog, &self.inner.config.importer, &setup, |progress| {
+        let mut engine_setup = prepare_engine_setup_with_progress(
+            self.inner.config.catalog.clone(),
+            &self.inner.config.importer,
+            &setup,
+            move |progress| {
                 if let Some(job) = &progress_job {
                     job.apply_setup_progress(progress);
                 }
-            })
-            .await?;
+            },
+        )
+        .await?;
         engine_setup.max_turns = setup.max_turns.unwrap_or(self.inner.config.default_max_turns).max(1);
         let priority_prompt_policy = engine_setup.priority_prompt_policy;
         let seat_count = engine_setup.seats.len();
@@ -410,7 +414,8 @@ impl GameService {
         let total_actions = u32::try_from(committed.len()).unwrap_or(u32::MAX);
 
         job.set_phase(ResumePhase::PreparingSetup, Some(total_actions));
-        let mut engine_setup = prepare_engine_setup(&self.inner.config.catalog, &self.inner.config.importer, &setup).await?;
+        let mut engine_setup =
+            prepare_engine_setup(self.inner.config.catalog.clone(), &self.inner.config.importer, &setup).await?;
         engine_setup.max_turns = setup.max_turns.unwrap_or(self.inner.config.default_max_turns).max(1);
         let priority_prompt_policy = engine_setup.priority_prompt_policy;
         let silent_seats = validate_silent_seats(&setup, engine_setup.seats.len())?;
@@ -512,6 +517,27 @@ impl GameService {
             spectator_token,
             admin_token,
         })
+    }
+
+    /// Committed action log for a game, oldest first. Empty when no store is
+    /// configured (nothing was persisted).
+    pub async fn game_actions(&self, game_id: GameId) -> GameResult<Vec<CommittedGameAction>> {
+        let Some(store) = &self.inner.config.game_store else {
+            return Ok(Vec::new());
+        };
+        store.game_actions(game_id).await.map_err(GameError::Core)
+    }
+
+    /// Persisted creation setup for a game, when available.
+    pub async fn game_setup(&self, game_id: GameId) -> GameResult<Option<GameSetup>> {
+        let Some(store) = &self.inner.config.game_store else {
+            return Ok(None);
+        };
+        Ok(store
+            .game_record(game_id)
+            .await
+            .map_err(GameError::Core)?
+            .map(|record| record.setup))
     }
 
     pub async fn game_metadata(&self, game_id: GameId) -> GameResult<GameMetadata> {
@@ -648,6 +674,7 @@ fn resolved_setup(
         table_talk: Some(table_talk),
         priority_prompt_policy: Some(engine_setup.priority_prompt_policy),
         simulator_revision: Some(setup.resolved_simulator_revision()),
+        deck_sources: Some(engine_setup.seats.iter().map(|seat| seat.deck.source.clone()).collect()),
         simulator_revision_segments: setup.simulator_revision_segments.clone(),
         lazy_priority_seats: setup.lazy_priority_seats.clone(),
     }

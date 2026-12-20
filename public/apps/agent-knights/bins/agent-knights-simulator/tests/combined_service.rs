@@ -67,7 +67,7 @@ async fn combined_mode_shares_live_games_between_mcp_and_web() {
         .unwrap()
         .to_owned();
 
-    // Create a game through the browser/HTTP admin API.
+    // Create a game through the browser/HTTP admin API (background job; poll until ready).
     let create = http
         .post(format!("{base}/api/games"))
         .header("cookie", &admin_cookie)
@@ -82,8 +82,29 @@ async fn combined_mode_shares_live_games_between_mcp_and_web() {
         .await
         .unwrap();
     assert!(create.status().is_success());
-    let created: Value = create.json().await.unwrap();
-    let game_id = created["game_id"].as_str().unwrap().to_owned();
+    let started: Value = create.json().await.unwrap();
+    let game_id = started["game_id"].as_str().unwrap().to_owned();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let created: Value = loop {
+        let status: Value = http
+            .get(format!("{base}/api/games/{game_id}/creation"))
+            .header("cookie", &admin_cookie)
+            .header("x-ak-admin", "1")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        match status["state"].as_str().unwrap_or("") {
+            "ready" => break status,
+            "failed" => panic!("create failed: {status}"),
+            "creating" => {}
+            other => panic!("unexpected create state {other}: {status}"),
+        }
+        assert!(Instant::now() < deadline, "create timed out: {status}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
     let seat_tokens = created["seat_tokens"]
         .as_array()
         .unwrap()

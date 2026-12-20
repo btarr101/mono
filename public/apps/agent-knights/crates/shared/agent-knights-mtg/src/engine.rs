@@ -55,11 +55,19 @@ use crate::{
 /// Bounded-menu proof search units per source. Enough to settle ordinary
 /// unaffordable cards quickly without letting the payment search explode.
 const BOUNDED_MENU_PROOF_BUDGET: usize = 128;
+/// Proven-offers flag is a bitmask with one bit per player index; all bits are
+/// set for revisions that require proven payment for every seat.
+const PROVEN_OFFERS_ALL_PLAYERS: u64 = u64::MAX;
 
 fn configure_priority_analysis(revision: SimulatorRevision) {
     let bounded = revision.uses_bounded_menu();
     ironsmith::game_loop::set_priority_analysis_bounded(bounded);
     ironsmith::game_loop::set_priority_analysis_bounded_proof_budget(if bounded { BOUNDED_MENU_PROOF_BUDGET } else { 0 });
+    ironsmith::game_loop::set_priority_analysis_proven_offers_only(if revision.uses_proven_offers() {
+        PROVEN_OFFERS_ALL_PLAYERS
+    } else {
+        0
+    });
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -706,7 +714,8 @@ fn priority_pass_signature(
         SimulatorRevision::LegacyV1
         | SimulatorRevision::AutoResolveV1
         | SimulatorRevision::BoundedMenuV1
-        | SimulatorRevision::QaFixesV1 => PriorityPassSignature::AutoResolveV1 {
+        | SimulatorRevision::QaFixesV1
+        | SimulatorRevision::PacingV1 => PriorityPassSignature::AutoResolveV1 {
             active_player: SeatId::from_index(game.turn.active_player.index()),
             turn_number: game.turn.turn_number,
             stack_empty: game.stack.is_empty(),
@@ -1179,7 +1188,10 @@ impl IronsmithDecisionBridge {
     fn auto_resolves_single_answer(&self) -> bool {
         match self.active_simulator_revision() {
             SimulatorRevision::LegacyV1 | SimulatorRevision::SkipPolicyV1 => false,
-            SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 | SimulatorRevision::QaFixesV1 => true,
+            SimulatorRevision::AutoResolveV1
+            | SimulatorRevision::BoundedMenuV1
+            | SimulatorRevision::QaFixesV1
+            | SimulatorRevision::PacingV1 => true,
         }
     }
 
@@ -1491,6 +1503,8 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
                     object: None,
                     source: None,
                     summary: "Declare blockers: no legal blocks; resolved automatically".to_owned(),
+                    amount: None,
+                    life: None,
                 });
             }
             return blockers;
@@ -1633,7 +1647,7 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
                     SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 => {
                         should_skip_non_active_priority(game, ctx.player, actions)
                     }
-                    SimulatorRevision::QaFixesV1 => {
+                    SimulatorRevision::QaFixesV1 | SimulatorRevision::PacingV1 => {
                         should_skip_non_active_priority(game, ctx.player, actions)
                             || should_skip_trigger_batch_priority(game, ctx.player, actions)
                     }
@@ -1731,6 +1745,18 @@ mod tests {
                 simulator_revision: SimulatorRevision::BoundedMenuV1,
                 priority_prompt_policy: PriorityPromptPolicy::SkipEmptyStackPasses,
             },
+            ReplayAction {
+                seat: SeatId::from_index(0),
+                payload: GameActionPayload::Boolean(true),
+                simulator_revision: SimulatorRevision::QaFixesV1,
+                priority_prompt_policy: PriorityPromptPolicy::SkipEmptyStackPasses,
+            },
+            ReplayAction {
+                seat: SeatId::from_index(0),
+                payload: GameActionPayload::Boolean(true),
+                simulator_revision: SimulatorRevision::PacingV1,
+                priority_prompt_policy: PriorityPromptPolicy::SkipEmptyStackPasses,
+            },
         ];
         IronsmithDecisionBridge::new(
             tx,
@@ -1763,6 +1789,17 @@ mod tests {
         bridge.replay.pop_front();
         assert_eq!(bridge.active_simulator_revision(), SimulatorRevision::BoundedMenuV1);
         assert!(bridge.auto_resolves_single_answer());
+        assert!(!bridge.active_simulator_revision().uses_proven_offers());
+
+        bridge.replay.pop_front();
+        assert_eq!(bridge.active_simulator_revision(), SimulatorRevision::QaFixesV1);
+        assert!(bridge.auto_resolves_single_answer());
+        assert!(!bridge.active_simulator_revision().uses_proven_offers());
+
+        bridge.replay.pop_front();
+        assert_eq!(bridge.active_simulator_revision(), SimulatorRevision::PacingV1);
+        assert!(bridge.active_simulator_revision().uses_proven_offers());
+        assert!(bridge.auto_resolves_single_answer());
 
         bridge.replay.pop_front();
         assert_eq!(bridge.active_simulator_revision(), SimulatorRevision::CURRENT);
@@ -1778,10 +1815,19 @@ mod tests {
             ironsmith::game_loop::priority_analysis_bounded_proof_budget(),
             BOUNDED_MENU_PROOF_BUDGET
         );
+        assert_eq!(ironsmith::game_loop::priority_analysis_proven_offers_only(), 0);
+
+        configure_priority_analysis(SimulatorRevision::PacingV1);
+        assert!(ironsmith::game_loop::priority_analysis_bounded());
+        assert_eq!(
+            ironsmith::game_loop::priority_analysis_proven_offers_only(),
+            PROVEN_OFFERS_ALL_PLAYERS
+        );
 
         configure_priority_analysis(SimulatorRevision::AutoResolveV1);
         assert!(!ironsmith::game_loop::priority_analysis_bounded());
         assert_eq!(ironsmith::game_loop::priority_analysis_bounded_proof_budget(), 0);
+        assert_eq!(ironsmith::game_loop::priority_analysis_proven_offers_only(), 0);
 
         configure_priority_analysis(SimulatorRevision::LegacyV1);
         assert!(!ironsmith::game_loop::priority_analysis_bounded());

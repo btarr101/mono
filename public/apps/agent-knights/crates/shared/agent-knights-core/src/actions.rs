@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
+use serde::{Serialize, Serializer};
 
 use crate::{
     error::CoreError,
@@ -912,50 +913,53 @@ pub struct ManaActivationView {
     pub ability_index: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TargetInput {
     Player { seat: SeatId },
     Object { object_id: GameObjectId },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AttackTargetInput {
     Player { seat: SeatId },
     Planeswalker { object_id: GameObjectId },
     Battle { object_id: GameObjectId },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AttackerInput {
     pub creature: GameObjectId,
     pub target: AttackTargetInput,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct BlockerInput {
     pub blocker: GameObjectId,
     pub attacker: GameObjectId,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DistributionInput {
     pub target: TargetInput,
     pub amount: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ProliferateInput {
     pub permanents: Vec<GameObjectId>,
     pub players: Vec<SeatId>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CounterAllocationInput {
     pub index: usize,
     pub count: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ManaPaymentAction {
     Confirm,
     Cancel,
@@ -963,14 +967,15 @@ pub enum ManaPaymentAction {
     Auto,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ManaPaymentInput {
     pub action: ManaPaymentAction,
     pub source: Option<GameObjectId>,
     pub ability_index: Option<usize>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PassUntil {
     PhaseEnd,
     TurnEnd,
@@ -1054,6 +1059,99 @@ pub enum GameActionPayload {
     Partition(Vec<GameObjectId>),
     Proliferate(ProliferateInput),
     ManaPayment(ManaPaymentInput),
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum GameActionPayloadSerialized<'a> {
+    Priority {
+        action_index: usize,
+    },
+    PassUntil {
+        until: PassUntil,
+    },
+    Boolean {
+        value: bool,
+    },
+    Number {
+        value: u32,
+    },
+    Text {
+        text: &'a str,
+    },
+    Objects {
+        object_ids: Vec<u64>,
+    },
+    Options {
+        indices: &'a [usize],
+    },
+    Targets {
+        targets: &'a [TargetInput],
+    },
+    Attackers {
+        attackers: &'a [AttackerInput],
+    },
+    Blockers {
+        blockers: &'a [BlockerInput],
+    },
+    Distribution {
+        distribution: &'a [DistributionInput],
+    },
+    Colors {
+        colors: &'a [String],
+    },
+    Counters {
+        counters: &'a [CounterAllocationInput],
+    },
+    Partition {
+        object_ids: Vec<u64>,
+    },
+    Proliferate {
+        permanents: Vec<u64>,
+        players: Vec<usize>,
+    },
+    ManaPayment {
+        action: ManaPaymentAction,
+        source: Option<u64>,
+        ability_index: Option<usize>,
+    },
+}
+
+impl Serialize for GameActionPayload {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let serialized = match self {
+            GameActionPayload::Priority { action_index } => GameActionPayloadSerialized::Priority {
+                action_index: *action_index,
+            },
+            GameActionPayload::PassUntil(until) => GameActionPayloadSerialized::PassUntil { until: *until },
+            GameActionPayload::Boolean(value) => GameActionPayloadSerialized::Boolean { value: *value },
+            GameActionPayload::Number(value) => GameActionPayloadSerialized::Number { value: *value },
+            GameActionPayload::Text(text) => GameActionPayloadSerialized::Text { text },
+            GameActionPayload::Objects(objects) => GameActionPayloadSerialized::Objects {
+                object_ids: objects.iter().map(|object| object.raw()).collect(),
+            },
+            GameActionPayload::Options(indices) => GameActionPayloadSerialized::Options { indices },
+            GameActionPayload::Targets(targets) => GameActionPayloadSerialized::Targets { targets },
+            GameActionPayload::Attackers(attackers) => GameActionPayloadSerialized::Attackers { attackers },
+            GameActionPayload::Blockers(blockers) => GameActionPayloadSerialized::Blockers { blockers },
+            GameActionPayload::Distribution(distribution) => GameActionPayloadSerialized::Distribution { distribution },
+            GameActionPayload::Colors(colors) => GameActionPayloadSerialized::Colors { colors },
+            GameActionPayload::Counters(counters) => GameActionPayloadSerialized::Counters { counters },
+            GameActionPayload::Partition(objects) => GameActionPayloadSerialized::Partition {
+                object_ids: objects.iter().map(|object| object.raw()).collect(),
+            },
+            GameActionPayload::Proliferate(proliferate) => GameActionPayloadSerialized::Proliferate {
+                permanents: proliferate.permanents.iter().map(|object| object.raw()).collect(),
+                players: proliferate.players.iter().map(|seat| seat.index()).collect(),
+            },
+            GameActionPayload::ManaPayment(payment) => GameActionPayloadSerialized::ManaPayment {
+                action: payment.action,
+                source: payment.source.map(GameObjectId::raw),
+                ability_index: payment.ability_index,
+            },
+        };
+        serialized.serialize(serializer)
+    }
 }
 
 impl GameActionPayload {
@@ -1148,6 +1246,116 @@ fn normalize_color(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn action_payload_serializes_the_tagged_wire_shape() {
+        let cases = vec![
+            (
+                GameActionPayload::Priority { action_index: 2 },
+                serde_json::json!({"kind": "priority", "action_index": 2}),
+            ),
+            (
+                GameActionPayload::PassUntil(PassUntil::NextStackChange),
+                serde_json::json!({"kind": "pass_until", "until": "next_stack_change"}),
+            ),
+            (
+                GameActionPayload::Boolean(true),
+                serde_json::json!({"kind": "boolean", "value": true}),
+            ),
+            (
+                GameActionPayload::Number(4),
+                serde_json::json!({"kind": "number", "value": 4}),
+            ),
+            (
+                GameActionPayload::Text("plains".to_owned()),
+                serde_json::json!({"kind": "text", "text": "plains"}),
+            ),
+            (
+                GameActionPayload::Objects(vec![GameObjectId::from_raw(7), GameObjectId::from_raw(8)]),
+                serde_json::json!({"kind": "objects", "object_ids": [7, 8]}),
+            ),
+            (
+                GameActionPayload::Options(vec![0, 2]),
+                serde_json::json!({"kind": "options", "indices": [0, 2]}),
+            ),
+            (
+                GameActionPayload::Targets(vec![TargetInput::Object {
+                    object_id: GameObjectId::from_raw(9),
+                }]),
+                serde_json::json!({"kind": "targets", "targets": [{"kind": "object", "object_id": 9}]}),
+            ),
+            (
+                GameActionPayload::Attackers(vec![AttackerInput {
+                    creature: GameObjectId::from_raw(10),
+                    target: AttackTargetInput::Player {
+                        seat: SeatId::from_index(1),
+                    },
+                }]),
+                serde_json::json!({
+                    "kind": "attackers",
+                    "attackers": [{"creature": 10, "target": {"kind": "player", "seat": 1}}]
+                }),
+            ),
+            (
+                GameActionPayload::Blockers(vec![BlockerInput {
+                    blocker: GameObjectId::from_raw(11),
+                    attacker: GameObjectId::from_raw(12),
+                }]),
+                serde_json::json!({
+                    "kind": "blockers",
+                    "blockers": [{"blocker": 11, "attacker": 12}]
+                }),
+            ),
+            (
+                GameActionPayload::Distribution(vec![DistributionInput {
+                    target: TargetInput::Player {
+                        seat: SeatId::from_index(0),
+                    },
+                    amount: 3,
+                }]),
+                serde_json::json!({
+                    "kind": "distribution",
+                    "distribution": [{"target": {"kind": "player", "seat": 0}, "amount": 3}]
+                }),
+            ),
+            (
+                GameActionPayload::Colors(vec!["red".to_owned()]),
+                serde_json::json!({"kind": "colors", "colors": ["red"]}),
+            ),
+            (
+                GameActionPayload::Counters(vec![CounterAllocationInput { index: 1, count: 2 }]),
+                serde_json::json!({"kind": "counters", "counters": [{"index": 1, "count": 2}]}),
+            ),
+            (
+                GameActionPayload::Partition(vec![GameObjectId::from_raw(13)]),
+                serde_json::json!({"kind": "partition", "object_ids": [13]}),
+            ),
+            (
+                GameActionPayload::Proliferate(ProliferateInput {
+                    permanents: vec![GameObjectId::from_raw(14)],
+                    players: vec![SeatId::from_index(2)],
+                }),
+                serde_json::json!({"kind": "proliferate", "permanents": [14], "players": [2]}),
+            ),
+            (
+                GameActionPayload::ManaPayment(ManaPaymentInput {
+                    action: ManaPaymentAction::Activate,
+                    source: Some(GameObjectId::from_raw(15)),
+                    ability_index: Some(1),
+                }),
+                serde_json::json!({
+                    "kind": "mana_payment",
+                    "action": "activate",
+                    "source": 15,
+                    "ability_index": 1
+                }),
+            ),
+        ];
+
+        for (payload, expected) in cases {
+            assert_eq!(serde_json::to_value(&payload).unwrap(), expected);
+        }
+    }
 
     #[test]
     fn pending_action_derives_prompt_and_kind() {

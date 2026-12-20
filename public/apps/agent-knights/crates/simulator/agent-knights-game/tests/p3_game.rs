@@ -74,6 +74,7 @@ async fn create_game(service: &GameService, message_timeout: Option<Duration>) -
             table_talk: None,
             priority_prompt_policy: None,
             simulator_revision: None,
+            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         })
@@ -772,6 +773,8 @@ async fn history_events_are_role_filtered_and_paginated() {
         object: Some("Alice Secret".to_owned()),
         source: None,
         summary: "Draw: Alice Secret".to_owned(),
+        amount: None,
+        life: None,
     };
     let cast = RawGameEvent {
         turn: 1,
@@ -780,6 +783,8 @@ async fn history_events_are_role_filtered_and_paginated() {
         object: Some("Isamaru, Hound of Konda".to_owned()),
         source: None,
         summary: "SpellCast: Isamaru, Hound of Konda".to_owned(),
+        amount: None,
+        life: None,
     };
     let env = test_env(
         vec![FakeEngineStep::Finish {
@@ -909,6 +914,7 @@ async fn greetings_seed_the_board_and_silent_seats_are_skipped_in_message_rounds
             table_talk: None,
             priority_prompt_policy: None,
             simulator_revision: None,
+            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         })
@@ -962,6 +968,8 @@ async fn engine_events_append_public_history_mid_turn() {
         object: Some("Sol Ring".to_owned()),
         source: None,
         summary: "SpellCast: Sol Ring".to_owned(),
+        amount: None,
+        life: None,
     };
     let env = test_env(
         vec![
@@ -1023,6 +1031,7 @@ async fn table_talk_round_boundary_opens_a_message_window_with_message_pending_s
             table_talk: Some(TableTalkMode::RoundBoundary),
             priority_prompt_policy: None,
             simulator_revision: None,
+            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         })
@@ -1090,6 +1099,7 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
             table_talk: Some(TableTalkMode::SignificantEvent),
             priority_prompt_policy: None,
             simulator_revision: None,
+            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         })
@@ -1121,6 +1131,192 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
     ));
 }
 
+fn snapshot_three_seats(eliminated: usize) -> EngineSnapshot {
+    let players = (0..3)
+        .map(|index| {
+            let seat = SeatId::from_index(index);
+            EnginePlayer {
+                public: PublicPlayerState {
+                    seat,
+                    player_name: format!("Player {index}"),
+                    eliminated: index == eliminated,
+                    life: if index == eliminated { 0 } else { 40 },
+                    hand_size: 0,
+                    library_size: 0,
+                    graveyard: Vec::new(),
+                    exile: Vec::new(),
+                    command_zone: Vec::new(),
+                    poison_counters: 0,
+                    commander_damage: Vec::new(),
+                },
+                hand: Vec::new(),
+                library: Vec::new(),
+            }
+        })
+        .collect();
+    EngineSnapshot {
+        round: 1,
+        turn: 1,
+        phase: "main1".to_owned(),
+        step: None,
+        active_seat: Some(SeatId::from_index(0)),
+        priority_seat: Some(SeatId::from_index(0)),
+        players,
+        battlefield: Vec::new(),
+        stack: Vec::new(),
+        combat: None,
+    }
+}
+
+#[tokio::test]
+async fn eliminated_seats_skip_message_rotation_but_keep_voluntary_talk() {
+    let env = test_env(
+        vec![FakeEngineStep::Decision {
+            action: priority_action(GameActionId::new(), SeatId::from_index(0)),
+            snapshot: Some(snapshot_three_seats(1)),
+        }],
+        Duration::seconds(30),
+    );
+    let service = service(env);
+    let created = service.create_game(setup_three_seats()).await.unwrap();
+    let seats: Vec<SeatHandle> = created
+        .seat_tokens
+        .iter()
+        .map(|token| created.game.seat(token).unwrap())
+        .collect();
+    wait_for_pending(&seats[0]).await;
+
+    seats[0].send_message("living floor".to_owned()).await.unwrap();
+    let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
+    assert_eq!(
+        page.round.expect("round opens for living seats").current_responder,
+        SeatId::from_index(2),
+        "eliminated seat 1 must be skipped"
+    );
+    assert!(matches!(seats[1].get_game_actions().unwrap(), GameActionsView::Waiting));
+
+    seats[1].send_message("dead but talking".to_owned()).await.unwrap();
+    let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
+    assert_eq!(page.messages.len(), 2);
+    assert_eq!(page.round.expect("round still open").current_responder, SeatId::from_index(2));
+
+    let next = seats[2]
+        .pass_message_priority()
+        .await
+        .unwrap()
+        .expect("advances past dead seat");
+    assert_eq!(next.current_responder, SeatId::from_index(0));
+    assert!(seats[0].pass_message_priority().await.unwrap().is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn table_talk_window_pauses_pending_action_deadline() {
+    let action = PendingGameAction::new(
+        GameActionId::new(),
+        SeatId::from_index(0),
+        GameActionChoices::Priority {
+            actions: vec![
+                PriorityActionView {
+                    index: 0,
+                    kind: "cast_spell".to_owned(),
+                    label: "Cast".to_owned(),
+                },
+                PriorityActionView {
+                    index: 1,
+                    kind: "pass_priority".to_owned(),
+                    label: "Pass".to_owned(),
+                },
+            ],
+        },
+    );
+    let mut env = test_env(
+        vec![
+            FakeEngineStep::Decision {
+                action: action.clone(),
+                snapshot: Some(secret_snapshot()),
+            },
+            FakeEngineStep::Finish {
+                outcome: EngineOutcome {
+                    outcome: None,
+                    error: Some("test finish".to_owned()),
+                },
+                snapshot: Some(secret_snapshot()),
+                events: Vec::new(),
+            },
+        ],
+        Duration::seconds(30),
+    );
+    env.config.default_action_timeout = Duration::seconds(3);
+    let driver = env.driver.clone();
+    let service = service(env);
+    let mut setup = setup_two_seats();
+    setup.message_timeout = Some(Duration::seconds(30));
+    let created = service.create_game(setup).await.unwrap();
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
+    let pending = wait_for_pending(&seat0).await;
+    assert!(pending.expires_at.is_some());
+
+    let mut stream0 = seat0.subscribe_updates(None).unwrap();
+    let bootstrap = stream0.next().await.unwrap();
+    assert!(
+        bootstrap
+            .events
+            .iter()
+            .any(|event| matches!(event, UpdateEvent::GameActionPending(action) if action.expires_at == pending.expires_at))
+    );
+
+    seat1.send_message("open a long talk window".to_owned()).await.unwrap();
+    match seat0.get_game_actions().unwrap() {
+        GameActionsView::Pending(action) => assert!(action.expires_at.is_none(), "deadline should pause"),
+        other => panic!("expected pending action, got {other:?}"),
+    }
+    let paused_batch = next_non_empty(&mut stream0).await;
+    assert!(
+        paused_batch
+            .events
+            .iter()
+            .any(|event| matches!(event, UpdateEvent::GameActionPending(action) if action.expires_at.is_none()))
+    );
+
+    tokio::task::yield_now().await;
+    tokio::time::advance(StdDuration::from_secs(5)).await;
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert!(driver.replies().is_empty(), "action timed out during table talk");
+
+    // seat1 opened the floor, so seat0 is the current responder.
+    let next = seat0.pass_message_priority().await.unwrap().expect("round advances");
+    assert_eq!(next.current_responder, SeatId::from_index(1));
+    assert!(seat1.pass_message_priority().await.unwrap().is_none(), "round closes");
+    let resumed_batch = next_non_empty(&mut stream0).await;
+    let resumed_deadline = resumed_batch
+        .events
+        .iter()
+        .find_map(|event| match event {
+            UpdateEvent::GameActionPending(action) => action.expires_at,
+            _ => None,
+        })
+        .expect("clients receive the resumed deadline");
+    match seat0.get_game_actions().unwrap() {
+        GameActionsView::Pending(action) => assert_eq!(action.expires_at, Some(resumed_deadline), "deadline resumes"),
+        other => panic!("expected pending action, got {other:?}"),
+    }
+    tokio::task::yield_now().await;
+
+    tokio::time::advance(StdDuration::from_secs(2)).await;
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert!(driver.replies().is_empty(), "full remaining budget should survive");
+    tokio::time::advance(StdDuration::from_secs(2)).await;
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(driver.replies(), vec![GameActionPayload::Priority { action_index: 1 }]);
+}
+
 fn setup_two_seats() -> GameSetup {
     GameSetup {
         decks: vec![DECK.to_owned(), DECK.to_owned()],
@@ -1135,9 +1331,47 @@ fn setup_two_seats() -> GameSetup {
         table_talk: None,
         priority_prompt_policy: None,
         simulator_revision: None,
+        deck_sources: None,
         simulator_revision_segments: None,
         lazy_priority_seats: None,
     }
+}
+
+fn setup_three_seats() -> GameSetup {
+    GameSetup {
+        decks: vec![DECK.to_owned(), DECK.to_owned(), DECK.to_owned()],
+        ..setup_two_seats()
+    }
+}
+
+#[tokio::test]
+async fn eliminated_seat_bootstrap_hides_pending_action() {
+    let env = test_env(
+        vec![FakeEngineStep::Decision {
+            action: priority_action(GameActionId::new(), SeatId::from_index(1)),
+            snapshot: Some(snapshot_three_seats(1)),
+        }],
+        Duration::seconds(30),
+    );
+    let service = service(env);
+    let created = service.create_game(setup_three_seats()).await.unwrap();
+    let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
+    let deadline = std::time::Instant::now() + StdDuration::from_secs(2);
+    while created.game.metadata().unwrap().pending_seat != Some(SeatId::from_index(1)) {
+        assert!(std::time::Instant::now() < deadline, "engine never presented the decision");
+        tokio::task::yield_now().await;
+    }
+
+    assert!(matches!(seat1.get_game_actions().unwrap(), GameActionsView::Waiting));
+    let bootstrap = seat1.subscribe_updates(None).unwrap().next().await.unwrap();
+    assert!(
+        bootstrap
+            .events
+            .iter()
+            .all(|event| !matches!(event, UpdateEvent::GameActionPending(_))),
+        "eliminated seat bootstrap must not include pending actions: {:?}",
+        bootstrap.events
+    );
 }
 
 #[tokio::test]

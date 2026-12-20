@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
 use agent_knights_core::{
     CoreError, GameTimeline, HistoryPayload, NewHistoryEvent, SeatScope, SeatToken, Thought, ThoughtId, ThoughtPage,
@@ -23,6 +26,13 @@ struct ThoughtServiceInner {
     config: ThoughtServiceConfig,
     next_thought_ids: Mutex<HashMap<SeatScope, u64>>,
 }
+
+const RECENT_THOUGHT_LOOKBACK: usize = 5;
+const EXACT_DUPLICATE_WINDOW_SECONDS: i64 = 120;
+const NEAR_DUPLICATE_WINDOW_SECONDS: i64 = 60;
+const NEAR_DUPLICATE_MIN_TOKENS: usize = 4;
+const NEAR_DUPLICATE_OVERLAP_NUMERATOR: usize = 3;
+const NEAR_DUPLICATE_OVERLAP_DENOMINATOR: usize = 4;
 
 impl ThoughtService {
     pub fn new(config: ThoughtServiceConfig) -> Self {
@@ -53,7 +63,27 @@ impl ThoughtJournal {
     pub fn scope(&self) -> SeatScope { self.scope }
 
     pub async fn record(&self, text: String) -> Result<Thought, CoreError> {
+        let normalized = normalize_thought_text(&text);
+        let tokens = thought_tokens(&normalized);
+        // Holding the id lock across check + append serializes journal writes, so
+        // two concurrent notes cannot both pass the duplicate check.
         let mut next_ids = self.service.inner.next_thought_ids.lock().await;
+        if !normalized.is_empty() {
+            let recent = self
+                .service
+                .inner
+                .config
+                .timeline
+                .latest_thoughts(self.scope, RECENT_THOUGHT_LOOKBACK)
+                .await?;
+            if let Some(previous) = recent
+                .iter()
+                .rev()
+                .find(|thought| is_duplicate_thought(thought, &normalized, &tokens, Utc::now()))
+            {
+                return Ok(previous.clone());
+            }
+        }
         let next_id = match next_ids.get(&self.scope).copied() {
             Some(last) => last + 1,
             None => {
@@ -105,4 +135,35 @@ impl ThoughtJournal {
         let page = ThoughtPageRequest::new(page.after, page.limit)?;
         self.service.inner.config.timeline.thoughts_page(self.scope, &page).await
     }
+}
+
+fn normalize_thought_text(text: &str) -> String { text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase() }
+
+fn thought_tokens(normalized: &str) -> BTreeSet<String> {
+    normalized
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn is_duplicate_thought(previous: &Thought, normalized: &str, tokens: &BTreeSet<String>, now: chrono::DateTime<Utc>) -> bool {
+    let age = now - previous.created_at;
+    if age > chrono::Duration::seconds(EXACT_DUPLICATE_WINDOW_SECONDS) {
+        return false;
+    }
+    let previous_normalized = normalize_thought_text(&previous.text);
+    if previous_normalized == normalized {
+        return true;
+    }
+    if age > chrono::Duration::seconds(NEAR_DUPLICATE_WINDOW_SECONDS) {
+        return false;
+    }
+    let previous_tokens = thought_tokens(&previous_normalized);
+    if tokens.len() < NEAR_DUPLICATE_MIN_TOKENS || previous_tokens.len() < NEAR_DUPLICATE_MIN_TOKENS {
+        return false;
+    }
+    let intersection = tokens.intersection(&previous_tokens).count();
+    let union = tokens.union(&previous_tokens).count();
+    union > 0 && intersection * NEAR_DUPLICATE_OVERLAP_DENOMINATOR >= union * NEAR_DUPLICATE_OVERLAP_NUMERATOR
 }

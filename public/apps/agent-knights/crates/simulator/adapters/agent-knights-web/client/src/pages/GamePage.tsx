@@ -275,6 +275,17 @@ export const GamePage = () => {
   }
 
   const notLive = !metadataLive && !live.snapshot
+  const notLiveOutcome = metadata.outcome
+  const notLiveWinnerSeat = notLiveOutcome?.kind === 'winner' ? notLiveOutcome.seat : null
+  const notLiveWinnerName =
+    notLiveWinnerSeat === null
+      ? null
+      : (metadata.seats.find(seat => seat.seat === notLiveWinnerSeat)?.player_name ??
+        `seat ${notLiveWinnerSeat}`)
+  const notLiveWinnerLife =
+    notLiveWinnerSeat === null
+      ? undefined
+      : metadataQuery.data?.seat_lives?.find(entry => entry.seat === notLiveWinnerSeat)?.life
 
   if (notLive) {
     return (
@@ -292,11 +303,21 @@ export const GamePage = () => {
                 ? 'This game is not live'
                 : `Game ${statusLabel(metadata.status).toLowerCase()}`}
             </h2>
-            <p>
-              {metadata.status === 'running'
-                ? 'The persisted action log can be replayed by an admin to reopen the table.'
-                : (metadata.error ?? 'This game has ended.')}
-            </p>
+            {metadata.status === 'running' ? (
+              <p>The persisted action log can be replayed by an admin to reopen the table.</p>
+            ) : notLiveOutcome?.kind === 'winner' ? (
+              <p>
+                <b>Winner:</b> {notLiveWinnerName}
+                {notLiveOutcome.reason ? ` — ${notLiveOutcome.reason}` : ''}
+                {notLiveWinnerLife !== undefined ? ` · final life ${notLiveWinnerLife}` : ''}
+              </p>
+            ) : notLiveOutcome?.kind === 'draw' ? (
+              <p>
+                <b>Draw</b> — {notLiveOutcome.reason}
+              </p>
+            ) : (
+              <p>{metadata.error ?? 'This game has ended.'}</p>
+            )}
             {isAdmin ? (
               <ResumePanel gameId={gameId} onOpenLive={handleResumed} onReady={handleResumed} />
             ) : (
@@ -367,6 +388,10 @@ export const GamePage = () => {
       ? (players.find(player => player.seat === outcome.seat)?.player_name ??
         `seat ${outcome.seat}`)
       : null
+  const outcomeSeatLife =
+    outcome?.kind === 'winner'
+      ? players.find(player => player.seat === outcome.seat)?.life
+      : undefined
 
   const sheetFor = (historyEvents: HistoryEvent[], thoughtList: ThoughtRecord[]) => {
     if (!sheet) return null
@@ -375,11 +400,14 @@ export const GamePage = () => {
         return (
           <ThoughtsModal
             events={historyEvents}
+            hasOlder={history.hasOlder}
             initialSeat={sheet.seat}
             key={sheet.seat ?? 'all'}
+            loadingOlder={history.loadingOlder}
             players={players}
             thoughts={thoughtList}
             onClose={closeSheet}
+            onLoadOlder={() => void history.loadOlder()}
           />
         )
       case 'stack':
@@ -463,6 +491,7 @@ export const GamePage = () => {
   }
 
   const gameStatus: GameStatus = publicState.status
+  const terminal = gameStatus !== 'running' || metadata.status !== 'running'
 
   return (
     <div className="game-page">
@@ -475,7 +504,13 @@ export const GamePage = () => {
 
       <div className="statusbar">
         <strong>{turnLabel(publicState)}</strong>
-        {activeName && (
+        {terminal && (
+          <>
+            <span className="sep">·</span>
+            <span>Final</span>
+          </>
+        )}
+        {!terminal && activeName && (
           <>
             <span className="sep">·</span>
             <span>
@@ -489,7 +524,7 @@ export const GamePage = () => {
             )}
           </>
         )}
-        {priorityName && (
+        {!terminal && priorityName && (
           <>
             <span className="sep">·</span>
             <span>
@@ -505,16 +540,17 @@ export const GamePage = () => {
         </div>
       )}
 
-      {metadata.status !== 'running' && (
+      {terminal && (
         <div className="outcome-banner" role="status">
-          {metadata.outcome?.kind === 'winner' ? (
+          {outcome?.kind === 'winner' ? (
             <>
               <b>Winner:</b> <ProseText players={players} text={outcomeSeatName ?? ''} /> —{' '}
-              {metadata.outcome.reason}
+              {outcome.reason}
+              {outcomeSeatLife !== undefined ? ` · final life ${outcomeSeatLife}` : ''}
             </>
-          ) : metadata.outcome?.kind === 'draw' ? (
+          ) : outcome?.kind === 'draw' ? (
             <>
-              <b>Draw</b> — {metadata.outcome.reason}
+              <b>Draw</b> — {outcome.reason}
             </>
           ) : (
             <>
@@ -531,7 +567,7 @@ export const GamePage = () => {
           hiddenBySeat={hiddenBySeat}
           pendingSeat={pendingSeat}
           players={players}
-          turnStartedAt={turnStartedAt}
+          turnStartedAt={terminal ? null : turnStartedAt}
           onOpenThoughts={openThoughts}
         />
 
