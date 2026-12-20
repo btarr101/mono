@@ -23,12 +23,12 @@ A single `SqliteStore` or `MemoryStore` can be shared as `Arc` and passed to `Ga
 - Live games remain in memory in `GameService`; persistence is write-through and does not imply resume/replay yet. Restarting the process drops live games and chat unless replay is added later.
 - Tables: `games` (setup + metadata), `game_actions` (committed action log), `timeline_events` (history/thought events with visibility and SQL-queryable thought keys), `messages`, and `thoughts`.
 - Timeline `seq` is assigned atomically per game inside an immediate transaction; concurrent appends get unique monotonic sequences.
-- Timestamps are stored as fixed-width UTC RFC3339 strings to preserve nanoseconds; JSON payload columns use private DTOs (`src/dto.rs`).
+- Timestamps are stored as fixed-width UTC RFC3339 strings to preserve nanoseconds; JSON payload columns use private DTOs (`src/dto.rs`), including the optional `table_talk` setup mode.
 - Store failures map to `CoreError::Storage` without mutating other tables.
 
 ## Migrations
 
-`migrations/0001_init.sql` is embedded via `include_str!` and applied transactionally when `PRAGMA user_version` is below `schema.rs::SCHEMA_VERSION`. A database with a newer schema version fails with a typed storage error.
+`migrations/0001_init.sql` and `migrations/0002_message_round.sql` are embedded via `include_str!` and applied transactionally in order when `PRAGMA user_version` is below `schema.rs::SCHEMA_VERSION` (currently 2). Migration 0002 adds the `round` column to `messages`; older game metadata/history JSON defaults missing `round` to 0. A database with a newer schema version fails with a typed storage error.
 
 ## Modules
 

@@ -393,6 +393,7 @@ struct RawMessageRow {
     seat: i64,
     player_name: String,
     text: String,
+    round: i64,
     turn: i64,
     phase: Option<String>,
     created_at: String,
@@ -405,9 +406,10 @@ fn map_message_row(row: &Row<'_>) -> rusqlite::Result<RawMessageRow> {
         seat: row.get(2)?,
         player_name: row.get(3)?,
         text: row.get(4)?,
-        turn: row.get(5)?,
-        phase: row.get(6)?,
-        created_at: row.get(7)?,
+        round: row.get(5)?,
+        turn: row.get(6)?,
+        phase: row.get(7)?,
+        created_at: row.get(8)?,
     })
 }
 
@@ -418,6 +420,7 @@ fn raw_to_message(row: RawMessageRow) -> Result<GameMessage, CoreError> {
         seat: SeatId::from_index(to_usize(row.seat, "message seat")?),
         player_name: row.player_name,
         text: row.text,
+        round: u32::try_from(row.round).map_err(|error| storage_error("message round", error))?,
         turn: u32::try_from(row.turn).map_err(|error| storage_error("message turn", error))?,
         phase: row.phase,
         created_at: parse_timestamp(&row.created_at, "message created_at")?,
@@ -428,14 +431,15 @@ impl MessageStore for SqliteStore {
     fn append_message(&self, message: &GameMessage) -> Result<(), CoreError> {
         let conn = self.conn.lock();
         conn.execute(
-            "INSERT INTO messages (game_id, message_id, seat, player_name, text, turn, phase, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO messages (game_id, message_id, seat, player_name, text, round, turn, phase, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 message.game_id.to_string(),
                 to_i64(message.message_id.raw(), "message id")?,
                 to_usize_i64(message.seat.index(), "message seat")?,
                 message.player_name,
                 message.text,
+                i64::from(message.round),
                 i64::from(message.turn),
                 message.phase,
                 format_timestamp(message.created_at),
@@ -454,7 +458,7 @@ impl MessageStore for SqliteStore {
         let conn = self.conn.lock();
         let mut stmt = conn
             .prepare(
-                "SELECT message_id, game_id, seat, player_name, text, turn, phase, created_at
+                "SELECT message_id, game_id, seat, player_name, text, round, turn, phase, created_at
                  FROM messages WHERE game_id = ?1 AND (?2 IS NULL OR message_id > ?2)
                  ORDER BY message_id ASC LIMIT ?3",
             )

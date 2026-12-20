@@ -13,6 +13,7 @@ pub struct GameMessage {
     pub seat: SeatId,
     pub player_name: String,
     pub text: String,
+    pub round: u32,
     pub turn: u32,
     pub phase: Option<String>,
     pub created_at: DateTime<Utc>,

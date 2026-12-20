@@ -2,7 +2,9 @@
 
 > MCP stdio adapter for Agent Knights.
 
-Thin translation layer: owns MCP tool DTOs/schemas, parses tool arguments into core types, maps tokens to game/viewer/seat and thought journal handles, and applies adapter-level wait deadlines around the core update stream.
+Thin translation layer: owns MCP tool DTOs/schemas, parses JSON tool arguments into core types, maps tokens to game/viewer/seat and thought journal handles, and applies adapter-level wait deadlines around the core update stream. Tool results are encoded as TOON (Token-Oriented Object Notation) via `toon-format` to reduce token usage; the MCP JSON-RPC envelope and tool arguments remain JSON.
+
+Identity is explicit per call: seat tools require `seat_token` (and take `game_id`, which may be inferred from the token), viewer tools take an optional `token`, and no auth state is bound to the server process. The server exposes authoritative how-to-play `instructions`, a `seat-agent` example prompt, and payload-shape docs on `submit_game_action`, all embedded from the markdown files under `prompts/`.
 
 ## Boundaries
 
@@ -14,15 +16,31 @@ Thin translation layer: owns MCP tool DTOs/schemas, parses tool arguments into c
 
 `create_game`, `list_games`, `get_game`, `get_game_state`, `get_game_history`, `get_game_messages`, `get_game_actions`, `record_thought`, `get_thoughts`, `send_game_message`, `pass_game_message_priority`, `get_game_updates`, `submit_game_action`.
 
-`get_game_updates` bounds `subscribe_updates` with `timeout_ms` and returns an empty event batch with the cursor unchanged on timeout. `submit_game_action` accepts priority shorthand `{ "action_index": n }` or tagged payloads (`{ "kind": "boolean", "value": true }`, `objects`, `options`, `targets`, `attackers`, `blockers`, `distribution`, `colors`, `counters`, `partition`, `proliferate`, `mana_payment`).
+- `get_game_updates` bounds `subscribe_updates` with `timeout_ms`, returns an empty batch with the cursor unchanged on timeout, and includes terminal `status`/`outcome`/`error`. Pending-action and message-priority batches include a `seat_state` snapshot; every pending action carries `significant`, `submission_template`, and `next_step` hints. `message_priority` events carry `next_step` and a `submission_template` for `send_game_message` / `pass_game_message_priority`.
+- `get_game_actions` returns `message_pending` when this seat holds an active message window and has no pending game action.
+- `submit_game_action` accepts priority shorthand `{ "action_index": n }` or tagged payloads (`boolean`, `number`, `text`, `objects`, `options`, `order`, `targets`, `attackers`, `blockers`, `distribution`, `colors`, `counters`, `partition`, `proliferate`, `mana_payment` including `auto`). Payloads are parsed against the pending action's offered choices first into an `AcceptedGameAction`; invalid plays return a tool error without journaling the thought, posting the message, or ending the game (the same pending action stays active for retry). Significant submissions (anything except `mana_payment` and `pass_priority`) require a `thought`, recorded in the seat journal by the same call; supplied thoughts on non-significant submissions are ignored. An optional `message` posts public table talk in the same round-trip (the response carries `message` or `message_error`).
+- `create_game` accepts `table_talk` (`off | turn_start | round_boundary | significant_event`; defaults to `round_boundary`) to control server-opened message windows, alongside `greetings` and `silent_seats`.
+- `record_thought`, `get_thoughts`, and `send_game_message` reject token-like or known-bound-token strings so credentials cannot enter journals/messages/history.
+- `mana_payment` is auto-paid by the engine when the plan is unambiguous; the prompt only appears for real choices. Priority windows with only pass and mana-ability options are auto-passed by the engine and do not emit pending actions; empty attacker/blocker declarations and forced single-option color choices are auto-submitted.
+- Current turn state is reported as `round` + `turn` (Round N, Turn M = the Mth seat's turn in the Nth rotation), not a monotonic turn counter.
+
+## Prompts and embedded docs
+
+| File                             | Used as                                                                  |
+| -------------------------------- | ------------------------------------------------------------------------ |
+| `prompts/server-instructions.md` | Server `instructions` in `initialize`                                    |
+| `prompts/seat-agent-prompt.md`   | MCP prompt `seat-agent` (arguments: seat, player_name, color, deck_name) |
+| `prompts/submit-game-action.md`  | `submit_game_action` tool description                                    |
+
+All three are embedded with `include_str!`, so the binary has no runtime file dependency.
 
 ## Modules
 
-| Module           | Contents                                                               |
-| ---------------- | ---------------------------------------------------------------------- |
-| `server`         | `AgentKnightsMcpServer` with rmcp tool router/handler and the 13 tools |
-| `dto::requests`  | Request DTOs with `serde` + `JsonSchema` and action payload parsing    |
-| `dto::responses` | Response DTOs and core-to-wire serialization                           |
+| Module           | Contents                                                                                                   |
+| ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| `server`         | `AgentKnightsMcpServer` with rmcp tool/prompt routers, bound-token resolution, redaction, and the 13 tools |
+| `dto::requests`  | Request DTOs with `serde` + `JsonSchema` and action payload parsing                                        |
+| `dto::responses` | Response DTOs and core-to-wire serialization                                                               |
 
 ## Testing
 

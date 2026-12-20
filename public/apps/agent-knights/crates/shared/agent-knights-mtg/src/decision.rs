@@ -216,6 +216,21 @@ pub fn choices_distribution(game: &GameState, ctx: &DistributeContext) -> GameAc
     }
 }
 
+/// Resolve a color choice only when the constraints leave exactly one answer.
+pub fn auto_color_choice(ctx: &ColorsContext) -> Option<Vec<Color>> {
+    if ctx.count == 0 {
+        return Some(Vec::new());
+    }
+    let available = ctx.available_colors.clone().unwrap_or_else(|| Color::ALL.to_vec());
+    if available.len() == 1 {
+        return Some(vec![available[0]; ctx.count as usize]);
+    }
+    if ctx.distinct_colors && available.len() == ctx.count as usize {
+        return Some(available);
+    }
+    None
+}
+
 pub fn choices_colors(game: &GameState, ctx: &ColorsContext) -> GameActionChoices {
     let available_colors = ctx
         .available_colors
@@ -320,6 +335,28 @@ pub fn choices_targets(game: &GameState, ctx: &TargetsContext) -> GameActionChoi
         source: object_name(game, ctx.source),
         requirements,
     }
+}
+
+pub fn auto_mana_payment_response(plan: &ironsmith::mana_payment::ManaPaymentPlan) -> ManaPaymentResponse {
+    if plan.payable {
+        // Confirm executes the whole proposed plan (including its activations).
+        // Activating steps one at a time can derail multi-source/color-choice payments.
+        return ManaPaymentResponse::Confirm {
+            plan_id: plan.id,
+            request_hash: plan.request_hash,
+        };
+    }
+    if let Some(step) = plan.mana_ability_steps.first() {
+        return ManaPaymentResponse::Activate {
+            source: step.source,
+            ability_index: step.ability_index,
+        };
+    }
+    ManaPaymentResponse::Cancel
+}
+
+pub fn is_unambiguous_mana_plan(plan: &ironsmith::mana_payment::ManaPaymentPlan) -> bool {
+    plan.life_to_pay == 0 && plan.warnings.is_empty()
 }
 
 pub fn choices_mana_payment(game: &GameState, ctx: &ManaPaymentContext) -> GameActionChoices {
@@ -453,6 +490,7 @@ pub fn to_engine_reply(payload: GameActionPayload, ctx: ReplyContext<'_>) -> Mtg
                         ));
                     }
                 },
+                ManaPaymentAction::Auto => auto_mana_payment_response(&mana.plan),
             };
             Ok(EngineReply::ManaPayment(response))
         }

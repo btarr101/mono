@@ -6,7 +6,9 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use agent_knights_core::{GameActionChoices, GameActionId, GameActionPayload, GameOutcome, PendingGameAction, SeatId};
+use agent_knights_core::{
+    AcceptedGameAction, GameActionChoices, GameActionId, GameActionPayload, GameOutcome, PendingGameAction, SeatId,
+};
 use ironsmith::{
     CombatState, ExecutionProgress, GameResult, ObjectId, PlayerId, TriggerQueue, Zone,
     color::Color as IronsmithColor,
@@ -30,9 +32,10 @@ use tokio::sync::{mpsc, oneshot};
 use crate::{
     catalog::CardCatalog,
     decision::{
-        EngineReply, ReplyContext, choices_attackers, choices_blockers, choices_boolean, choices_colors, choices_counters,
-        choices_distribution, choices_mana_payment, choices_number, choices_objects, choices_options, choices_order,
-        choices_partition, choices_priority, choices_proliferate, choices_targets, choices_text, to_engine_reply,
+        EngineReply, ReplyContext, auto_color_choice, auto_mana_payment_response, choices_attackers, choices_blockers,
+        choices_boolean, choices_colors, choices_counters, choices_distribution, choices_mana_payment, choices_number,
+        choices_objects, choices_options, choices_order, choices_partition, choices_priority, choices_proliferate,
+        choices_targets, choices_text, is_unambiguous_mana_plan, to_engine_reply,
     },
     deck::EngineSetup,
     error::{MtgError, MtgResult},
@@ -47,12 +50,12 @@ pub struct EngineOutcome {
 }
 
 pub struct EngineDecisionResponder {
-    sender: oneshot::Sender<GameActionPayload>,
+    sender: oneshot::Sender<AcceptedGameAction>,
 }
 
 impl EngineDecisionResponder {
-    pub fn send(self, payload: GameActionPayload) -> Result<(), GameActionPayload> {
-        self.sender.send(payload).map_err(|payload| payload)
+    pub fn send(self, action: AcceptedGameAction) -> Result<(), AcceptedGameAction> {
+        self.sender.send(action).map_err(|action| action)
     }
 }
 
@@ -63,6 +66,11 @@ pub struct EngineDecisionRequest {
 }
 
 pub enum EngineEvent {
+    /// Events observed since the last decision, emitted while a turn is still
+    /// running so public history does not lag behind live state.
+    Events {
+        events: Vec<RawGameEvent>,
+    },
     Decision(EngineDecisionRequest),
     TurnCompleted {
         turn: u32,
@@ -136,6 +144,9 @@ impl EngineDriver for IronsmithEngine {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FakeEngineStep {
+    Events {
+        events: Vec<RawGameEvent>,
+    },
     Decision {
         action: PendingGameAction,
         snapshot: Option<EngineSnapshot>,
@@ -183,6 +194,11 @@ impl EngineDriver for FakeEngineDriver {
                         return;
                     }
                     match step.clone() {
+                        FakeEngineStep::Events { events } => {
+                            if tx.send(EngineEvent::Events { events }).is_err() {
+                                return;
+                            }
+                        }
                         FakeEngineStep::Decision { action, snapshot } => {
                             let (reply_tx, reply_rx) = oneshot::channel();
                             let event = EngineEvent::Decision(EngineDecisionRequest {
@@ -194,9 +210,9 @@ impl EngineDriver for FakeEngineDriver {
                                 return;
                             }
                             match reply_rx.blocking_recv() {
-                                Ok(payload) => {
+                                Ok(accepted) => {
                                     if let Ok(mut replies) = replies.lock() {
-                                        replies.push(payload);
+                                        replies.push(accepted.into_payload());
                                     }
                                 }
                                 Err(_) => return,
@@ -247,13 +263,9 @@ fn run_ironsmith_engine(
         }
     };
 
-    let mut bridge = IronsmithDecisionBridge {
-        tx: tx.clone(),
-        stop: stop.clone(),
-    };
+    let mut bridge = IronsmithDecisionBridge::new(tx.clone(), stop.clone(), game.turn.turn_number);
     let mut combat = CombatState::default();
     let mut trigger_queue = TriggerQueue::new();
-    let mut event_cursor = 0usize;
     let mut turns_played = 0u32;
     let max_turns = setup.max_turns.max(1);
 
@@ -262,7 +274,7 @@ fn run_ironsmith_engine(
             return;
         }
         if turns_played >= max_turns {
-            let events = extract_new_events(&game, &mut event_cursor, game.turn.turn_number);
+            let events = bridge.drain_events(&game);
             let _ = tx.send(EngineEvent::Finished {
                 outcome: EngineOutcome {
                     outcome: None,
@@ -276,8 +288,11 @@ fn run_ironsmith_engine(
 
         turns_played += 1;
         let active_turn = game.turn.turn_number;
+        // `next_turn` swaps in a fresh turn_history, so the cursor has to reset
+        // per turn instead of relying on the new record list being shorter.
+        bridge.start_turn(active_turn);
         let result = execute_turn_with(&mut game, &mut combat, &mut trigger_queue, &mut bridge);
-        let events = extract_new_events(&game, &mut event_cursor, active_turn);
+        let events = bridge.drain_events(&game);
 
         match result {
             Ok(ExecutionProgress::Complete(())) => {
@@ -390,9 +405,29 @@ fn map_game_result(result: GameResult) -> EngineOutcome {
 struct IronsmithDecisionBridge {
     tx: mpsc::UnboundedSender<EngineEvent>,
     stop: Arc<AtomicBool>,
+    event_cursor: usize,
+    current_turn: u32,
 }
 
 impl IronsmithDecisionBridge {
+    fn new(tx: mpsc::UnboundedSender<EngineEvent>, stop: Arc<AtomicBool>, current_turn: u32) -> Self {
+        Self {
+            tx,
+            stop,
+            event_cursor: 0,
+            current_turn,
+        }
+    }
+
+    fn start_turn(&mut self, turn: u32) {
+        self.current_turn = turn;
+        self.event_cursor = 0;
+    }
+
+    fn drain_events(&mut self, game: &GameState) -> Vec<RawGameEvent> {
+        extract_new_events(game, &mut self.event_cursor, self.current_turn)
+    }
+
     fn ask(
         &mut self,
         game: &GameState,
@@ -401,6 +436,12 @@ impl IronsmithDecisionBridge {
         reply_context: ReplyContext<'_>,
     ) -> Option<EngineReply> {
         if self.stop.load(Ordering::SeqCst) {
+            return None;
+        }
+
+        let events = self.drain_events(game);
+        if !events.is_empty() && self.tx.send(EngineEvent::Events { events }).is_err() {
+            self.stop.store(true, Ordering::SeqCst);
             return None;
         }
 
@@ -418,7 +459,7 @@ impl IronsmithDecisionBridge {
         }
 
         match reply_rx.blocking_recv() {
-            Ok(payload) => match to_engine_reply(payload, reply_context) {
+            Ok(accepted) => match to_engine_reply(accepted.into_payload(), reply_context) {
                 Ok(reply) => Some(reply),
                 Err(_) => {
                     self.stop.store(true, Ordering::SeqCst);
@@ -475,6 +516,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_mana_payment(&mut self, game: &GameState, ctx: &ManaPaymentContext) -> ManaPaymentResponse {
+        if is_unambiguous_mana_plan(&ctx.plan) {
+            return auto_mana_payment_response(&ctx.plan);
+        }
         let choices = choices_mana_payment(game, ctx);
         let reply_context = ReplyContext {
             mana_payment: Some(ctx),
@@ -495,6 +539,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_attackers(&mut self, game: &GameState, ctx: &AttackersContext) -> Vec<AttackerDeclaration> {
+        if ctx.attacker_options.is_empty() {
+            return Vec::new();
+        }
         let choices = choices_attackers(game, ctx);
         match self.ask(game, ctx.player, choices, ReplyContext::default()) {
             Some(EngineReply::Attackers(attackers)) => attackers,
@@ -503,6 +550,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_blockers(&mut self, game: &GameState, ctx: &BlockersContext) -> Vec<BlockerDeclaration> {
+        if ctx.blocker_options.is_empty() || ctx.blocker_options.iter().all(|option| option.valid_blockers.is_empty()) {
+            return Vec::new();
+        }
         let choices = choices_blockers(game, ctx);
         match self.ask(game, ctx.player, choices, ReplyContext::default()) {
             Some(EngineReply::Blockers(blockers)) => blockers,
@@ -519,6 +569,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_colors(&mut self, game: &GameState, ctx: &ColorsContext) -> Vec<IronsmithColor> {
+        if let Some(colors) = auto_color_choice(ctx) {
+            return colors;
+        }
         let choices = choices_colors(game, ctx);
         match self.ask(game, ctx.player, choices, ReplyContext::default()) {
             Some(EngineReply::Colors(colors)) => colors,
@@ -556,6 +609,16 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
 
     fn decide_priority(&mut self, game: &GameState, ctx: &PriorityContext) -> LegalAction {
         let choices = choices_priority(game, ctx);
+        if let GameActionChoices::Priority { actions } = &choices {
+            // Mana abilities alone are never a reason to wake a seat: casting a
+            // spell pays its own mana, and pre-tapping lands just loses mana.
+            if actions
+                .iter()
+                .all(|action| action.kind == "pass_priority" || action.kind == "activate_mana_ability")
+            {
+                return LegalAction::PassPriority;
+            }
+        }
         let reply_context = ReplyContext {
             priority: Some(ctx),
             ..ReplyContext::default()

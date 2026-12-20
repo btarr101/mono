@@ -1,8 +1,12 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
 use agent_knights_core::{
-    AdminToken, GameId, GameListPage, GameMetadata, GameRecord, GameSetup, GameStore, GameTimeline, ListGamesRequest,
-    MessageStore, SeatMetadata, SeatToken, SpectatorToken, TokenSigner, pagination::next_offset,
+    AdminToken, CoreError, GameId, GameListPage, GameMetadata, GameRecord, GameSetup, GameStore, GameTimeline, ListGamesRequest,
+    MessageStore, SeatId, SeatMetadata, SeatScope, SeatToken, SpectatorToken, TableTalkMode, Token, TokenClaims, TokenSigner,
+    pagination::next_offset,
 };
 use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, prepare_engine_setup};
 use chrono::{Duration, Utc};
@@ -59,6 +63,34 @@ impl GameService {
     pub async fn create_game(&self, setup: GameSetup) -> GameResult<CreatedGame> {
         let mut engine_setup = prepare_engine_setup(&self.inner.config.catalog, &self.inner.config.importer, &setup).await?;
         engine_setup.max_turns = setup.max_turns.unwrap_or(self.inner.config.default_max_turns).max(1);
+        let seat_count = engine_setup.seats.len();
+        if let Some(greetings) = &setup.greetings {
+            if greetings.len() != seat_count {
+                return Err(CoreError::InvalidGameSetup {
+                    reason: format!(
+                        "greetings must have one entry per seat ({seat_count}), got {}",
+                        greetings.len()
+                    ),
+                }
+                .into());
+            }
+        }
+        let silent_seats = match &setup.silent_seats {
+            Some(indices) => {
+                let mut seats = BTreeSet::new();
+                for index in indices {
+                    if *index >= seat_count {
+                        return Err(CoreError::InvalidGameSetup {
+                            reason: format!("silent seat {index} is out of range for {seat_count} seats"),
+                        }
+                        .into());
+                    }
+                    seats.insert(SeatId::from_index(*index));
+                }
+                seats
+            }
+            None => BTreeSet::new(),
+        };
 
         let game_id = GameId::new();
         let now = Utc::now();
@@ -75,6 +107,7 @@ impl GameService {
         let metadata = GameMetadata {
             game_id,
             status: agent_knights_core::GameStatus::Running,
+            round: 0,
             turn: 0,
             phase: String::new(),
             step: None,
@@ -105,6 +138,7 @@ impl GameService {
 
         let seed = engine_setup.seed;
         let message_timeout = setup.message_timeout.unwrap_or(self.inner.config.default_message_timeout);
+        let table_talk = setup.table_talk.unwrap_or(TableTalkMode::Off);
         let game = Arc::new(Game::new(
             game_id,
             self.inner.config.token_signer.clone(),
@@ -114,7 +148,12 @@ impl GameService {
             metadata.clone(),
             seed,
             message_timeout,
+            silent_seats,
+            table_talk,
         ));
+        if let Some(greetings) = &setup.greetings {
+            game.seed_greetings(greetings)?;
+        }
         let session = self.inner.config.engine_driver.spawn(engine_setup)?;
         self.inner.games.write().insert(game_id, game.clone());
         game.attach_engine(session);
@@ -155,7 +194,19 @@ impl GameService {
             .get(&game_id)
             .cloned()
             .map(GameHandle::new)
-            .ok_or_else(|| GameError::Core(agent_knights_core::CoreError::GameNotFound(game_id)))
+            .ok_or_else(|| GameError::Core(CoreError::GameNotFound(game_id)))
+    }
+
+    pub fn verify_token(&self, token: &Token) -> GameResult<TokenClaims> {
+        self.inner.config.token_signer.verify(token).map_err(GameError::Core)
+    }
+
+    pub fn verify_seat_scope(&self, token: &SeatToken) -> GameResult<SeatScope> {
+        self.inner
+            .config
+            .token_signer
+            .verify_seat_scope(token)
+            .map_err(GameError::Core)
     }
 
     pub fn shutdown(&self) {

@@ -99,6 +99,7 @@ pub struct CombatView {
 pub struct PublicGameState {
     pub game_id: GameId,
     pub status: GameStatus,
+    pub round: u32,
     pub turn: u32,
     pub phase: String,
     pub step: Option<String>,

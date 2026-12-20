@@ -365,20 +365,22 @@ Goal: prove the v1 vertical slice works with multiple controller contexts and re
 
 ### P7.1 In-process integration
 
-- [ ] Integration test creates a 2-4 seat game with fixture decks and drives each seat through `GameHandle`/`SeatHandle` until completion or a bounded turn limit.
-- [ ] Exercise at least one non-priority action kind plus priority/pass, a message round with pass, a timeout auto-pass, and a recorded thought appearing in history.
-- [ ] Verify spectators see full state/history while public and seats see filtered data.
+- [x] Integration test creates a 2-4 seat game with fixture decks and drives each seat through `GameHandle`/`SeatHandle` until completion or a bounded turn limit.
+- [x] Exercise at least one non-priority action kind plus priority/pass, a message round with pass, a timeout auto-pass, and a recorded thought appearing in history.
+- [x] Verify spectators see full state/history while public and seats see filtered data.
 
 ### P7.2 MCP process integration
 
-- [ ] Test client spawns the simulator bin over stdio and calls the 13 tools in a short game flow.
-- [ ] Verify `create_game` tokens work for their intended roles and fail for cross-role/cross-game use.
-- [ ] Verify `get_game_updates` timeout returns unchanged cursor and a new event is delivered on the next call.
+- [x] Test client spawns the simulator bin over stdio and calls the 13 tools in a short game flow.
+- [x] Verify `create_game` tokens work for their intended roles and fail for cross-role/cross-game use.
+- [x] Verify `get_game_updates` timeout returns unchanged cursor and a new event is delivered on the next call.
 
 ### P7.3 Manual multi-agent smoke
 
-- [ ] Document the local Zed setup: allow-list the new MCP tools, parent creates game, spawns four subagents each given only its seat token, spectator/admin tokens kept by parent.
-- [ ] Run a manual 4-seat game for a few turns to confirm turn routing, timeouts, and chat behavior.
+- [x] Document the local Zed setup in `bins/agent-knights-simulator/README.md`: allow-list the new MCP tools, parent creates game, spawns subagents each given only its seat token, spectator/admin tokens kept by parent.
+- [x] Run an optional manual 4-seat game in Zed for a few turns; the automated 4-seat in-process and 4-seat stdio MCP process tests cover turn routing, timeouts, chat, and privacy.
+    - Ran 2026-12-19 with a parent thread plus 4 seat-token-only subagents (max_turns 5, Wastes decks); all seats played to the turn limit on the real catalog (no tool errors), spectator/admin saw full state and all thoughts while public/seat views stayed filtered, and a follow-up 2-seat game exercised a message round with a live timeout auto-pass.
+    - Follow-up live-game QA fixes (see `tweaks-public-history-lag-and-table-talk.md`): mid-turn history emission + per-turn event cursor reset, first-class `message_priority` prompts and `message_pending` action state, server-opened table-talk windows (`table_talk` setup mode), journal noise filtering + turn-plan guidance, and engine-side auto-pass/auto-combat/forced-color shortcuts. Server-bound token flags were later removed in favor of explicit per-call `seat_token`/`token` arguments.
 
 ### V1 exit criteria
 
@@ -526,5 +528,5 @@ Goal: scale a hosted deployment past one node without replicating live game stat
 - Storage trait placement: this plan defines storage/timeline traits in `agent-knights-core` so `agent-knights-game` and `agent-knights-thoughts` depend on contracts, while `agent-knights-store` alone implements concrete storage. This keeps the PRD dependency rules intact.
 - Simulator facade: the PRD layout comment mentions `create_game/run_game/get_game_state`; v1 implements these through `GameService`/handles with no batch `run_game`. Update the PRD comment when touching it.
 - Shared timeline: `GameService` and `ThoughtService` must receive the same timeline instance (wired by `Simulator`) but remain independent crates.
-- Adapter serialization: core domain types stay transport-free; MCP DTOs and JSON shapes live in `agent-knights-mcp`, and store row formats live in `agent-knights-store`.
+- Adapter serialization: core domain types stay transport-free; MCP DTOs and wire shapes live in `agent-knights-mcp`, and store row formats live in `agent-knights-store`. MCP tool results are TOON-encoded via `toon-format`; MCP JSON-RPC envelopes, request arguments, and JSON Schemas remain JSON per protocol.
 - SQLite driver: the store uses `rusqlite` rather than `sqlx` because the core storage/timeline traits are synchronous; bridging async `sqlx` would add a worker thread and per-call channel round-trips. SQLite is local/single-writer for v1; a shared Postgres store can land later for multi-node deployments (see P14).

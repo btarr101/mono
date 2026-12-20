@@ -133,6 +133,7 @@ mod tests {
 
     fn game_payload(summary: &str) -> HistoryPayload {
         HistoryPayload::Game(GameHistoryEvent {
+            round: 1,
             turn: 1,
             phase: None,
             kind: "note".to_owned(),

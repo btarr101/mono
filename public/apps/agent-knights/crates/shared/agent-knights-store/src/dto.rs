@@ -3,7 +3,7 @@ use std::str::FromStr;
 use agent_knights_core::{
     AttackTargetInput, AttackerInput, BlockerInput, CoreError, CounterAllocationInput, DistributionInput, GameActionPayload,
     GameHistoryEvent, GameId, GameMetadata, GameObjectId, GameOutcome, GameSetup, GameStatus, HistoryPayload, ManaPaymentAction,
-    ManaPaymentInput, ProliferateInput, SeatId, SeatMetadata, TargetInput, ThoughtId, ThoughtRecorded,
+    ManaPaymentInput, ProliferateInput, SeatId, SeatMetadata, TableTalkMode, TargetInput, ThoughtId, ThoughtRecorded,
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -103,6 +103,8 @@ impl From<SeatMetadataDto> for SeatMetadata {
 pub struct GameMetadataDto {
     pub game_id: String,
     pub status: GameStatusDto,
+    #[serde(default)]
+    pub round: u32,
     pub turn: u32,
     pub phase: String,
     pub step: Option<String>,
@@ -121,6 +123,7 @@ impl From<&GameMetadata> for GameMetadataDto {
         Self {
             game_id: metadata.game_id.to_string(),
             status: GameStatusDto::from(metadata.status),
+            round: metadata.round,
             turn: metadata.turn,
             phase: metadata.phase.clone(),
             step: metadata.step.clone(),
@@ -143,6 +146,7 @@ impl TryFrom<GameMetadataDto> for GameMetadata {
         Ok(Self {
             game_id: GameId::from_str(&metadata.game_id).map_err(dto_error)?,
             status: GameStatus::from(metadata.status),
+            round: metadata.round,
             turn: metadata.turn,
             phase: metadata.phase,
             step: metadata.step,
@@ -166,6 +170,43 @@ pub struct GameSetupDto {
     pub base_seed: Option<u64>,
     pub max_turns: Option<u32>,
     pub message_timeout_ms: Option<i64>,
+    #[serde(default)]
+    pub greetings: Option<Vec<String>>,
+    #[serde(default)]
+    pub silent_seats: Option<Vec<usize>>,
+    #[serde(default)]
+    pub table_talk: Option<TableTalkModeDto>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TableTalkModeDto {
+    Off,
+    TurnStart,
+    RoundBoundary,
+    SignificantEvent,
+}
+
+impl From<TableTalkMode> for TableTalkModeDto {
+    fn from(mode: TableTalkMode) -> Self {
+        match mode {
+            TableTalkMode::Off => TableTalkModeDto::Off,
+            TableTalkMode::TurnStart => TableTalkModeDto::TurnStart,
+            TableTalkMode::RoundBoundary => TableTalkModeDto::RoundBoundary,
+            TableTalkMode::SignificantEvent => TableTalkModeDto::SignificantEvent,
+        }
+    }
+}
+
+impl From<TableTalkModeDto> for TableTalkMode {
+    fn from(mode: TableTalkModeDto) -> Self {
+        match mode {
+            TableTalkModeDto::Off => TableTalkMode::Off,
+            TableTalkModeDto::TurnStart => TableTalkMode::TurnStart,
+            TableTalkModeDto::RoundBoundary => TableTalkMode::RoundBoundary,
+            TableTalkModeDto::SignificantEvent => TableTalkMode::SignificantEvent,
+        }
+    }
 }
 
 impl From<&GameSetup> for GameSetupDto {
@@ -177,6 +218,9 @@ impl From<&GameSetup> for GameSetupDto {
             base_seed: setup.base_seed,
             max_turns: setup.max_turns,
             message_timeout_ms: setup.message_timeout.map(|duration| duration.num_milliseconds()),
+            greetings: setup.greetings.clone(),
+            silent_seats: setup.silent_seats.clone(),
+            table_talk: setup.table_talk.map(TableTalkModeDto::from),
         }
     }
 }
@@ -190,6 +234,9 @@ impl From<GameSetupDto> for GameSetup {
             base_seed: setup.base_seed,
             max_turns: setup.max_turns,
             message_timeout: setup.message_timeout_ms.map(Duration::milliseconds),
+            greetings: setup.greetings,
+            silent_seats: setup.silent_seats,
+            table_talk: setup.table_talk.map(TableTalkMode::from),
         }
     }
 }
@@ -445,6 +492,7 @@ pub enum ManaPaymentActionDto {
     Confirm,
     Cancel,
     Activate,
+    Auto,
 }
 
 impl From<ManaPaymentAction> for ManaPaymentActionDto {
@@ -453,6 +501,7 @@ impl From<ManaPaymentAction> for ManaPaymentActionDto {
             ManaPaymentAction::Confirm => ManaPaymentActionDto::Confirm,
             ManaPaymentAction::Cancel => ManaPaymentActionDto::Cancel,
             ManaPaymentAction::Activate => ManaPaymentActionDto::Activate,
+            ManaPaymentAction::Auto => ManaPaymentActionDto::Auto,
         }
     }
 }
@@ -463,6 +512,7 @@ impl From<ManaPaymentActionDto> for ManaPaymentAction {
             ManaPaymentActionDto::Confirm => ManaPaymentAction::Confirm,
             ManaPaymentActionDto::Cancel => ManaPaymentAction::Cancel,
             ManaPaymentActionDto::Activate => ManaPaymentAction::Activate,
+            ManaPaymentActionDto::Auto => ManaPaymentAction::Auto,
         }
     }
 }
@@ -534,6 +584,8 @@ impl TryFrom<GameActionPayloadDto> for GameActionPayload {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GameHistoryEventDto {
+    #[serde(default)]
+    pub round: u32,
     pub turn: u32,
     pub phase: Option<String>,
     pub kind: String,
@@ -546,6 +598,7 @@ pub struct GameHistoryEventDto {
 impl From<&GameHistoryEvent> for GameHistoryEventDto {
     fn from(event: &GameHistoryEvent) -> Self {
         Self {
+            round: event.round,
             turn: event.turn,
             phase: event.phase.clone(),
             kind: event.kind.clone(),
@@ -560,6 +613,7 @@ impl From<&GameHistoryEvent> for GameHistoryEventDto {
 impl From<GameHistoryEventDto> for GameHistoryEvent {
     fn from(event: GameHistoryEventDto) -> Self {
         Self {
+            round: event.round,
             turn: event.turn,
             phase: event.phase,
             kind: event.kind,
@@ -699,6 +753,7 @@ mod tests {
         let metadata = GameMetadata {
             game_id,
             status: GameStatus::Finished,
+            round: 1,
             turn: 4,
             phase: "main_1".to_owned(),
             step: Some("precombat_main".to_owned()),
@@ -730,6 +785,9 @@ mod tests {
             base_seed: Some(7),
             max_turns: Some(20),
             message_timeout: Some(Duration::milliseconds(1500)),
+            greetings: Some(vec!["hello".to_owned()]),
+            silent_seats: Some(vec![0]),
+            table_talk: Some(TableTalkMode::RoundBoundary),
         };
         let setup_json = serde_json::to_string(&GameSetupDto::from(&setup)).unwrap();
         let setup_dto: GameSetupDto = serde_json::from_str(&setup_json).unwrap();
@@ -737,6 +795,7 @@ mod tests {
 
         for payload in [
             HistoryPayload::Game(GameHistoryEvent {
+                round: 1,
                 turn: 2,
                 phase: Some("main_1".to_owned()),
                 kind: "cast".to_owned(),

@@ -30,6 +30,8 @@ pub enum CoreError {
     PendingPlayerMismatch { expected: SeatId, actual: SeatId },
     #[error("invalid game action: {reason}")]
     InvalidGameAction { reason: String },
+    #[error("invalid game setup: {reason}")]
+    InvalidGameSetup { reason: String },
     #[error("game is finished")]
     GameFinished,
     #[error("invalid pagination request: {0}")]
