@@ -16,11 +16,13 @@ Primary v1 target: a playable, controller-driven Commander game over local MCP s
 | P5        | Persistence traits and SQLite/memory implementations | `agent-knights-store`                                                          | P1         |
 | P6        | Simulator facade, MCP stdio adapter, CLI bin         | `agent-knights-simulator`, `agent-knights-mcp`, `bins/agent-knights-simulator` | P3, P4, P5 |
 | P7        | End-to-end multi-agent validation                    | integration tests                                                              | P6         |
-| P8        | Recording artifacts                                  | `agent-knights-artifacts`, simulator recorder                                  | P3, P5     |
-| P9        | Producer stages                                      | `agent-knights-producer`, stage crates                                         | P8         |
-| P10       | Renderer and backends                                | `agent-knights-renderer`, blender/ffmpeg crates                                | P9         |
-| P11       | Deferred hardening and hosted transport              | follow-ups                                                                     | P6+        |
-| P12       | Multi-node sticky single-owner deployment (deferred) | hosted adapter, shared store/index                                             | P5, P11    |
+| P8        | Replay/resume from persisted setup and action log    | `agent-knights-core`, `game`, `mtg`, `store`, `simulator`                      | P5, P6     |
+| P9        | Spectator/admin web adapter and frontend             | `agent-knights-web`, frontend assets                                           | P6, P8     |
+| P10       | Recording artifacts                                  | `agent-knights-artifacts`, simulator recorder                                  | P3, P5     |
+| P11       | Producer stages                                      | `agent-knights-producer`, stage crates                                         | P10        |
+| P12       | Renderer and backends                                | `agent-knights-renderer`, blender/ffmpeg crates                                | P11        |
+| P13       | Deferred hardening and hosted transport              | follow-ups                                                                     | P6+        |
+| P14       | Multi-node sticky single-owner deployment (deferred) | hosted adapter, shared store/index                                             | P5, P13    |
 
 ```mermaid
 graph TD
@@ -33,10 +35,14 @@ graph TD
     P4 --> P6
     P5 --> P6
     P6 --> P7
-    P3 --> P8
     P5 --> P8
+    P6 --> P8
+    P6 --> P9
     P8 --> P9
-    P9 --> P10
+    P3 --> P10
+    P5 --> P10
+    P10 --> P11
+    P11 --> P12
 ```
 
 Conventions:
@@ -287,27 +293,27 @@ Goal: concrete persistence implementations for the core storage/timeline traits.
 
 ### P5.1 Implementations
 
-- [ ] Implement in-memory store/timeline for local/test use.
-- [ ] Implement SQLite store via `sqlx`:
+- [x] Implement in-memory store/timeline for local/test use.
+- [x] Implement SQLite store via `rusqlite` (sync traits; `sqlx` is async-only and would need a worker-thread bridge):
     - game setup metadata;
     - committed game-action log;
     - timeline/history entries (including `ThoughtRecorded`);
     - message board entries;
-    - thoughts (if stored separately from timeline).
-- [ ] Keep persistence records/DTOs inside this crate; do not leak row shapes into core.
-- [ ] Ensure append operations assign monotonic sequence values atomically.
+    - thoughts (stored separately from timeline).
+- [x] Keep persistence records/DTOs inside this crate; do not leak row shapes into core.
+- [x] Ensure append operations assign monotonic sequence values atomically.
 
 ### P5.2 Schema and migrations
 
-- [ ] Add SQLite schema/migration setup and a configurable database path.
-- [ ] Keep no resume/replay API in this milestone; document that restart drops live games and chat unless replay is added later.
+- [x] Add SQLite schema/migration setup (`PRAGMA user_version`, transactional first migration) and a configurable database path.
+- [x] Keep no resume/replay API in this milestone; document that restart drops live games and chat unless replay is added later.
 
 ### P5.3 Tests
 
-- [ ] Memory and SQLite implementations pass the same contract tests.
-- [ ] Pagination/order/id tie-break tests.
-- [ ] Concurrent append sequence test.
-- [ ] Store failure propagates as typed core/storage error without corrupting live game state.
+- [x] Memory and SQLite implementations pass the same contract tests.
+- [x] Pagination/order/id tie-break tests.
+- [x] Concurrent append sequence test.
+- [x] Store failure propagates as typed core/storage error without corrupting live game state.
 
 ## P6 — Simulator facade, MCP adapter, and CLI
 
@@ -383,17 +389,67 @@ Goal: prove the v1 vertical slice works with multiple controller contexts and re
 - Thoughts are seat-private and visible in game history only per role.
 - No batch simulation, built-in policy seats, deck-validation tool, or MCP leakage into core.
 
-## P8 — Recording artifacts
+## P8 — Replay and resume
+
+Goal: restore live games after server restart from persisted setup plus the committed action log using deterministic replay, with a configured signing secret so existing tokens remain valid.
+
+### P8.1 Persistence for resume
+
+- [ ] Extend `GameStore` and both store implementations with ordered read access to the committed game-action log; define the commit boundary so the log contains only actions applied by the engine (handle crash between commit and engine apply).
+- [ ] Update persisted game metadata as the game progresses (turn, phase, status, outcome, error, updated_at) so `get_game` and `list_games` reflect persisted games; merge live and persisted records in `list_games` without duplicates.
+- [ ] Persist the resolved engine seed and all setup inputs needed for deterministic replay (decks, names, seed, max_turns, message timeout); document card-catalog/code version assumptions for replay.
+- [ ] Require/configure a persistent JWT signing secret when persistence is enabled; document that the ephemeral secret invalidates tokens on restart.
+- [ ] Restore persisted messages, thoughts, and timeline reads on startup; document that in-flight message rounds/timers and the update log are dropped and clients resync via state/history/updates.
+
+### P8.2 Replay engine driver
+
+- [ ] Add an engine resume path (`EngineDriver` spawn-resume or equivalent) that starts from `EngineSetup`, feeds recorded action payloads in order without surfacing intermediate decisions or side effects, and stops at the first unresolved pending decision.
+- [ ] Avoid duplicate timeline/thought/message writes during replay: load persisted history into the read path and append only after the last persisted event, or dedupe by action/event identity.
+- [ ] Verify Ironsmith determinism with fixed seed and identical setup using tests that compare live-play state/history/pending action against replayed state.
+- [ ] Define typed errors for replay divergence/failure (invalid log, engine mismatch, exhausted log while decisions remain).
+
+### P8.3 Resume service and MCP/Core API
+
+- [ ] Add async `GameService::resume_game(game_id)` that loads `GameRecord` plus the action log, rebuilds the runtime, replays to the pending decision, registers the live `Game`, and returns the handle/status; tokens are reused or reissued through the configured signer.
+- [ ] Add `resume_game` MCP tool and persisted `list_games`/`get_game` behavior; for local stdio the host is trusted to resume.
+- [ ] Reset/epoch update cursors and stale pending `action_id`s on resume so old clients resync cleanly.
+- [ ] Tests: mid-game resume matches pre-restart state/history/messages/thoughts/pending action; no duplicate timeline entries; tokens stay valid across restart with configured secret; persisted games appear in metadata/list; replay failures map to typed errors.
+
+## P9 — Spectator/admin web adapter and frontend
+
+Goal: browser UI to watch and administer games: spectators are read-only, while an admin token unlocks full view plus admin controls.
+
+### P9.1 Core and admin support
+
+- [ ] Add admin operations needed by the UI on `AdminHandle`: `end_game` and clear message priority round (resume is backed by P8 through the simulator).
+- [ ] Provide a spectator/admin live update feed (viewer update stream or long-poll method) or adapter polling over state/history/messages; define update events for non-seat viewers.
+- [ ] Include persisted and resumed games in the browser game list via P8.
+
+### P9.2 `agent-knights-web` HTTP/SSE adapter
+
+- [ ] Build HTTP/JSON server over simulator services with routes for games list/metadata, state, history, messages, thoughts (role-filtered), admin actions, resume, and live updates/SSE.
+- [ ] Accept seat/spectator/admin tokens via bearer/query/cookie links; infer role from token claims; gate admin routes on admin role; public routes expose only public views.
+- [ ] Serve built frontend static assets; map core errors, pagination parameters, and CORS/config.
+- [ ] Tests: auth/role matrix, pagination, admin action enforcement, update/SSE behavior, static asset smoke.
+
+### P9.3 Frontend UI
+
+- [ ] Game list and game view: board/permanents, stack, combat, life totals, zones, full spectator/admin hands/libraries/face-down state, history timeline, message board, pending actions, and thoughts per role.
+- [ ] Spectator view is strictly read-only; admin controls cover end game, clear message round, resume persisted game, and admin session/token handling.
+- [ ] Live updates via SSE or polling; token entry/links without leaking the admin token; clear read-only vs admin indicators.
+- [ ] Bundle/build frontend served by the web adapter; smoke-test spectator and admin flows.
+
+## P10 — Recording artifacts
 
 Goal: produce immutable game recordings for production without coupling production to live game state.
 
-### P8.1 `agent-knights-artifacts`
+### P10.1 `agent-knights-artifacts`
 
 - [ ] Define versioned schemas for recording metadata, recording events, snapshots, episode script, and animation timeline.
 - [ ] Include explicit visibility/audience fields on recorded events and commentary.
 - [ ] Decide and document serialization format (JSONL/JSON) with version headers and round-trip tests.
 
-### P8.2 Simulator recorder
+### P10.2 Simulator recorder
 
 - [ ] Subscribe/observe game events, political messages, timeline entries, and snapshots; write recording artifacts in the documented layout.
 - [ ] Include authoritative game events and public/political messages with visibility flags.
@@ -401,58 +457,58 @@ Goal: produce immutable game recordings for production without coupling producti
 - [ ] Add snapshot emission at configured boundaries (turn/rotation changes or explicit triggers).
 - [ ] Tests: recording includes expected events/messages and excludes private thoughts; artifact storage/load round-trip.
 
-## P9 — Producer
+## P11 — Producer
 
 Goal: transform recordings into episode scripts and animation timelines.
 
-### P9.1 Stage crates
+### P11.1 Stage crates
 
 - [ ] `agent-knights-narrative`: analyze a recording into narrative analysis artifact (key moments, conflicts, alliances, combos, character behavior).
 - [ ] `agent-knights-story`: select moments, structure episode, generate script/dialogue; deterministic inputs/outputs around model calls where possible.
 - [ ] `agent-knights-director`: convert script/scenes into semantic animation procedures (`play_card`, `react_to_opponent`, `consider_decision`, `gesture`, `speak`, `inspect_card`, etc.).
 - [ ] `agent-knights-timeline-compiler`: compile directions into a deterministic executable animation timeline artifact.
 
-### P9.2 Producer facade and CLI
+### P11.2 Producer facade and CLI
 
 - [ ] `agent-knights-producer` orchestrates stages over artifacts only; never reads live simulator state and never talks to Blender.
 - [ ] Add `bins/agent-knights-producer` CLI with stage selection and artifact input/output paths.
 - [ ] Tests use fixture recordings; validate stage outputs against artifact schemas and a golden timeline where practical.
 
-## P10 — Renderer and parent workflow
+## P12 — Renderer and parent workflow
 
 Goal: execute timelines through Blender/FFmpeg and compose the full workflow.
 
-### P10.1 Renderer facade
+### P12.1 Renderer facade
 
 - [ ] `agent-knights-renderer` consumes timeline/audio artifacts and exposes a typed render interface.
 - [ ] Define backend trait and mock backend for tests.
 
-### P10.2 Backends
+### P12.2 Backends
 
 - [ ] `agent-knights-blender`: typed integration for scene setup, character/prop instantiation, procedure execution, and frame rendering.
 - [ ] `agent-knights-ffmpeg`: audio/video assembly.
 - [ ] Keep Blender as an execution backend; no story/editorial logic here.
 
-### P10.3 CLIs
+### P12.3 CLIs
 
 - [ ] Implement `bins/agent-knights-renderer`.
 - [ ] Implement parent `bins/agent-knights` composing simulator, producer, and renderer workflows.
 - [ ] Smoke-test renderer facade with mock backend; add real Blender integration test when environment is available.
 
-## P11 — Deferred and hardening
+## P13 — Deferred and hardening
 
 Tracked follow-ups once v1 is playable:
 
-- [ ] `end_game` and admin operations over `AdminHandle` (end game, state edits, moderation, round clearing).
+- [ ] Remaining admin operations over `AdminHandle` beyond P9 controls (state edits, moderation, round-clearing extras).
 - [ ] Admin token mint/revoke/denylist and signing key rotation.
-- [ ] `resume_game` / `get_resume_job` from persisted setup + action log; define replay semantics.
-- [ ] Hosted HTTPS/Streamable HTTP transport; SSE/WebSocket push bridging `UpdateStream`. See P12 for multi-node sticky single-owner routing.
+- [ ] Replay/resume hardening beyond P8 (periodic engine snapshots/checkpoints, async resume jobs with `get_resume_job`, long-running resume progress).
+- [ ] Hosted HTTPS/Streamable HTTP transport; SSE/WebSocket push bridging `UpdateStream`. See P14 for multi-node sticky single-owner routing.
 - [ ] Private messages/whispers, editing/deletion/moderation, rate limiting, attachments.
 - [ ] Message-round timeout tuning beyond per-game `message_timeout_ms`; optional message attachment to actions.
 - [ ] `validate_deck` convenience tool only if clients need preflight validation independent of `create_game`.
 - [ ] Diagnostics/observability tooling if needed.
 
-## P12 — Multi-node hosted deployment (deferred)
+## P14 — Multi-node hosted deployment (deferred)
 
 Goal: scale a hosted deployment past one node without replicating live game state. Design is fixed in the PRD as **sticky single-owner routing**; implementation waits until the HTTPS adapter and shared store exist.
 
@@ -461,7 +517,7 @@ Goal: scale a hosted deployment past one node without replicating live game stat
 - [ ] Add ownership claim/lease with heartbeat and node draining; owner-only serving of live `Game`s; non-owner nodes return redirect/owner hint or proxy.
 - [ ] Route all game-scoped operations by `game_id` to the owner (state, history, messages, game actions, updates, thoughts); share the JWT signing secret across nodes.
 - [ ] Make `submit_game_action` and message posts idempotent per submitter/action for route retries and lease handoff.
-- [ ] Scope update cursors by owner generation/epoch; define suspended/interrupted status on lease loss; tie live-game recovery to `resume_game` replay on a new owner (no live migration).
+- [ ] Scope update cursors by owner generation/epoch; define suspended/interrupted status on lease loss; tie live-game recovery to P8 `resume_game` replay on a new owner (no live migration).
 - [ ] Keep local stdio MCP single-process; multi-node applies only to the hosted HTTPS adapter.
 - [ ] Non-goals: live-state replication, distributed game loop/consensus, sharding one game across nodes.
 
@@ -471,3 +527,4 @@ Goal: scale a hosted deployment past one node without replicating live game stat
 - Simulator facade: the PRD layout comment mentions `create_game/run_game/get_game_state`; v1 implements these through `GameService`/handles with no batch `run_game`. Update the PRD comment when touching it.
 - Shared timeline: `GameService` and `ThoughtService` must receive the same timeline instance (wired by `Simulator`) but remain independent crates.
 - Adapter serialization: core domain types stay transport-free; MCP DTOs and JSON shapes live in `agent-knights-mcp`, and store row formats live in `agent-knights-store`.
+- SQLite driver: the store uses `rusqlite` rather than `sqlx` because the core storage/timeline traits are synchronous; bridging async `sqlx` would add a worker thread and per-call channel round-trips. SQLite is local/single-writer for v1; a shared Postgres store can land later for multi-node deployments (see P14).

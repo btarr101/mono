@@ -11,4 +11,4 @@ Compiles director instructions into the executable animation timeline artifact c
 
 ## Status
 
-Placeholder crate; implementation lands in milestone P9. See `docs/history/agent-knights-implementation-plan.md`.
+Placeholder crate; implementation lands in milestone P11. See `docs/history/agent-knights-implementation-plan.md`.

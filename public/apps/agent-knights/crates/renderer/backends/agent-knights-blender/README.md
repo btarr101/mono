@@ -11,4 +11,4 @@ Provides typed Blender integration for scene setup, character/prop instantiation
 
 ## Status
 
-Placeholder crate; implementation lands in milestone P10. See `docs/history/agent-knights-implementation-plan.md`.
+Placeholder crate; implementation lands in milestone P12. See `docs/history/agent-knights-implementation-plan.md`.

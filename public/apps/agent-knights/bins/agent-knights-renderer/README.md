@@ -6,7 +6,7 @@ Package name is `agent-knights-renderer-cli`; the executable target is `agent-kn
 
 ## Status
 
-Placeholder; implementation lands in milestone P10. See `docs/history/agent-knights-implementation-plan.md`.
+Placeholder; implementation lands in milestone P12. See `docs/history/agent-knights-implementation-plan.md`.
 
 ## Build
 

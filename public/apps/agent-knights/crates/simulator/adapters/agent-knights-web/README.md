@@ -2,7 +2,7 @@
 
 > Future HTTP/SSE browser adapter for Agent Knights.
 
-Will expose the simulator services over HTTP/JSON and stream updates to a browser UI, mapping URL/session tokens to core viewer and seat handles.
+Exposes simulator services over HTTP/JSON and serves the spectator/admin browser frontend, streaming updates and mapping URL/session tokens to core viewer and seat handles. Spectators are read-only; an admin token unlocks admin controls.
 
 ## Boundaries
 
@@ -12,4 +12,4 @@ Will expose the simulator services over HTTP/JSON and stream updates to a browse
 
 ## Status
 
-Placeholder crate; planned after the local MCP v1 slice. See `docs/history/agent-knights-implementation-plan.md`.
+Placeholder crate; implementation lands in milestone P9. See `docs/history/agent-knights-implementation-plan.md`.

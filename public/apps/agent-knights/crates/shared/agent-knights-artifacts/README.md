@@ -11,4 +11,4 @@ Defines recording, episode script, snapshot, and animation timeline schemas with
 
 ## Status
 
-Placeholder crate; implementation lands in milestone P8. See `docs/history/agent-knights-implementation-plan.md`.
+Placeholder crate; implementation lands in milestone P10. See `docs/history/agent-knights-implementation-plan.md`.
