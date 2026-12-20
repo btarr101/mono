@@ -1,12 +1,13 @@
 # agent-knights-simulator (CLI)
 
-> Standalone simulator CLI and MCP stdio host for Agent Knights.
+> Standalone simulator CLI, MCP stdio host, and web adapter host for Agent Knights.
 
 Package name is `agent-knights-simulator-cli`; the executable target is `agent-knights-simulator`. Wires the simulator facade and MCP adapter only.
 
 ## Modes
 
 - `server` (default): serves MCP over stdio. Stdout stays reserved for protocol messages; diagnostics go to stderr. On stdin close the server shuts down live games and exits.
+- `web`: serves the HTTP/JSON + SSE spectator/admin adapter (and placeholder frontend assets) on `--web-addr`. Uses the same cards, store, signing secret, and defaults as `server`; see `crates/simulator/adapters/agent-knights-web/README.md` for routes and auth.
 - `sync-cards`: downloads Scryfall oracle cards to the configured cards path.
 
 MCP tool results are TOON-encoded (Token-Oriented Object Notation) by the adapter; the JSON-RPC envelope and tool arguments stay JSON.
@@ -25,6 +26,7 @@ Flags override environment variables (`.env` is also loaded when present):
 | `--default-max-turns`  | `AGENT_KNIGHTS_DEFAULT_MAX_TURNS`  | `200`                                                                                     |
 | `--message-timeout-ms` | `AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS` | `10000`                                                                                   |
 | `--user-agent`         | `AGENT_KNIGHTS_USER_AGENT`         | `agent-knights/0.1 (Commander playtesting)`                                               |
+| `--web-addr`           | `AGENT_KNIGHTS_WEB_ADDR`           | `127.0.0.1:8787` (used by `web` mode)                                                     |
 
 The server binds no token identity to the process. Every seat-tool call passes `seat_token` (and `game_id`); viewer tool calls pass an optional `token` (or omit it for the public view).
 

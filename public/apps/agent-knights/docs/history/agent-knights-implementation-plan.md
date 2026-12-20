@@ -449,16 +449,16 @@ Goal: browser UI to watch and administer games: spectators are read-only, while 
 
 ### P9.1 Core and admin support
 
-- [ ] Add admin operations needed by the UI on `AdminHandle`: `end_game` and clear message priority round (resume is backed by P8 through the simulator).
-- [ ] Provide a spectator/admin live update feed (viewer update stream or long-poll method) or adapter polling over state/history/messages; define update events for non-seat viewers.
-- [ ] Include persisted and resumed games in the browser game list via P8.
+- [x] Add admin operations needed by the UI on `AdminHandle`: `end_game` and clear message priority round (resume is backed by P8 through the simulator).
+- [x] Provide a spectator/admin live update feed (viewer update stream or long-poll method) or adapter polling over state/history/messages; define update events for non-seat viewers.
+- [x] Include persisted and resumed games in the browser game list via P8.
 
 ### P9.2 `agent-knights-web` HTTP/SSE adapter
 
-- [ ] Build HTTP/JSON server over simulator services with routes for games list/metadata, state, history, messages, thoughts (role-filtered), admin actions, resume, and live updates/SSE.
-- [ ] Accept seat/spectator/admin tokens via bearer/query/cookie links; infer role from token claims; gate admin routes on admin role; public routes expose only public views.
-- [ ] Serve built frontend static assets; map core errors, pagination parameters, and CORS/config.
-- [ ] Tests: auth/role matrix, pagination, admin action enforcement, update/SSE behavior, static asset smoke.
+- [x] Build HTTP/JSON server over simulator services with routes for games list/metadata, state, history, messages, thoughts (role-filtered), admin actions, resume, and live updates/SSE.
+- [x] Accept seat/spectator/admin tokens via bearer/query/cookie links; infer role from token claims; gate admin routes on admin role; public routes expose only public views.
+- [x] Serve built frontend static assets; map core errors, pagination parameters, and CORS/config.
+- [x] Tests: auth/role matrix, pagination, admin action enforcement, update/SSE behavior, static asset smoke.
 
 ### P9.3 Frontend UI
 
@@ -466,6 +466,15 @@ Goal: browser UI to watch and administer games: spectators are read-only, while 
 - [ ] Spectator view is strictly read-only; admin controls cover end game, clear message round, resume persisted game, and admin session/token handling.
 - [ ] Live updates via SSE or polling; token entry/links without leaking the admin token; clear read-only vs admin indicators.
 - [ ] Bundle/build frontend served by the web adapter; smoke-test spectator and admin flows.
+
+P9 implementation notes:
+
+- `Game::admin_end_game`/`admin_clear_message_round` back `AdminHandle::end_game` and `clear_message_priority_round`; end emits `MessageRoundClosed` + `GameFinished` updates and persists the aborted metadata, clear emits `MessageRoundClosed`.
+- `agent-knights-web` serves JSON routes for `/api/games`, metadata, `/viewer`, `/state`, `/history`, `/messages`, `/actions` (seat-only), `/thoughts` (seat-only), admin `/admin/end` + `/admin/clear-message-round`, and `/resume` GET/POST (admin-only progress/token polling). Tokens resolve from query, `Authorization: Bearer`, or `ak_token` cookie; roles come from JWT claims; CORS allows GET/POST with authorization/content-type headers.
+- Live browser feed is SSE `/api/games/{game_id}/events`: the adapter polls metadata/state/messages every 500 ms and emits `update` events with keepalive comments instead of introducing a non-seat update log.
+- Simulator CLI `web` mode serves the adapter on `--web-addr` / `AGENT_KNIGHTS_WEB_ADDR` (default `127.0.0.1:8787`) using the same config flags as the MCP server.
+- Frontend assets (`assets/index.html`, `assets/app.js`, `assets/styles.css`) are compile-time embedded placeholders pending a design pass; P9.3 remains open.
+- Tests: `crates/simulator/adapters/agent-knights-web/tests/p9_web.rs` covers static assets/CORS, role/privacy matrix across state/history/messages/actions/thoughts, pagination, admin control enforcement, SSE streaming, and persisted-game resume progress with fresh tokens.
 
 ## P10 — Recording artifacts
 

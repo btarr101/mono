@@ -15,7 +15,8 @@ Agent Knights runs controller-driven Commander games for humans and AI agents ov
 - P6 simulator facade, MCP stdio adapter (15 TOON-result tools), and `agent-knights-simulator` CLI implemented.
 - P7 in-process and stdio MCP end-to-end validation implemented; manual Zed smoke steps documented in the CLI README.
 - P8 persisted-game resume implemented: metadata/action-log persistence, deterministic engine replay with progress reporting, background resume jobs (`resume_game` + `get_resume_status`), fresh update-cursor epochs, and batched catalog loading for setup/decks.
-- Web adapter, producer, and renderer crates are still placeholders.
+- P9 spectator/admin web backend implemented: `agent-knights-web` HTTP/JSON + SSE routes, role-filtered state/history/messages/actions/thoughts, admin end/clear-message-round/resume controls, and simulator `web` mode. Frontend assets are placeholders pending a design pass.
+- Producer and renderer crates are still placeholders.
 
 See `docs/history/agent-knights-implementation-plan.md` for milestone progress.
 

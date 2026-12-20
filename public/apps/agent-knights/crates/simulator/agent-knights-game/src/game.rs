@@ -1049,6 +1049,66 @@ impl Game {
         self.mark_ready();
     }
 
+    pub fn admin_end_game(self: &Arc<Self>) -> GameResult<()> {
+        if let Some(flag) = self.engine_stop.lock().clone() {
+            flag.store(true, Ordering::SeqCst);
+        }
+        let (cursor, metadata) = {
+            let mut inner = self.state.lock();
+            if inner.metadata.status.is_terminal() {
+                return Err(CoreError::GameFinished.into());
+            }
+            let error = "ended by admin".to_owned();
+            inner.metadata.status = GameStatus::Aborted;
+            inner.metadata.outcome = None;
+            inner.metadata.error = Some(error.clone());
+            inner.metadata.pending_seat = None;
+            inner.metadata.updated_at = Utc::now();
+            inner.pending = None;
+            if let Some(round) = inner.round.take() {
+                inner.updates.append(
+                    UpdateAudience::All,
+                    UpdateEvent::MessageRoundClosed {
+                        round_id: round.round_id,
+                    },
+                );
+            }
+            inner.updates.append(
+                UpdateAudience::All,
+                UpdateEvent::GameFinished {
+                    outcome: None,
+                    error: Some(error),
+                },
+            );
+            (inner.updates.latest(), inner.metadata.clone())
+        };
+        self.update_notify.send_replace(cursor);
+        self.persist_metadata(&metadata);
+        self.mark_ready();
+        Ok(())
+    }
+
+    pub fn admin_clear_message_round(self: &Arc<Self>) -> GameResult<Option<MessageRoundId>> {
+        let (cursor, cleared) = {
+            let mut inner = self.state.lock();
+            if inner.metadata.status.is_terminal() {
+                return Err(CoreError::GameFinished.into());
+            }
+            let Some(round) = inner.round.take() else {
+                return Ok(None);
+            };
+            inner.updates.append(
+                UpdateAudience::All,
+                UpdateEvent::MessageRoundClosed {
+                    round_id: round.round_id,
+                },
+            );
+            (inner.updates.latest(), Some(round.round_id))
+        };
+        self.update_notify.send_replace(cursor);
+        Ok(cleared)
+    }
+
     pub fn shutdown(&self) {
         if let Some(flag) = self.engine_stop.lock().clone() {
             flag.store(true, Ordering::SeqCst);

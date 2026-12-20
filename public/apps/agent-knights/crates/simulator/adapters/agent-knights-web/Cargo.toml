@@ -5,9 +5,21 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Future HTTP/SSE browser adapter over simulator services"
+description = "HTTP/SSE browser adapter over simulator services"
 
 [dependencies]
 agent-knights-core = { path = "../../../shared/agent-knights-core" }
 agent-knights-game = { path = "../../agent-knights-game" }
 agent-knights-thoughts = { path = "../../agent-knights-thoughts" }
+axum.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+
+[dev-dependencies]
+agent-knights-mtg = { path = "../../../shared/agent-knights-mtg" }
+agent-knights-simulator = { path = "../../agent-knights-simulator" }
+tower = { version = "0.5", features = ["util"] }

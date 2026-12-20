@@ -1,2 +1,11 @@
-//! Future HTTP/SSE browser adapter over simulator services; no concrete store
+//! HTTP/SSE browser adapter over simulator services; no concrete store
 //! dependency.
+
+pub mod dto;
+pub mod server;
+
+pub mod prelude {
+    pub use crate::{dto::*, server::AgentKnightsWeb};
+}
+
+pub use prelude::*;
