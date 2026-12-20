@@ -292,6 +292,24 @@ impl From<&AttackTargetView> for AttackTargetViewDto {
 }
 
 #[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AttachmentTargetDto {
+    Object { object_id: u64 },
+    Player { seat: usize },
+}
+
+impl From<&AttachmentTargetView> for AttachmentTargetDto {
+    fn from(target: &AttachmentTargetView) -> Self {
+        match target {
+            AttachmentTargetView::Object { object_id } => AttachmentTargetDto::Object {
+                object_id: object_id.raw(),
+            },
+            AttachmentTargetView::Player { seat } => AttachmentTargetDto::Player { seat: seat.index() },
+        }
+    }
+}
+
+#[derive(Serialize)]
 pub struct GameObjectViewDto {
     pub object_id: u64,
     pub name: String,
@@ -306,6 +324,10 @@ pub struct GameObjectViewDto {
     pub power: Option<i32>,
     pub toughness: Option<i32>,
     pub counters: BTreeMap<String, u32>,
+    pub attached_to: Option<AttachmentTargetDto>,
+    pub attachments: Vec<u64>,
+    pub buffs: Vec<String>,
+    pub command_tax: u32,
 }
 
 impl From<&GameObjectView> for GameObjectViewDto {
@@ -324,6 +346,10 @@ impl From<&GameObjectView> for GameObjectViewDto {
             power: object.power,
             toughness: object.toughness,
             counters: object.counters.clone(),
+            attached_to: object.attached_to.as_ref().map(AttachmentTargetDto::from),
+            attachments: object.attachments.iter().map(|object_id| object_id.raw()).collect(),
+            buffs: object.buffs.clone(),
+            command_tax: object.command_tax,
         }
     }
 }

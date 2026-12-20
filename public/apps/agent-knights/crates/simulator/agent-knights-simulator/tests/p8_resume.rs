@@ -154,6 +154,10 @@ fn snapshot_with_hands(seats: usize) -> EngineSnapshot {
                         power: Some(2),
                         toughness: Some(2),
                         counters: Default::default(),
+                        attached_to: None,
+                        attachments: Vec::new(),
+                        buffs: Vec::new(),
+                        command_tax: 0,
                     }],
                     library: Vec::new(),
                 }

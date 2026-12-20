@@ -2,15 +2,27 @@
 
 > Standalone simulator CLI, MCP stdio host, and web adapter host for Agent Knights.
 
-Package name is `agent-knights-simulator-cli`; the executable target is `agent-knights-simulator`. Wires the simulator facade and MCP adapter only.
+Package name is `agent-knights-simulator-cli`; the executable target is `agent-knights-simulator`. Wires the simulator facade plus the MCP and web adapters.
 
 ## Modes
 
 - `server` (default): serves MCP over stdio. Stdout stays reserved for protocol messages; diagnostics go to stderr. On stdin close the server shuts down live games and exits.
 - `web`: serves the HTTP/JSON + SSE spectator/admin adapter and embedded Vite frontend build on `--web-addr`. Build the client (`pnpm build` in `crates/simulator/adapters/agent-knights-web/client`) before compiling if you want the embedded UI. Uses the same cards, store, signing secret, and defaults as `server`; see `crates/simulator/adapters/agent-knights-web/README.md` for routes and auth.
+- `all`: runs **both** transports on one shared in-process `Simulator`: MCP over stdio and the web adapter on `--web-addr` use the same `GameService`/`ThoughtService`, so games created from the browser are immediately playable by seat agents over MCP (and browser spectators see the same live Ironsmith state, thoughts, messages, and admin actions). Diagnostics go to stderr; HTTP errors from the web task end the process.
 - `sync-cards`: downloads Scryfall oracle cards to the configured cards path.
 
 MCP tool results are TOON-encoded (Token-Oriented Object Notation) by the adapter; the JSON-RPC envelope and tool arguments stay JSON.
+
+## Running MCP + browser together
+
+```bash
+AK_ADMIN_USERNAME=admin AK_ADMIN_PASSWORD=secret \
+AGENT_KNIGHTS_SIGNING_SECRET=dev-secret \
+AGENT_KNIGHTS_STORE_PATH=data/dev.sqlite3 \
+cargo run --release -p agent-knights-simulator-cli -- all
+```
+
+Open `http://127.0.0.1:8787`, sign in, create a game, and copy the seat tokens/prompts from the handoff panel into your seat agents' MCP connection. Both transports hit the same `Simulator::from_config` instance, so there is one Ironsmith engine per game and one shared store/timeline/thought journal.
 
 ## Configuration
 
@@ -56,7 +68,7 @@ With a persistent store and an explicit signing secret, tokens stay valid across
                     "-p",
                     "agent-knights-simulator-cli",
                     "--",
-                    "server"
+                    "all"
                 ],
                 "remote": true,
                 "env": {
@@ -69,7 +81,7 @@ With a persistent store and an explicit signing secret, tokens stay valid across
     }
     ```
 
-    The `public/apps/agent-knights/data/` directory is gitignored; put your `cards.json` there (or symlink an existing catalog). A store path requires `AGENT_KNIGHTS_SIGNING_SECRET`; the checked-in local-dev value above is fine for local play (replace it with a real secret for any shared deployment).
+    The `public/apps/agent-knights/data/` directory is gitignored; put your `cards.json` there (or symlink an existing catalog). A store path requires `AGENT_KNIGHTS_SIGNING_SECRET`; the checked-in local-dev value above is fine for local play (replace it with a real secret for any shared deployment). Use `all` (above) so the browser UI and the MCP agents share the same live games; switch back to `server` if you want MCP-only with no HTTP port.
 
 3. Allow-list the 15 `agent-knights` MCP tools in Zed's tool permissions so autonomous subagents can call `get_game_updates` / `submit_game_action` without per-call approval.
 

@@ -104,6 +104,10 @@ fn object(id: u64, name: &str, zone: ZoneKind, owner: SeatId, controller: SeatId
         power: Some(2),
         toughness: Some(2),
         counters: BTreeMap::new(),
+        attached_to: None,
+        attachments: Vec::new(),
+        buffs: Vec::new(),
+        command_tax: 0,
     }
 }
 

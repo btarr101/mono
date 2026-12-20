@@ -470,10 +470,10 @@ Goal: browser UI to watch and administer games: spectators are read-only, while 
 
 ### P9.3 Frontend UI
 
-- [ ] Game list and game view: board/permanents, stack, combat, life totals, zones, full spectator/admin hands/libraries/face-down state, history timeline, message board, pending actions, and thoughts per role.
-- [ ] Spectator view is strictly read-only; admin controls cover end game, clear message round, resume persisted game, and admin session/token handling.
-- [ ] Live updates via SSE or polling; token entry/links without leaking the admin token; clear read-only vs admin indicators.
-- [ ] Bundle/build frontend served by the web adapter; smoke-test spectator and admin flows.
+- [x] Game list and game view: board/permanents, stack, combat, life totals, zones, full spectator/admin hands/libraries/face-down state, history timeline, message board, pending actions, and thoughts per role.
+- [x] Spectator view is strictly read-only; admin controls cover end game, clear message round, resume persisted game, and admin session/token handling.
+- [x] Live updates via SSE or polling; token entry/links without leaking the admin token; clear read-only vs admin indicators.
+- [x] Bundle/build frontend served by the web adapter; smoke-test spectator and admin flows.
 
 P9 implementation notes:
 
@@ -481,7 +481,8 @@ P9 implementation notes:
 - `agent-knights-web` serves JSON routes for `/api/games`, metadata, `/viewer`, `/state`, `/history`, `/messages`, `/actions` (seat-only), `/thoughts` (seat-only), admin `/admin/end` + `/admin/clear-message-round`, and `/resume` GET/POST (admin-only progress/token polling). Tokens resolve from query, `Authorization: Bearer`, or `ak_token` cookie; roles come from JWT claims; CORS allows GET/POST with authorization/content-type headers.
 - Live browser feed is SSE `/api/games/{game_id}/events`: the adapter polls metadata/state/messages every 500 ms and emits `update` events with keepalive comments instead of introducing a non-seat update log.
 - Simulator CLI `web` mode serves the adapter on `--web-addr` / `AGENT_KNIGHTS_WEB_ADDR` (default `127.0.0.1:8787`) using the same config flags as the MCP server.
-- Frontend is a React 19 + TypeScript + Vite 8 + Mantine 9 scaffold in `crates/simulator/adapters/agent-knights-web/client/` (matching the `the_peoples_edh_bracket` client stack: Mantine provider/theme, React Router 7 routes, TanStack Query, ky). `client/dist/` is embedded via `rust_embed` in `src/assets.rs` with SPA fallback; unknown `/api/*` paths stay 404. `client/dist` is gitignored and built with `pnpm build`; P9.3 remains open for the designed UI.
+- Frontend is the designed React 19 + TypeScript + Vite 8 + Mantine 9 client in `crates/simulator/adapters/agent-knights-web/client/` (matching the `the_peoples_edh_bracket` client stack: Mantine provider/theme, React Router 7 routes, TanStack Query, ky, nuqs): home live-tables list, mobile-first/wide Commander table with thoughts/history/talk/stack/card/zone/pending/admin sheets, create-game handoff, and admin login. `client/dist/` is embedded via `rust_embed` in `src/assets.rs` with SPA fallback; unknown `/api/*` paths stay 404; `client/dist` is gitignored and built with `pnpm build`.
+- Browser-facing adapter additions for the UI: HttpOnly spectator watch cookie (`POST /api/games/{id}/watch`), admin Argon2id login/session cookies seeded from `AK_ADMIN_USERNAME`/`AK_ADMIN_PASSWORD_HASH` (`AK_ADMIN_PASSWORD` dev fallback) with `X-AK-Admin` CSRF header on session mutations, admin `POST /api/games` + `/admin/handoff`, `GET /api/cards/{name}` from the card catalog, `live`/`seat_lives` fields on game list/detail, and state object DTOs with `attached_to`/`attachments`, concise `buffs`, and `command_tax` for attachment stacks, the card modal, and the command-zone Tax badge.
 - Tests: `crates/simulator/adapters/agent-knights-web/tests/p9_web.rs` covers static assets/CORS, role/privacy matrix across state/history/messages/actions/thoughts, pagination, admin control enforcement, SSE streaming, and persisted-game resume progress with fresh tokens.
 
 ## P10 — Recording artifacts

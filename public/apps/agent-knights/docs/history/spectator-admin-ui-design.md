@@ -328,7 +328,7 @@ columns as width allows:
 - **≥ 768 px (tablet-ish):** seat strip becomes a row of fuller seat cards;
   mats fall into a 2-column grid; shared table spans full width; story tabs
   can dock to the side.
-- **≥ 1024 px (wide):** three-column layout — seat rail on the left, the
+- **≥ 1200 px (wide):** three-column layout — seat rail on the left, the
   **Commander table** in the center (four corner mats around a shared center
   strip, horizontal boards), story panel on the right (Talk / Log tabs;
   history log is game events only, not thoughts). Card art tiles get larger;
@@ -336,7 +336,7 @@ columns as width allows:
 - **≥ 1400 px:** more breathing room, larger mats/cards, optional pinned
   Thoughts panel. Everything scales by available space, no extra features.
 
-### Wide layout wireframe (≥ 1024 px)
+### Wide layout wireframe (≥ 1200 px)
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
@@ -477,8 +477,9 @@ spectators they are a signature feature, shown in two places:
   shows a small "N new" count.
 - While a seat has a pending decision, show a "thinking…" pulse on its
   robot avatar (animated dots), even before a thought arrives.
-- Global "Thoughts" visibility toggle (on by default) in the menu and bottom
-  strip.
+- Global "Thoughts" visibility toggle (on by default) in the game header;
+  hides on-table thought bubbles/trails (avatars still open the Thoughts
+  modal).
 
 **Thoughts modal (per-seat thought log)**
 

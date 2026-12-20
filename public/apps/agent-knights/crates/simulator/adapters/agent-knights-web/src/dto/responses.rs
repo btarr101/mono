@@ -16,6 +16,37 @@ pub struct CreatedGameResponse {
     pub admin_token: String,
 }
 
+/// Admin create-game response: seat tokens only; the browser never receives the
+/// spectator/admin core tokens.
+#[derive(Serialize)]
+pub struct CreateGameResponse {
+    pub game_id: String,
+    pub metadata: GameMetadataDto,
+    pub seat_tokens: Vec<String>,
+}
+
+impl From<&CreatedGame> for CreateGameResponse {
+    fn from(created: &CreatedGame) -> Self {
+        Self {
+            game_id: created.metadata.game_id.to_string(),
+            metadata: GameMetadataDto::from(&created.metadata),
+            seat_tokens: created.seat_tokens.iter().map(|token| token.as_str().to_owned()).collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct HandoffResponse {
+    pub game_id: String,
+    pub seat_tokens: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct AuthMeResponse {
+    pub admin: bool,
+    pub username: Option<String>,
+}
+
 impl From<&CreatedGame> for CreatedGameResponse {
     fn from(created: &CreatedGame) -> Self {
         Self {
@@ -200,20 +231,34 @@ impl From<&GameMetadata> for GameMetadataDto {
 }
 
 #[derive(Serialize)]
-pub struct GameListPageDto {
-    pub games: Vec<GameMetadataDto>,
-    pub total: usize,
-    pub next_offset: Option<usize>,
+pub struct SeatLifeDto {
+    pub seat: usize,
+    pub life: i32,
 }
 
-impl From<&GameListPage> for GameListPageDto {
-    fn from(page: &GameListPage) -> Self {
-        Self {
-            games: page.games.iter().map(GameMetadataDto::from).collect(),
-            total: page.total,
-            next_offset: page.next_offset,
-        }
-    }
+#[derive(Serialize)]
+pub struct GameDetailDto {
+    #[serde(flatten)]
+    pub metadata: GameMetadataDto,
+    pub live: bool,
+    pub seat_lives: Option<Vec<SeatLifeDto>>,
+}
+
+#[derive(Serialize)]
+pub struct GameListEntryDto {
+    #[serde(flatten)]
+    pub metadata: GameMetadataDto,
+    /// True when the game is loaded in memory and live-watchable; persisted
+    /// games that are not live can be resumed by an admin.
+    pub live: bool,
+    pub seat_lives: Option<Vec<SeatLifeDto>>,
+}
+
+#[derive(Serialize)]
+pub struct GameListPageDto {
+    pub games: Vec<GameListEntryDto>,
+    pub total: usize,
+    pub next_offset: Option<usize>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -292,6 +337,24 @@ impl From<&AttackTargetView> for AttackTargetViewDto {
 }
 
 #[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AttachmentTargetDto {
+    Object { object_id: u64 },
+    Player { seat: usize },
+}
+
+impl From<&AttachmentTargetView> for AttachmentTargetDto {
+    fn from(target: &AttachmentTargetView) -> Self {
+        match target {
+            AttachmentTargetView::Object { object_id } => AttachmentTargetDto::Object {
+                object_id: object_id.raw(),
+            },
+            AttachmentTargetView::Player { seat } => AttachmentTargetDto::Player { seat: seat.index() },
+        }
+    }
+}
+
+#[derive(Serialize)]
 pub struct GameObjectViewDto {
     pub object_id: u64,
     pub name: String,
@@ -306,6 +369,10 @@ pub struct GameObjectViewDto {
     pub power: Option<i32>,
     pub toughness: Option<i32>,
     pub counters: BTreeMap<String, u32>,
+    pub attached_to: Option<AttachmentTargetDto>,
+    pub attachments: Vec<u64>,
+    pub buffs: Vec<String>,
+    pub command_tax: u32,
 }
 
 impl From<&GameObjectView> for GameObjectViewDto {
@@ -324,6 +391,10 @@ impl From<&GameObjectView> for GameObjectViewDto {
             power: object.power,
             toughness: object.toughness,
             counters: object.counters.clone(),
+            attached_to: object.attached_to.as_ref().map(AttachmentTargetDto::from),
+            attachments: object.attachments.iter().map(|object_id| object_id.raw()).collect(),
+            buffs: object.buffs.clone(),
+            command_tax: object.command_tax,
         }
     }
 }

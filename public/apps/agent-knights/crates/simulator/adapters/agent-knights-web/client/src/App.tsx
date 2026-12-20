@@ -1,10 +1,10 @@
 import '@mantine/core/styles.css'
 import '@mantine/notifications/styles.css'
+import './styles/app.css'
 
 import { Center, Loader, MantineProvider } from '@mantine/core'
-import { Notifications, notifications } from '@mantine/notifications'
-import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { HTTPError } from 'ky'
+import { Notifications } from '@mantine/notifications'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createBrowserRouter, type RouteObject, RouterProvider } from 'react-router'
 
 import { Layout } from './Layout'
@@ -15,23 +15,6 @@ import { GamePage } from './pages/GamePage'
 import { HomePage } from './pages/HomePage'
 import { theme } from './theme'
 
-const onError = (error: Error) => {
-  if (error instanceof HTTPError && error.response.status === 401) {
-    notifications.show({
-      message: 'Authentication required',
-      autoClose: true,
-    })
-    return
-  }
-
-  notifications.show({
-    title: error.name,
-    message: error.message,
-    color: 'red',
-    autoClose: true,
-  })
-}
-
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -41,12 +24,6 @@ const queryClient = new QueryClient({
       throwOnError: false,
     },
   },
-  queryCache: new QueryCache({
-    onError,
-  }),
-  mutationCache: new MutationCache({
-    onError,
-  }),
 })
 
 const router = createBrowserRouter([
@@ -55,7 +32,7 @@ const router = createBrowserRouter([
     Component: Layout,
     hydrateFallbackElement: (
       <Center mih="100vh">
-        <Loader />
+        <Loader color="accent" />
       </Center>
     ),
     errorElement: <ErrorPage />,

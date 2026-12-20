@@ -8,7 +8,7 @@ use agent_knights_core::prelude::*;
 use agent_knights_game::SeatHandle;
 use agent_knights_mtg::{EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep, RawGameEvent};
 use agent_knights_simulator::{Simulator, SimulatorConfig, StoreConfig};
-use agent_knights_web::AgentKnightsWeb;
+use agent_knights_web::{AdminAuth, AgentKnightsWeb};
 use axum::{
     body::Body,
     http::{Request, StatusCode, header},
@@ -117,6 +117,10 @@ fn snapshot_with_hands(seats: usize) -> EngineSnapshot {
                         power: Some(2),
                         toughness: Some(2),
                         counters: Default::default(),
+                        attached_to: None,
+                        attachments: Vec::new(),
+                        buffs: Vec::new(),
+                        command_tax: 0,
                     }],
                     library: vec![GameObjectView {
                         object_id: GameObjectId::from_raw(index as u64 * 10 + 2),
@@ -132,6 +136,10 @@ fn snapshot_with_hands(seats: usize) -> EngineSnapshot {
                         power: None,
                         toughness: None,
                         counters: Default::default(),
+                        attached_to: None,
+                        attachments: Vec::new(),
+                        buffs: Vec::new(),
+                        command_tax: 0,
                     }],
                 }
             })
@@ -165,6 +173,48 @@ fn web_env(steps: Vec<FakeEngineStep>) -> WebEnv {
     let simulator = Simulator::with_engine_driver(config(StoreConfig::Memory), driver).expect("simulator");
     let web = AgentKnightsWeb::new(simulator.game_service().clone(), simulator.thought_service().clone());
     WebEnv { simulator, web }
+}
+
+fn web_env_with_admin(steps: Vec<FakeEngineStep>, username: &str, password: &str) -> WebEnv {
+    let driver = Arc::new(FakeEngineDriver::new(steps));
+    let simulator = Simulator::with_engine_driver(config(StoreConfig::Memory), driver).expect("simulator");
+    let auth = AdminAuth::from_plain_password(username, password);
+    let web = AgentKnightsWeb::with_admin_auth(simulator.game_service().clone(), simulator.thought_service().clone(), auth);
+    WebEnv { simulator, web }
+}
+
+fn post_json(uri: &str, body: Value) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(serde_json::to_vec(&body).unwrap()))
+        .unwrap()
+}
+
+fn with_cookie(mut request: Request<Body>, cookie: &str) -> Request<Body> {
+    request
+        .headers_mut()
+        .insert(header::COOKIE, header::HeaderValue::from_str(cookie).unwrap());
+    request
+}
+
+fn with_header(mut request: Request<Body>, name: &str, value: &str) -> Request<Body> {
+    request.headers_mut().insert(
+        header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+        header::HeaderValue::from_str(value).unwrap(),
+    );
+    request
+}
+
+fn cookie_value(response: &Response, name: &str) -> String {
+    for value in response.headers().get_all(header::SET_COOKIE) {
+        let raw = value.to_str().unwrap();
+        if let Some(rest) = raw.strip_prefix(&format!("{name}=")) {
+            return rest.split(';').next().unwrap().to_owned();
+        }
+    }
+    panic!("missing Set-Cookie {name}");
 }
 
 async fn wait_for_pending(seat: &SeatHandle) -> PendingGameAction {
@@ -618,4 +668,174 @@ async fn admin_resume_persisted_game_reports_progress_and_tokens() {
     second.shutdown();
     drop(second);
     cleanup_db(&path);
+}
+
+#[tokio::test]
+async fn watch_session_admin_login_creation_and_handoff() {
+    let env = web_env_with_admin(
+        vec![FakeEngineStep::Decision {
+            action: boolean_action(SeatId::from_index(0)),
+            snapshot: Some(snapshot_with_hands(2)),
+        }],
+        "admin",
+        "secret",
+    );
+    let created = env.simulator.game_service().create_game(setup()).await.unwrap();
+    let game_id = created.metadata.game_id.to_string();
+    wait_for_pending(&created.game.seat(&created.seat_tokens[0]).unwrap()).await;
+
+    // Anonymous watch sets an HttpOnly spectator cookie and unlocks the omniscient view.
+    let response = send(&env.web, post(&format!("/api/games/{game_id}/watch"), None)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .any(|value| value.to_str().unwrap().contains("HttpOnly"))
+    );
+    let watch_cookie = format!("ak_token={}", cookie_value(&response, "ak_token"));
+    let (status, state) = get_json(
+        &env.web,
+        with_cookie(get(&format!("/api/games/{game_id}/state"), None), &watch_cookie),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(state["view"], "full");
+    assert!(state.to_string().contains("Seat 0 Secret"));
+    let (status, viewer) = get_json(
+        &env.web,
+        with_cookie(get(&format!("/api/games/{game_id}/viewer"), None), &watch_cookie),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(viewer["role"], "spectator");
+
+    // Auth me/login/logout.
+    let (status, me) = get_json(&env.web, get("/api/auth/me", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me, json!({"admin": false, "username": null}));
+
+    let (status, _) = get_json(
+        &env.web,
+        post_json("/api/auth/login", json!({"username": "admin", "password": "wrong"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let response = send(
+        &env.web,
+        post_json("/api/auth/login", json!({"username": "admin", "password": "secret"})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let login_cookie = format!("ak_admin_session={}", cookie_value(&response, "ak_admin_session"));
+    assert_eq!(json_body(response).await, json!({"admin": true, "username": "admin"}));
+
+    let (status, me) = get_json(&env.web, with_cookie(get("/api/auth/me", None), &login_cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me, json!({"admin": true, "username": "admin"}));
+
+    // Admin session reads the full view and gates mutations on X-AK-Admin.
+    let (status, admin_state) = get_json(
+        &env.web,
+        with_cookie(get(&format!("/api/games/{game_id}/state"), None), &login_cookie),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(admin_state["view"], "full");
+
+    let handoff_uri = format!("/api/games/{game_id}/admin/handoff");
+    let (status, handoff) = get_json(&env.web, with_cookie(get(&handoff_uri, None), &login_cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(handoff["seat_tokens"].as_array().unwrap().len(), 2);
+
+    let resume_uri = format!("/api/games/{game_id}/resume");
+    let (status, resume) = get_json(&env.web, with_cookie(get(&resume_uri, None), &login_cookie)).await;
+    assert_eq!(status, StatusCode::OK, "admin session GETs do not need the CSRF header");
+    assert_eq!(resume["state"], "ready");
+
+    let clear_uri = format!("/api/games/{game_id}/admin/clear-message-round");
+    let (status, _) = get_json(&env.web, with_cookie(post(&clear_uri, None), &login_cookie)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "session mutations require X-AK-Admin");
+    let (status, cleared) = get_json(
+        &env.web,
+        with_header(with_cookie(post(&clear_uri, None), &login_cookie), "x-ak-admin", "1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cleared["ok"], true);
+
+    // Create game through the admin session; core spectator/admin tokens are never returned.
+    let create_request = with_header(
+        with_cookie(
+            post_json(
+                "/api/games",
+                json!({
+                    "decks": [DECK, DECK],
+                    "player_names": ["One", "Two"],
+                    "table_talk": "off",
+                    "max_turns": 5
+                }),
+            ),
+            &login_cookie,
+        ),
+        "x-ak-admin",
+        "1",
+    );
+    let response = send(&env.web, create_request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let created_body = json_body(response).await;
+    assert!(created_body["game_id"].is_string());
+    assert_eq!(created_body["seat_tokens"].as_array().unwrap().len(), 2);
+    assert!(created_body.get("spectator_token").is_none());
+    assert!(created_body.get("admin_token").is_none());
+    let new_game_id = created_body["game_id"].as_str().unwrap();
+    let (status, detail) = get_json(&env.web, get(&format!("/api/games/{new_game_id}"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["live"], true);
+    assert_eq!(detail["seat_lives"].as_array().unwrap().len(), 2);
+    let (status, listed) = get_json(&env.web, get("/api/games", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let listed_entry = listed["games"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["game_id"] == new_game_id)
+        .expect("created game in list");
+    assert_eq!(listed_entry["live"], true);
+    assert_eq!(listed_entry["seat_lives"].as_array().unwrap().len(), 2);
+
+    // Logout destroys the session server-side and clears the cookie.
+    let response = send(&env.web, with_cookie(post("/api/auth/logout", None), &login_cookie)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .any(|value| value.to_str().unwrap().starts_with("ak_admin_session=;"))
+    );
+    let (status, me) = get_json(&env.web, with_cookie(get("/api/auth/me", None), &login_cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["admin"], false);
+}
+
+#[tokio::test]
+async fn card_lookup_reads_catalog() {
+    let env = web_env(Vec::new());
+    let response = send(&env.web, get("/api/cards/Isamaru%2C%20Hound%20of%20Konda", None)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let card = json_body(response).await;
+    assert_eq!(card["name"], "Isamaru, Hound of Konda");
+    assert_eq!(card["mana_cost"], "{W}");
+    assert_eq!(card["type_line"], "Legendary Creature — Dog");
+    assert_eq!(card["power"], "2");
+
+    let response = send(&env.web, get("/api/cards/savannah%20lions", None)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_body(response).await["name"], "Savannah Lions");
+
+    let response = send(&env.web, get("/api/cards/Not%20A%20Card", None)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }

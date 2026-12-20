@@ -42,6 +42,16 @@ pub struct CreatedGame {
     pub admin_token: AdminToken,
 }
 
+/// Freshly signed tokens for an existing (live or persisted) game. The web
+/// adapter uses these server-side to resolve anonymous/admin browser session
+/// viewers and to hand seat tokens to the admin on demand.
+#[derive(Clone)]
+pub struct GameTokens {
+    pub seat_tokens: Vec<SeatToken>,
+    pub spectator_token: SpectatorToken,
+    pub admin_token: AdminToken,
+}
+
 #[derive(Clone)]
 pub struct GameService {
     inner: Arc<ServiceInner>,
@@ -387,6 +397,33 @@ impl GameService {
         };
         job.mark_ready(created, total_actions);
         Ok(())
+    }
+
+    pub fn catalog(&self) -> &Arc<CardCatalog> { &self.inner.config.catalog }
+
+    /// Issue fresh tokens scoped to an existing game (live or persisted).
+    pub fn game_tokens(&self, game_id: GameId) -> GameResult<GameTokens> {
+        let metadata = self.game_metadata(game_id)?;
+        let seats = metadata
+            .seats
+            .iter()
+            .map(|seat| agent_knights_mtg::PreparedSeat {
+                seat: seat.seat,
+                player_name: seat.player_name.clone(),
+                deck: agent_knights_mtg::ResolvedDeck {
+                    name: seat.deck_name.clone(),
+                    source: None,
+                    commander: Vec::new(),
+                    mainboard: Vec::new(),
+                },
+            })
+            .collect::<Vec<_>>();
+        let (seat_tokens, spectator_token, admin_token) = self.issue_tokens(game_id, &seats)?;
+        Ok(GameTokens {
+            seat_tokens,
+            spectator_token,
+            admin_token,
+        })
     }
 
     pub fn game_metadata(&self, game_id: GameId) -> GameResult<GameMetadata> {
