@@ -1,0 +1,213 @@
+use chrono::{DateTime, Utc};
+
+use crate::{
+    ids::{GameId, SeatId, ThoughtId, TimelineSeq},
+    roles::ViewerRole,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Thought {
+    pub thought_id: ThoughtId,
+    pub game_id: GameId,
+    pub seat: SeatId,
+    pub text: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThoughtPage {
+    pub thoughts: Vec<Thought>,
+    pub next: Option<ThoughtId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThoughtRecorded {
+    pub thought_id: ThoughtId,
+    pub seat: SeatId,
+    pub text: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EventVisibility {
+    Public,
+    Seat(SeatId),
+    FullOnly,
+}
+
+impl EventVisibility {
+    pub fn is_visible_to(&self, role: ViewerRole, viewer_seat: Option<SeatId>) -> bool {
+        match role {
+            ViewerRole::Public => match self {
+                EventVisibility::Public => true,
+                EventVisibility::Seat(_) => false,
+                EventVisibility::FullOnly => false,
+            },
+            ViewerRole::Seat => match self {
+                EventVisibility::Public => true,
+                EventVisibility::Seat(seat) => viewer_seat == Some(*seat),
+                EventVisibility::FullOnly => false,
+            },
+            ViewerRole::Spectator => match self {
+                EventVisibility::Public => true,
+                EventVisibility::Seat(_) => true,
+                EventVisibility::FullOnly => true,
+            },
+            ViewerRole::Admin => match self {
+                EventVisibility::Public => true,
+                EventVisibility::Seat(_) => true,
+                EventVisibility::FullOnly => true,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameHistoryEvent {
+    pub turn: u32,
+    pub phase: Option<String>,
+    pub kind: String,
+    pub actor: Option<SeatId>,
+    pub object: Option<String>,
+    pub source: Option<String>,
+    pub summary: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HistoryPayload {
+    Game(GameHistoryEvent),
+    ThoughtRecorded(ThoughtRecorded),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewHistoryEvent {
+    pub occurred_at: DateTime<Utc>,
+    pub visibility: EventVisibility,
+    pub payload: HistoryPayload,
+}
+
+impl NewHistoryEvent {
+    pub fn new(occurred_at: DateTime<Utc>, visibility: EventVisibility, payload: HistoryPayload) -> Self {
+        Self {
+            occurred_at,
+            visibility,
+            payload,
+        }
+    }
+
+    pub fn public(occurred_at: DateTime<Utc>, payload: HistoryPayload) -> Self {
+        Self::new(occurred_at, EventVisibility::Public, payload)
+    }
+
+    pub fn at_seat(occurred_at: DateTime<Utc>, seat: SeatId, payload: HistoryPayload) -> Self {
+        Self::new(occurred_at, EventVisibility::Seat(seat), payload)
+    }
+
+    pub fn full_only(occurred_at: DateTime<Utc>, payload: HistoryPayload) -> Self {
+        Self::new(occurred_at, EventVisibility::FullOnly, payload)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryEvent {
+    pub seq: TimelineSeq,
+    pub occurred_at: DateTime<Utc>,
+    pub visibility: EventVisibility,
+    pub payload: HistoryPayload,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryPage {
+    pub events: Vec<HistoryEvent>,
+    pub total: usize,
+    pub next_offset: Option<usize>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game_payload() -> HistoryPayload {
+        HistoryPayload::Game(GameHistoryEvent {
+            turn: 1,
+            phase: None,
+            kind: "note".to_owned(),
+            actor: None,
+            object: None,
+            source: None,
+            summary: "note".to_owned(),
+        })
+    }
+
+    fn thought_payload() -> HistoryPayload {
+        HistoryPayload::ThoughtRecorded(ThoughtRecorded {
+            thought_id: ThoughtId::from_raw(1),
+            seat: SeatId::from_index(1),
+            text: "secret".to_owned(),
+            created_at: Utc::now(),
+        })
+    }
+
+    #[test]
+    fn public_role_sees_only_public_events() {
+        let seat = SeatId::from_index(1);
+
+        assert!(EventVisibility::Public.is_visible_to(ViewerRole::Public, None));
+        assert!(EventVisibility::Public.is_visible_to(ViewerRole::Public, Some(seat)));
+        assert!(!EventVisibility::Seat(seat).is_visible_to(ViewerRole::Public, Some(seat)));
+        assert!(!EventVisibility::FullOnly.is_visible_to(ViewerRole::Public, Some(seat)));
+    }
+
+    #[test]
+    fn seat_role_sees_public_and_own_seat_events_only() {
+        let own_seat = SeatId::from_index(1);
+        let other_seat = SeatId::from_index(2);
+
+        assert!(EventVisibility::Public.is_visible_to(ViewerRole::Seat, Some(own_seat)));
+        assert!(EventVisibility::Public.is_visible_to(ViewerRole::Seat, None));
+        assert!(EventVisibility::Seat(own_seat).is_visible_to(ViewerRole::Seat, Some(own_seat),));
+        assert!(!EventVisibility::Seat(own_seat).is_visible_to(ViewerRole::Seat, Some(other_seat),));
+        assert!(!EventVisibility::Seat(own_seat).is_visible_to(ViewerRole::Seat, None));
+        assert!(!EventVisibility::FullOnly.is_visible_to(ViewerRole::Seat, Some(own_seat)));
+        assert!(!EventVisibility::FullOnly.is_visible_to(ViewerRole::Seat, None));
+    }
+
+    #[test]
+    fn spectator_and_admin_see_every_visibility() {
+        let seat = SeatId::from_index(1);
+
+        for visibility in [
+            EventVisibility::Public,
+            EventVisibility::Seat(seat),
+            EventVisibility::FullOnly,
+        ] {
+            assert!(visibility.is_visible_to(ViewerRole::Spectator, None));
+            assert!(visibility.is_visible_to(ViewerRole::Spectator, Some(seat)));
+            assert!(visibility.is_visible_to(ViewerRole::Admin, None));
+            assert!(visibility.is_visible_to(ViewerRole::Admin, Some(seat)));
+        }
+    }
+
+    #[test]
+    fn public_and_seats_never_see_full_only_thoughts() {
+        let seat = SeatId::from_index(1);
+        let event = NewHistoryEvent::at_seat(Utc::now(), seat, thought_payload());
+
+        assert!(!event.visibility.is_visible_to(ViewerRole::Public, None));
+        assert!(event.visibility.is_visible_to(ViewerRole::Seat, Some(seat)));
+        assert!(!event.visibility.is_visible_to(ViewerRole::Seat, Some(SeatId::from_index(2))));
+        assert!(event.visibility.is_visible_to(ViewerRole::Spectator, None));
+    }
+
+    #[test]
+    fn constructors_assign_expected_visibility_and_payload() {
+        let now = Utc::now();
+
+        let public = NewHistoryEvent::public(now, game_payload());
+        assert_eq!(public.visibility, EventVisibility::Public);
+        assert_eq!(public.occurred_at, now);
+
+        let full_only = NewHistoryEvent::full_only(now, game_payload());
+        assert_eq!(full_only.visibility, EventVisibility::FullOnly);
+    }
+}
