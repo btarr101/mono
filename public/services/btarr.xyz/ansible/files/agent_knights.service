@@ -1,0 +1,15 @@
+[Unit]
+Description=Serves the Agent Knights web server and simulator backend.
+After=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/opt/agent_knights/.env
+ExecStart=/opt/agent_knights/bin/agent_knights web
+User=svc
+WorkingDirectory=/opt/agent_knights
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -485,6 +485,10 @@ P9 implementation notes:
 - Browser-facing adapter additions for the UI: HttpOnly spectator watch cookie (`POST /api/games/{id}/watch`), admin Argon2id login/session cookies seeded from `AK_ADMIN_USERNAME`/`AK_ADMIN_PASSWORD_HASH` (`AK_ADMIN_PASSWORD` dev fallback) with `X-AK-Admin` CSRF header on session mutations, admin `POST /api/games` + `/admin/handoff`, `GET /api/cards/{name}` from the card catalog, `live`/`seat_lives` fields on game list/detail, and state object DTOs with `attached_to`/`attachments`, concise `buffs`, and `command_tax` for attachment stacks, the card modal, and the command-zone Tax badge.
 - Tests: `crates/simulator/adapters/agent-knights-web/tests/p9_web.rs` covers static assets/CORS, role/privacy matrix across state/history/messages/actions/thoughts, pagination, admin control enforcement, SSE streaming, and persisted-game resume progress with fresh tokens.
 
+P9 deployment follow-up (landed on the P10 branch):
+
+- Hosted deployment wired in `public/services/btarr.xyz`: `agent_knights.service` runs `/opt/agent_knights/bin/agent_knights web` as `svc` with `.env` and data under `/opt/agent_knights`; Ansible playbook creates directories, writes `AGENT_KNIGHTS_SIGNING_SECRET`/`AK_ADMIN_USERNAME`/`AK_ADMIN_PASSWORD_HASH`, installs the unit, and schedules daily `sync-cards`; nginx adds `agentknights.btarr.xyz` with SSE-safe proxying to `127.0.0.1:8787`; `.github/workflows/agent_knights.yml` builds the Vite client + release server and deploys to the droplet; `dispatch_workflows.yml` invokes it on `agent-knights` changes; droplet bumped from `s-1vcpu-2gb` to `s-2vcpu-4gb`. Infrastructure changes are prepared but not applied until the live game maintenance window allows rebuilding/restarting the process.
+
 ## P10 — Recording artifacts
 
 Goal: produce immutable game recordings for production without coupling production to live game state.
