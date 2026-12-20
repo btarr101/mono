@@ -29,6 +29,7 @@ pub struct ResumeStatus {
     pub phase: ResumePhase,
     pub replayed_actions: u32,
     pub total_actions: u32,
+    pub progress_percent: u8,
     pub message: Option<String>,
     pub updated_at: DateTime<Utc>,
     pub created: Option<CreatedGame>,
@@ -42,6 +43,7 @@ impl Debug for ResumeStatus {
             .field("phase", &self.phase)
             .field("replayed_actions", &self.replayed_actions)
             .field("total_actions", &self.total_actions)
+            .field("progress_percent", &self.progress_percent)
             .field("message", &self.message)
             .field("updated_at", &self.updated_at)
             .field("ready", &self.created.is_some())
@@ -118,12 +120,21 @@ impl ResumeJob {
 
     pub(crate) fn snapshot(&self) -> ResumeStatus {
         let state = self.state.lock();
+        let progress_percent = match state.state {
+            ResumeState::Ready => 100,
+            ResumeState::Resuming | ResumeState::Failed if state.total_actions > 0 => {
+                let percent = u64::from(state.replayed_actions) * 100 / u64::from(state.total_actions);
+                u8::try_from(percent.min(100)).unwrap_or(100)
+            }
+            ResumeState::Resuming | ResumeState::Failed => 0,
+        };
         ResumeStatus {
             game_id: state.game_id,
             state: state.state,
             phase: state.phase,
             replayed_actions: state.replayed_actions,
             total_actions: state.total_actions,
+            progress_percent,
             message: state.message.clone(),
             updated_at: state.updated_at,
             created: state.created.clone(),

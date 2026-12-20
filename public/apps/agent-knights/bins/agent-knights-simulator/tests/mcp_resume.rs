@@ -136,9 +136,11 @@ fn mcp_process_resumes_persisted_game_across_restart() {
     assert_eq!(resumed["state"], "ready");
     assert_eq!(resumed["phase"], "ready");
     assert_eq!(resumed["replayed_actions"], resumed["total_actions"]);
+    assert_eq!(resumed["progress_percent"], 100);
     assert_eq!(resumed["metadata"]["status"], "running");
     let status_check = resumed_client.call("get_resume_status", json!({ "game_id": game_id }));
     assert_eq!(status_check["state"], "ready");
+    assert_eq!(status_check["progress_percent"], 100);
     assert!(status_check["seat_tokens"].is_array());
     let fresh_tokens: Vec<String> = resumed["seat_tokens"]
         .as_array()

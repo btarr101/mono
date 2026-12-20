@@ -248,6 +248,7 @@ impl GameService {
             phase: ResumePhase::Ready,
             replayed_actions: total_actions,
             total_actions,
+            progress_percent: 100,
             message: None,
             updated_at: Utc::now(),
             created: Some(created),

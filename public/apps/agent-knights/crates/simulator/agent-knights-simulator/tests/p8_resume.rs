@@ -319,6 +319,7 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
     assert_eq!(resume_status.phase, ResumePhase::Ready);
     assert_eq!(resume_status.replayed_actions, 1);
     assert_eq!(resume_status.total_actions, 1);
+    assert_eq!(resume_status.progress_percent, 100);
     assert_eq!(resumed.metadata.status, GameStatus::Running);
     assert_eq!(resumed.metadata.pending_seat, Some(SeatId::from_index(1)));
     assert_eq!(resumed.seat_tokens.len(), 2);

@@ -419,7 +419,7 @@ Goal: restore live games after server restart from persisted setup plus the comm
 
 ### P8.4 Async resume progress (follow-up)
 
-- [x] Start persisted-game resume in a background job: `resume_game` returns immediately with `ResumeStatus` (`state`, `phase`, `replayed_actions`, `total_actions`, `message`, and tokens/metadata once `ready`); live games return `Ready` synchronously.
+- [x] Start persisted-game resume in a background job: `resume_game` returns immediately with `ResumeStatus` (`state`, `phase`, `replayed_actions`, `total_actions`, `progress_percent`, `message`, and tokens/metadata once `ready`); live games return `Ready` synchronously.
 - [x] Add `GameService::resume_status(game_id)` and MCP `get_resume_status`; polling the same job is idempotent.
 - [x] Emit `EngineEvent::ReplayProgress { replayed, total }` from both engine drivers and drive job progress through a callback; phases are `preparing_setup`, `loading_action_log`, `replaying`, `ready`, `failed`.
 - [x] Batch catalog loading in `prepare_engine_setup` (parse all resolved decks, call `CardCatalog::ensure_cards` once) so resume/create no longer scans the real ~200MB catalog once per seat.
