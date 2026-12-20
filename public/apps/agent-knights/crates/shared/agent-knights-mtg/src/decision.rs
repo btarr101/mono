@@ -15,7 +15,7 @@ use ironsmith::{
         context::{
             AttackersContext, BlockersContext, BooleanContext, ColorsContext, CountersContext, DistributeContext,
             ManaPaymentContext, NumberContext, OrderContext, PartitionContext, PriorityContext, ProliferateContext,
-            SelectObjectsContext, SelectOptionsContext, TargetsContext, TextInputContext,
+            SelectObjectsContext, SelectOptionsContext, SelectableObject, TargetsContext, TextInputContext,
         },
         spec::{AttackerDeclaration, BlockerDeclaration},
     },
@@ -273,6 +273,29 @@ pub fn choices_text(game: &GameState, ctx: &TextInputContext) -> GameActionChoic
         allowed_names: ctx.allowed_names.clone(),
         source: ctx.source.and_then(|id| object_name(game, id)),
     }
+}
+
+/// Drop candidates whose objects are gone or owned by a player who left the game.
+pub fn filter_live_object_candidates(game: &GameState, ctx: &SelectObjectsContext) -> Option<SelectObjectsContext> {
+    let live: Vec<SelectableObject> = ctx
+        .candidates
+        .iter()
+        .filter(|candidate| {
+            game.object(candidate.id)
+                .is_some_and(|object| game.player(object.owner).is_some_and(|player| player.is_in_game()))
+        })
+        .cloned()
+        .collect();
+    if live.len() == ctx.candidates.len() {
+        return None;
+    }
+    let live_ids: Vec<ObjectId> = live.iter().map(|candidate| candidate.id).collect();
+    let mut filtered = ctx.clone();
+    filtered.candidates = live;
+    for alternative in &mut filtered.alternatives {
+        alternative.candidates.retain(|id| live_ids.contains(id));
+    }
+    Some(filtered)
 }
 
 pub fn choices_objects(game: &GameState, ctx: &SelectObjectsContext) -> GameActionChoices {

@@ -33,7 +33,7 @@ AK_ADMIN_USERNAME=admin AK_ADMIN_PASSWORD=secret \
 
 MCP stdio and the HTTP adapter then share one simulator instance: games created in the browser are immediately visible/playable through MCP seat tools, and web spectators see MCP actions/thoughts/admin changes live.
 
-Admin login is configured from env:
+Admin/creation/handoff/resume JSON responses include `seat_handles` per seat alongside the full `seat_tokens`, matching the MCP adapter's compact `ak1.` seat credentials. Admin login is configured from env:
 
 - `AK_ADMIN_USERNAME` — admin username.
 - `AK_ADMIN_PASSWORD_HASH` — Argon2id PHC string (preferred).

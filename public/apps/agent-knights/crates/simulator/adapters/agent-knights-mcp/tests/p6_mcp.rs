@@ -985,6 +985,120 @@ async fn rejected_action_returns_retry_choices_without_journaling_thought() {
     assert_eq!(thoughts["thoughts"].as_array().unwrap().len(), 1);
 }
 
+#[tokio::test]
+async fn seat_handles_are_compact_scoped_and_leak_checked() {
+    let (server, _driver) = test_server();
+    let created = parse(
+        server
+            .create_game(Parameters(CreateGameRequest {
+                decks: vec![DECK.to_owned(), DECK.to_owned()],
+                deck_names: None,
+                player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
+                base_seed: Some(7),
+                max_turns: Some(2),
+                message_timeout_ms: Some(1_000),
+                greetings: None,
+                silent_seats: None,
+                table_talk: None,
+            }))
+            .await,
+    );
+    let game_id = created["game_id"].as_str().unwrap().to_owned();
+    let seat_jwt = created["seat_tokens"][0].as_str().unwrap().to_owned();
+    let handles = created["seat_handles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|handle| handle.as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(handles.len(), 2);
+    assert!(handles.iter().all(|handle| handle.starts_with("ak1.") && handle.len() < 96));
+    assert!(handles[0].len() < seat_jwt.len());
+
+    let thought = parse(
+        server
+            .record_thought(Parameters(RecordThoughtRequest {
+                seat_token: Some(handles[0].clone()),
+                text: "handle-only journal".to_owned(),
+            }))
+            .await,
+    );
+    assert_eq!(thought["seat"], 0);
+
+    let leaked = expect_error(
+        server
+            .record_thought(Parameters(RecordThoughtRequest {
+                seat_token: Some(handles[0].clone()),
+                text: format!("do not paste {}", handles[0]),
+            }))
+            .await,
+    );
+    assert!(leaked.contains("may not appear"), "{leaked}");
+
+    let actions = parse(
+        server
+            .get_game_actions(Parameters(GetGameActionsRequest {
+                game_id: None,
+                seat_token: Some(handles[0].clone()),
+            }))
+            .await,
+    );
+    assert!(
+        actions.get("state").is_some(),
+        "seat handle alone should resolve the game: {actions}"
+    );
+
+    let jwt_actions = parse(
+        server
+            .get_game_actions(Parameters(GetGameActionsRequest {
+                game_id: Some(game_id.clone()),
+                seat_token: Some(seat_jwt),
+            }))
+            .await,
+    );
+    assert!(jwt_actions.get("state").is_some());
+
+    let mut corrupted = handles[0].clone();
+    let last = corrupted.pop().unwrap();
+    corrupted.push(if last == '0' { '1' } else { '0' });
+    let error = expect_error(
+        server
+            .get_game_actions(Parameters(GetGameActionsRequest {
+                game_id: Some(game_id.clone()),
+                seat_token: Some(corrupted),
+            }))
+            .await,
+    );
+    assert!(error.contains("invalid token"), "{error}");
+    assert!(error.contains("verbatim"), "{error}");
+
+    let second = parse(
+        server
+            .create_game(Parameters(CreateGameRequest {
+                decks: vec![DECK.to_owned(), DECK.to_owned()],
+                deck_names: None,
+                player_names: None,
+                base_seed: None,
+                max_turns: None,
+                message_timeout_ms: None,
+                greetings: None,
+                silent_seats: None,
+                table_talk: None,
+            }))
+            .await,
+    );
+    let second_handle = second["seat_handles"][0].as_str().unwrap().to_owned();
+    let cross = expect_error(
+        server
+            .get_game_actions(Parameters(GetGameActionsRequest {
+                game_id: Some(game_id),
+                seat_token: Some(second_handle),
+            }))
+            .await,
+    );
+    assert!(cross.contains("token scope"), "{cross}");
+}
+
 #[test]
 fn request_schemas_and_action_payload_shapes() {
     let schema = serde_json::to_value(schemars::schema_for!(CreateGameRequest)).unwrap();

@@ -245,6 +245,7 @@ pub enum SimulatorRevisionDto {
     SkipPolicyV1,
     AutoResolveV1,
     BoundedMenuV1,
+    QaFixesV1,
 }
 
 impl From<SimulatorRevision> for SimulatorRevisionDto {
@@ -254,6 +255,7 @@ impl From<SimulatorRevision> for SimulatorRevisionDto {
             SimulatorRevision::SkipPolicyV1 => SimulatorRevisionDto::SkipPolicyV1,
             SimulatorRevision::AutoResolveV1 => SimulatorRevisionDto::AutoResolveV1,
             SimulatorRevision::BoundedMenuV1 => SimulatorRevisionDto::BoundedMenuV1,
+            SimulatorRevision::QaFixesV1 => SimulatorRevisionDto::QaFixesV1,
         }
     }
 }
@@ -265,6 +267,7 @@ impl From<SimulatorRevisionDto> for SimulatorRevision {
             SimulatorRevisionDto::SkipPolicyV1 => SimulatorRevision::SkipPolicyV1,
             SimulatorRevisionDto::AutoResolveV1 => SimulatorRevision::AutoResolveV1,
             SimulatorRevisionDto::BoundedMenuV1 => SimulatorRevision::BoundedMenuV1,
+            SimulatorRevisionDto::QaFixesV1 => SimulatorRevision::QaFixesV1,
         }
     }
 }

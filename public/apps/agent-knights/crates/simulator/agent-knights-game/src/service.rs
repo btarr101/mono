@@ -5,8 +5,8 @@ use std::{
 
 use agent_knights_core::{
     AdminToken, CoreError, GameActionId, GameId, GameListPage, GameMetadata, GameRecord, GameSetup, GameStatus, GameStore,
-    GameTimeline, ListGamesRequest, MessageStore, PriorityPromptPolicy, SeatId, SeatMetadata, SeatScope, SeatToken,
-    SimulatorRevision, SpectatorToken, TableTalkMode, Token, TokenClaims, TokenSigner,
+    GameTimeline, ListGamesRequest, MessageStore, PriorityPromptPolicy, SeatHandleToken, SeatId, SeatMetadata, SeatScope,
+    SeatToken, SimulatorRevision, SpectatorToken, TableTalkMode, Token, TokenClaims, TokenSigner,
     pagination::{MAX_PAGE_LIMIT, next_offset},
 };
 use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, EngineSetup, ReplayAction, prepare_engine_setup};
@@ -38,6 +38,7 @@ pub struct CreatedGame {
     pub game: GameHandle,
     pub metadata: GameMetadata,
     pub seat_tokens: Vec<SeatToken>,
+    pub seat_handles: Vec<SeatHandleToken>,
     pub spectator_token: SpectatorToken,
     pub admin_token: AdminToken,
 }
@@ -48,6 +49,7 @@ pub struct CreatedGame {
 #[derive(Clone)]
 pub struct GameTokens {
     pub seat_tokens: Vec<SeatToken>,
+    pub seat_handles: Vec<SeatHandleToken>,
     pub spectator_token: SpectatorToken,
     pub admin_token: AdminToken,
 }
@@ -118,7 +120,7 @@ impl GameService {
             updated_at: now,
         };
 
-        let (seat_tokens, spectator_token, admin_token) = self.issue_tokens(game_id, &engine_setup.seats)?;
+        let (seat_tokens, seat_handles, spectator_token, admin_token) = self.issue_tokens(game_id, &engine_setup.seats)?;
         let message_timeout = setup.message_timeout.unwrap_or(self.inner.config.default_message_timeout);
         let table_talk = setup.table_talk.unwrap_or(TableTalkMode::Off);
         let stored_setup = resolved_setup(&setup, &engine_setup, message_timeout, table_talk);
@@ -159,6 +161,7 @@ impl GameService {
             game: handle,
             metadata,
             seat_tokens,
+            seat_handles,
             spectator_token,
             admin_token,
         })
@@ -168,14 +171,16 @@ impl GameService {
         &self,
         game_id: GameId,
         seats: &[agent_knights_mtg::PreparedSeat],
-    ) -> GameResult<(Vec<SeatToken>, SpectatorToken, AdminToken)> {
+    ) -> GameResult<(Vec<SeatToken>, Vec<SeatHandleToken>, SpectatorToken, AdminToken)> {
         let mut seat_tokens = Vec::with_capacity(seats.len());
+        let mut seat_handles = Vec::with_capacity(seats.len());
         for prepared in seats {
             seat_tokens.push(self.inner.config.token_signer.issue_seat(game_id, prepared.seat)?);
+            seat_handles.push(self.inner.config.token_signer.issue_seat_handle(game_id, prepared.seat)?);
         }
         let spectator_token = self.inner.config.token_signer.issue_spectator(game_id)?;
         let admin_token = self.inner.config.token_signer.issue_admin(game_id)?;
-        Ok((seat_tokens, spectator_token, admin_token))
+        Ok((seat_tokens, seat_handles, spectator_token, admin_token))
     }
 
     /// Start resuming a persisted running game in the background and return
@@ -249,11 +254,12 @@ impl GameService {
                 },
             })
             .collect::<Vec<_>>();
-        let (seat_tokens, spectator_token, admin_token) = self.issue_tokens(game_id, &seats)?;
+        let (seat_tokens, seat_handles, spectator_token, admin_token) = self.issue_tokens(game_id, &seats)?;
         let created = CreatedGame {
             game: GameHandle::new(game),
             metadata,
             seat_tokens,
+            seat_handles,
             spectator_token,
             admin_token,
         };
@@ -387,11 +393,12 @@ impl GameService {
             return Err(GameError::Mtg(error));
         }
         let metadata = game.metadata();
-        let (seat_tokens, spectator_token, admin_token) = self.issue_tokens(game_id, &engine_setup.seats)?;
+        let (seat_tokens, seat_handles, spectator_token, admin_token) = self.issue_tokens(game_id, &engine_setup.seats)?;
         let created = CreatedGame {
             game: GameHandle::new(game),
             metadata,
             seat_tokens,
+            seat_handles,
             spectator_token,
             admin_token,
         };
@@ -418,9 +425,10 @@ impl GameService {
                 },
             })
             .collect::<Vec<_>>();
-        let (seat_tokens, spectator_token, admin_token) = self.issue_tokens(game_id, &seats)?;
+        let (seat_tokens, seat_handles, spectator_token, admin_token) = self.issue_tokens(game_id, &seats)?;
         Ok(GameTokens {
             seat_tokens,
+            seat_handles,
             spectator_token,
             admin_token,
         })

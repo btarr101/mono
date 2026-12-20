@@ -17,7 +17,7 @@ pub enum CoreError {
     GameNotResumable(GameId),
     #[error("game cannot be replayed: {reason}")]
     GameNotReplayable { reason: String },
-    #[error("invalid token")]
+    #[error("invalid token - copy the seat token or handle verbatim from your seat prompt or the pending action view")]
     InvalidToken,
     #[error("token has expired")]
     ExpiredToken,
