@@ -59,14 +59,15 @@ With a persistent store and an explicit signing secret, tokens stay valid across
                 "remote": true,
                 "env": {
                     "AGENT_KNIGHTS_CARDS_PATH": "public/apps/agent-knights/data/cards.json",
-                    "AGENT_KNIGHTS_STORE_PATH": "public/apps/agent-knights/data/manual-smoke.sqlite3"
+                    "AGENT_KNIGHTS_STORE_PATH": "public/apps/agent-knights/data/manual-smoke.sqlite3",
+                    "AGENT_KNIGHTS_SIGNING_SECRET": "agent-knights-local-dev"
                 }
             }
         }
     }
     ```
 
-    The `public/apps/agent-knights/data/` directory is gitignored; put your `cards.json` there (or symlink an existing catalog) and optionally set `AGENT_KNIGHTS_SIGNING_SECRET` in your user settings. A store path requires `AGENT_KNIGHTS_SIGNING_SECRET`.
+    The `public/apps/agent-knights/data/` directory is gitignored; put your `cards.json` there (or symlink an existing catalog). A store path requires `AGENT_KNIGHTS_SIGNING_SECRET`; the checked-in local-dev value above is fine for local play (replace it with a real secret for any shared deployment).
 
 3. Allow-list the 14 `agent-knights` MCP tools in Zed's tool permissions so autonomous subagents can call `get_game_updates` / `submit_game_action` without per-call approval.
 

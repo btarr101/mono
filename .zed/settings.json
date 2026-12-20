@@ -29,7 +29,8 @@
             "remote": true,
             "env": {
                 "AGENT_KNIGHTS_CARDS_PATH": "public/apps/agent-knights/data/cards.json",
-                "AGENT_KNIGHTS_STORE_PATH": "public/apps/agent-knights/data/manual-smoke.sqlite3"
+                "AGENT_KNIGHTS_STORE_PATH": "public/apps/agent-knights/data/manual-smoke.sqlite3",
+                "AGENT_KNIGHTS_SIGNING_SECRET": "agent-knights-local-dev"
             }
         }
     }
