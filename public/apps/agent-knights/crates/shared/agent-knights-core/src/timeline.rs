@@ -6,7 +6,7 @@ use std::{
 use crate::{
     error::{CoreError, PaginationError},
     history::{HistoryEvent, HistoryPage, HistoryPayload, NewHistoryEvent, Thought, ThoughtPage},
-    ids::{GameId, SeatId, TimelineSeq},
+    ids::{GameId, SeatId, ThoughtId, TimelineSeq},
     pagination::{HistoryPageRequest, ThoughtPageRequest, next_offset},
     roles::ViewerRole,
     scope::SeatScope,
@@ -24,6 +24,8 @@ pub trait GameTimeline: Send + Sync {
     ) -> Result<HistoryPage, CoreError>;
 
     fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError>;
+
+    fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError>;
 }
 
 pub fn visible_history_events(events: &[HistoryEvent], role: ViewerRole, viewer_seat: Option<SeatId>) -> Vec<HistoryEvent> {
@@ -86,6 +88,18 @@ impl GameTimeline for InMemoryGameTimeline {
             total,
             next_offset: next_offset(total, page.offset, page.limit),
         })
+    }
+
+    fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError> {
+        let games = self.lock_games()?;
+        let events = games.get(&scope.game_id).map(Vec::as_slice).unwrap_or(&[]);
+        Ok(events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                HistoryPayload::ThoughtRecorded(recorded) if recorded.seat == scope.seat => Some(recorded.thought_id),
+                HistoryPayload::Game(_) | HistoryPayload::ThoughtRecorded(_) => None,
+            })
+            .max())
     }
 
     fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {

@@ -1,7 +1,7 @@
 use agent_knights_core::{CoreError, GameActionKind};
 use thiserror::Error;
 
-#[derive(Debug, Error)]
+#[derive(Clone, Debug, Error)]
 pub enum MtgError {
     #[error("card catalog error: {0}")]
     Catalog(String),
@@ -30,6 +30,12 @@ pub enum MtgError {
     },
     #[error("engine session closed")]
     EngineClosed,
+    #[error("replay log error: {0}")]
+    ReplayLog(String),
+    #[error("replay divergence at action {index}: {reason}")]
+    ReplayDivergence { index: usize, reason: String },
+    #[error("replay log has {remaining} unused action(s)")]
+    ReplayUnusedActions { remaining: usize },
     #[error("I/O error: {0}")]
     Io(String),
     #[error(transparent)]

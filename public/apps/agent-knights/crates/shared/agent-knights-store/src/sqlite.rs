@@ -1,10 +1,10 @@
 use std::{path::Path, str::FromStr};
 
 use agent_knights_core::{
-    CommittedGameAction, CoreError, EventVisibility, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameStore,
-    GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest, MessageId, MessagePage,
-    MessagePageRequest, MessageStore, NewHistoryEvent, SeatId, SeatScope, Thought, ThoughtPage, ThoughtPageRequest, ThoughtStore,
-    TimelineSeq, ViewerRole, pagination::next_offset,
+    CommittedGameAction, CoreError, EventVisibility, GameActionPayload, GameId, GameListPage, GameMessage, GameMetadata,
+    GameRecord, GameStore, GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest,
+    MessageId, MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, SeatId, SeatScope, Thought, ThoughtId,
+    ThoughtPage, ThoughtPageRequest, ThoughtStore, TimelineSeq, ViewerRole, pagination::next_offset,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 use parking_lot::Mutex;
@@ -164,6 +164,22 @@ impl GameStore for SqliteStore {
         Ok(())
     }
 
+    fn update_game_metadata(&self, metadata: &GameMetadata) -> Result<(), CoreError> {
+        let metadata_json = serde_json::to_string(&GameMetadataDto::from(metadata))
+            .map_err(|error| storage_error("serialize game metadata", error))?;
+        let conn = self.conn.lock();
+        let changed = conn
+            .execute(
+                "UPDATE games SET metadata_json = ?1 WHERE game_id = ?2",
+                params![metadata_json, metadata.game_id.to_string()],
+            )
+            .map_err(|error| storage_error("update game metadata", error))?;
+        if changed == 0 {
+            return Err(CoreError::GameNotFound(metadata.game_id));
+        }
+        Ok(())
+    }
+
     fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError> {
         let payload_json = serde_json::to_string(&GameActionPayloadDto::from(&action.payload))
             .map_err(|error| storage_error("serialize game action payload", error))?;
@@ -180,6 +196,43 @@ impl GameStore for SqliteStore {
         )
         .map_err(|error| storage_error("append game action", error))?;
         Ok(())
+    }
+
+    fn game_actions(&self, game_id: GameId) -> Result<Vec<CommittedGameAction>, CoreError> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare(
+                "SELECT game_id, action_id, seat, payload_json, committed_at
+                 FROM game_actions WHERE game_id = ?1 ORDER BY seq ASC",
+            )
+            .map_err(|error| storage_error("prepare game actions query", error))?;
+        let rows = stmt
+            .query_map(params![game_id.to_string()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })
+            .map_err(|error| storage_error("query game actions", error))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|error| storage_error("read game action rows", error))?;
+        let mut actions = Vec::with_capacity(rows.len());
+        for (raw_game_id, raw_action_id, raw_seat, payload_json, committed_at) in rows {
+            let payload_dto: GameActionPayloadDto =
+                serde_json::from_str(&payload_json).map_err(|error| storage_error("deserialize game action payload", error))?;
+            actions.push(CommittedGameAction {
+                game_id: GameId::from_str(&raw_game_id).map_err(|error| storage_error("parse game action game id", error))?,
+                action_id: agent_knights_core::GameActionId::from_str(&raw_action_id)
+                    .map_err(|error| storage_error("parse game action id", error))?,
+                seat: SeatId::from_index(to_usize(raw_seat, "game action seat")?),
+                payload: GameActionPayload::try_from(payload_dto)?,
+                committed_at: parse_timestamp(&committed_at, "game action committed_at")?,
+            });
+        }
+        Ok(actions)
     }
 
     fn game_record(&self, game_id: GameId) -> Result<Option<GameRecord>, CoreError> {
@@ -344,6 +397,24 @@ impl GameTimeline for SqliteStore {
         })
     }
 
+    fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError> {
+        let conn = self.conn.lock();
+        let max_id: Option<i64> = conn
+            .query_row(
+                "SELECT MAX(thought_id) FROM timeline_events
+                 WHERE game_id = ?1 AND payload_type = 'thought' AND thought_seat = ?2",
+                params![
+                    scope.game_id.to_string(),
+                    to_usize_i64(scope.seat.index(), "thought scope seat")?,
+                ],
+                |row| row.get(0),
+            )
+            .map_err(|error| storage_error("read latest thought id", error))?;
+        max_id
+            .map(|id| to_u64(id, "latest thought id").map(ThoughtId::from_raw))
+            .transpose()
+    }
+
     fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
         let page = ThoughtPageRequest::new(page.after, page.limit)?;
         let after = page.after.map(|id| to_i64(id.raw(), "thought cursor")).transpose()?;
@@ -447,6 +518,21 @@ impl MessageStore for SqliteStore {
         )
         .map_err(|error| storage_error("append message", error))?;
         Ok(())
+    }
+
+    fn messages_for_game(&self, game_id: GameId) -> Result<Vec<GameMessage>, CoreError> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare(
+                "SELECT message_id, game_id, seat, player_name, text, round, turn, phase, created_at
+                 FROM messages WHERE game_id = ?1 ORDER BY message_id ASC",
+            )
+            .map_err(|error| storage_error("prepare game messages query", error))?;
+        let raw_rows: Vec<RawMessageRow> = stmt
+            .query_map(params![game_id.to_string()], map_message_row)
+            .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+            .map_err(|error| storage_error("query game messages", error))?;
+        raw_rows.into_iter().map(raw_to_message).collect()
     }
 
     fn message_page(&self, game_id: GameId, page: MessagePageRequest) -> Result<MessagePage, CoreError> {

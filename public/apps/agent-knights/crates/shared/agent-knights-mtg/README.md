@@ -28,6 +28,8 @@ P2 implemented: card catalog caching, Scryfall bulk sync, deck parsing/import/va
 - The engine bridge auto-pays unambiguous mana plans (no seat prompt), auto-passes priority windows whose only options are pass/mana abilities, auto-submits empty attacker/blocker declarations, and auto-picks forced single-option color choices; `ManaPaymentAction::Auto` is also accepted explicitly. Snapshots report `round` + `turn` (turn within rotation) derived from the engine's monotonic turn number.
 - `EngineEvent::Events` streams new raw events as decisions are requested, so callers can update live public history before a turn completes. Event extraction tracks a per-turn cursor that resets whenever a new turn starts.
 - `FakeEngineDriver` scripts decisions/turn/finish events and records submitted replies for `agent-knights-game` tests.
+- `EngineDriver::spawn_replay(setup, actions)` resumes a saved game deterministically: recorded `ReplayAction`s are validated against the live decisions (seat and `parse_submission`) and fed back through the same decision bridge, while intermediate events, turn completions, and finish events are suppressed so persisted history is not appended twice. It stops at the first unresolved pending decision; divergent seats/payloads return `EngineEvent::ReplayFailed` with `MtgError::ReplayDivergence`, and leftover actions return `MtgError::ReplayUnusedActions`.
+- `ResolvedDeck::to_decklist()` emits canonical, deterministic decklist text so persisted setups re-import identically without network access.
 - Role filtering/redaction stays out of this crate; callers filter raw snapshots into public/seat/full views.
 
 ## Performance notes
@@ -47,4 +49,4 @@ P2 implemented: card catalog caching, Scryfall bulk sync, deck parsing/import/va
 cargo test -p agent-knights-mtg
 ```
 
-Tests cover fixture catalog loading, deck parsing, Moxfield/Archidekt payload parsing, decision choices and payload conversion, fake-engine scripting, and a fixture-deck Ironsmith smoke game.
+Tests cover fixture catalog loading, deck parsing, Moxfield/Archidekt payload parsing, decision choices and payload conversion, fake-engine scripting, Ironsmith smoke games, and replay (event suppression, pending-decision reproduction, full-game determinism, divergence/unused-action errors).

@@ -9,8 +9,8 @@ use agent_knights_core::{
     SeatId,
 };
 use agent_knights_mtg::{
-    CardCatalog, EngineDriver, EngineEvent, EngineOutcome, EngineSetup, FakeEngineDriver, FakeEngineStep, IronsmithEngine,
-    PreparedSeat, validate_deck_text,
+    CardCatalog, EngineDriver, EngineEvent, EngineOutcome, EngineSession, EngineSetup, FakeEngineDriver, FakeEngineStep,
+    IronsmithEngine, MtgError, PreparedSeat, RawGameEvent, ReplayAction, validate_deck_text,
 };
 
 const DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
@@ -97,6 +97,7 @@ async fn ironsmith_engine_emits_and_accepts_decisions() {
                     let _ = request.responder.send(accepted);
                 }
                 Some(EngineEvent::Events { .. }) => {}
+                Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
                 Some(EngineEvent::TurnCompleted { .. }) => {}
                 Some(EngineEvent::Finished { .. }) => return true,
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
@@ -181,6 +182,7 @@ async fn ironsmith_engine_autopays_mana_and_skips_pass_only_priority() {
                     }
                 },
                 Some(EngineEvent::Events { .. }) => {}
+                Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
                 Some(EngineEvent::TurnCompleted { .. }) => {}
                 Some(EngineEvent::Finished { .. }) => return true,
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
@@ -252,6 +254,7 @@ async fn ironsmith_engine_emits_events_mid_turn_and_across_turns() {
                         }
                     }
                 }
+                Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
                 Some(EngineEvent::Finished { .. }) => return true,
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
                 None => return false,
@@ -320,4 +323,412 @@ async fn fake_engine_driver_records_submitted_replies() {
         _ => panic!("expected finished event"),
     }
     assert_eq!(driver.replies(), vec![GameActionPayload::Boolean(true)]);
+}
+
+fn raw_event(summary: &str) -> RawGameEvent {
+    RawGameEvent {
+        turn: 1,
+        kind: "Cast".to_owned(),
+        actor: Some(SeatId::from_index(0)),
+        object: Some(summary.to_owned()),
+        source: None,
+        summary: summary.to_owned(),
+    }
+}
+
+fn boolean_choices() -> GameActionChoices {
+    GameActionChoices::Boolean {
+        description: "Accept?".to_owned(),
+        can_accept: true,
+        source: None,
+        source_name: None,
+    }
+}
+
+fn number_choices() -> GameActionChoices {
+    GameActionChoices::Number {
+        description: "Choose a number".to_owned(),
+        min: 1,
+        max: 3,
+        is_x_value: false,
+        source: None,
+    }
+}
+
+fn finish_step() -> FakeEngineStep {
+    FakeEngineStep::Finish {
+        outcome: EngineOutcome {
+            outcome: None,
+            error: Some("test finish".to_owned()),
+        },
+        snapshot: None,
+        events: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn fake_engine_replay_suppresses_prefix_events_and_stops_at_pending_decision() {
+    let first = PendingGameAction::new(GameActionId::new(), SeatId::from_index(0), boolean_choices());
+    let second = PendingGameAction::new(GameActionId::new(), SeatId::from_index(1), number_choices());
+    let steps = vec![
+        FakeEngineStep::Events {
+            events: vec![raw_event("prefix")],
+        },
+        FakeEngineStep::Decision {
+            action: first,
+            snapshot: None,
+        },
+        FakeEngineStep::Events {
+            events: vec![raw_event("after first")],
+        },
+        FakeEngineStep::TurnCompleted {
+            turn: 1,
+            events: vec![raw_event("turn done")],
+        },
+        FakeEngineStep::Decision {
+            action: second.clone(),
+            snapshot: None,
+        },
+        finish_step(),
+    ];
+    let driver = FakeEngineDriver::new(steps);
+    let setup = EngineSetup {
+        seats: Vec::new(),
+        seed: 0,
+        max_turns: 1,
+    };
+    let replay = vec![ReplayAction {
+        seat: SeatId::from_index(0),
+        payload: GameActionPayload::Boolean(true),
+    }];
+    let mut session = driver.spawn_replay(setup, replay).unwrap();
+
+    match session.next_event().await {
+        Some(EngineEvent::Decision(request)) => {
+            assert_eq!(request.action, second);
+            let accepted = request.action.parse_submission(GameActionPayload::Number(2)).unwrap();
+            request.responder.send(accepted).unwrap();
+        }
+        Some(EngineEvent::Events { .. }) => panic!("replayed prefix events must be suppressed"),
+        Some(EngineEvent::TurnCompleted { .. }) => panic!("replayed turn completions must be suppressed"),
+        Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
+        Some(EngineEvent::Finished { .. }) => panic!("replay finished before pending decision"),
+        Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
+        None => panic!("engine closed"),
+    }
+    match session.next_event().await {
+        Some(EngineEvent::Finished { .. }) => {}
+        _ => panic!("expected finished event"),
+    }
+    assert_eq!(
+        driver.replies(),
+        vec![GameActionPayload::Boolean(true), GameActionPayload::Number(2)]
+    );
+}
+
+#[tokio::test]
+async fn fake_engine_empty_replay_suppresses_persisted_events() {
+    let action = PendingGameAction::new(GameActionId::new(), SeatId::from_index(0), boolean_choices());
+    let driver = FakeEngineDriver::new(vec![
+        FakeEngineStep::Events {
+            events: vec![raw_event("persisted")],
+        },
+        FakeEngineStep::Decision {
+            action: action.clone(),
+            snapshot: None,
+        },
+        finish_step(),
+    ]);
+    let setup = EngineSetup {
+        seats: Vec::new(),
+        seed: 0,
+        max_turns: 1,
+    };
+    let mut session = driver.spawn_replay(setup, Vec::new()).unwrap();
+    match session.next_event().await {
+        Some(EngineEvent::Decision(request)) => assert_eq!(request.action, action),
+        Some(EngineEvent::Events { .. }) => panic!("empty replay must not re-emit persisted events"),
+        other => panic!("expected decision, got {}", event_name(&other)),
+    }
+}
+
+#[tokio::test]
+async fn fake_engine_replay_reports_divergence_and_unused_actions() {
+    let action = PendingGameAction::new(GameActionId::new(), SeatId::from_index(0), boolean_choices());
+    let setup = EngineSetup {
+        seats: Vec::new(),
+        seed: 0,
+        max_turns: 1,
+    };
+    let steps = || {
+        vec![
+            FakeEngineStep::Decision {
+                action: action.clone(),
+                snapshot: None,
+            },
+            finish_step(),
+        ]
+    };
+
+    let driver = FakeEngineDriver::new(steps());
+    let mut wrong_seat = driver
+        .spawn_replay(
+            setup.clone(),
+            vec![ReplayAction {
+                seat: SeatId::from_index(1),
+                payload: GameActionPayload::Boolean(true),
+            }],
+        )
+        .unwrap();
+    match wrong_seat.next_event().await {
+        Some(EngineEvent::ReplayFailed {
+            error: MtgError::ReplayDivergence { index: 0, .. },
+        }) => {}
+        other => panic!("expected seat divergence, got {}", event_name(&other)),
+    }
+
+    let driver = FakeEngineDriver::new(steps());
+    let mut bad_payload = driver
+        .spawn_replay(
+            setup.clone(),
+            vec![ReplayAction {
+                seat: SeatId::from_index(0),
+                payload: GameActionPayload::Number(2),
+            }],
+        )
+        .unwrap();
+    match bad_payload.next_event().await {
+        Some(EngineEvent::ReplayFailed {
+            error: MtgError::ReplayDivergence { index: 0, .. },
+        }) => {}
+        other => panic!("expected payload divergence, got {}", event_name(&other)),
+    }
+
+    let driver = FakeEngineDriver::new(steps());
+    let mut unused = driver
+        .spawn_replay(
+            setup,
+            vec![
+                ReplayAction {
+                    seat: SeatId::from_index(0),
+                    payload: GameActionPayload::Boolean(true),
+                },
+                ReplayAction {
+                    seat: SeatId::from_index(0),
+                    payload: GameActionPayload::Boolean(true),
+                },
+            ],
+        )
+        .unwrap();
+    match unused.next_event().await {
+        Some(EngineEvent::ReplayFailed {
+            error: MtgError::ReplayUnusedActions { remaining: 1 },
+        }) => {}
+        other => panic!("expected unused actions, got {}", event_name(&other)),
+    }
+}
+
+fn event_name(event: &Option<EngineEvent>) -> &'static str {
+    match event {
+        Some(EngineEvent::Events { .. }) => "events",
+        Some(EngineEvent::ReplayFailed { .. }) => "replay_failed",
+        Some(EngineEvent::Decision(_)) => "decision",
+        Some(EngineEvent::TurnCompleted { .. }) => "turn_completed",
+        Some(EngineEvent::Finished { .. }) => "finished",
+        Some(EngineEvent::Failed { .. }) => "failed",
+        None => "closed",
+    }
+}
+
+fn plains_engine_setup(catalog: &CardCatalog) -> EngineSetup {
+    let deck = validate_deck_text(catalog, DECK, "Plains".to_owned(), None).unwrap();
+    EngineSetup {
+        seats: vec![
+            PreparedSeat {
+                seat: SeatId::from_index(0),
+                player_name: "Alice".to_owned(),
+                deck: deck.clone(),
+            },
+            PreparedSeat {
+                seat: SeatId::from_index(1),
+                player_name: "Bob".to_owned(),
+                deck,
+            },
+        ],
+        seed: 7,
+        max_turns: 1,
+    }
+}
+
+async fn play_ironsmith_to_finish(
+    session: &mut EngineSession,
+) -> (Vec<ReplayAction>, EngineOutcome, agent_knights_mtg::EngineSnapshot) {
+    let mut recorded = Vec::new();
+    loop {
+        match session.next_event().await {
+            Some(EngineEvent::Decision(request)) => {
+                let payload = default_reply(&request.action);
+                let accepted = request.action.parse_submission(payload).expect("test reply should match");
+                recorded.push(ReplayAction {
+                    seat: request.action.seat,
+                    payload: accepted.payload().clone(),
+                });
+                let _ = request.responder.send(accepted);
+            }
+            Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. }) => {}
+            Some(EngineEvent::ReplayFailed { error }) => panic!("unexpected replay failure: {error}"),
+            Some(EngineEvent::Finished { outcome, snapshot, .. }) => return (recorded, outcome, snapshot),
+            Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
+            None => panic!("engine closed before finishing"),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ironsmith_replay_reproduces_finished_game_and_rejects_unused_actions() {
+    let catalog = Arc::new(CardCatalog::new(fixture_path()));
+    let setup = plains_engine_setup(&catalog);
+    let driver = IronsmithEngine::new(catalog);
+
+    let (recorded, outcome, snapshot) = tokio::time::timeout(Duration::from_secs(20), async {
+        let mut session = driver.spawn(setup.clone()).unwrap();
+        play_ironsmith_to_finish(&mut session).await
+    })
+    .await
+    .expect("live game timed out");
+    assert!(!recorded.is_empty(), "expected at least one decision in the live game");
+
+    let (replayed_outcome, replayed_snapshot) = tokio::time::timeout(Duration::from_secs(20), async {
+        let mut session = driver.spawn_replay(setup.clone(), recorded.clone()).unwrap();
+        loop {
+            match session.next_event().await {
+                Some(EngineEvent::Decision(_)) => panic!("all decisions were in the replay log"),
+                Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. }) => {
+                    panic!("replay must not re-emit persisted events")
+                }
+                Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
+                Some(EngineEvent::Finished {
+                    outcome,
+                    snapshot,
+                    events,
+                }) => {
+                    assert!(events.is_empty(), "replayed events must not be re-emitted");
+                    return (outcome, snapshot);
+                }
+                Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
+                None => panic!("engine closed before finishing"),
+            }
+        }
+    })
+    .await
+    .expect("replayed game timed out");
+    assert_eq!(replayed_outcome, outcome);
+    assert_eq!(replayed_snapshot, snapshot);
+
+    let mut extra = recorded.clone();
+    extra.push(recorded[0].clone());
+    let mut session = driver.spawn_replay(setup, extra).unwrap();
+    let failure = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match session.next_event().await {
+                Some(EngineEvent::ReplayFailed { error }) => return error,
+                Some(EngineEvent::Decision(_)) => panic!("replay log should cover every decision"),
+                Some(EngineEvent::Finished { .. }) => panic!("unused replay action was not detected"),
+                Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
+                Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. }) => {}
+                None => panic!("engine closed before reporting replay failure"),
+            }
+        }
+    })
+    .await
+    .expect("replay failure timed out");
+    assert!(
+        matches!(failure, MtgError::ReplayUnusedActions { remaining: 1 }),
+        "expected unused action error, got {failure:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ironsmith_replay_reproduces_pending_decision_and_detects_seat_divergence() {
+    let catalog = Arc::new(CardCatalog::new(fixture_path()));
+    let setup = plains_engine_setup(&catalog);
+    let driver = IronsmithEngine::new(catalog);
+
+    let (recorded, pending) = tokio::time::timeout(Duration::from_secs(20), async {
+        let mut session = driver.spawn(setup.clone()).unwrap();
+        let mut recorded: Vec<ReplayAction> = Vec::new();
+        loop {
+            match session.next_event().await {
+                Some(EngineEvent::Decision(request)) => {
+                    if recorded.len() == 1 {
+                        return (recorded, (request.action.seat, request.action.choices));
+                    }
+                    let payload = default_reply(&request.action);
+                    let accepted = request.action.parse_submission(payload).expect("test reply should match");
+                    recorded.push(ReplayAction {
+                        seat: request.action.seat,
+                        payload: accepted.payload().clone(),
+                    });
+                    let _ = request.responder.send(accepted);
+                }
+                Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. }) => {}
+                Some(EngineEvent::ReplayFailed { error }) => panic!("unexpected replay failure: {error}"),
+                Some(EngineEvent::Finished { .. }) => panic!("game finished before the second decision"),
+                Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
+                None => panic!("engine closed"),
+            }
+        }
+    })
+    .await
+    .expect("live game timed out");
+
+    let replayed = tokio::time::timeout(Duration::from_secs(20), async {
+        let mut session = driver.spawn_replay(setup.clone(), recorded.clone()).unwrap();
+        let result = loop {
+            match session.next_event().await {
+                Some(EngineEvent::Decision(request)) => break (request.action.seat, request.action.choices),
+                Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. }) => {
+                    panic!("replay must not re-emit persisted events")
+                }
+                Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
+                Some(EngineEvent::Finished { .. }) => panic!("replay finished before the pending decision"),
+                Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
+                None => panic!("engine closed before reaching the pending decision"),
+            }
+        };
+        session.shutdown();
+        result
+    })
+    .await
+    .expect("replay timed out");
+    assert_eq!(replayed, pending);
+
+    let wrong_seat = SeatId::from_index(1 - recorded[0].seat.index());
+    let mut session = driver
+        .spawn_replay(
+            setup,
+            vec![ReplayAction {
+                seat: wrong_seat,
+                payload: recorded[0].payload.clone(),
+            }],
+        )
+        .unwrap();
+    let failure = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match session.next_event().await {
+                Some(EngineEvent::ReplayFailed { error }) => return error,
+                Some(EngineEvent::Decision(_)) => panic!("divergent replay should stop at the first decision"),
+                Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
+                Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. }) => {}
+                None => panic!("engine closed before reporting replay failure"),
+                Some(EngineEvent::Finished { .. }) => panic!("unexpected finish"),
+            }
+        }
+    })
+    .await
+    .expect("divergence timed out");
+    assert!(
+        matches!(failure, MtgError::ReplayDivergence { index: 0, .. }),
+        "expected seat divergence, got {failure:?}"
+    );
 }

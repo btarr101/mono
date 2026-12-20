@@ -10,6 +10,8 @@ pub enum PaginationError {
 pub enum CoreError {
     #[error("game {0} was not found")]
     GameNotFound(GameId),
+    #[error("game {0} cannot be resumed")]
+    GameNotResumable(GameId),
     #[error("invalid token")]
     InvalidToken,
     #[error("token has expired")]

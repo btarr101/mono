@@ -12,8 +12,9 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 - Public metadata and role-filtered state views (`Public` / `Seat` / `Full`), including `round` + `turn` (MTG rotation/position via `turn_position`)
 - Game action choices, typed submissions (including `ManaPaymentAction::Auto`, `PendingGameAction::submission_is_significant`, and `PendingGameAction::parse_submission` into a proof-carrying `AcceptedGameAction`), messaging/update events, and history types
 - `GameActionsView::MessagePending` for seats holding message priority, and `TableTalkMode` (`Off | TurnStart | RoundBoundary | SignificantEvent`) in `GameSetup`
-- Append-only `GameTimeline` contract with an in-memory implementation, role-filtered history pagination, and seat-scoped thought queries
-- Storage traits (`GameStore`, `ThoughtStore`, `MessageStore`) implemented outside this crate
+- Append-only `GameTimeline` contract with an in-memory implementation, role-filtered history pagination, seat-scoped thought queries, and `latest_thought_id` for restart-safe thought numbering
+- Storage traits (`GameStore` with metadata updates, committed action-log reads, and paginated records; `ThoughtStore`; `MessageStore` with full per-game message reads) implemented outside this crate
+- `CoreError::GameNotResumable` for games that are finished, aborted, or not otherwise resumable
 
 ## Boundaries
 

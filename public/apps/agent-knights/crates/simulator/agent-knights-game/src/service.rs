@@ -4,11 +4,12 @@ use std::{
 };
 
 use agent_knights_core::{
-    AdminToken, CoreError, GameId, GameListPage, GameMetadata, GameRecord, GameSetup, GameStore, GameTimeline, ListGamesRequest,
-    MessageStore, SeatId, SeatMetadata, SeatScope, SeatToken, SpectatorToken, TableTalkMode, Token, TokenClaims, TokenSigner,
-    pagination::next_offset,
+    AdminToken, CoreError, GameActionId, GameId, GameListPage, GameMetadata, GameRecord, GameSetup, GameStatus, GameStore,
+    GameTimeline, ListGamesRequest, MessageStore, SeatId, SeatMetadata, SeatScope, SeatToken, SpectatorToken, TableTalkMode,
+    Token, TokenClaims, TokenSigner,
+    pagination::{MAX_PAGE_LIMIT, next_offset},
 };
-use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, prepare_engine_setup};
+use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, EngineSetup, ReplayAction, prepare_engine_setup};
 use chrono::{Duration, Utc};
 use parking_lot::RwLock;
 
@@ -64,33 +65,8 @@ impl GameService {
         let mut engine_setup = prepare_engine_setup(&self.inner.config.catalog, &self.inner.config.importer, &setup).await?;
         engine_setup.max_turns = setup.max_turns.unwrap_or(self.inner.config.default_max_turns).max(1);
         let seat_count = engine_setup.seats.len();
-        if let Some(greetings) = &setup.greetings {
-            if greetings.len() != seat_count {
-                return Err(CoreError::InvalidGameSetup {
-                    reason: format!(
-                        "greetings must have one entry per seat ({seat_count}), got {}",
-                        greetings.len()
-                    ),
-                }
-                .into());
-            }
-        }
-        let silent_seats = match &setup.silent_seats {
-            Some(indices) => {
-                let mut seats = BTreeSet::new();
-                for index in indices {
-                    if *index >= seat_count {
-                        return Err(CoreError::InvalidGameSetup {
-                            reason: format!("silent seat {index} is out of range for {seat_count} seats"),
-                        }
-                        .into());
-                    }
-                    seats.insert(SeatId::from_index(*index));
-                }
-                seats
-            }
-            None => BTreeSet::new(),
-        };
+        let silent_seats = validate_silent_seats(&setup, seat_count)?;
+        validate_greetings(&setup, seat_count)?;
 
         let game_id = GameId::new();
         let now = Utc::now();
@@ -121,24 +97,20 @@ impl GameService {
             updated_at: now,
         };
 
-        let mut seat_tokens = Vec::with_capacity(engine_setup.seats.len());
-        for prepared in &engine_setup.seats {
-            seat_tokens.push(self.inner.config.token_signer.issue_seat(game_id, prepared.seat)?);
-        }
-        let spectator_token = self.inner.config.token_signer.issue_spectator(game_id)?;
-        let admin_token = self.inner.config.token_signer.issue_admin(game_id)?;
+        let (seat_tokens, spectator_token, admin_token) = self.issue_tokens(game_id, &engine_setup.seats)?;
+        let message_timeout = setup.message_timeout.unwrap_or(self.inner.config.default_message_timeout);
+        let table_talk = setup.table_talk.unwrap_or(TableTalkMode::Off);
+        let stored_setup = resolved_setup(&setup, &engine_setup, message_timeout, table_talk);
 
         if let Some(store) = &self.inner.config.game_store {
             let record = GameRecord {
                 metadata: metadata.clone(),
-                setup: setup.clone(),
+                setup: stored_setup,
             };
             store.save_game(&record).map_err(GameError::Core)?;
         }
 
         let seed = engine_setup.seed;
-        let message_timeout = setup.message_timeout.unwrap_or(self.inner.config.default_message_timeout);
-        let table_talk = setup.table_talk.unwrap_or(TableTalkMode::Off);
         let game = Arc::new(Game::new(
             game_id,
             self.inner.config.token_signer.clone(),
@@ -168,9 +140,137 @@ impl GameService {
         })
     }
 
+    fn issue_tokens(
+        &self,
+        game_id: GameId,
+        seats: &[agent_knights_mtg::PreparedSeat],
+    ) -> GameResult<(Vec<SeatToken>, SpectatorToken, AdminToken)> {
+        let mut seat_tokens = Vec::with_capacity(seats.len());
+        for prepared in seats {
+            seat_tokens.push(self.inner.config.token_signer.issue_seat(game_id, prepared.seat)?);
+        }
+        let spectator_token = self.inner.config.token_signer.issue_spectator(game_id)?;
+        let admin_token = self.inner.config.token_signer.issue_admin(game_id)?;
+        Ok((seat_tokens, spectator_token, admin_token))
+    }
+
+    pub async fn resume_game(&self, game_id: GameId) -> GameResult<CreatedGame> {
+        if let Some(game) = self.inner.games.read().get(&game_id).cloned() {
+            let metadata = game.metadata();
+            let seats = metadata
+                .seats
+                .iter()
+                .map(|seat| agent_knights_mtg::PreparedSeat {
+                    seat: seat.seat,
+                    player_name: seat.player_name.clone(),
+                    deck: agent_knights_mtg::ResolvedDeck {
+                        name: seat.deck_name.clone(),
+                        source: None,
+                        commander: Vec::new(),
+                        mainboard: Vec::new(),
+                    },
+                })
+                .collect::<Vec<_>>();
+            let (seat_tokens, spectator_token, admin_token) = self.issue_tokens(game_id, &seats)?;
+            return Ok(CreatedGame {
+                game: GameHandle::new(game),
+                metadata,
+                seat_tokens,
+                spectator_token,
+                admin_token,
+            });
+        }
+
+        let store = self
+            .inner
+            .config
+            .game_store
+            .as_ref()
+            .ok_or_else(|| CoreError::GameNotResumable(game_id))?;
+        let record = store
+            .game_record(game_id)
+            .map_err(GameError::Core)?
+            .ok_or(CoreError::GameNotFound(game_id))?;
+        if record.metadata.status != GameStatus::Running {
+            return Err(CoreError::GameNotResumable(game_id).into());
+        }
+        let setup = record.setup;
+        let mut engine_setup = prepare_engine_setup(&self.inner.config.catalog, &self.inner.config.importer, &setup).await?;
+        engine_setup.max_turns = setup.max_turns.unwrap_or(self.inner.config.default_max_turns).max(1);
+        let silent_seats = validate_silent_seats(&setup, engine_setup.seats.len())?;
+        let seed = engine_setup.seed;
+        let message_timeout = setup.message_timeout.unwrap_or(self.inner.config.default_message_timeout);
+        let table_talk = setup.table_talk.unwrap_or(TableTalkMode::Off);
+        let committed = store.game_actions(game_id).map_err(GameError::Core)?;
+        let replay = committed
+            .into_iter()
+            .map(|action| ReplayAction {
+                seat: action.seat,
+                payload: action.payload,
+            })
+            .collect::<Vec<_>>();
+
+        let game = Arc::new(Game::new(
+            game_id,
+            self.inner.config.token_signer.clone(),
+            self.inner.config.timeline.clone(),
+            self.inner.config.game_store.clone(),
+            self.inner.config.message_store.clone(),
+            record.metadata,
+            seed,
+            message_timeout,
+            silent_seats,
+            table_talk,
+        ));
+        let epoch = (GameActionId::new().as_uuid().as_u128() as u32).max(1);
+        game.start_update_epoch(epoch);
+        game.load_messages()?;
+        let session = self.inner.config.engine_driver.spawn_replay(engine_setup.clone(), replay)?;
+        self.inner.games.write().insert(game_id, game.clone());
+        game.attach_engine(session);
+        game.wait_until_ready().await;
+        if let Some(error) = game.take_replay_failure() {
+            game.shutdown();
+            self.inner.games.write().remove(&game_id);
+            return Err(GameError::Mtg(error));
+        }
+        let metadata = game.metadata();
+        let (seat_tokens, spectator_token, admin_token) = self.issue_tokens(game_id, &engine_setup.seats)?;
+        Ok(CreatedGame {
+            game: GameHandle::new(game),
+            metadata,
+            seat_tokens,
+            spectator_token,
+            admin_token,
+        })
+    }
+
+    pub fn game_metadata(&self, game_id: GameId) -> GameResult<GameMetadata> {
+        if let Some(game) = self.inner.games.read().get(&game_id) {
+            return Ok(game.metadata());
+        }
+        let Some(store) = &self.inner.config.game_store else {
+            return Err(CoreError::GameNotFound(game_id).into());
+        };
+        let record = store.game_record(game_id).map_err(GameError::Core)?;
+        record
+            .map(|record| record.metadata)
+            .ok_or_else(|| CoreError::GameNotFound(game_id).into())
+    }
+
     pub fn games(&self, page: ListGamesRequest) -> GameResult<GameListPage> {
         let page = ListGamesRequest::new(page.offset, page.limit)?;
-        let mut summaries: Vec<GameMetadata> = self.inner.games.read().values().map(|game| game.metadata()).collect();
+        let mut by_id: HashMap<GameId, GameMetadata> = HashMap::new();
+        if let Some(store) = &self.inner.config.game_store {
+            for metadata in all_persisted_games(store.as_ref())? {
+                by_id.insert(metadata.game_id, metadata);
+            }
+        }
+        for game in self.inner.games.read().values() {
+            let metadata = game.metadata();
+            by_id.insert(metadata.game_id, metadata);
+        }
+        let mut summaries: Vec<GameMetadata> = by_id.into_values().collect();
         summaries.sort_by(|left, right| {
             right
                 .created_at
@@ -215,4 +315,74 @@ impl GameService {
             game.shutdown();
         }
     }
+}
+
+fn validate_greetings(setup: &GameSetup, seat_count: usize) -> GameResult<()> {
+    if let Some(greetings) = &setup.greetings {
+        if greetings.len() != seat_count {
+            return Err(CoreError::InvalidGameSetup {
+                reason: format!(
+                    "greetings must have one entry per seat ({seat_count}), got {}",
+                    greetings.len()
+                ),
+            }
+            .into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_silent_seats(setup: &GameSetup, seat_count: usize) -> GameResult<BTreeSet<SeatId>> {
+    match &setup.silent_seats {
+        Some(indices) => {
+            let mut seats = BTreeSet::new();
+            for index in indices {
+                if *index >= seat_count {
+                    return Err(CoreError::InvalidGameSetup {
+                        reason: format!("silent seat {index} is out of range for {seat_count} seats"),
+                    }
+                    .into());
+                }
+                seats.insert(SeatId::from_index(*index));
+            }
+            Ok(seats)
+        }
+        None => Ok(BTreeSet::new()),
+    }
+}
+
+fn resolved_setup(
+    setup: &GameSetup,
+    engine_setup: &EngineSetup,
+    message_timeout: Duration,
+    table_talk: TableTalkMode,
+) -> GameSetup {
+    GameSetup {
+        decks: engine_setup.seats.iter().map(|seat| seat.deck.to_decklist()).collect(),
+        deck_names: Some(engine_setup.seats.iter().map(|seat| seat.deck.name.clone()).collect()),
+        player_names: Some(engine_setup.seats.iter().map(|seat| seat.player_name.clone()).collect()),
+        base_seed: Some(engine_setup.seed),
+        max_turns: Some(engine_setup.max_turns),
+        message_timeout: Some(message_timeout),
+        greetings: setup.greetings.clone(),
+        silent_seats: setup.silent_seats.clone(),
+        table_talk: Some(table_talk),
+    }
+}
+
+fn all_persisted_games(store: &dyn GameStore) -> GameResult<Vec<GameMetadata>> {
+    let mut all = Vec::new();
+    let mut offset = 0usize;
+    loop {
+        let page = store
+            .games_page(ListGamesRequest::new(offset, MAX_PAGE_LIMIT).map_err(GameError::Core)?)
+            .map_err(GameError::Core)?;
+        let count = page.games.len();
+        all.extend(page.games);
+        match page.next_offset {
+            Some(next) if count > 0 => offset = next,
+            _ => break,
+        }
+    }
+    Ok(all)
 }

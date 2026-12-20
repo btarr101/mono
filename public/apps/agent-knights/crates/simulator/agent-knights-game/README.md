@@ -6,18 +6,19 @@ Owns `GameService` and `GameHandle`/viewer/seat handles, engine lifecycle, pendi
 
 ## Status
 
-P3 implemented and tested against the fake engine driver.
+P3 and P8 (persisted metadata, action log, and replay-based resume) implemented and tested against the fake engine driver.
 
 ## Modules
 
-| Module       | Contents                                                                                                              |
-| ------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `service`    | `GameService`, `GameServiceConfig`, `CreatedGame`, paginated game listing                                             |
-| `game`       | Per-game runtime state, engine task, pending action slot, message rounds/timers, update log, history writes, shutdown |
-| `handle`     | `GameHandle`, `Viewer`, `SeatHandle`, `SpectatorHandle`, `AdminHandle`, `PublicHandle`                                |
-| `state_view` | Role filtering/redaction of `EngineSnapshot` into public/seat/full views                                              |
-| `updates`    | Global update sequencing, audience filtering, cursor log                                                              |
-| `error`      | `GameError`, `GameResult`                                                                                             |
+| Module | Contents |
+| ------ | -------- |
+
+- `service` | `GameService`, `GameServiceConfig`, `CreatedGame`, create/resume, persisted metadata lookups, paginated listing |
+  | `game` | Per-game runtime state, engine task, pending action slot, message rounds/timers, update log, history writes, shutdown |
+  | `handle` | `GameHandle`, `Viewer`, `SeatHandle`, `SpectatorHandle`, `AdminHandle`, `PublicHandle` |
+  | `state_view` | Role filtering/redaction of `EngineSnapshot` into public/seat/full views |
+- `updates` | Global update sequencing, audience filtering, cursor log with per-incarnation epochs |
+  | `error` | `GameError`, `GameResult` |
 
 ## Behavior notes
 
@@ -33,6 +34,11 @@ P3 implemented and tested against the fake engine driver.
 - `GameMetadata`/`PublicGameState` and history/messages report `round` + `turn` (Round N, Turn M) derived from the engine's monotonic turn number and seat count; `GameService::verify_token` / `verify_seat_scope` let adapters resolve token-derived identities.
 - `SeatHandle::subscribe_updates(after)` is cancellation-driven: dropping the `UpdateStream` cancels it. With `None`, the first batch bootstraps current pending action/message priority without replaying old chat.
 - Engine raw events map into history with draw events seat-scoped and other events public; thoughts from the shared timeline remain role-filtered.
+- With a configured store, creation persists the resolved setup and metadata is updated as actions, decisions, turns, finishes, and failures occur. `GameService::resume_game(game_id)` returns fresh tokens for a live game, or rebuilds a persisted `Running` game: load the ordered action log, `spawn_replay` to the first unresolved decision, restore persisted messages, and reattach the engine; timeline/thought reads come from the shared store. Finished/aborted records and unknown games return `CoreError::GameNotResumable` / `GameNotFound`.
+- `Game::shutdown()` marks live games aborted in memory but leaves the persisted record `Running` so a restart can resume it.
+- Resume issues an update-log epoch encoded in the high 32 bits of `UpdateCursor`; any cursor issued before the restart fails the epoch check and gets a bootstrap resync batch. Replayed decisions receive new `GameActionId`s, so pre-restart action ids fail as `StaleGameAction`.
+- Replay failures (`ReplayDivergence` / `ReplayUnusedActions`) persist the game as `Aborted` with the typed error and drop it from the live registry.
+- Message rounds, their timers, and the update log are intentionally not restored; persisted messages and rounds' absence are returned after resume, and clients resync via state/history/updates.
 
 ## Boundaries
 

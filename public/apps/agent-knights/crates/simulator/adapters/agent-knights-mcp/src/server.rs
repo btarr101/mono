@@ -215,9 +215,17 @@ impl AgentKnightsMcpServer {
     #[tool(description = "Read a game's public metadata and status")]
     pub async fn get_game(&self, Parameters(request): Parameters<GetGameRequest>) -> Result<String, String> {
         let game_id = self.resolve_game_id(request.game_id)?;
-        let game = self.games.game(game_id).map_err(|error| error.to_string())?;
-        let metadata = game.metadata().map_err(|error| error.to_string())?;
+        let metadata = self.games.game_metadata(game_id).map_err(|error| error.to_string())?;
         to_toon(&GameMetadataDto::from(&metadata))
+    }
+
+    #[tool(
+        description = "Resume a persisted running game from its setup and action log; returns metadata plus fresh seat, spectator, and admin tokens"
+    )]
+    pub async fn resume_game(&self, Parameters(request): Parameters<ResumeGameRequest>) -> Result<String, String> {
+        let game_id = parse_game_id(&request.game_id)?;
+        let created = self.games.resume_game(game_id).await.map_err(|error| error.to_string())?;
+        to_toon(&CreatedGameResponse::from(&created))
     }
 
     #[tool(

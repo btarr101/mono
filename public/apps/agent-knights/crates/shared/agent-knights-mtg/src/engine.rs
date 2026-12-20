@@ -65,11 +65,20 @@ pub struct EngineDecisionRequest {
     pub responder: EngineDecisionResponder,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplayAction {
+    pub seat: SeatId,
+    pub payload: GameActionPayload,
+}
+
 pub enum EngineEvent {
     /// Events observed since the last decision, emitted while a turn is still
     /// running so public history does not lag behind live state.
     Events {
         events: Vec<RawGameEvent>,
+    },
+    ReplayFailed {
+        error: MtgError,
     },
     Decision(EngineDecisionRequest),
     TurnCompleted {
@@ -113,6 +122,8 @@ impl Drop for EngineSession {
 
 pub trait EngineDriver: Send + Sync {
     fn spawn(&self, setup: EngineSetup) -> MtgResult<EngineSession>;
+
+    fn spawn_replay(&self, setup: EngineSetup, actions: Vec<ReplayAction>) -> MtgResult<EngineSession>;
 }
 
 #[derive(Clone)]
@@ -122,23 +133,29 @@ pub struct IronsmithEngine {
 
 impl IronsmithEngine {
     pub fn new(catalog: Arc<CardCatalog>) -> Self { Self { catalog } }
-}
 
-impl EngineDriver for IronsmithEngine {
-    fn spawn(&self, setup: EngineSetup) -> MtgResult<EngineSession> {
+    fn spawn_with_replay(&self, setup: EngineSetup, replay: Option<Vec<ReplayAction>>) -> MtgResult<EngineSession> {
         let (tx, rx) = mpsc::unbounded_channel();
         let stop = Arc::new(AtomicBool::new(false));
         let catalog = self.catalog.clone();
         let stop_thread = stop.clone();
         let join = thread::Builder::new()
             .name("agent-knights-engine".to_owned())
-            .spawn(move || run_ironsmith_engine(catalog, setup, tx, stop_thread))
+            .spawn(move || run_ironsmith_engine(catalog, setup, tx, stop_thread, replay))
             .map_err(|error| MtgError::Engine(format!("spawn engine thread: {error}")))?;
         Ok(EngineSession {
             events: rx,
             stop,
             join: Some(join),
         })
+    }
+}
+
+impl EngineDriver for IronsmithEngine {
+    fn spawn(&self, setup: EngineSetup) -> MtgResult<EngineSession> { self.spawn_with_replay(setup, None) }
+
+    fn spawn_replay(&self, setup: EngineSetup, actions: Vec<ReplayAction>) -> MtgResult<EngineSession> {
+        self.spawn_with_replay(setup, Some(actions))
     }
 }
 
@@ -179,8 +196,8 @@ impl FakeEngineDriver {
     pub fn replies(&self) -> Vec<GameActionPayload> { self.replies.lock().map(|replies| replies.clone()).unwrap_or_default() }
 }
 
-impl EngineDriver for FakeEngineDriver {
-    fn spawn(&self, _setup: EngineSetup) -> MtgResult<EngineSession> {
+impl FakeEngineDriver {
+    fn spawn_with_replay(&self, replay: Option<Vec<ReplayAction>>) -> MtgResult<EngineSession> {
         let (tx, rx) = mpsc::unbounded_channel();
         let stop = Arc::new(AtomicBool::new(false));
         let steps = self.steps.clone();
@@ -188,56 +205,7 @@ impl EngineDriver for FakeEngineDriver {
         let stop_thread = stop.clone();
         let join = thread::Builder::new()
             .name("agent-knights-fake-engine".to_owned())
-            .spawn(move || {
-                for step in steps.iter() {
-                    if stop_thread.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    match step.clone() {
-                        FakeEngineStep::Events { events } => {
-                            if tx.send(EngineEvent::Events { events }).is_err() {
-                                return;
-                            }
-                        }
-                        FakeEngineStep::Decision { action, snapshot } => {
-                            let (reply_tx, reply_rx) = oneshot::channel();
-                            let event = EngineEvent::Decision(EngineDecisionRequest {
-                                action,
-                                snapshot: snapshot.unwrap_or_default(),
-                                responder: EngineDecisionResponder { sender: reply_tx },
-                            });
-                            if tx.send(event).is_err() {
-                                return;
-                            }
-                            match reply_rx.blocking_recv() {
-                                Ok(accepted) => {
-                                    if let Ok(mut replies) = replies.lock() {
-                                        replies.push(accepted.into_payload());
-                                    }
-                                }
-                                Err(_) => return,
-                            }
-                        }
-                        FakeEngineStep::TurnCompleted { turn, events } => {
-                            if tx.send(EngineEvent::TurnCompleted { turn, events }).is_err() {
-                                return;
-                            }
-                        }
-                        FakeEngineStep::Finish {
-                            outcome,
-                            snapshot,
-                            events,
-                        } => {
-                            let _ = tx.send(EngineEvent::Finished {
-                                outcome,
-                                snapshot: snapshot.unwrap_or_default(),
-                                events,
-                            });
-                            return;
-                        }
-                    }
-                }
-            })
+            .spawn(move || run_fake_engine(steps, replies, tx, stop_thread, replay))
             .map_err(|error| MtgError::Engine(format!("spawn fake engine thread: {error}")))?;
         Ok(EngineSession {
             events: rx,
@@ -247,11 +215,127 @@ impl EngineDriver for FakeEngineDriver {
     }
 }
 
+impl EngineDriver for FakeEngineDriver {
+    fn spawn(&self, _setup: EngineSetup) -> MtgResult<EngineSession> { self.spawn_with_replay(None) }
+
+    fn spawn_replay(&self, _setup: EngineSetup, actions: Vec<ReplayAction>) -> MtgResult<EngineSession> {
+        self.spawn_with_replay(Some(actions))
+    }
+}
+
+fn run_fake_engine(
+    steps: Arc<Vec<FakeEngineStep>>,
+    replies: Arc<Mutex<Vec<GameActionPayload>>>,
+    tx: mpsc::UnboundedSender<EngineEvent>,
+    stop: Arc<AtomicBool>,
+    replay: Option<Vec<ReplayAction>>,
+) {
+    // An empty replay log still means "rebuilding persisted state": suppress
+    // events until the first live decision so history is not appended twice.
+    let mut replaying = replay.is_some();
+    let mut replay = std::collections::VecDeque::from(replay.unwrap_or_default());
+    let mut consumed = 0usize;
+
+    for step in steps.iter() {
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        match step.clone() {
+            FakeEngineStep::Events { events } => {
+                if !replaying && tx.send(EngineEvent::Events { events }).is_err() {
+                    return;
+                }
+            }
+            FakeEngineStep::Decision { action, snapshot } => {
+                if replaying {
+                    if let Some(recorded) = replay.pop_front() {
+                        let index = consumed;
+                        consumed += 1;
+                        if recorded.seat != action.seat {
+                            let _ = tx.send(EngineEvent::ReplayFailed {
+                                error: MtgError::ReplayDivergence {
+                                    index,
+                                    reason: format!(
+                                        "recorded seat {} does not match decision seat {}",
+                                        recorded.seat, action.seat
+                                    ),
+                                },
+                            });
+                            return;
+                        }
+                        if let Err(error) = action.parse_submission(recorded.payload.clone()) {
+                            let _ = tx.send(EngineEvent::ReplayFailed {
+                                error: MtgError::ReplayDivergence {
+                                    index,
+                                    reason: error.to_string(),
+                                },
+                            });
+                            return;
+                        }
+                        if let Ok(mut replies) = replies.lock() {
+                            replies.push(recorded.payload);
+                        }
+                        continue;
+                    }
+                    replaying = false;
+                }
+
+                let (reply_tx, reply_rx) = oneshot::channel();
+                let event = EngineEvent::Decision(EngineDecisionRequest {
+                    action,
+                    snapshot: snapshot.unwrap_or_default(),
+                    responder: EngineDecisionResponder { sender: reply_tx },
+                });
+                if tx.send(event).is_err() {
+                    return;
+                }
+                match reply_rx.blocking_recv() {
+                    Ok(accepted) => {
+                        if let Ok(mut replies) = replies.lock() {
+                            replies.push(accepted.into_payload());
+                        }
+                    }
+                    Err(_) => return,
+                }
+            }
+            FakeEngineStep::TurnCompleted { turn, events } => {
+                if !replaying && tx.send(EngineEvent::TurnCompleted { turn, events }).is_err() {
+                    return;
+                }
+            }
+            FakeEngineStep::Finish {
+                outcome,
+                snapshot,
+                events,
+            } => {
+                if replaying && !replay.is_empty() {
+                    let _ = tx.send(EngineEvent::ReplayFailed {
+                        error: MtgError::ReplayUnusedActions { remaining: replay.len() },
+                    });
+                    return;
+                }
+                let _ = tx.send(EngineEvent::Finished {
+                    outcome,
+                    snapshot: snapshot.unwrap_or_default(),
+                    events: if replaying { Vec::new() } else { events },
+                });
+                return;
+            }
+        }
+    }
+    if replaying && !replay.is_empty() {
+        let _ = tx.send(EngineEvent::ReplayFailed {
+            error: MtgError::ReplayUnusedActions { remaining: replay.len() },
+        });
+    }
+}
+
 fn run_ironsmith_engine(
     catalog: Arc<CardCatalog>,
     setup: EngineSetup,
     tx: mpsc::UnboundedSender<EngineEvent>,
     stop: Arc<AtomicBool>,
+    replay: Option<Vec<ReplayAction>>,
 ) {
     let mut game = match build_game_state(&catalog, &setup) {
         Ok(game) => game,
@@ -263,7 +347,7 @@ fn run_ironsmith_engine(
         }
     };
 
-    let mut bridge = IronsmithDecisionBridge::new(tx.clone(), stop.clone(), game.turn.turn_number);
+    let mut bridge = IronsmithDecisionBridge::new(tx.clone(), stop.clone(), game.turn.turn_number, replay);
     let mut combat = CombatState::default();
     let mut trigger_queue = TriggerQueue::new();
     let mut turns_played = 0u32;
@@ -274,7 +358,19 @@ fn run_ironsmith_engine(
             return;
         }
         if turns_played >= max_turns {
-            let events = bridge.drain_events(&game);
+            if bridge.is_replaying() && bridge.replay_remaining() > 0 {
+                let _ = tx.send(EngineEvent::ReplayFailed {
+                    error: MtgError::ReplayUnusedActions {
+                        remaining: bridge.replay_remaining(),
+                    },
+                });
+                return;
+            }
+            let events = if bridge.is_replaying() {
+                Vec::new()
+            } else {
+                bridge.drain_events(&game)
+            };
             let _ = tx.send(EngineEvent::Finished {
                 outcome: EngineOutcome {
                     outcome: None,
@@ -292,20 +388,31 @@ fn run_ironsmith_engine(
         // per turn instead of relying on the new record list being shorter.
         bridge.start_turn(active_turn);
         let result = execute_turn_with(&mut game, &mut combat, &mut trigger_queue, &mut bridge);
-        let events = bridge.drain_events(&game);
+        let replaying = bridge.is_replaying();
+        let events = if replaying { Vec::new() } else { bridge.drain_events(&game) };
 
         match result {
             Ok(ExecutionProgress::Complete(())) => {
                 if stop.load(Ordering::SeqCst) {
                     return;
                 }
-                let _ = tx.send(EngineEvent::TurnCompleted {
-                    turn: active_turn,
-                    events,
-                });
+                if !replaying {
+                    let _ = tx.send(EngineEvent::TurnCompleted {
+                        turn: active_turn,
+                        events,
+                    });
+                }
                 game.next_turn();
             }
             Ok(ExecutionProgress::GameOver(game_result)) => {
+                if bridge.is_replaying() && bridge.replay_remaining() > 0 {
+                    let _ = tx.send(EngineEvent::ReplayFailed {
+                        error: MtgError::ReplayUnusedActions {
+                            remaining: bridge.replay_remaining(),
+                        },
+                    });
+                    return;
+                }
                 let outcome = map_game_result(game_result);
                 let _ = tx.send(EngineEvent::Finished {
                     outcome,
@@ -407,16 +514,39 @@ struct IronsmithDecisionBridge {
     stop: Arc<AtomicBool>,
     event_cursor: usize,
     current_turn: u32,
+    replay: std::collections::VecDeque<ReplayAction>,
+    replay_total: usize,
+    replaying: bool,
 }
 
 impl IronsmithDecisionBridge {
-    fn new(tx: mpsc::UnboundedSender<EngineEvent>, stop: Arc<AtomicBool>, current_turn: u32) -> Self {
+    fn new(
+        tx: mpsc::UnboundedSender<EngineEvent>,
+        stop: Arc<AtomicBool>,
+        current_turn: u32,
+        replay: Option<Vec<ReplayAction>>,
+    ) -> Self {
+        let replaying = replay.is_some();
+        let replay = std::collections::VecDeque::from(replay.unwrap_or_default());
+        let replay_total = replay.len();
         Self {
             tx,
             stop,
             event_cursor: 0,
             current_turn,
+            replaying,
+            replay,
+            replay_total,
         }
+    }
+
+    fn is_replaying(&self) -> bool { self.replaying }
+
+    fn replay_remaining(&self) -> usize { self.replay.len() }
+
+    fn fail_replay(&mut self, error: MtgError) {
+        let _ = self.tx.send(EngineEvent::ReplayFailed { error });
+        self.stop.store(true, Ordering::SeqCst);
     }
 
     fn start_turn(&mut self, turn: u32) {
@@ -437,6 +567,33 @@ impl IronsmithDecisionBridge {
     ) -> Option<EngineReply> {
         if self.stop.load(Ordering::SeqCst) {
             return None;
+        }
+
+        if self.replaying {
+            if let Some(recorded) = self.replay.pop_front() {
+                let index = self.replay_total - self.replay.len() - 1;
+                let expected_seat = SeatId::from_index(player.index());
+                if recorded.seat != expected_seat {
+                    self.fail_replay(MtgError::ReplayDivergence {
+                        index,
+                        reason: format!("recorded seat {} does not match decision seat {expected_seat}", recorded.seat),
+                    });
+                    return None;
+                }
+                return match to_engine_reply(recorded.payload, reply_context) {
+                    Ok(reply) => Some(reply),
+                    Err(error) => {
+                        self.fail_replay(MtgError::ReplayDivergence {
+                            index,
+                            reason: error.to_string(),
+                        });
+                        None
+                    }
+                };
+            }
+            // Replay is done; drop events from the replayed prefix and go live.
+            self.replaying = false;
+            let _ = self.drain_events(game);
         }
 
         let events = self.drain_events(game);

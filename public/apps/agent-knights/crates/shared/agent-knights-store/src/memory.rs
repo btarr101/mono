@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use agent_knights_core::{
     CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameStore, GameTimeline,
     HistoryEvent, HistoryPage, HistoryPageRequest, InMemoryGameTimeline, ListGamesRequest, MessagePage, MessagePageRequest,
-    MessageStore, NewHistoryEvent, SeatId, SeatScope, Thought, ThoughtPage, ThoughtPageRequest, ThoughtStore, ViewerRole,
-    pagination::next_offset,
+    MessageStore, NewHistoryEvent, SeatId, SeatScope, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtStore,
+    ViewerRole, pagination::next_offset,
 };
 use parking_lot::Mutex;
 
@@ -27,9 +27,28 @@ impl GameStore for MemoryStore {
         Ok(())
     }
 
+    fn update_game_metadata(&self, metadata: &GameMetadata) -> Result<(), CoreError> {
+        let mut games = self.games.lock();
+        let Some(record) = games.get_mut(&metadata.game_id) else {
+            return Err(CoreError::GameNotFound(metadata.game_id));
+        };
+        record.metadata = metadata.clone();
+        Ok(())
+    }
+
     fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError> {
         self.game_actions.lock().push(action.clone());
         Ok(())
+    }
+
+    fn game_actions(&self, game_id: GameId) -> Result<Vec<CommittedGameAction>, CoreError> {
+        Ok(self
+            .game_actions
+            .lock()
+            .iter()
+            .filter(|action| action.game_id == game_id)
+            .cloned()
+            .collect())
     }
 
     fn game_record(&self, game_id: GameId) -> Result<Option<GameRecord>, CoreError> {
@@ -73,12 +92,22 @@ impl GameTimeline for MemoryStore {
     fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
         self.timeline.thoughts_page(scope, page)
     }
+
+    fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError> {
+        self.timeline.latest_thought_id(scope)
+    }
 }
 
 impl MessageStore for MemoryStore {
     fn append_message(&self, message: &GameMessage) -> Result<(), CoreError> {
         self.messages.lock().entry(message.game_id).or_default().push(message.clone());
         Ok(())
+    }
+
+    fn messages_for_game(&self, game_id: GameId) -> Result<Vec<GameMessage>, CoreError> {
+        let mut messages = self.messages.lock().get(&game_id).cloned().unwrap_or_default();
+        messages.sort_by_key(|message| message.message_id);
+        Ok(messages)
     }
 
     fn message_page(&self, game_id: GameId, page: MessagePageRequest) -> Result<MessagePage, CoreError> {

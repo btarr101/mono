@@ -55,6 +55,9 @@ fn simulator_config(args: &Args) -> Result<SimulatorConfig> {
             Duration::seconds(args.token_ttl_seconds),
         ),
         None => {
+            if args.store_path.is_some() {
+                anyhow::bail!("AGENT_KNIGHTS_SIGNING_SECRET is required when AGENT_KNIGHTS_STORE_PATH is set");
+            }
             eprintln!("warning: AGENT_KNIGHTS_SIGNING_SECRET is unset; using an ephemeral signing secret");
             TokenConfig::ephemeral()
                 .with_issuer(args.token_issuer.clone())

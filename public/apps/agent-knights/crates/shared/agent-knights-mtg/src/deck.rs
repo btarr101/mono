@@ -44,6 +44,19 @@ impl ResolvedDeck {
     pub fn commander_names(&self) -> impl Iterator<Item = &str> { self.commander.iter().map(|entry| entry.name.as_str()) }
 
     pub fn mainboard_names(&self) -> impl Iterator<Item = &str> { self.mainboard.iter().map(|entry| entry.name.as_str()) }
+
+    /// Canonical decklist text that re-imports deterministically without network access.
+    pub fn to_decklist(&self) -> String {
+        let mut text = String::from("Commander\n");
+        for entry in &self.commander {
+            text.push_str(&format!("{} {}\n", entry.count, entry.name));
+        }
+        text.push_str("\nDeck\n");
+        for entry in &self.mainboard {
+            text.push_str(&format!("{} {}\n", entry.count, entry.name));
+        }
+        text
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

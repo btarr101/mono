@@ -15,18 +15,20 @@ MCP tool results are TOON-encoded (Token-Oriented Object Notation) by the adapte
 
 Flags override environment variables (`.env` is also loaded when present):
 
-| Flag                   | Env                                | Default                                          |
-| ---------------------- | ---------------------------------- | ------------------------------------------------ |
-| `--signing-secret`     | `AGENT_KNIGHTS_SIGNING_SECRET`     | ephemeral per-process secret (warning on stderr) |
-| `--token-issuer`       | `AGENT_KNIGHTS_TOKEN_ISSUER`       | `agent-knights`                                  |
-| `--token-ttl-seconds`  | `AGENT_KNIGHTS_TOKEN_TTL_SECONDS`  | `86400`                                          |
-| `--store-path`         | `AGENT_KNIGHTS_STORE_PATH`         | unset → in-memory store                          |
-| `--cards-path`         | `AGENT_KNIGHTS_CARDS_PATH`         | `data/cards.json`                                |
-| `--default-max-turns`  | `AGENT_KNIGHTS_DEFAULT_MAX_TURNS`  | `200`                                            |
-| `--message-timeout-ms` | `AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS` | `10000`                                          |
-| `--user-agent`         | `AGENT_KNIGHTS_USER_AGENT`         | `agent-knights/0.1 (Commander playtesting)`      |
+| Flag                   | Env                                | Default                                                                                   |
+| ---------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------- |
+| `--signing-secret`     | `AGENT_KNIGHTS_SIGNING_SECRET`     | ephemeral per-process secret (warning on stderr); **required** when `--store-path` is set |
+| `--token-issuer`       | `AGENT_KNIGHTS_TOKEN_ISSUER`       | `agent-knights`                                                                           |
+| `--token-ttl-seconds`  | `AGENT_KNIGHTS_TOKEN_TTL_SECONDS`  | `86400`                                                                                   |
+| `--store-path`         | `AGENT_KNIGHTS_STORE_PATH`         | unset → in-memory store                                                                   |
+| `--cards-path`         | `AGENT_KNIGHTS_CARDS_PATH`         | `data/cards.json`                                                                         |
+| `--default-max-turns`  | `AGENT_KNIGHTS_DEFAULT_MAX_TURNS`  | `200`                                                                                     |
+| `--message-timeout-ms` | `AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS` | `10000`                                                                                   |
+| `--user-agent`         | `AGENT_KNIGHTS_USER_AGENT`         | `agent-knights/0.1 (Commander playtesting)`                                               |
 
 The server binds no token identity to the process. Every seat-tool call passes `seat_token` (and `game_id`); viewer tool calls pass an optional `token` (or omit it for the public view).
+
+With a persistent store and an explicit signing secret, tokens stay valid across restarts. After a restart, `list_games`/`get_game` show persisted games, and `resume_game` restores a `Running` game by replaying its committed action log to the pending decision, returning fresh tokens. Without a configured signing secret, the ephemeral secret changes on restart and old tokens are rejected (so the CLI refuses a store path without a secret). Message rounds, their timers, and the update log are intentionally dropped on restart; clients resync via state/history/updates, and pre-restart update cursors bootstrap-resync automatically.
 
 ## Local Zed multi-agent setup
 
@@ -64,9 +66,9 @@ The server binds no token identity to the process. Every seat-tool call passes `
     }
     ```
 
-    The `public/apps/agent-knights/data/` directory is gitignored; put your `cards.json` there (or symlink an existing catalog) and optionally set `AGENT_KNIGHTS_SIGNING_SECRET` in your user settings.
+    The `public/apps/agent-knights/data/` directory is gitignored; put your `cards.json` there (or symlink an existing catalog) and optionally set `AGENT_KNIGHTS_SIGNING_SECRET` in your user settings. A store path requires `AGENT_KNIGHTS_SIGNING_SECRET`.
 
-3. Allow-list the 13 `agent-knights` MCP tools in Zed's tool permissions so autonomous subagents can call `get_game_updates` / `submit_game_action` without per-call approval.
+3. Allow-list the 14 `agent-knights` MCP tools in Zed's tool permissions so autonomous subagents can call `get_game_updates` / `submit_game_action` without per-call approval.
 
 4. In a parent agent thread:
     - Call `create_game` with 2–4 decks. Keep the returned `admin_token` and `spectator_token` in the parent; never put them in shared instructions or subagent prompts. `create_game` also accepts optional `greetings` (one opening message per seat), `silent_seats` (seat indices that auto-pass message priority and are never woken for it), and `table_talk` (`off | turn_start | round_boundary | significant_event`; defaults to `round_boundary`).
@@ -75,7 +77,7 @@ The server binds no token identity to the process. Every seat-tool call passes `
     - Keep `message_timeout_ms` short when table talk is enabled (default 10s per responder) so a quiet table does not stall conversation windows.
 
 5. Manual smoke checklist (run in Zed before a recorded session):
-    - `tools/list` exposes exactly the 13 v1 tools; `prompts/list` includes `seat-agent`.
+    - `tools/list` exposes exactly the 14 v1 tools (including `resume_game`); `prompts/list` includes `seat-agent`.
     - `initialize` returns server instructions covering the update loop, round/turn, thoughts, mana auto-pay, and bound tokens.
     - `create_game` returns 4 seat tokens, one spectator token, and one admin token.
     - Each subagent can only read its own seat state and submit its own pending actions; cross-seat/cross-game tokens fail.
