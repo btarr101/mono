@@ -728,6 +728,7 @@ async fn admin_handoff(
     Ok(Json(HandoffResponse {
         game_id: game_id.to_string(),
         seat_tokens: tokens.seat_tokens.iter().map(|token| token.as_str().to_owned()).collect(),
+        seat_handles: tokens.seat_handles.iter().map(|handle| handle.as_str().to_owned()).collect(),
     }))
 }
 

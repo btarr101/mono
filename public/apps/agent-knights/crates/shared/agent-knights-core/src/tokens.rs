@@ -1,11 +1,13 @@
 use std::{
-    fmt::{self, Formatter},
+    fmt::{self, Formatter, Write},
     str::FromStr,
 };
 
 use chrono::{DateTime, Duration, Utc};
+use hmac::{Hmac, Mac};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode, errors::ErrorKind};
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 use uuid::Uuid;
 
 use crate::{
@@ -50,6 +52,26 @@ impl fmt::Debug for SeatToken {
 
 impl From<SeatToken> for Token {
     fn from(value: SeatToken) -> Self { value.0 }
+}
+
+/// Compact, copy-friendly seat credential accepted anywhere `SeatToken` is.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SeatHandleToken(String);
+
+impl SeatHandleToken {
+    pub fn new(raw: impl Into<String>) -> Self { Self(raw.into()) }
+
+    pub fn as_str(&self) -> &str { &self.0 }
+
+    pub fn into_string(self) -> String { self.0 }
+}
+
+impl fmt::Debug for SeatHandleToken {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result { f.write_str("SeatHandleToken(<redacted>)") }
+}
+
+impl From<SeatHandleToken> for String {
+    fn from(value: SeatHandleToken) -> Self { value.0 }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -190,6 +212,18 @@ impl TokenSigner {
         self.sign(game_id, TokenRole::Seat, Some(seat)).map(SeatToken::new)
     }
 
+    /// Compact stateless seat credential: `ak1.<base32 game id>.<seat>.<base36 exp>.<8 hex tag>`.
+    pub fn issue_seat_handle(&self, game_id: GameId, seat: SeatId) -> Result<SeatHandleToken, CoreError> {
+        let issued_at = Utc::now().timestamp();
+        let expires_at = issued_at
+            .checked_add(self.config.ttl.num_seconds())
+            .ok_or(CoreError::InvalidToken)?;
+        let game = encode_base32_u128(game_id.as_uuid().as_u128());
+        let expires = encode_base36(u64::try_from(expires_at.max(0)).map_err(|_| CoreError::InvalidToken)?);
+        let tag = self.seat_handle_tag(game_id, seat, expires_at);
+        Ok(SeatHandleToken(format!("ak1.{game}.{}.{expires}.{tag}", seat.index())))
+    }
+
     pub fn issue_spectator(&self, game_id: GameId) -> Result<SpectatorToken, CoreError> {
         self.sign(game_id, TokenRole::Spectator, None).map(SpectatorToken::new)
     }
@@ -199,6 +233,10 @@ impl TokenSigner {
     }
 
     pub fn verify(&self, token: &Token) -> Result<TokenClaims, CoreError> {
+        let raw = normalized_token_input(token.as_str());
+        if raw.starts_with("ak1.") {
+            return self.verify_seat_handle(raw);
+        }
         let mut validation = Validation::new(Algorithm::HS256);
         validation.leeway = 0;
         validation.validate_aud = false;
@@ -206,7 +244,7 @@ impl TokenSigner {
         validation.set_required_spec_claims(&["exp", "iss"]);
 
         let key = DecodingKey::from_secret(&self.config.signing_secret);
-        let data = decode::<RawClaims>(token.as_str(), &key, &validation).map_err(map_jwt_error)?;
+        let data = decode::<RawClaims>(raw, &key, &validation).map_err(map_jwt_error)?;
         let raw = data.claims;
 
         if raw.iss != self.config.issuer || raw.jti.is_empty() {
@@ -249,6 +287,69 @@ impl TokenSigner {
         Ok(scope)
     }
 
+    fn seat_handle_tag(&self, game_id: GameId, seat: SeatId, expires_at: i64) -> String {
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.config.signing_secret).expect("HMAC accepts any key length");
+        mac.update(format!("ak1-seat|{}|{}|{}|{}", self.config.issuer, game_id, seat.index(), expires_at).as_bytes());
+        let digest = mac.finalize().into_bytes();
+        let mut tag = String::with_capacity(8);
+        for byte in digest.iter().take(4) {
+            let _ = write!(tag, "{byte:02x}");
+        }
+        tag
+    }
+
+    fn verify_seat_handle(&self, raw: &str) -> Result<TokenClaims, CoreError> {
+        let mut parts = raw.split('.');
+        let prefix = parts.next().ok_or(CoreError::InvalidToken)?;
+        let game_part = parts.next().ok_or(CoreError::InvalidToken)?;
+        let seat_part = parts.next().ok_or(CoreError::InvalidToken)?;
+        let expires_part = parts.next().ok_or(CoreError::InvalidToken)?;
+        let tag_part = parts.next().ok_or(CoreError::InvalidToken)?;
+        if prefix != "ak1" || parts.next().is_some() {
+            return Err(CoreError::InvalidToken);
+        }
+        let game_bits = decode_base32_u128(game_part).ok_or(CoreError::InvalidToken)?;
+        let game_id = GameId::from_uuid(Uuid::from_u128(game_bits));
+        let seat_index = seat_part.parse::<usize>().map_err(|_| CoreError::InvalidToken)?;
+        let expires_raw = decode_base36(expires_part).ok_or(CoreError::InvalidToken)?;
+        let expires_seconds = i64::try_from(expires_raw).map_err(|_| CoreError::InvalidToken)?;
+        let expected_tag = parse_hex_tag(tag_part).ok_or(CoreError::InvalidToken)?;
+
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.config.signing_secret).expect("HMAC accepts any key length");
+        mac.update(
+            format!(
+                "ak1-seat|{}|{}|{}|{}",
+                self.config.issuer, game_id, seat_index, expires_seconds
+            )
+            .as_bytes(),
+        );
+        let digest = mac.finalize().into_bytes();
+        let mut diff = 0u8;
+        for (expected, actual) in digest.iter().take(4).zip(expected_tag.iter()) {
+            diff |= expected ^ actual;
+        }
+        if diff != 0 {
+            return Err(CoreError::InvalidToken);
+        }
+
+        let expires_at = DateTime::<Utc>::from_timestamp(expires_seconds, 0).ok_or(CoreError::InvalidToken)?;
+        if Utc::now() >= expires_at {
+            return Err(CoreError::ExpiredToken);
+        }
+        let issued_seconds = expires_seconds.saturating_sub(self.config.ttl.num_seconds());
+        let issued_at = DateTime::<Utc>::from_timestamp(issued_seconds, 0).ok_or(CoreError::InvalidToken)?;
+        let seat = SeatId::from_index(seat_index);
+        Ok(TokenClaims {
+            issuer: self.config.issuer.clone(),
+            game_id,
+            role: TokenRole::Seat,
+            seat: Some(seat),
+            issued_at,
+            expires_at,
+            token_id: format!("seat-handle-{seat_index}"),
+        })
+    }
+
     fn sign(&self, game_id: GameId, role: TokenRole, seat: Option<SeatId>) -> Result<String, CoreError> {
         let issued_at = Utc::now().timestamp();
         let expires_at = issued_at
@@ -267,6 +368,93 @@ impl TokenSigner {
         let header = Header::new(Algorithm::HS256);
         let key = EncodingKey::from_secret(&self.config.signing_secret);
         encode(&header, &claims, &key).map_err(|_| CoreError::InvalidToken)
+    }
+}
+
+const BASE32_ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+
+fn normalized_token_input(raw: &str) -> &str {
+    let trimmed = raw.trim().trim_matches(['"', '\'']).trim();
+    for prefix in ["Bearer ", "bearer ", "BEARER "] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            return rest.trim();
+        }
+    }
+    trimmed
+}
+
+fn encode_base32_u128(mut value: u128) -> String {
+    let mut out = [0u8; 26];
+    for slot in out.iter_mut().rev() {
+        *slot = BASE32_ALPHABET[(value & 31) as usize];
+        value >>= 5;
+    }
+    String::from_utf8(out.to_vec()).expect("base32 alphabet is ASCII")
+}
+
+fn decode_base32_u128(raw: &str) -> Option<u128> {
+    if raw.len() != 26 {
+        return None;
+    }
+    let mut value = 0u128;
+    for (index, byte) in raw.bytes().enumerate() {
+        let digit = BASE32_ALPHABET.iter().position(|candidate| *candidate == byte)? as u128;
+        if index == 0 && digit > 7 {
+            return None;
+        }
+        value = (value << 5) | digit;
+    }
+    Some(value)
+}
+
+fn encode_base36(mut value: u64) -> String {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    if value == 0 {
+        return "0".to_owned();
+    }
+    let mut out = Vec::new();
+    while value > 0 {
+        out.push(DIGITS[(value % 36) as usize]);
+        value /= 36;
+    }
+    out.reverse();
+    String::from_utf8(out).expect("base36 alphabet is ASCII")
+}
+
+fn decode_base36(raw: &str) -> Option<u64> {
+    if raw.is_empty() {
+        return None;
+    }
+    let mut value = 0u64;
+    for byte in raw.bytes() {
+        let digit = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'z' => byte - b'a' + 10,
+            _ => return None,
+        };
+        value = value.checked_mul(36)?.checked_add(u64::from(digit))?;
+    }
+    Some(value)
+}
+
+fn parse_hex_tag(raw: &str) -> Option<[u8; 4]> {
+    if raw.len() != 8 {
+        return None;
+    }
+    let mut tag = [0u8; 4];
+    for (index, pair) in raw.as_bytes().chunks_exact(2).enumerate() {
+        let high = hex_digit(pair[0])?;
+        let low = hex_digit(pair[1])?;
+        tag[index] = (high << 4) | low;
+    }
+    Some(tag)
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
     }
 }
 
@@ -446,6 +634,47 @@ mod tests {
         assert_eq!(
             signer.verify_seat_scope(&admin_as_seat).unwrap_err(),
             CoreError::WrongTokenScope
+        );
+    }
+
+    #[test]
+    fn issues_and_verifies_compact_seat_handles() {
+        let game_id = GameId::new();
+        let seat = SeatId::from_index(2);
+        let signer = signer();
+
+        let handle = signer.issue_seat_handle(game_id, seat).unwrap();
+        assert!(handle.as_str().starts_with("ak1."));
+        assert!(handle.as_str().len() < 96);
+        let claims = signer.verify(&Token::new(handle.as_str())).unwrap();
+        assert_eq!(claims.game_id, game_id);
+        assert_eq!(claims.role, TokenRole::Seat);
+        assert_eq!(claims.seat, Some(seat));
+        assert_eq!(claims.seat_scope().unwrap(), SeatScope::new(game_id, seat));
+
+        let wrapped = Token::new(format!("  \"Bearer {}\"  ", handle.as_str()));
+        assert_eq!(
+            signer.verify(&wrapped).unwrap().seat_scope().unwrap(),
+            SeatScope::new(game_id, seat)
+        );
+    }
+
+    #[test]
+    fn rejects_tampered_and_expired_seat_handles() {
+        let game_id = GameId::new();
+        let seat = SeatId::from_index(0);
+        let signer = signer();
+        let handle = signer.issue_seat_handle(game_id, seat).unwrap();
+
+        let mut tampered = handle.as_str().to_owned();
+        let last = tampered.pop().unwrap();
+        tampered.push(if last == '0' { '1' } else { '0' });
+        assert_eq!(signer.verify(&Token::new(tampered)).unwrap_err(), CoreError::InvalidToken);
+
+        let expired = signer_with_ttl(-10).issue_seat_handle(game_id, seat).unwrap();
+        assert_eq!(
+            signer.verify(&Token::new(expired.as_str())).unwrap_err(),
+            CoreError::ExpiredToken
         );
     }
 

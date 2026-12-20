@@ -1,11 +1,11 @@
-Submit the action payload matching the pending action's choices.kind and return the outcome plus updated seat view. Pass game_id and seat_token.
+Submit the action payload matching the pending action's choices.kind and return the outcome plus updated seat view. Pass seat_token (your short ak1. seat handle or full seat JWT); game_id is optional with a handle.
 
 `thought` is required for significant submissions (anything except mana_payment, pass_priority, pass_until, and mechanical cost steps such as hybrid/Phyrexian pip options) and is recorded in your journal in the same call. It is optional and ignored for non-significant submissions — do not narrate routine passes, mana taps, or cost payment. Use `send_game_message` for public table talk; `submit_game_action` does not post messages.
 
 Payload shapes (`action`):
 
 - priority: {"action_index": <index into choices.actions>} or {"kind":"priority","action_index":<index>}. Pick the action you want, including pass_priority.
-- pass_until: {"kind":"pass_until","until":"phase_end"|"turn_end"|"next_stack_change"}. Only valid when pass_priority is offered. Auto-passes this seat on empty-stack priority windows until the chosen window ends or the stack changes, collapsing repeated pass prompts into one call.
+- pass_until: {"kind":"pass_until","until":"phase_end"|"turn_end"|"next_stack_change"}. Only valid when pass_priority is offered. Auto-passes this seat on empty-stack priority windows only, collapsing repeated pass prompts into one call; it never skips mandatory attacker/blocker, target, discard, or other pending decisions. `phase_end` ends with the phase, `turn_end` at the end of the turn, and `next_stack_change` when a new stack object appears or the turn ends (even across steps; existing trigger resolutions alone do not expire it).
 - mana_payment: {"kind":"mana_payment","action":"confirm"|"cancel"|"activate"|"auto","source":<object_id>,"ability_index":<index>}. Prefer "auto" when offered: it activates the remaining plan steps and confirms. Use source/ability_index with "activate" or inspect the view for real choices. If `payable` is false, submit "cancel" and pick a legal priority action instead.
 - attackers: {"kind":"attackers","attackers":[{"creature":<object_id>,"target":{"kind":"player","seat":<n>}}]} — target may also be {"kind":"planeswalker","object_id":<id>} or {"kind":"battle","object_id":<id>}. Empty attackers list to attack with nothing.
 - blockers: {"kind":"blockers","blockers":[{"blocker":<object_id>,"attacker":<object_id>}]}. Empty list for no blocks.

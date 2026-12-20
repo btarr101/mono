@@ -8,10 +8,10 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 
 - Typed identifiers (`GameId`, `SeatId`, `GameActionId`, `MessageId`, `MessageRoundId`, `ThoughtId`, `UpdateCursor`, `TimelineSeq`, `GameObjectId`)
 - `SeatScope`, typed `CoreError` / `PaginationError` errors (including `CoreError::ActionRejected(ActionRejection)` for engine-rejected submissions), pagination requests/helpers
-- Stateless HS256 JWT tokens: claims/signer/verifier and redacted typed token wrappers (`Token`, `SeatToken`, `SpectatorToken`, `AdminToken`)
+- Stateless HS256 JWT tokens: claims/signer/verifier and redacted typed token wrappers (`Token`, `SeatToken`, `SpectatorToken`, `AdminToken`), plus compact `SeatHandleToken` credentials (`ak1.<base32 game>.<seat>.<base36 exp>.<tag>`, HMAC-SHA256 tagged) accepted anywhere a seat token is
 - Public metadata and role-filtered state views (`Public` / `Seat` / `Full`), including `round` + `turn` (MTG rotation/position via `turn_position`). Object views carry attachment relations (`AttachmentTargetView` for `attached_to` and host `attachments`), engine-derived `buffs` strings, and `command_tax` on command-zone commanders.
 - Game action choices, typed submissions (including `ManaPaymentAction::Auto`, `PassUntil`, `GameActionChoices::is_mechanical_cost`, `PendingGameAction::submission_is_significant`, and `PendingGameAction::parse_submission` into a proof-carrying `AcceptedGameAction`), typed `ActionRejection` / `InvalidAttackersReason` values for rules-engine rejections that leave the pending action open, messaging/update events, and history types
-- `SimulatorRevision` (`LegacyV1`, `SkipPolicyV1`, `AutoResolveV1`, `BoundedMenuV1`) recorded on committed actions and persisted setups, plus `SimulatorRevisionSegment` overrides and `GameSetup::resolve_legacy_action` timestamp cutoffs for unversioned legacy action logs. `BoundedMenuV1` is current: it keeps `AutoResolveV1` prompting/auto-resolution behavior and adds Ironsmith's bounded priority-menu analysis. Legacy setups with no explicit revision still infer `AutoResolveV1`/`LegacyV1` from `priority_prompt_policy`.
+- `SimulatorRevision` (`LegacyV1`, `SkipPolicyV1`, `AutoResolveV1`, `BoundedMenuV1`, `QaFixesV1`) recorded on committed actions and persisted setups, plus `SimulatorRevisionSegment` overrides and `GameSetup::resolve_legacy_action` timestamp cutoffs for unversioned legacy action logs. `QaFixesV1` is current: it keeps `BoundedMenuV1` behavior and enables the QA fixes (no prompts for eliminated seats, live-object candidate filtering, one-prompt repeated optional triggers, active-player trigger-batch skipping, auto-resolved blocker history note, and `next_stack_change` waiting for a new stack object). Legacy setups with no explicit revision still infer `AutoResolveV1`/`LegacyV1` from `priority_prompt_policy`.
 - `PriorityPromptPolicy` in `GameSetup` (persisted per game; legacy records default to `Legacy`) and `MessageRoundTrigger` (`manual | turn_start | round_boundary | significant_event`) on message round views
 - `GameActionsView::MessagePending` for seats holding message priority, and `TableTalkMode` (`Off | TurnStart | RoundBoundary | SignificantEvent`) in `GameSetup`
 - Append-only `GameTimeline` contract with an in-memory implementation, role-filtered history pagination, seat-scoped thought queries, `latest_thought_id` for restart-safe thought numbering, and `remove_events_after` for trimming post-abort journal entries during legacy recovery
@@ -40,7 +40,7 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 | `messaging`  | Messages, message rounds, update events/batches                                                          |
 | `history`    | Thoughts, history payloads, event visibility, history pages                                              |
 | `timeline`   | `GameTimeline`, `InMemoryGameTimeline`, role-filtered history and seat thought queries                   |
-| `tokens`     | JWT config, signer/verifier, claims, typed tokens                                                        |
+| `tokens`     | JWT config, signer/verifier, compact seat handles, claims, typed tokens                                  |
 | `storage`    | Persistence record types and storage traits                                                              |
 
 ## Token model
@@ -48,7 +48,8 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 - Claims: `iss`, `game_id`, `role`, optional `seat` (seat role only), `iat`, `exp`, `jti`.
 - HS256 only; verification checks signature, expiry, issuer, game id, and role/seat consistency with zero leeway.
 - `TokenConfig::ephemeral()` generates a process-local signing secret for local v1; use an explicit secret for persistent/hosted deployments.
-- Token wrappers redact their values in `Debug` output.
+- Token wrappers and `SeatHandleToken` redact their values in `Debug` output. The verifier trims whitespace/quotes and a leading `Bearer ` prefix; invalid credentials report an actionable error message.
+- Seat handles embed the full game id in base32 plus seat, expiry, and a truncated HMAC-SHA256 tag, so verification needs no storage lookup and expires/tamper checks match JWTs. They are accepted anywhere `Token`/`SeatToken` is verified; admin and spectator tokens remain JWTs.
 
 ## Timeline and visibility
 

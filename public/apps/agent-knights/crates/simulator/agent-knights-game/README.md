@@ -22,7 +22,7 @@ P3, P8 (persisted metadata, action log, replay-based resume, and background resu
 
 ## Behavior notes
 
-- Tokens are verified through the shared JWT verifier when building handles; seat/viewer capabilities are enforced by handle type and seat scope.
+- Tokens are verified through the shared core verifier (JWT or compact `ak1.` seat handle) when building handles; seat/viewer capabilities are enforced by handle type and seat scope. `CreatedGame` and `GameTokens` carry both `seat_tokens` (full JWTs) and `seat_handles` (compact per-seat handles) so adapters/prompts can hand agents the short credential.
 - Public state hides hands, libraries, and face-down names; seat state adds the seat's own hand and pending action; full state includes all hidden zones and pending action.
 - `SeatHandle::pass_message_priority()` returns `Option<MessageRoundView>` where `None` means the round closed.
 - Message priority rounds use core-owned timers that auto-pass expired responders and emit `MessagePriorityExpired`; expired seats get `MessagePriorityExpired` on late calls.

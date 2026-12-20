@@ -58,7 +58,7 @@ pub struct ResumeGameRequest {
 pub struct GetGameStateRequest {
     /// Optional when token supplies it.
     pub game_id: Option<String>,
-    /// Optional seat, spectator, or admin JWT. Omit for the public view.
+    /// Optional seat JWT/short seat handle, spectator, or admin token. Omit for the public view.
     pub token: Option<String>,
 }
 
@@ -66,7 +66,7 @@ pub struct GetGameStateRequest {
 pub struct GetGameHistoryRequest {
     /// Optional when token supplies it.
     pub game_id: Option<String>,
-    /// Optional seat, spectator, or admin JWT. Omit for public history.
+    /// Optional seat JWT/handle, spectator, or admin token. Omit for public history.
     pub token: Option<String>,
     /// Result offset. Defaults to 0.
     pub offset: Option<usize>,
@@ -78,7 +78,7 @@ pub struct GetGameHistoryRequest {
 pub struct GetGameMessagesRequest {
     /// Optional when token supplies it.
     pub game_id: Option<String>,
-    /// Optional seat, spectator, or admin JWT. Omit for the public board.
+    /// Optional seat JWT/handle, spectator, or admin token. Omit for the public board.
     pub token: Option<String>,
     /// Optional message id cursor; only messages with a greater id are returned.
     pub after: Option<u64>,
@@ -90,20 +90,20 @@ pub struct GetGameMessagesRequest {
 pub struct GetGameActionsRequest {
     /// Optional when seat_token supplies it.
     pub game_id: Option<String>,
-    /// Required: the seat JWT for this seat.
+    /// Required: the seat JWT or short ak1. seat handle for this seat.
     pub seat_token: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RecordThoughtRequest {
-    /// Required: the seat JWT for this seat.
+    /// Required: the seat JWT or short ak1. seat handle for this seat.
     pub seat_token: Option<String>,
     pub text: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetThoughtsRequest {
-    /// Required: the seat JWT for this seat.
+    /// Required: the seat JWT or short ak1. seat handle for this seat.
     pub seat_token: Option<String>,
     /// Optional thought id cursor; only thoughts with a greater id are returned.
     pub after: Option<u64>,
@@ -114,7 +114,7 @@ pub struct GetThoughtsRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SendGameMessageRequest {
     pub game_id: Option<String>,
-    /// Required: the seat JWT for this seat.
+    /// Required: the seat JWT or short ak1. seat handle for this seat.
     pub seat_token: Option<String>,
     pub text: String,
 }
@@ -122,14 +122,14 @@ pub struct SendGameMessageRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PassGameMessagePriorityRequest {
     pub game_id: Option<String>,
-    /// Required: the seat JWT for this seat.
+    /// Required: the seat JWT or short ak1. seat handle for this seat.
     pub seat_token: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameUpdatesRequest {
     pub game_id: Option<String>,
-    /// Required: the seat JWT for this seat.
+    /// Required: the seat JWT or short ak1. seat handle for this seat.
     pub seat_token: Option<String>,
     /// Optional update cursor from a previous batch; omit for the initial bootstrap.
     pub cursor: Option<u64>,
@@ -140,7 +140,7 @@ pub struct GetGameUpdatesRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubmitGameActionRequest {
     pub game_id: Option<String>,
-    /// Required: the seat JWT for this seat.
+    /// Required: the seat JWT or short ak1. seat handle for this seat.
     pub seat_token: Option<String>,
     pub action_id: String,
     /// Kind-appropriate action payload. Priority accepts `{ "action_index": n }` or `{ "kind": "priority", "action_index": n }`.

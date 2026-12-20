@@ -11,7 +11,7 @@ Package name is `agent-knights-simulator-cli`; the executable target is `agent-k
 - `all`: runs **both** transports on one shared in-process `Simulator`: MCP over stdio plus the HTTP server (web adapter and MCP Streamable HTTP at `/mcp`) on `--web-addr`, all using the same `GameService`/`ThoughtService`, so games created from the browser are immediately playable by seat agents over MCP (and browser spectators see the same live Ironsmith state, thoughts, messages, and admin actions). Diagnostics go to stderr; HTTP errors from the web task end the process.
 - `sync-cards`: downloads Scryfall oracle cards to the configured cards path.
 
-MCP tool results are TOON-encoded (Token-Oriented Object Notation) by the adapter; the JSON-RPC envelope and tool arguments stay JSON.
+MCP tool results are TOON-encoded (Token-Oriented Object Notation) by the adapter; the JSON-RPC envelope and tool arguments stay JSON. `create_game` and ready resume responses include a short `ak1.` `seat_handle` per seat (accepted as `seat_token`; `game_id` is optional with a handle) alongside the full seat JWTs.
 
 ## Running MCP + browser together
 
@@ -95,7 +95,7 @@ With a persistent store and an explicit signing secret, tokens stay valid across
 5. Manual smoke checklist (run in Zed before a recorded session):
     - `tools/list` exposes exactly the 15 v1 tools (including `resume_game` and `get_resume_status`); `prompts/list` includes `seat-agent`.
     - `initialize` returns server instructions covering the update loop, round/turn, thoughts, mana auto-pay, and bound tokens.
-    - `create_game` returns 4 seat tokens, one spectator token, and one admin token.
+    - `create_game` returns 4 seat tokens, 4 short `seat_handles`, one spectator token, and one admin token.
     - Each subagent can only read its own seat state and submit its own pending actions; cross-seat/cross-game tokens fail.
     - A message round advances in seat order (skipping silent seats) and a non-responding seat auto-passes at its deadline; server-opened table-talk windows appear as `message_priority` updates and `message_pending` in `get_game_actions`.
     - Public history advances during a turn (live engine events), not only after turn completion.

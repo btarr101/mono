@@ -126,6 +126,30 @@ fn contains_jwt_like(text: &str) -> bool {
     false
 }
 
+fn contains_seat_handle_like(text: &str) -> bool {
+    for (start, _) in text.match_indices("ak1.") {
+        let rest = &text[start..];
+        let candidate = rest
+            .bytes()
+            .take_while(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'.')
+            .count();
+        if candidate >= 8 && rest[..candidate].matches('.').count() >= 3 {
+            return true;
+        }
+    }
+    false
+}
+
+fn normalize_token_arg(raw: String) -> String {
+    let trimmed = raw.trim().trim_matches(['"', '\'']).trim();
+    for prefix in ["Bearer ", "bearer ", "BEARER "] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            return rest.trim().to_owned();
+        }
+    }
+    trimmed.to_owned()
+}
+
 fn render_seat_prompt(args: &SeatAgentPromptArgs) -> String {
     SEAT_AGENT_PROMPT
         .replace("{{SEAT}}", args.seat.as_deref().unwrap_or("{{SEAT}}"))
@@ -146,6 +170,8 @@ impl AgentKnightsMcpServer {
 
     fn resolve_seat_token(&self, explicit: Option<String>) -> Result<SeatToken, String> {
         explicit
+            .map(normalize_token_arg)
+            .filter(|raw| !raw.is_empty())
             .map(SeatToken::new)
             .ok_or_else(|| "seat_token is required".to_owned())
     }
@@ -171,7 +197,7 @@ impl AgentKnightsMcpServer {
     }
 
     fn resolve_viewer_game(&self, game_id: Option<String>, token: Option<String>) -> Result<(GameHandle, Option<Token>), String> {
-        let token = token.map(Token::new);
+        let token = token.map(normalize_token_arg).filter(|raw| !raw.is_empty()).map(Token::new);
         let game_id = match game_id {
             Some(raw) => parse_game_id(&raw)?,
             None => {
@@ -193,14 +219,17 @@ impl AgentKnightsMcpServer {
     }
 
     fn ensure_no_token_leak(&self, text: &str, extra_tokens: &[&str]) -> Result<(), String> {
-        if extra_tokens.iter().any(|token| !token.is_empty() && text.contains(*token)) || contains_jwt_like(text) {
-            return Err("tokens may not appear in thoughts or messages".to_owned());
+        if extra_tokens.iter().any(|token| !token.is_empty() && text.contains(*token))
+            || contains_jwt_like(text)
+            || contains_seat_handle_like(text)
+        {
+            return Err("tokens may not appear in thoughts or messages (including ak1. seat handles)".to_owned());
         }
         Ok(())
     }
 
     #[tool(
-        description = "Create a live Commander game from deck inputs and return game metadata plus one seat token per seat, a spectator token, and an admin token. Optional table_talk (off|turn_start|round_boundary|significant_event) controls server-opened message windows; defaults to round_boundary."
+        description = "Create a live Commander game from deck inputs and return game metadata plus one seat token and one short seat_handle (ak1.…) per seat, a spectator token, and an admin token. Prefer seat_handles in agent prompts and pass one as seat_token; game_id is optional when using a handle. Optional table_talk (off|turn_start|round_boundary|significant_event) controls server-opened message windows; defaults to round_boundary."
     )]
     pub async fn create_game(&self, Parameters(request): Parameters<CreateGameRequest>) -> Result<String, String> {
         let message_timeout = match request.message_timeout_ms {
@@ -250,7 +279,7 @@ impl AgentKnightsMcpServer {
     }
 
     #[tool(
-        description = "Start resuming a persisted running game in the background from its setup and action log; returns progress immediately and, once state is ready, metadata plus fresh seat, spectator, and admin tokens. Poll with get_resume_status."
+        description = "Start resuming a persisted running game in the background from its setup and action log; returns progress immediately and, once state is ready, metadata plus fresh seat tokens, short seat_handles, spectator token, and admin token. Poll with get_resume_status."
     )]
     pub async fn resume_game(&self, Parameters(request): Parameters<ResumeGameRequest>) -> Result<String, String> {
         let game_id = parse_game_id(&request.game_id)?;
@@ -259,7 +288,7 @@ impl AgentKnightsMcpServer {
     }
 
     #[tool(
-        description = "Report progress of a resumed or live game; once state is ready the response includes metadata plus fresh seat, spectator, and admin tokens"
+        description = "Report progress of a resumed or live game; once state is ready the response includes metadata plus fresh seat tokens, short seat_handles, spectator token, and admin token"
     )]
     pub async fn get_resume_status(&self, Parameters(request): Parameters<ResumeGameRequest>) -> Result<String, String> {
         let game_id = parse_game_id(&request.game_id)?;
@@ -298,7 +327,7 @@ impl AgentKnightsMcpServer {
     }
 
     #[tool(
-        description = "Read this seat's pending game action (with submission_template/next_step/significant), waiting state, or terminal result"
+        description = "Read this seat's pending game action (with submission_template/next_step/significant), waiting state, or terminal result. seat_token accepts a full seat JWT or the short ak1. seat_handle; game_id is optional with a handle."
     )]
     pub async fn get_game_actions(&self, Parameters(request): Parameters<GetGameActionsRequest>) -> Result<String, String> {
         let (_, game, seat) = self.resolve_seat(request.game_id, request.seat_token)?;

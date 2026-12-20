@@ -41,8 +41,8 @@ use crate::{
         auto_options_choice, auto_order_choice, auto_partition_choice, auto_proliferate_choice, auto_targets_choice,
         auto_text_choice, choices_attackers, choices_blockers, choices_boolean, choices_colors, choices_counters,
         choices_distribution, choices_mana_payment, choices_number, choices_objects, choices_options, choices_order,
-        choices_partition, choices_priority, choices_proliferate, choices_targets, choices_text, is_unambiguous_mana_plan,
-        to_engine_reply,
+        choices_partition, choices_priority, choices_proliferate, choices_targets, choices_text, filter_live_object_candidates,
+        is_unambiguous_mana_plan, to_engine_reply,
     },
     deck::EngineSetup,
     error::{MtgError, MtgResult},
@@ -646,18 +646,19 @@ fn priority_pass_signature(
                 .map(|action| (action.kind.clone(), action.label.clone()))
                 .collect(),
         },
-        SimulatorRevision::LegacyV1 | SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 => {
-            PriorityPassSignature::AutoResolveV1 {
-                active_player: SeatId::from_index(game.turn.active_player.index()),
-                turn_number: game.turn.turn_number,
-                stack_empty: game.stack.is_empty(),
-                actions: actions
-                    .iter()
-                    .filter(|action| action.kind != "pass_priority" && action.kind != "activate_mana_ability")
-                    .map(|action| (action.kind.clone(), action.label.clone()))
-                    .collect(),
-            }
-        }
+        SimulatorRevision::LegacyV1
+        | SimulatorRevision::AutoResolveV1
+        | SimulatorRevision::BoundedMenuV1
+        | SimulatorRevision::QaFixesV1 => PriorityPassSignature::AutoResolveV1 {
+            active_player: SeatId::from_index(game.turn.active_player.index()),
+            turn_number: game.turn.turn_number,
+            stack_empty: game.stack.is_empty(),
+            actions: actions
+                .iter()
+                .filter(|action| action.kind != "pass_priority" && action.kind != "activate_mana_ability")
+                .map(|action| (action.kind.clone(), action.label.clone()))
+                .collect(),
+        },
     }
 }
 
@@ -677,13 +678,32 @@ fn auto_pass_expired(
     phase: Phase,
     stack: &[(u64, Option<u64>)],
 ) -> bool {
-    if turn != saved_turn || stack != saved_stack {
+    auto_pass_expired_with(until, saved_turn, saved_phase, saved_stack, turn, phase, stack, false)
+}
+
+fn auto_pass_expired_with(
+    until: PassUntil,
+    saved_turn: u32,
+    saved_phase: Phase,
+    saved_stack: &[(u64, Option<u64>)],
+    turn: u32,
+    phase: Phase,
+    stack: &[(u64, Option<u64>)],
+    next_stack_change_waits_for_new_object: bool,
+) -> bool {
+    if turn != saved_turn {
         return true;
     }
     match until {
-        PassUntil::PhaseEnd => phase != saved_phase,
-        PassUntil::TurnEnd => saved_phase != Phase::Ending && phase == Phase::Ending,
-        PassUntil::NextStackChange => false,
+        PassUntil::PhaseEnd => stack != saved_stack || phase != saved_phase,
+        PassUntil::TurnEnd => stack != saved_stack || (saved_phase != Phase::Ending && phase == Phase::Ending),
+        PassUntil::NextStackChange => {
+            if next_stack_change_waits_for_new_object {
+                stack.iter().any(|entry| !saved_stack.contains(entry))
+            } else {
+                stack != saved_stack
+            }
+        }
     }
 }
 
@@ -818,16 +838,30 @@ impl AutoPassState {
         }
     }
 
-    fn is_expired(&self, game: &GameState) -> bool {
-        auto_pass_expired(
-            self.until,
-            self.turn_number,
-            self.phase,
-            &self.stack,
-            game.turn.turn_number,
-            game.turn.phase,
-            &stack_fingerprint(game),
-        )
+    fn is_expired(&self, game: &GameState, next_stack_change_waits_for_new_object: bool) -> bool {
+        let stack = stack_fingerprint(game);
+        if next_stack_change_waits_for_new_object {
+            auto_pass_expired_with(
+                self.until,
+                self.turn_number,
+                self.phase,
+                &self.stack,
+                game.turn.turn_number,
+                game.turn.phase,
+                &stack,
+                true,
+            )
+        } else {
+            auto_pass_expired(
+                self.until,
+                self.turn_number,
+                self.phase,
+                &self.stack,
+                game.turn.turn_number,
+                game.turn.phase,
+                &stack,
+            )
+        }
     }
 }
 
@@ -919,6 +953,46 @@ enum PriorityPassSignature {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OptionalTriggerKey {
+    turn: u32,
+    phase: Phase,
+    step: Option<Step>,
+    seat: SeatId,
+    source: Option<u64>,
+    description: String,
+    can_accept: bool,
+}
+
+fn player_in_game(game: &GameState, player: PlayerId) -> bool { game.player(player).is_some_and(|player| player.is_in_game()) }
+
+fn optional_trigger_key(game: &GameState, ctx: &BooleanContext) -> Option<OptionalTriggerKey> {
+    let source = ctx.source?;
+    if ctx.friend_candidate.is_some() || ctx.revealed_piles.is_some() || ctx.private_acceptance || !ctx.can_accept {
+        return None;
+    }
+    Some(OptionalTriggerKey {
+        turn: game.turn.turn_number,
+        phase: game.turn.phase,
+        step: game.turn.step,
+        seat: SeatId::from_index(ctx.player.index()),
+        source: Some(source.0),
+        description: ctx.description.clone(),
+        can_accept: ctx.can_accept,
+    })
+}
+
+fn should_skip_trigger_batch_priority(game: &GameState, player: PlayerId, actions: &[PriorityActionView]) -> bool {
+    let has_pass = actions.iter().any(|action| action.kind == "pass_priority");
+    has_pass
+        && player != game.turn.active_player
+        && game.stack.len() > 1
+        && game
+            .stack
+            .iter()
+            .all(|entry| entry.is_ability && entry.controller == game.turn.active_player)
+}
+
 struct IronsmithDecisionBridge {
     tx: mpsc::UnboundedSender<EngineEvent>,
     stop: Arc<AtomicBool>,
@@ -930,6 +1004,7 @@ struct IronsmithDecisionBridge {
     priority_policy: PriorityPromptPolicy,
     last_priority_passes: HashMap<SeatId, PriorityPassSignature>,
     auto_passes: HashMap<SeatId, AutoPassState>,
+    optional_trigger_answer: Option<(OptionalTriggerKey, bool)>,
 }
 
 impl IronsmithDecisionBridge {
@@ -954,10 +1029,22 @@ impl IronsmithDecisionBridge {
             priority_policy,
             last_priority_passes: HashMap::new(),
             auto_passes: HashMap::new(),
+            optional_trigger_answer: None,
         }
     }
 
     fn is_replaying(&self) -> bool { self.replaying }
+
+    fn qa_fixes_enabled(&self) -> bool { self.active_simulator_revision().uses_qa_fixes() }
+
+    fn push_event(&mut self, event: RawGameEvent) {
+        if self.is_replaying() {
+            return;
+        }
+        if self.tx.send(EngineEvent::Events { events: vec![event] }).is_err() {
+            self.stop.store(true, Ordering::SeqCst);
+        }
+    }
 
     fn replay_remaining(&self) -> usize { self.replay.len() }
 
@@ -986,7 +1073,7 @@ impl IronsmithDecisionBridge {
     fn auto_resolves_single_answer(&self) -> bool {
         match self.active_simulator_revision() {
             SimulatorRevision::LegacyV1 | SimulatorRevision::SkipPolicyV1 => false,
-            SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 => true,
+            SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 | SimulatorRevision::QaFixesV1 => true,
         }
     }
 
@@ -1000,6 +1087,7 @@ impl IronsmithDecisionBridge {
         self.event_cursor = 0;
         self.last_priority_passes.clear();
         self.auto_passes.clear();
+        self.optional_trigger_answer = None;
     }
 
     fn drain_events(&mut self, game: &GameState) -> Vec<RawGameEvent> {
@@ -1130,19 +1218,38 @@ impl IronsmithDecisionBridge {
 
 impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     fn decide_boolean(&mut self, game: &GameState, ctx: &BooleanContext) -> bool {
+        let qa_fixes = self.qa_fixes_enabled();
+        if qa_fixes && !player_in_game(game, ctx.player) {
+            return false;
+        }
         if self.auto_resolves_single_answer() {
             if let Some(value) = auto_boolean_choice(ctx) {
                 return value;
             }
         }
+        let trigger_key = qa_fixes.then(|| optional_trigger_key(game, ctx)).flatten();
+        if let Some(key) = &trigger_key {
+            if let Some((cached_key, answer)) = &self.optional_trigger_answer {
+                if cached_key == key {
+                    return *answer;
+                }
+            }
+        }
         let choices = choices_boolean(game, ctx);
-        match self.ask(game, ctx.player, choices, ReplyContext::default()) {
+        let value = match self.ask(game, ctx.player, choices, ReplyContext::default()) {
             Some(EngineReply::Boolean(value)) => value,
             _ => false,
+        };
+        if let Some(key) = trigger_key {
+            self.optional_trigger_answer = Some((key, value));
         }
+        value
     }
 
     fn decide_number(&mut self, game: &GameState, ctx: &NumberContext) -> u32 {
+        if self.qa_fixes_enabled() && !player_in_game(game, ctx.player) {
+            return ctx.min;
+        }
         if self.auto_resolves_single_answer() {
             if let Some(value) = auto_number_choice(ctx) {
                 return value;
@@ -1156,6 +1263,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_text(&mut self, game: &GameState, ctx: &TextInputContext) -> String {
+        if self.qa_fixes_enabled() && !player_in_game(game, ctx.player) {
+            return ctx.initial_value.clone().unwrap_or_default();
+        }
         if self.auto_resolves_single_answer() {
             if let Some(value) = auto_text_choice(ctx) {
                 return value;
@@ -1169,6 +1279,12 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_objects(&mut self, game: &GameState, ctx: &SelectObjectsContext) -> Vec<ObjectId> {
+        let qa_fixes = self.qa_fixes_enabled();
+        if qa_fixes && !player_in_game(game, ctx.player) {
+            return Vec::new();
+        }
+        let filtered = qa_fixes.then(|| filter_live_object_candidates(game, ctx)).flatten();
+        let ctx = filtered.as_ref().unwrap_or(ctx);
         if self.auto_resolves_single_answer() {
             if let Some(ids) = auto_objects_choice(ctx) {
                 return ids;
@@ -1182,6 +1298,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_options(&mut self, game: &GameState, ctx: &SelectOptionsContext) -> Vec<usize> {
+        if self.qa_fixes_enabled() && !player_in_game(game, ctx.player) {
+            return Vec::new();
+        }
         if self.auto_resolves_single_answer() {
             if let Some(options) = auto_options_choice(ctx) {
                 return options;
@@ -1195,6 +1314,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_mana_payment(&mut self, game: &GameState, ctx: &ManaPaymentContext) -> ManaPaymentResponse {
+        if self.qa_fixes_enabled() && !player_in_game(game, ctx.player) {
+            return ManaPaymentResponse::Cancel;
+        }
         if is_unambiguous_mana_plan(&ctx.plan) {
             return auto_mana_payment_response(&ctx.plan);
         }
@@ -1210,6 +1332,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_order(&mut self, game: &GameState, ctx: &OrderContext) -> Vec<ObjectId> {
+        if self.qa_fixes_enabled() && !player_in_game(game, ctx.player) {
+            return ctx.items.iter().map(|(id, _)| *id).collect();
+        }
         if self.auto_resolves_single_answer() {
             if let Some(ids) = auto_order_choice(ctx) {
                 return ids;
@@ -1223,6 +1348,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_attackers(&mut self, game: &GameState, ctx: &AttackersContext) -> Vec<AttackerDeclaration> {
+        if self.qa_fixes_enabled() && !player_in_game(game, ctx.player) {
+            return Vec::new();
+        }
         if self.auto_resolves_single_answer() {
             if let Some(attackers) = auto_attackers_choice(ctx) {
                 return attackers;
@@ -1244,7 +1372,22 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_blockers(&mut self, game: &GameState, ctx: &BlockersContext) -> Vec<BlockerDeclaration> {
+        let qa_fixes = self.qa_fixes_enabled();
+        if qa_fixes && !player_in_game(game, ctx.player) {
+            return Vec::new();
+        }
         if let Some(blockers) = auto_blockers_choice(ctx) {
+            if qa_fixes && !self.is_replaying() {
+                let seat = SeatId::from_index(ctx.player.index());
+                self.push_event(RawGameEvent {
+                    turn: game.turn.turn_number,
+                    kind: "DeclareBlockersAutoResolved".to_owned(),
+                    actor: Some(seat),
+                    object: None,
+                    source: None,
+                    summary: "Declare blockers: no legal blocks; resolved automatically".to_owned(),
+                });
+            }
             return blockers;
         }
         let choices = choices_blockers(game, ctx);
@@ -1261,6 +1404,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_distribute(&mut self, game: &GameState, ctx: &DistributeContext) -> Vec<(Target, u32)> {
+        if self.qa_fixes_enabled() && !player_in_game(game, ctx.player) {
+            return Vec::new();
+        }
         if self.auto_resolves_single_answer() {
             if let Some(distribution) = auto_distribution_choice(ctx) {
                 return distribution;
@@ -1274,6 +1420,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_colors(&mut self, game: &GameState, ctx: &ColorsContext) -> Vec<IronsmithColor> {
+        if self.qa_fixes_enabled() && !player_in_game(game, ctx.player) {
+            return vec![IronsmithColor::Green; ctx.count as usize];
+        }
         if let Some(colors) = auto_color_choice(ctx) {
             return colors;
         }
@@ -1285,6 +1434,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_counters(&mut self, game: &GameState, ctx: &CountersContext) -> Vec<(CounterType, u32)> {
+        if self.qa_fixes_enabled() && !player_in_game(game, ctx.player) {
+            return Vec::new();
+        }
         if self.auto_resolves_single_answer() {
             if let Some(counters) = auto_counters_choice(ctx) {
                 return counters;
@@ -1302,6 +1454,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_partition(&mut self, game: &GameState, ctx: &PartitionContext) -> Vec<ObjectId> {
+        if self.qa_fixes_enabled() && !player_in_game(game, ctx.player) {
+            return Vec::new();
+        }
         if self.auto_resolves_single_answer() {
             if let Some(ids) = auto_partition_choice(ctx) {
                 return ids;
@@ -1315,6 +1470,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_proliferate(&mut self, game: &GameState, ctx: &ProliferateContext) -> ProliferateResponse {
+        if self.qa_fixes_enabled() && !player_in_game(game, ctx.player) {
+            return ProliferateResponse::default();
+        }
         if self.auto_resolves_single_answer() {
             if let Some(response) = auto_proliferate_choice(ctx) {
                 return response;
@@ -1329,17 +1487,20 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
 
     fn decide_priority(&mut self, game: &GameState, ctx: &PriorityContext) -> LegalAction {
         let revision = self.active_simulator_revision();
+        if revision.uses_qa_fixes() && !player_in_game(game, ctx.player) {
+            return LegalAction::PassPriority;
+        }
         let active_policy = self.active_priority_prompt_policy();
         let skip_empty_stack =
             revision != SimulatorRevision::LegacyV1 && active_policy == PriorityPromptPolicy::SkipEmptyStackPasses;
         let auto_passes_enabled = match revision {
             SimulatorRevision::LegacyV1 | SimulatorRevision::SkipPolicyV1 => false,
-            SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 => true,
+            SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 | SimulatorRevision::QaFixesV1 => true,
         };
         let seat = SeatId::from_index(ctx.player.index());
         if auto_passes_enabled {
             if let Some(auto) = self.auto_passes.get(&seat) {
-                if auto.is_expired(game) {
+                if auto.is_expired(game, revision.uses_qa_fixes()) {
                     self.auto_passes.remove(&seat);
                 } else {
                     return LegalAction::PassPriority;
@@ -1368,6 +1529,10 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
                     SimulatorRevision::SkipPolicyV1 => should_skip_non_active_priority_skip_policy_v1(game, ctx.player, actions),
                     SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 => {
                         should_skip_non_active_priority(game, ctx.player, actions)
+                    }
+                    SimulatorRevision::QaFixesV1 => {
+                        should_skip_non_active_priority(game, ctx.player, actions)
+                            || should_skip_trigger_batch_priority(game, ctx.player, actions)
                     }
                 };
                 if skip {
@@ -1411,6 +1576,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_targets(&mut self, game: &GameState, ctx: &TargetsContext) -> Vec<Target> {
+        if self.qa_fixes_enabled() && !player_in_game(game, ctx.player) {
+            return Vec::new();
+        }
         if self.auto_resolves_single_answer() {
             if let Some(targets) = auto_targets_choice(ctx) {
                 return targets;
@@ -1426,6 +1594,8 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
 
 #[cfg(test)]
 mod tests {
+    use ironsmith::decision::DecisionMaker;
+
     use super::*;
 
     fn replay_bridge() -> IronsmithDecisionBridge {
@@ -1699,5 +1869,112 @@ mod tests {
             Phase::Ending,
             &empty
         ));
+        assert!(
+            auto_pass_expired_with(
+                PassUntil::NextStackChange,
+                1,
+                Phase::FirstMain,
+                &stack,
+                1,
+                Phase::Ending,
+                &empty,
+                true
+            ) == false
+        );
+        let bigger = vec![(1u64, None), (2u64, None)];
+        assert!(auto_pass_expired_with(
+            PassUntil::NextStackChange,
+            1,
+            Phase::FirstMain,
+            &stack,
+            1,
+            Phase::Ending,
+            &bigger,
+            true
+        ));
+    }
+
+    #[test]
+    fn qa_fixes_never_prompt_an_eliminated_seat() {
+        use ironsmith::{decision::DecisionMaker, decisions::context::SelectableObject};
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut bridge = IronsmithDecisionBridge::new(
+            tx,
+            Arc::new(AtomicBool::new(false)),
+            1,
+            None,
+            PriorityPromptPolicy::SkipEmptyStackPasses,
+        );
+        let mut game = GameState::new(vec!["Alice".to_owned(), "Bob".to_owned()], 40);
+        let seat = PlayerId::from_index(0);
+        game.mark_player_lost(seat).unwrap();
+
+        let boolean = BooleanContext::new(seat, None, "May draw a card?");
+        assert!(!bridge.decide_boolean(&game, &boolean));
+        let objects = SelectObjectsContext::new(
+            seat,
+            None,
+            "Discard a card",
+            vec![SelectableObject::new(ObjectId::from_raw(7), "Forest")],
+            1,
+            Some(1),
+        );
+        assert!(bridge.decide_objects(&game, &objects).is_empty());
+        assert!(rx.try_recv().is_err(), "eliminated seat must not receive pending decisions");
+    }
+
+    #[test]
+    fn qa_fixes_emit_auto_resolved_blocker_note() {
+        use ironsmith::decision::DecisionMaker;
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut bridge = IronsmithDecisionBridge::new(
+            tx,
+            Arc::new(AtomicBool::new(false)),
+            1,
+            None,
+            PriorityPromptPolicy::SkipEmptyStackPasses,
+        );
+        let game = GameState::new(vec!["Alice".to_owned(), "Bob".to_owned()], 40);
+        let blockers = BlockersContext::new(PlayerId::from_index(1), Vec::new());
+        assert!(bridge.decide_blockers(&game, &blockers).is_empty());
+        match rx.try_recv().unwrap() {
+            EngineEvent::Events { events } => {
+                assert_eq!(events.len(), 1);
+                assert_eq!(events[0].kind, "DeclareBlockersAutoResolved");
+                assert!(events[0].summary.contains("no legal blocks"));
+            }
+            _ => panic!("expected synthetic auto-resolved blockers event"),
+        }
+    }
+
+    #[test]
+    fn qa_fixes_reuse_one_answer_for_repeated_optional_triggers() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let replay = vec![ReplayAction {
+            seat: SeatId::from_index(0),
+            payload: GameActionPayload::Boolean(true),
+            simulator_revision: SimulatorRevision::QaFixesV1,
+            priority_prompt_policy: PriorityPromptPolicy::SkipEmptyStackPasses,
+        }];
+        let mut bridge =
+            IronsmithDecisionBridge::new(tx, stop.clone(), 1, Some(replay), PriorityPromptPolicy::SkipEmptyStackPasses);
+        let game = GameState::new(vec!["Alice".to_owned(), "Bob".to_owned()], 40);
+        let player = PlayerId::from_index(0);
+        let context = BooleanContext::new(player, Some(ObjectId::from_raw(42)), "May become a Dragon?");
+
+        assert!(bridge.decide_boolean(&game, &context));
+        stop.store(true, Ordering::SeqCst);
+        assert!(
+            bridge.decide_boolean(&game, &context),
+            "second identical optional trigger should reuse the first answer"
+        );
+        let other = BooleanContext::new(player, Some(ObjectId::from_raw(43)), "May become a Dragon?");
+        assert!(
+            !bridge.decide_boolean(&game, &other),
+            "a different source must not reuse the cached answer"
+        );
     }
 }

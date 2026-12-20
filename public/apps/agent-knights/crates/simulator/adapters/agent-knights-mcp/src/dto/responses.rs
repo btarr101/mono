@@ -12,6 +12,7 @@ pub struct CreatedGameResponse {
     pub game_id: String,
     pub metadata: GameMetadataDto,
     pub seat_tokens: Vec<String>,
+    pub seat_handles: Vec<String>,
     pub spectator_token: String,
     pub admin_token: String,
 }
@@ -22,6 +23,7 @@ impl From<&CreatedGame> for CreatedGameResponse {
             game_id: created.metadata.game_id.to_string(),
             metadata: GameMetadataDto::from(&created.metadata),
             seat_tokens: created.seat_tokens.iter().map(|token| token.as_str().to_owned()).collect(),
+            seat_handles: created.seat_handles.iter().map(|handle| handle.as_str().to_owned()).collect(),
             spectator_token: created.spectator_token.as_str().to_owned(),
             admin_token: created.admin_token.as_str().to_owned(),
         }
@@ -80,6 +82,7 @@ pub struct ResumeStatusResponse {
     pub updated_at: DateTime<Utc>,
     pub metadata: Option<GameMetadataDto>,
     pub seat_tokens: Option<Vec<String>>,
+    pub seat_handles: Option<Vec<String>>,
     pub spectator_token: Option<String>,
     pub admin_token: Option<String>,
 }
@@ -98,6 +101,7 @@ impl From<&ResumeStatus> for ResumeStatusResponse {
             updated_at: status.updated_at,
             metadata: created.map(|created| GameMetadataDto::from(&created.metadata)),
             seat_tokens: created.map(|created| created.seat_tokens.iter().map(|token| token.as_str().to_owned()).collect()),
+            seat_handles: created.map(|created| created.seat_handles.iter().map(|handle| handle.as_str().to_owned()).collect()),
             spectator_token: created.map(|created| created.spectator_token.as_str().to_owned()),
             admin_token: created.map(|created| created.admin_token.as_str().to_owned()),
         }
@@ -1077,9 +1081,9 @@ fn next_step(choices: &GameActionChoices, significant: bool) -> String {
         }
         GameActionChoices::Priority { actions } if actions.iter().any(|action| action.kind == "pass_priority") => {
             if significant {
-                "Choose the best option, then call submit_game_action with action_id, action, and a short thought. To auto-pass empty-stack priority windows, submit {\"kind\":\"pass_until\",\"until\":\"phase_end|turn_end|next_stack_change\"} instead of action_index.".to_owned()
+                "Choose the best option, then call submit_game_action with action_id, action, and a short thought. To auto-pass empty-stack priority windows only (never mandatory declarations), submit {\"kind\":\"pass_until\",\"until\":\"phase_end|turn_end|next_stack_change\"} instead of action_index; next_stack_change waits for a new stack object or turn end.".to_owned()
             } else {
-                "Call submit_game_action with action_id and action; thought is optional here. You may also submit {\"kind\":\"pass_until\",\"until\":\"phase_end|turn_end|next_stack_change\"}.".to_owned()
+                "Call submit_game_action with action_id and action; thought is optional here. You may also submit {\"kind\":\"pass_until\",\"until\":\"phase_end|turn_end|next_stack_change\"} (priority windows only; next_stack_change waits for a new stack object or turn end).".to_owned()
             }
         }
         _ if significant => "Choose the best option, then call submit_game_action with action_id, action, and a short thought.".to_owned(),
