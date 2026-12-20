@@ -5,7 +5,7 @@ use agent_knights_core::{
     InvalidAttackersReason, OptionView, PassUntil, PendingGameAction, PriorityActionView, SeatId, TokenConfig, TokenSigner,
 };
 use agent_knights_game::{GameService, GameServiceConfig};
-use agent_knights_mcp::{AgentKnightsMcpServer, dto::*};
+use agent_knights_mcp::{AdminAuthContext, AgentKnightsMcpServer, dto::*};
 use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, EngineOutcome, FakeEngineDriver, FakeEngineStep};
 use agent_knights_thoughts::{ThoughtService, ThoughtServiceConfig};
 use chrono::Duration;
@@ -155,17 +155,20 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
 
     let created = parse(
         server
-            .create_game(Parameters(CreateGameRequest {
-                decks: vec![DECK.to_owned(), DECK.to_owned()],
-                deck_names: None,
-                player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
-                base_seed: Some(7),
-                max_turns: Some(2),
-                message_timeout_ms: Some(1_000),
-                greetings: None,
-                silent_seats: None,
-                table_talk: None,
-            }))
+            .create_game(
+                AdminAuthContext::local(),
+                Parameters(CreateGameRequest {
+                    decks: vec![DECK.to_owned(), DECK.to_owned()],
+                    deck_names: None,
+                    player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
+                    base_seed: Some(7),
+                    max_turns: Some(2),
+                    message_timeout_ms: Some(1_000),
+                    greetings: None,
+                    silent_seats: None,
+                    table_talk: None,
+                }),
+            )
             .await,
     );
     let game_id = created["game_id"].as_str().unwrap().to_owned();
@@ -555,17 +558,20 @@ async fn significant_thoughts_and_redaction() {
 
     let created = parse(
         server
-            .create_game(Parameters(CreateGameRequest {
-                decks: vec![DECK.to_owned(), DECK.to_owned()],
-                player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
-                base_seed: Some(9),
-                max_turns: Some(2),
-                message_timeout_ms: Some(1_000),
-                greetings: None,
-                silent_seats: None,
-                table_talk: None,
-                deck_names: None,
-            }))
+            .create_game(
+                AdminAuthContext::local(),
+                Parameters(CreateGameRequest {
+                    decks: vec![DECK.to_owned(), DECK.to_owned()],
+                    player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
+                    base_seed: Some(9),
+                    max_turns: Some(2),
+                    message_timeout_ms: Some(1_000),
+                    greetings: None,
+                    silent_seats: None,
+                    table_talk: None,
+                    deck_names: None,
+                }),
+            )
             .await,
     );
     let game_id = created["game_id"].as_str().unwrap().to_owned();
@@ -816,17 +822,20 @@ async fn pass_until_and_mechanical_cost_thoughts() {
 
     let created = parse(
         server
-            .create_game(Parameters(CreateGameRequest {
-                decks: vec![DECK.to_owned(), DECK.to_owned()],
-                deck_names: None,
-                player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
-                base_seed: Some(9),
-                max_turns: Some(2),
-                message_timeout_ms: Some(1_000),
-                greetings: None,
-                silent_seats: None,
-                table_talk: None,
-            }))
+            .create_game(
+                AdminAuthContext::local(),
+                Parameters(CreateGameRequest {
+                    decks: vec![DECK.to_owned(), DECK.to_owned()],
+                    deck_names: None,
+                    player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
+                    base_seed: Some(9),
+                    max_turns: Some(2),
+                    message_timeout_ms: Some(1_000),
+                    greetings: None,
+                    silent_seats: None,
+                    table_talk: None,
+                }),
+            )
             .await,
     );
     let game_id = created["game_id"].as_str().unwrap().to_owned();
@@ -914,17 +923,20 @@ async fn rejected_action_returns_retry_choices_without_journaling_thought() {
     ]);
     let created = parse(
         server
-            .create_game(Parameters(CreateGameRequest {
-                decks: vec![DECK.to_owned(), DECK.to_owned()],
-                deck_names: None,
-                player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
-                base_seed: Some(7),
-                max_turns: Some(2),
-                message_timeout_ms: Some(1_000),
-                greetings: None,
-                silent_seats: None,
-                table_talk: None,
-            }))
+            .create_game(
+                AdminAuthContext::local(),
+                Parameters(CreateGameRequest {
+                    decks: vec![DECK.to_owned(), DECK.to_owned()],
+                    deck_names: None,
+                    player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
+                    base_seed: Some(7),
+                    max_turns: Some(2),
+                    message_timeout_ms: Some(1_000),
+                    greetings: None,
+                    silent_seats: None,
+                    table_talk: None,
+                }),
+            )
             .await,
     );
     let game_id = created["game_id"].as_str().unwrap().to_owned();
@@ -990,17 +1002,20 @@ async fn seat_handles_are_compact_scoped_and_leak_checked() {
     let (server, _driver) = test_server();
     let created = parse(
         server
-            .create_game(Parameters(CreateGameRequest {
-                decks: vec![DECK.to_owned(), DECK.to_owned()],
-                deck_names: None,
-                player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
-                base_seed: Some(7),
-                max_turns: Some(2),
-                message_timeout_ms: Some(1_000),
-                greetings: None,
-                silent_seats: None,
-                table_talk: None,
-            }))
+            .create_game(
+                AdminAuthContext::local(),
+                Parameters(CreateGameRequest {
+                    decks: vec![DECK.to_owned(), DECK.to_owned()],
+                    deck_names: None,
+                    player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
+                    base_seed: Some(7),
+                    max_turns: Some(2),
+                    message_timeout_ms: Some(1_000),
+                    greetings: None,
+                    silent_seats: None,
+                    table_talk: None,
+                }),
+            )
             .await,
     );
     let game_id = created["game_id"].as_str().unwrap().to_owned();
@@ -1074,17 +1089,20 @@ async fn seat_handles_are_compact_scoped_and_leak_checked() {
 
     let second = parse(
         server
-            .create_game(Parameters(CreateGameRequest {
-                decks: vec![DECK.to_owned(), DECK.to_owned()],
-                deck_names: None,
-                player_names: None,
-                base_seed: None,
-                max_turns: None,
-                message_timeout_ms: None,
-                greetings: None,
-                silent_seats: None,
-                table_talk: None,
-            }))
+            .create_game(
+                AdminAuthContext::local(),
+                Parameters(CreateGameRequest {
+                    decks: vec![DECK.to_owned(), DECK.to_owned()],
+                    deck_names: None,
+                    player_names: None,
+                    base_seed: None,
+                    max_turns: None,
+                    message_timeout_ms: None,
+                    greetings: None,
+                    silent_seats: None,
+                    table_talk: None,
+                }),
+            )
             .await,
     );
     let second_handle = second["seat_handles"][0].as_str().unwrap().to_owned();

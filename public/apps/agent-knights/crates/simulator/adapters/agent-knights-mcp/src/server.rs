@@ -19,7 +19,7 @@ use rmcp::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::dto::*;
+use crate::{auth::AdminAuthContext, dto::*};
 
 const DEFAULT_UPDATES_TIMEOUT_MS: u64 = 30_000;
 const SERVER_INSTRUCTIONS: &str = include_str!("../prompts/server-instructions.md");
@@ -30,6 +30,7 @@ const SEAT_AGENT_PROMPT: &str = include_str!("../prompts/seat-agent-prompt.md");
 pub struct AgentKnightsMcpServer {
     games: GameService,
     thoughts: ThoughtService,
+    admin_api_key: Option<Arc<str>>,
     prompt_router: PromptRouter<Self>,
 }
 
@@ -164,9 +165,17 @@ impl AgentKnightsMcpServer {
         Self {
             games,
             thoughts,
+            admin_api_key: None,
             prompt_router: Self::prompt_router(),
         }
     }
+
+    pub fn with_admin_api_key(mut self, admin_api_key: impl Into<Arc<str>>) -> Self {
+        self.admin_api_key = Some(admin_api_key.into());
+        self
+    }
+
+    fn require_admin(&self, auth: &AdminAuthContext) -> Result<(), String> { auth.verify(self.admin_api_key.as_deref()) }
 
     fn resolve_seat_token(&self, explicit: Option<String>) -> Result<SeatToken, String> {
         explicit
@@ -231,7 +240,12 @@ impl AgentKnightsMcpServer {
     #[tool(
         description = "Create a live Commander game from deck inputs and return game metadata plus one seat token and one short seat_handle (ak1.…) per seat, a spectator token, and an admin token. Prefer seat_handles in agent prompts and pass one as seat_token; game_id is optional when using a handle. Optional table_talk (off|turn_start|round_boundary|significant_event) controls server-opened message windows; defaults to round_boundary."
     )]
-    pub async fn create_game(&self, Parameters(request): Parameters<CreateGameRequest>) -> Result<String, String> {
+    pub async fn create_game(
+        &self,
+        auth: AdminAuthContext,
+        Parameters(request): Parameters<CreateGameRequest>,
+    ) -> Result<String, String> {
+        self.require_admin(&auth)?;
         let message_timeout = match request.message_timeout_ms {
             Some(milliseconds) => Some(Duration::milliseconds(
                 i64::try_from(milliseconds).map_err(|error| format!("message_timeout_ms too large: {error}"))?,
@@ -281,7 +295,12 @@ impl AgentKnightsMcpServer {
     #[tool(
         description = "Start resuming a persisted running game in the background from its setup and action log; returns progress immediately and, once state is ready, metadata plus fresh seat tokens, short seat_handles, spectator token, and admin token. Poll with get_resume_status."
     )]
-    pub async fn resume_game(&self, Parameters(request): Parameters<ResumeGameRequest>) -> Result<String, String> {
+    pub async fn resume_game(
+        &self,
+        auth: AdminAuthContext,
+        Parameters(request): Parameters<ResumeGameRequest>,
+    ) -> Result<String, String> {
+        self.require_admin(&auth)?;
         let game_id = parse_game_id(&request.game_id)?;
         let status = self.games.resume_game(game_id).await.map_err(|error| error.to_string())?;
         to_toon(&ResumeStatusResponse::from(&status))
@@ -290,7 +309,12 @@ impl AgentKnightsMcpServer {
     #[tool(
         description = "Report progress of a resumed or live game; once state is ready the response includes metadata plus fresh seat tokens, short seat_handles, spectator token, and admin token"
     )]
-    pub async fn get_resume_status(&self, Parameters(request): Parameters<ResumeGameRequest>) -> Result<String, String> {
+    pub async fn get_resume_status(
+        &self,
+        auth: AdminAuthContext,
+        Parameters(request): Parameters<ResumeGameRequest>,
+    ) -> Result<String, String> {
+        self.require_admin(&auth)?;
         let game_id = parse_game_id(&request.game_id)?;
         let status = self.games.resume_status(game_id).await.map_err(|error| error.to_string())?;
         to_toon(&ResumeStatusResponse::from(&status))

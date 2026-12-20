@@ -61,6 +61,17 @@ struct Args {
         default_value = "localhost,127.0.0.1,::1,agentknights.btarr.xyz"
     )]
     mcp_allowed_hosts: Vec<String>,
+    /// Shared bearer token required by admin MCP tools (create_game, resume_game, get_resume_status).
+    #[arg(long, env = "AGENT_KNIGHTS_MCP_API_KEY")]
+    mcp_api_key: Option<String>,
+}
+
+fn require_mcp_api_key(args: &Args) -> Result<&str> {
+    args.mcp_api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("AGENT_KNIGHTS_MCP_API_KEY is required for HTTP MCP (web/all modes)"))
 }
 
 fn http_router(web: &AgentKnightsWeb, mcp: &AgentKnightsMcpServer, args: &Args) -> Router {
@@ -126,7 +137,8 @@ async fn main() -> Result<()> {
             let games = simulator.game_service().clone();
             let thoughts = simulator.thought_service().clone();
             let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());
-            let mcp = AgentKnightsMcpServer::new(games, thoughts);
+            let api_key = require_mcp_api_key(&args)?;
+            let mcp = AgentKnightsMcpServer::new(games, thoughts).with_admin_api_key(api_key);
             let router = http_router(&web, &mcp, &args);
             let listener = tokio::net::TcpListener::bind(&args.web_addr)
                 .await
@@ -145,7 +157,8 @@ async fn main() -> Result<()> {
             let games = simulator.game_service().clone();
             let thoughts = simulator.thought_service().clone();
             let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());
-            let mcp = AgentKnightsMcpServer::new(games, thoughts);
+            let api_key = require_mcp_api_key(&args)?;
+            let mcp = AgentKnightsMcpServer::new(games, thoughts).with_admin_api_key(api_key);
             let router = http_router(&web, &mcp, &args);
             let listener = tokio::net::TcpListener::bind(&args.web_addr)
                 .await

@@ -43,8 +43,11 @@ Nginx uses the wildcard `*.btarr.xyz` Let's Encrypt certificate. The
   and `/opt/agent_knights/.env`. `web` mode serves the embedded React UI,
   HTTP/SSE API, and MCP Streamable HTTP endpoint at `/mcp` without requiring an
   MCP stdio client; `all` mode would exit under systemd because stdin is
-  `/dev/null`. Off-box seat agents connect to
-  `https://agentknights.btarr.xyz/mcp`.
+  `/dev/null`. Off-box agents connect to
+  `https://agentknights.btarr.xyz/mcp`. Admin MCP tools (`create_game`,
+  `resume_game`, `get_resume_status`) require
+  `Authorization: Bearer <AGENT_KNIGHTS_MCP_API_KEY>`; seat/public tools use the
+  normal per-game tokens without the shared bearer header.
 - State is split between Postgres and `/opt/agent_knights/data/`:
     - Postgres database `agent_knights` (role `agent_knights` on `127.0.0.1:5432`) — persisted games, action logs, histories, thoughts, messages; selected via `DATABASE_URL`
     - `cards.json` — Scryfall oracle catalog (~203 MB); synced daily by cron and
@@ -57,6 +60,7 @@ Nginx uses the wildcard `*.btarr.xyz` Let's Encrypt certificate. The
     | ----------------------------------- | ------------------------------ |
     | `AGENT_KNIGHTS_SIGNING_SECRET`      | `AGENT_KNIGHTS_SIGNING_SECRET` |
     | `AGENT_KNIGHTS_PG_PASSWORD`         | (embedded in `DATABASE_URL`)   |
+    | `AGENT_KNIGHTS_MCP_API_KEY`         | `AGENT_KNIGHTS_MCP_API_KEY`    |
     | `AGENT_KNIGHTS_ADMIN_USERNAME`      | `AK_ADMIN_USERNAME`            |
     | `AGENT_KNIGHTS_ADMIN_PASSWORD_HASH` | `AK_ADMIN_PASSWORD_HASH`       |
 
@@ -79,4 +83,6 @@ card catalog, persisted game state, and web/SSE polling load.
 
 Copy `ansible/.env.example` to `ansible/.env` and fill in the values. Ansible
 reads them through the custom `dotenv` lookup plugin; GitHub Actions provides
-the same keys as secrets/vars (see `.github/workflows/btarr_xyz.yml`).
+the same keys as secrets/vars (see `.github/workflows/btarr_xyz.yml`). This is
+also the single local source for `AGENT_KNIGHTS_MCP_API_KEY` used by Zed's
+`agent-knights-remote` context server via `.zed/agent-knights-mcp-header.sh`.

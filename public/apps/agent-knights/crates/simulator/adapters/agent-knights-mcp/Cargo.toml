@@ -12,6 +12,7 @@ agent-knights-core = { path = "../../../shared/agent-knights-core" }
 agent-knights-game = { path = "../../agent-knights-game" }
 agent-knights-thoughts = { path = "../../agent-knights-thoughts" }
 chrono.workspace = true
+http.workspace = true
 rmcp.workspace = true
 schemars.workspace = true
 serde.workspace = true
