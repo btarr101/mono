@@ -83,4 +83,6 @@ card catalog, persisted game state, and web/SSE polling load.
 
 Copy `ansible/.env.example` to `ansible/.env` and fill in the values. Ansible
 reads them through the custom `dotenv` lookup plugin; GitHub Actions provides
-the same keys as secrets/vars (see `.github/workflows/btarr_xyz.yml`).
+the same keys as secrets/vars (see `.github/workflows/btarr_xyz.yml`). This is
+also the single local source for `AGENT_KNIGHTS_MCP_API_KEY` used by Zed's
+`agent-knights-remote` context server via `.zed/agent-knights-mcp-header.sh`.
