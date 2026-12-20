@@ -9,6 +9,7 @@ env:
     THE_PEOPLES_EDH_BRACKET_MOXFIELD_USER_AGENT: "{{ lookup('dotenv', 'THE_PEOPLES_EDH_BRACKET_MOXFIELD_USER_AGENT', file=root ~ '/.env') }}"
     AGENT_KNIGHTS_SIGNING_SECRET: "{{ lookup('dotenv', 'AGENT_KNIGHTS_SIGNING_SECRET', file=root ~ '/.env') }}"
     AGENT_KNIGHTS_PG_PASSWORD: "{{ lookup('dotenv', 'AGENT_KNIGHTS_PG_PASSWORD', file=root ~ '/.env') }}"
+    AGENT_KNIGHTS_MCP_API_KEY: "{{ lookup('dotenv', 'AGENT_KNIGHTS_MCP_API_KEY', file=root ~ '/.env') }}"
     AGENT_KNIGHTS_ADMIN_USERNAME: "{{ lookup('dotenv', 'AGENT_KNIGHTS_ADMIN_USERNAME', file=root ~ '/.env') }}"
     AGENT_KNIGHTS_ADMIN_PASSWORD_HASH: "{{ lookup('dotenv', 'AGENT_KNIGHTS_ADMIN_PASSWORD_HASH', file=root ~ '/.env') }}"
 

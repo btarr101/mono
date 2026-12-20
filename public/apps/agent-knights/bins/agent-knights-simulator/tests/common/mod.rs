@@ -50,6 +50,7 @@ impl McpClient {
             .env("AGENT_KNIGHTS_CARDS_PATH", &cards_json)
             .env("AGENT_KNIGHTS_STORE_PATH", &store_path)
             .env("AGENT_KNIGHTS_SIGNING_SECRET", "smoke-secret")
+            .env("AGENT_KNIGHTS_MCP_API_KEY", "smoke-mcp-key")
             .env("AGENT_KNIGHTS_USER_AGENT", "agent-knights-smoke")
             .env("AK_ADMIN_USERNAME", "admin")
             .env("AK_ADMIN_PASSWORD", "secret")

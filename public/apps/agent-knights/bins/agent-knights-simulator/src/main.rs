@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use agent_knights_core::TokenConfig;
 use agent_knights_mcp::AgentKnightsMcpServer;
@@ -8,7 +8,13 @@ use agent_knights_simulator::{
 };
 use agent_knights_web::AgentKnightsWeb;
 use anyhow::{Context, Result};
-use axum::Router;
+use axum::{
+    Router,
+    extract::{Request, State},
+    http::{StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+};
 use chrono::Duration;
 use clap::{Parser, ValueEnum};
 use rmcp::{ServiceExt, transport::streamable_http_server::StreamableHttpServerConfig};
@@ -61,12 +67,56 @@ struct Args {
         default_value = "localhost,127.0.0.1,::1,agentknights.btarr.xyz"
     )]
     mcp_allowed_hosts: Vec<String>,
+    /// Shared bearer token required by the Streamable HTTP /mcp endpoint.
+    #[arg(long, env = "AGENT_KNIGHTS_MCP_API_KEY")]
+    mcp_api_key: Option<String>,
 }
 
-fn http_router(web: &AgentKnightsWeb, mcp: &AgentKnightsMcpServer, args: &Args) -> Router {
+#[derive(Clone)]
+struct McpAuth {
+    api_key: Arc<str>,
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter().zip(right).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+}
+
+async fn require_mcp_auth(State(auth): State<McpAuth>, request: Request, next: Next) -> Response {
+    let provided = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer ")))
+        .map(str::trim);
+    let authorized = provided.is_some_and(|token| constant_time_eq(token.as_bytes(), auth.api_key.as_bytes()));
+    if authorized {
+        next.run(request).await
+    } else {
+        (StatusCode::UNAUTHORIZED, "missing or invalid Authorization bearer token").into_response()
+    }
+}
+
+fn http_router(web: &AgentKnightsWeb, mcp: &AgentKnightsMcpServer, args: &Args) -> Result<Router> {
+    let api_key = args
+        .mcp_api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("AGENT_KNIGHTS_MCP_API_KEY is required for HTTP MCP (web/all modes)"))?;
     let mcp_service =
         mcp.streamable_http(StreamableHttpServerConfig::default().with_allowed_hosts(args.mcp_allowed_hosts.clone()));
-    web.router().merge(Router::new().route_service("/mcp", mcp_service))
+    let mcp_router = Router::new()
+        .route_service("/mcp", mcp_service)
+        .layer(middleware::from_fn_with_state(
+            McpAuth {
+                api_key: Arc::from(api_key),
+            },
+            require_mcp_auth,
+        ));
+    Ok(web.router().merge(mcp_router))
 }
 
 fn simulator_config(args: &Args) -> Result<SimulatorConfig> {
@@ -127,7 +177,7 @@ async fn main() -> Result<()> {
             let thoughts = simulator.thought_service().clone();
             let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());
             let mcp = AgentKnightsMcpServer::new(games, thoughts);
-            let router = http_router(&web, &mcp, &args);
+            let router = http_router(&web, &mcp, &args)?;
             let listener = tokio::net::TcpListener::bind(&args.web_addr)
                 .await
                 .with_context(|| format!("bind web adapter at {}", args.web_addr))?;
@@ -146,7 +196,7 @@ async fn main() -> Result<()> {
             let thoughts = simulator.thought_service().clone();
             let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());
             let mcp = AgentKnightsMcpServer::new(games, thoughts);
-            let router = http_router(&web, &mcp, &args);
+            let router = http_router(&web, &mcp, &args)?;
             let listener = tokio::net::TcpListener::bind(&args.web_addr)
                 .await
                 .with_context(|| format!("bind web adapter at {}", args.web_addr))?;

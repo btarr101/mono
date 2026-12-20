@@ -8,6 +8,7 @@ use reqwest::{Client, Response, StatusCode};
 use serde_json::{Value, json};
 
 const DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
+const MCP_API_KEY: &str = "smoke-mcp-key";
 
 struct WebServer {
     child: Child,
@@ -30,6 +31,7 @@ impl WebServer {
             .env("AGENT_KNIGHTS_CARDS_PATH", &cards_json)
             .env("AGENT_KNIGHTS_STORE_PATH", temp_dir.join("store.sqlite"))
             .env("AGENT_KNIGHTS_SIGNING_SECRET", "smoke-secret")
+            .env("AGENT_KNIGHTS_MCP_API_KEY", MCP_API_KEY)
             .env("AGENT_KNIGHTS_USER_AGENT", "agent-knights-smoke")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -101,6 +103,7 @@ impl HttpMcp {
         let url = format!("{base}/mcp");
         let response = client
             .post(&url)
+            .header("Authorization", format!("Bearer {MCP_API_KEY}"))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
             .json(&json!({
@@ -127,6 +130,7 @@ impl HttpMcp {
 
         let initialized = client
             .post(&url)
+            .header("Authorization", format!("Bearer {MCP_API_KEY}"))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
             .header("Mcp-Session-Id", &session_id)
@@ -150,6 +154,7 @@ impl HttpMcp {
         let response = self
             .client
             .post(&self.url)
+            .header("Authorization", format!("Bearer {MCP_API_KEY}"))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
             .header("Mcp-Session-Id", &self.session_id)
@@ -171,6 +176,54 @@ impl HttpMcp {
         assert_ne!(result["isError"], Value::Bool(true), "tool {name} failed: {text}");
         toon_format::decode_default(text).unwrap_or_else(|error| panic!("tool {name} returned invalid TOON: {error}: {text}"))
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mcp_endpoint_requires_bearer_api_key() {
+    let server = WebServer::start().await;
+    let url = format!("{}/mcp", server.base);
+    let client = Client::new();
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "auth-test", "version": "0.1.0"}
+        }
+    });
+    let missing = client
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+
+    let wrong = client
+        .post(&url)
+        .header("Authorization", "Bearer wrong-key")
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+
+    let ok = client
+        .post(&url)
+        .header("Authorization", format!("Bearer {MCP_API_KEY}"))
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert!(ok.status().is_success());
 }
 
 #[tokio::test(flavor = "multi_thread")]
