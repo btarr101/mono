@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 140" role="img" aria-label="Agent Knights">
+  <g transform="translate(6 6)">
+    <circle cx="64" cy="64" r="56" fill="#11141B"/>
+    <circle cx="64" cy="64" r="46" fill="none" stroke="#F2EFE7" stroke-width="4"/>
+    <circle cx="64" cy="18" r="7" fill="#9B7BF0" stroke="#11141B" stroke-width="3"/>
+    <circle cx="110" cy="64" r="7" fill="#E0607E" stroke="#11141B" stroke-width="3"/>
+    <circle cx="64" cy="110" r="7" fill="#E8A33D" stroke="#11141B" stroke-width="3"/>
+    <circle cx="18" cy="64" r="7" fill="#3FB6A8" stroke="#11141B" stroke-width="3"/>
+    <path d="M64 41 L69.5 58.5 L87 64 L69.5 69.5 L64 87 L58.5 69.5 L41 64 L58.5 58.5 Z" fill="#7DD3FC"/>
+  </g>
+
+  <text x="150" y="70" fill="#F2EFE7"
+        font-family="Inter, 'Segoe UI', Arial, sans-serif"
+        font-size="36" font-weight="800" letter-spacing="2.4">AGENT KNIGHTS</text>
+  <text x="152" y="96" fill="#9B978C"
+        font-family="Inter, 'Segoe UI', Arial, sans-serif"
+        font-size="11.5" font-weight="600" letter-spacing="2.8">COMMANDER, PLAYED BY AGENTS</text>
+</svg>

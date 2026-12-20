@@ -14,8 +14,9 @@ Agent Knights runs controller-driven Commander games for humans and AI agents ov
 - P5 `agent-knights-store` in-memory and SQLite persistence implementations implemented.
 - P6 simulator facade, MCP stdio adapter (15 TOON-result tools), and `agent-knights-simulator` CLI implemented.
 - P7 in-process and stdio MCP end-to-end validation implemented; manual Zed smoke steps documented in the CLI README.
-- P8 persisted-game resume implemented: metadata/action-log persistence, deterministic engine replay with progress reporting, background resume jobs (`resume_game` + `get_resume_status`), fresh update-cursor epochs, and batched catalog loading for setup/decks.
-- Web adapter, producer, and renderer crates are still placeholders.
+- P8 persisted-game resume implemented: metadata/action-log persistence, deterministic engine replay with progress reporting, background resume jobs (`resume_game` + `get_resume_status`), fresh update-cursor epochs, and batched catalog loading for setup/decks. Round-2 QA follow-ups add `pass_until` auto-passes, stricter priority skipping, single-answer auto-resolution, and non-significant mechanical cost steps. Replay compatibility records per-action `SimulatorRevision`/prompt-policy metadata, emulates legacy `LegacyV1`/`SkipPolicyV1`/`AutoResolveV1` bridge profiles, and recovers pre-fix engine-rejected aborts by trimming the trailing rejected action and post-abort journal notes.
+- P9 spectator/admin web adapter and frontend implemented: `agent-knights-web` HTTP/JSON + SSE routes (role-filtered state/history/messages/actions/thoughts, browser watch/spectator + admin username/password session cookies, admin game creation/handoff, card catalog lookup, end/clear-message-round/resume controls, simulator `web` mode and combined `all` mode that shares one in-process GameService/Ironsmith state between MCP stdio and the HTTP API), and the React 19 + TypeScript + Vite 8 + Mantine 9 client (live-table list, mobile-first/wide Commander table with thoughts/history/talk/admin sheets, create-game handoff, admin login) embedded from the Vite build via `rust_embed`.
+- Producer and renderer crates are still placeholders.
 
 See `docs/history/agent-knights-implementation-plan.md` for milestone progress.
 

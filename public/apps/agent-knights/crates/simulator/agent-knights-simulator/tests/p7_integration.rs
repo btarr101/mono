@@ -83,6 +83,10 @@ fn snapshot_with_hands(seats: usize) -> EngineSnapshot {
                         power: Some(2),
                         toughness: Some(2),
                         counters: Default::default(),
+                        attached_to: None,
+                        attachments: Vec::new(),
+                        buffs: Vec::new(),
+                        command_tax: 0,
                     }],
                     library: Vec::new(),
                 }
@@ -222,6 +226,8 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
             silent_seats: None,
             table_talk: None,
             priority_prompt_policy: None,
+            simulator_revision: None,
+            simulator_revision_segments: None,
         })
         .await
         .unwrap();
@@ -416,6 +422,8 @@ async fn message_timeout_auto_passes_through_facade() {
             silent_seats: None,
             table_talk: None,
             priority_prompt_policy: None,
+            simulator_revision: None,
+            simulator_revision_segments: None,
         })
         .await
         .unwrap();

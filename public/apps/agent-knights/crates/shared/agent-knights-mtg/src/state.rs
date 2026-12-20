@@ -1,10 +1,13 @@
 use std::collections::BTreeMap;
 
-use agent_knights_core::{CommanderDamageView, GameObjectId, GameObjectView, PublicPlayerState, SeatId, ZoneKind, turn_position};
+use agent_knights_core::{
+    AttachmentTargetView, CommanderDamageView, GameObjectId, GameObjectView, PublicPlayerState, SeatId, ZoneKind, turn_position,
+};
 use ironsmith::{
     ObjectId, PlayerId,
     game_state::{GameState, Target},
     mana::ManaSymbol,
+    object::AttachmentTarget,
     zone::Zone,
 };
 
@@ -203,20 +206,51 @@ fn object_view(game: &GameState, id: ObjectId) -> GameObjectView {
             power: None,
             toughness: None,
             counters: BTreeMap::new(),
+            attached_to: None,
+            attachments: Vec::new(),
+            buffs: Vec::new(),
+            command_tax: 0,
         };
     };
 
     let controller = game.controller_of(object);
-    let counters = object
+    let counters: BTreeMap<String, u32> = object
         .counters
         .counts()
         .iter()
         .map(|(counter, count)| (counter.description().into_owned(), *count))
         .collect();
-    let (power, toughness) = if object.zone == Zone::Battlefield {
-        (game.current_power(id), game.current_toughness(id))
+    let characteristics = if object.zone == Zone::Battlefield {
+        game.current_characteristics_shared(id)
     } else {
-        (None, None)
+        None
+    };
+    let (power, toughness) = characteristics
+        .as_ref()
+        .map_or((None, None), |chars| (chars.power, chars.toughness));
+    let (attached_to, attachments, buffs) = if object.zone == Zone::Battlefield {
+        let attached_to = object.attached_to.map(|target| match target {
+            AttachmentTarget::Object(target) => AttachmentTargetView::Object {
+                object_id: GameObjectId::from_raw(target.0),
+            },
+            AttachmentTarget::Player(player) => AttachmentTargetView::Player {
+                seat: SeatId::from_index(player.index()),
+            },
+        });
+        let attachments = object
+            .attachments
+            .iter()
+            .map(|attached| GameObjectId::from_raw(attached.0))
+            .collect();
+        let buffs = object_buffs(object, characteristics.as_deref());
+        (attached_to, attachments, buffs)
+    } else {
+        (None, Vec::new(), Vec::new())
+    };
+    let command_tax = if object.zone == Zone::Command && game.is_commander(id) {
+        game.commander_cast_count(id).saturating_mul(2)
+    } else {
+        0
     };
 
     GameObjectView {
@@ -233,7 +267,44 @@ fn object_view(game: &GameState, id: ObjectId) -> GameObjectView {
         power,
         toughness,
         counters,
+        attached_to,
+        attachments,
+        buffs,
+        command_tax,
     }
+}
+
+fn object_buffs(
+    object: &ironsmith::object::Object,
+    characteristics: Option<&ironsmith::continuous::CalculatedCharacteristics>,
+) -> Vec<String> {
+    let Some(characteristics) = characteristics else {
+        return Vec::new();
+    };
+    let mut buffs = Vec::new();
+    if let (Some(power), Some(toughness), Some(base_power), Some(base_toughness)) = (
+        characteristics.power,
+        characteristics.toughness,
+        characteristics.base_power,
+        characteristics.base_toughness,
+    ) {
+        let (counter_power, counter_toughness) = object.pt_counter_deltas();
+        let power_delta = i128::from(power) - i128::from(base_power) - counter_power;
+        let toughness_delta = i128::from(toughness) - i128::from(base_toughness) - counter_toughness;
+        if power_delta != 0 || toughness_delta != 0 {
+            buffs.push(format!("{power_delta:+}/{toughness_delta:+}"));
+        }
+    }
+    for label in characteristics.ability_labels.iter() {
+        if object.ability_labels.iter().any(|printed| printed == label) {
+            continue;
+        }
+        let text = label.lines().next().unwrap_or(label).trim();
+        if !text.is_empty() && text.len() <= 80 && !buffs.iter().any(|buff| buff == text) {
+            buffs.push(text.to_owned());
+        }
+    }
+    buffs
 }
 
 fn zone_kind(zone: Zone) -> ZoneKind {
@@ -301,6 +372,85 @@ fn player_name(game: &GameState, player: PlayerId) -> String {
 }
 
 fn object_name(game: &GameState, id: ObjectId) -> Option<String> { game.object(id).map(|object| object.name.to_string()) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn definition(name: &str, text: &str) -> ironsmith::CardDefinition {
+        ironsmith_registry::compile_to_runtime_definition(name, text.to_owned(), false).expect("compile test card")
+    }
+
+    fn creature(game: &mut GameState, name: &str, owner: PlayerId, zone: Zone) -> ObjectId {
+        let definition = definition(name, "Type: Creature\nPower/Toughness: 2/2");
+        game.create_object_from_definition(&definition, owner, zone)
+    }
+
+    #[test]
+    fn snapshot_exposes_attachments_and_commander_tax() {
+        let mut game = GameState::new(vec!["Alice".to_owned(), "Bob".to_owned()], 40);
+        let alice = PlayerId(0);
+
+        let commander = creature(&mut game, "Commander", alice, Zone::Command);
+        game.set_as_commander(commander, alice);
+        game.record_commander_cast_from_command_zone(commander);
+
+        let host = creature(&mut game, "Host", alice, Zone::Battlefield);
+        game.create_object_from_definition(
+            &definition("Anthem", "Type: Enchantment\nCreatures you control get +1/+1."),
+            alice,
+            Zone::Battlefield,
+        );
+        game.refresh_continuous_state().expect("refresh continuous state");
+        let equipment = game.create_object_from_definition(&definition("Equipment", "Type: Artifact"), alice, Zone::Battlefield);
+        let aura = game.create_object_from_definition(&definition("Player Aura", "Type: Enchantment"), alice, Zone::Battlefield);
+        game.object_mut(equipment).unwrap().attached_to = Some(AttachmentTarget::Object(host));
+        game.object_mut(host).unwrap().attachments.push(equipment);
+        game.object_mut(aura).unwrap().attached_to = Some(AttachmentTarget::Player(alice));
+
+        let snapshot = snapshot(&game);
+        let commander_view = snapshot.players[0]
+            .public
+            .command_zone
+            .iter()
+            .find(|object| object.object_id == GameObjectId::from_raw(commander.0))
+            .expect("commander in command zone");
+        assert_eq!(commander_view.command_tax, 2);
+
+        let host_view = snapshot
+            .battlefield
+            .iter()
+            .find(|object| object.object_id == GameObjectId::from_raw(host.0))
+            .expect("host on battlefield");
+        assert_eq!(host_view.attachments, vec![GameObjectId::from_raw(equipment.0)]);
+        assert_eq!((host_view.power, host_view.toughness), (Some(3), Some(3)));
+        assert_eq!(host_view.buffs, vec!["+1/+1".to_owned()]);
+
+        let equipment_view = snapshot
+            .battlefield
+            .iter()
+            .find(|object| object.object_id == GameObjectId::from_raw(equipment.0))
+            .expect("equipment on battlefield");
+        assert_eq!(
+            equipment_view.attached_to,
+            Some(AttachmentTargetView::Object {
+                object_id: GameObjectId::from_raw(host.0),
+            })
+        );
+
+        let aura_view = snapshot
+            .battlefield
+            .iter()
+            .find(|object| object.object_id == GameObjectId::from_raw(aura.0))
+            .expect("aura on battlefield");
+        assert_eq!(
+            aura_view.attached_to,
+            Some(AttachmentTargetView::Player {
+                seat: SeatId::from_index(0)
+            })
+        );
+    }
+}
 
 fn engine_target(game: &GameState, target: Target) -> EngineTarget {
     match target {

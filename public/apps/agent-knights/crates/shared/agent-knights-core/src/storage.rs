@@ -9,7 +9,7 @@ use crate::{
     metadata::{GameListPage, GameMetadata},
     pagination::{ListGamesRequest, MessagePageRequest, ThoughtPageRequest},
     scope::SeatScope,
-    setup::GameSetup,
+    setup::{GameSetup, PriorityPromptPolicy, SimulatorRevision},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,6 +19,11 @@ pub struct CommittedGameAction {
     pub seat: SeatId,
     pub payload: GameActionPayload,
     pub committed_at: DateTime<Utc>,
+    /// Simulator bridge revision that produced this action; `None` for logs
+    /// written before revision tracking.
+    pub simulator_revision: Option<SimulatorRevision>,
+    /// Prompt policy active when this action was accepted; `None` for old logs.
+    pub priority_prompt_policy: Option<PriorityPromptPolicy>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +40,9 @@ pub trait GameStore: Send + Sync {
     fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError>;
 
     fn game_actions(&self, game_id: GameId) -> Result<Vec<CommittedGameAction>, CoreError>;
+
+    /// Remove a single committed action (legacy recovery of a trailing rejected action).
+    fn remove_game_action(&self, game_id: GameId, action_id: GameActionId) -> Result<(), CoreError>;
 
     fn game_record(&self, game_id: GameId) -> Result<Option<GameRecord>, CoreError>;
 

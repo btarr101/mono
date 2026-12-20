@@ -6,6 +6,7 @@ use agent_knights_mtg::sync_oracle_cards;
 use agent_knights_simulator::{
     DEFAULT_DECK_IMPORTER_USER_AGENT, DEFAULT_MAX_TURNS, DEFAULT_MESSAGE_TIMEOUT_SECONDS, Simulator, SimulatorConfig, StoreConfig,
 };
+use agent_knights_web::AgentKnightsWeb;
 use anyhow::{Context, Result};
 use chrono::Duration;
 use clap::{Parser, ValueEnum};
@@ -17,11 +18,14 @@ const DEFAULT_TOKEN_TTL_SECONDS: i64 = 86_400;
 enum RunMode {
     #[default]
     Server,
+    Web,
+    /// MCP over stdio + web adapter over HTTP, sharing one in-process GameService/ThoughtService.
+    All,
     SyncCards,
 }
 
 #[derive(Debug, Parser)]
-#[command(version, about = "Agent Knights local simulator and MCP stdio server")]
+#[command(version, about = "Agent Knights local simulator, MCP stdio server, and web adapter")]
 struct Args {
     #[arg(value_enum, default_value_t = RunMode::default())]
     mode: RunMode,
@@ -45,6 +49,8 @@ struct Args {
     message_timeout_ms: u64,
     #[arg(long, env = "AGENT_KNIGHTS_USER_AGENT", default_value = DEFAULT_DECK_IMPORTER_USER_AGENT)]
     user_agent: String,
+    #[arg(long, env = "AGENT_KNIGHTS_WEB_ADDR", default_value = "127.0.0.1:8787")]
+    web_addr: String,
 }
 
 fn simulator_config(args: &Args) -> Result<SimulatorConfig> {
@@ -93,6 +99,48 @@ async fn main() -> Result<()> {
             simulator.shutdown();
             wait_result.context("wait for MCP client")?;
             Ok(())
+        }
+        RunMode::Web => {
+            let config = simulator_config(&args)?;
+            let simulator = Simulator::from_config(config).context("start simulator")?;
+            let web = AgentKnightsWeb::new(simulator.game_service().clone(), simulator.thought_service().clone());
+            let listener = tokio::net::TcpListener::bind(&args.web_addr)
+                .await
+                .with_context(|| format!("bind web adapter at {}", args.web_addr))?;
+            eprintln!("agent-knights web listening on http://{}", args.web_addr);
+            let result = web.serve(listener).await.context("serve web adapter");
+            simulator.shutdown();
+            result
+        }
+        RunMode::All => {
+            let config = simulator_config(&args)?;
+            let simulator = Simulator::from_config(config).context("start simulator")?;
+            let games = simulator.game_service().clone();
+            let thoughts = simulator.thought_service().clone();
+            let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());
+            let listener = tokio::net::TcpListener::bind(&args.web_addr)
+                .await
+                .with_context(|| format!("bind web adapter at {}", args.web_addr))?;
+            eprintln!(
+                "agent-knights combined service: MCP on stdio, web on http://{}",
+                args.web_addr
+            );
+            let mut web_task = tokio::spawn(async move { web.serve(listener).await });
+            let mcp = AgentKnightsMcpServer::new(games, thoughts);
+            let service = mcp.serve(rmcp::transport::stdio()).await.context("serve MCP over stdio")?;
+            let outcome = tokio::select! {
+                wait = service.waiting() => {
+                    web_task.abort();
+                    wait.context("wait for MCP client").map(|_| ())
+                }
+                joined = &mut web_task => match joined {
+                    Ok(Ok(())) => Ok(()),
+                    Ok(Err(error)) => Err(anyhow::Error::new(error).context("serve web adapter")),
+                    Err(error) => Err(anyhow::Error::new(error).context("join web adapter task")),
+                },
+            };
+            simulator.shutdown();
+            outcome
         }
         RunMode::SyncCards => {
             let report = sync_oracle_cards(&args.cards_path, &args.user_agent)

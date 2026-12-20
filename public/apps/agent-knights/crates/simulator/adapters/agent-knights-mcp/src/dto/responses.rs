@@ -292,6 +292,24 @@ impl From<&AttackTargetView> for AttackTargetViewDto {
 }
 
 #[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AttachmentTargetDto {
+    Object { object_id: u64 },
+    Player { seat: usize },
+}
+
+impl From<&AttachmentTargetView> for AttachmentTargetDto {
+    fn from(target: &AttachmentTargetView) -> Self {
+        match target {
+            AttachmentTargetView::Object { object_id } => AttachmentTargetDto::Object {
+                object_id: object_id.raw(),
+            },
+            AttachmentTargetView::Player { seat } => AttachmentTargetDto::Player { seat: seat.index() },
+        }
+    }
+}
+
+#[derive(Serialize)]
 pub struct GameObjectViewDto {
     pub object_id: u64,
     pub name: String,
@@ -306,6 +324,10 @@ pub struct GameObjectViewDto {
     pub power: Option<i32>,
     pub toughness: Option<i32>,
     pub counters: BTreeMap<String, u32>,
+    pub attached_to: Option<AttachmentTargetDto>,
+    pub attachments: Vec<u64>,
+    pub buffs: Vec<String>,
+    pub command_tax: u32,
 }
 
 impl From<&GameObjectView> for GameObjectViewDto {
@@ -324,6 +346,10 @@ impl From<&GameObjectView> for GameObjectViewDto {
             power: object.power,
             toughness: object.toughness,
             counters: object.counters.clone(),
+            attached_to: object.attached_to.as_ref().map(AttachmentTargetDto::from),
+            attachments: object.attachments.iter().map(|object_id| object_id.raw()).collect(),
+            buffs: object.buffs.clone(),
+            command_tax: object.command_tax,
         }
     }
 }
@@ -975,6 +1001,9 @@ pub struct PendingGameActionDto {
 }
 
 fn significant_hint(choices: &GameActionChoices) -> bool {
+    if choices.is_mechanical_cost() {
+        return false;
+    }
     match choices {
         GameActionChoices::ManaPayment { .. } => false,
         GameActionChoices::Priority { actions } => !actions.iter().all(|action| action.kind == "pass_priority"),
@@ -995,8 +1024,8 @@ fn significant_hint(choices: &GameActionChoices) -> bool {
     }
 }
 
-fn submission_template(choices: &GameActionChoices, significant: bool) -> serde_json::Value {
-    let mut template = match choices {
+fn submission_template(choices: &GameActionChoices) -> serde_json::Value {
+    let template = match choices {
         GameActionChoices::Priority { .. } => serde_json::json!({"action_index": "<index into choices.actions>"}),
         GameActionChoices::Boolean { .. } => serde_json::json!({"kind":"boolean","value":"<true|false>"}),
         GameActionChoices::Number { .. } => serde_json::json!({"kind":"number","value":"<u32 within min..max>"}),
@@ -1038,14 +1067,6 @@ fn submission_template(choices: &GameActionChoices, significant: bool) -> serde_
             "ability_index":null
         }),
     };
-    if significant {
-        if let Some(object) = template.as_object_mut() {
-            object.insert(
-                "message".to_owned(),
-                serde_json::json!("<optional 1-2 sentence public political table talk>"),
-            );
-        }
-    }
     template
 }
 
@@ -1054,9 +1075,14 @@ fn next_step(choices: &GameActionChoices, significant: bool) -> String {
         GameActionChoices::ManaPayment { .. } => {
             "Mana is auto-paid when unambiguous; if prompted this is a real choice. Submit action auto or confirm/cancel/activate.".to_owned()
         }
-        _ if significant => {
-            "Choose the best option, then call submit_game_action with action_id, action, and a short thought; optional message attaches 1-2 sentences of political table talk.".to_owned()
+        GameActionChoices::Priority { actions } if actions.iter().any(|action| action.kind == "pass_priority") => {
+            if significant {
+                "Choose the best option, then call submit_game_action with action_id, action, and a short thought. To auto-pass empty-stack priority windows, submit {\"kind\":\"pass_until\",\"until\":\"phase_end|turn_end|next_stack_change\"} instead of action_index.".to_owned()
+            } else {
+                "Call submit_game_action with action_id and action; thought is optional here. You may also submit {\"kind\":\"pass_until\",\"until\":\"phase_end|turn_end|next_stack_change\"}.".to_owned()
+            }
         }
+        _ if significant => "Choose the best option, then call submit_game_action with action_id, action, and a short thought.".to_owned(),
         _ => "Call submit_game_action with action_id and action; thought is optional here.".to_owned(),
     }
 }
@@ -1069,7 +1095,7 @@ impl From<&PendingGameAction> for PendingGameActionDto {
             seat: seat_index(action.seat),
             prompt: action.prompt.clone(),
             significant,
-            submission_template: submission_template(&action.choices, significant),
+            submission_template: submission_template(&action.choices),
             next_step: next_step(&action.choices, significant),
             choices: GameActionChoicesDto::from(&action.choices),
         }
@@ -1257,8 +1283,6 @@ impl From<&SubmissionOutcome> for SubmissionOutcomeDto {
 pub struct SubmitGameActionResponse {
     pub outcome: SubmissionOutcomeDto,
     pub view: GameStateViewDto,
-    pub message: Option<GameMessageDto>,
-    pub message_error: Option<String>,
 }
 
 #[derive(Serialize)]

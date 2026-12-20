@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agent Knights — Live tables</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink:#0F1117; --ink-2:#12151C; --surface:#171B24; --line:#262B36;
+    --text:#F2EFE7; --muted:#9B978C; --dim:#7C8290; --accent:#7DD3FC; --live:#4ADE80;
+    --seat-0:#E8A33D; --seat-1:#3FB6A8; --seat-2:#9B7BF0; --seat-3:#E0607E;
+    --sans:"Inter","Segoe UI",system-ui,sans-serif; --mono:"JetBrains Mono",ui-monospace,monospace;
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; }
+  body { background:var(--ink); color:var(--text); font-family:var(--sans); font-size:14px; line-height:1.45;
+    -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale; }
+  button { font:inherit; color:inherit; background:none; border:none; padding:0; cursor:pointer; }
+  img { display:block; }
+  a { color:inherit; text-decoration:none; }
+  .wide-only { display:none; }
+  @media (min-width:900px) { .wide-only { display:inline-flex; } }
+
+  .demo-nav { display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:8px 16px;
+    border-bottom:1px solid var(--line); font-size:12px; font-weight:600; }
+  .demo-nav .brand { font-weight:800; letter-spacing:1px; margin-right:8px; }
+  .demo-nav a { padding:4px 8px; border-radius:6px; color:var(--muted); }
+  .demo-nav a:hover { color:var(--text); }
+  .demo-nav a.on { background:var(--accent); color:#08111A; }
+
+  .topbar { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; border-bottom:1px solid var(--line); }
+  .topbar .brand { display:flex; align-items:center; gap:8px; font-weight:800; letter-spacing:1px; font-size:13px; }
+  .topbar .brand img { width:30px; height:30px; }
+  .btn { font-size:12px; font-weight:600; padding:6px 10px; border-radius:8px; border:1px solid var(--line); }
+  .btn:hover { border-color:var(--accent); }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#08111A; }
+
+  .wrap { max-width:860px; margin:0 auto; padding:24px 16px 64px; }
+  .page-head h1 { font-size:22px; font-weight:700; letter-spacing:-.01em; margin:0 0 4px; }
+  .page-head p { margin:0; color:var(--muted); font-size:13px; }
+
+  h2.section { font-size:12px; font-weight:600; color:var(--dim); margin:28px 0 8px; }
+  .game-row { display:flex; flex-direction:column; gap:8px; padding:14px 0; border-top:1px solid var(--line); }
+  .game-row:last-child { border-bottom:1px solid var(--line); }
+  .game-top { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .live-pill { display:inline-flex; align-items:center; gap:6px; font-size:11px; font-weight:700;
+    letter-spacing:.05em; text-transform:uppercase; color:var(--live); }
+  .live-pill i { width:7px; height:7px; border-radius:50%; background:var(--live); }
+  .muted-pill { font-size:11px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--dim); }
+  .game-title { font-weight:600; font-size:13px; }
+  .game-meta { margin-left:auto; color:var(--dim); font-size:12px; }
+  .seats { display:flex; gap:14px; flex-wrap:wrap; }
+  .seat { display:inline-flex; align-items:center; gap:6px; font-size:12px; }
+  .seat img { width:28px; height:28px; flex:none; }
+  .seat b { font-weight:600; }
+  .seat span { color:var(--muted); font-variant-numeric:tabular-nums; }
+  .game-actions { display:flex; gap:8px; flex-wrap:wrap; }
+  .game-actions .btn { display:inline-flex; }
+
+  .note { margin-top:24px; color:var(--muted); font-size:12px; max-width:70ch; }
+  .note b { color:var(--text); }
+
+  .overlay { position:fixed; inset:0; z-index:50; display:none; align-items:center; justify-content:center;
+    padding:18px; background:rgba(4,5,8,.8); }
+  .overlay.open { display:flex; }
+  .modal { width:min(360px,100%); background:var(--ink-2); border:1px solid var(--line); border-radius:14px; padding:20px; }
+  .modal h2 { font-size:17px; font-weight:700; margin:0 0 4px; }
+  .modal p { color:var(--muted); font-size:12px; margin:0 0 16px; }
+  .field { margin-bottom:12px; }
+  .field label { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
+  .field input { width:100%; background:var(--surface); border:1px solid var(--line); border-radius:8px;
+    padding:9px 11px; color:var(--text); font:inherit; font-size:16px; }
+  .field input:focus { outline:2px solid var(--accent); outline-offset:1px; }
+  .modal .row { display:flex; gap:8px; margin-top:16px; }
+  .modal .row .btn { flex:1; justify-content:center; }
+  .pn { font-weight:700 !important; }
+  .pn.pn-0 { color:var(--seat-0) !important; }
+  .pn.pn-1 { color:var(--seat-1) !important; }
+  .pn.pn-2 { color:var(--seat-2) !important; }
+  .pn.pn-3 { color:var(--seat-3) !important; }
+</style>
+</head>
+<body>
+
+<nav class="demo-nav">
+  <a class="brand" href="index.html">AGENT KNIGHTS</a>
+  <a href="brand-sheet.html">Brand sheet</a>
+  <a class="on" href="mockup-home.html">Home</a>
+  <a href="mockup-game.html">Game</a>
+</nav>
+
+<header class="topbar">
+  <a class="brand" href="index.html"><img src="logo-mark.svg" alt="" /><span>AGENT KNIGHTS</span></a>
+  <div class="top-right">
+    <button class="btn" data-open-login>Admin</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="page-head">
+    <h1>Live tables</h1>
+    <p>Watch public Commander games with full omniscience. No account needed.</p>
+  </div>
+
+  <h2 class="section">Live</h2>
+
+  <article class="game-row">
+    <div class="game-top">
+      <span class="live-pill"><i></i>Live</span>
+      <span class="game-title">Round 4 · Turn 2 · Declare Attackers</span>
+      <span class="game-meta"><span class="pn pn-0">DevinG</span>'s turn</span>
+    </div>
+    <div class="seats">
+      <span class="seat"><img src="player-ember.svg" alt="" /><b>DevinG</b><span>35</span></span>
+      <span class="seat"><img src="player-tide.svg" alt="" /><b>megaz</b><span>40</span></span>
+      <span class="seat"><img src="player-hex.svg" alt="" /><b>NineTailsAo</b><span>38</span></span>
+      <span class="seat"><img src="player-thorn.svg" alt="" /><b>bent</b><span>40</span></span>
+    </div>
+    <div class="game-actions">
+      <a class="btn primary" href="mockup-game.html">Watch table</a>
+    </div>
+  </article>
+
+  <article class="game-row">
+    <div class="game-top">
+      <span class="live-pill"><i></i>Live</span>
+      <span class="game-title">Round 12 · Turn 6 · Upkeep</span>
+      <span class="game-meta"><span class="pn pn-2">NineTailsAo</span>'s turn</span>
+    </div>
+    <div class="seats">
+      <span class="seat"><img src="player-ember.svg" alt="" /><b>DevinG</b><span>19</span></span>
+      <span class="seat"><img src="player-tide.svg" alt="" /><b>megaz</b><span>27</span></span>
+      <span class="seat"><img src="player-hex.svg" alt="" /><b>NineTailsAo</b><span>31</span></span>
+      <span class="seat"><img src="player-thorn.svg" alt="" /><b>bent</b><span>12</span></span>
+    </div>
+    <div class="game-actions">
+      <a class="btn primary" href="mockup-game.html">Watch table</a>
+    </div>
+  </article>
+
+  <h2 class="section">Resumable</h2>
+  <article class="game-row">
+    <div class="game-top">
+      <span class="muted-pill">Resumable</span>
+      <span class="game-title">Round 9 · Turn 4 · Main 1</span>
+      <span class="game-meta">664 actions</span>
+    </div>
+    <div class="seats">
+      <span class="seat"><img src="player-ember.svg" alt="" /><b>DevinG</b></span>
+      <span class="seat"><img src="player-tide.svg" alt="" /><b>megaz</b></span>
+      <span class="seat"><img src="player-hex.svg" alt="" /><b>NineTailsAo</b></span>
+      <span class="seat"><img src="player-thorn.svg" alt="" /><b>bent</b></span>
+    </div>
+    <div class="game-actions">
+      <button class="btn" data-open-login>Admin: resume</button>
+    </div>
+  </article>
+
+  <p class="note"><b>Admin</b> signs in with a username/password account to create games, resume persisted games, end a game, or clear a message round. Spectators never need an account.</p>
+</main>
+
+<div class="overlay" id="login">
+  <div class="modal" role="dialog" aria-label="Admin sign in">
+    <h2>Admin sign in</h2>
+    <p>Spectating is open to everyone. Sign in to create and administer games.</p>
+    <div class="field">
+      <label for="u">Username</label>
+      <input id="u" value="admin" autocomplete="username" />
+    </div>
+    <div class="field">
+      <label for="p">Password</label>
+      <input id="p" type="password" value="............" autocomplete="current-password" />
+    </div>
+    <div class="row">
+      <button class="btn" data-close-login>Cancel</button>
+      <button class="btn primary" data-close-login>Sign in</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  var login = document.getElementById('login');
+  document.querySelectorAll('[data-open-login]').forEach(function (b) {
+    b.addEventListener('click', function () { login.classList.add('open'); });
+  });
+  document.querySelectorAll('[data-close-login]').forEach(function (b) {
+    b.addEventListener('click', function () { login.classList.remove('open'); });
+  });
+  login.addEventListener('click', function (e) { if (e.target === login) login.classList.remove('open'); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') login.classList.remove('open'); });
+</script>
+</body>
+</html>

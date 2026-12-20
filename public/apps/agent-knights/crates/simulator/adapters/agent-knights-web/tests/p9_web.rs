@@ -1,0 +1,841 @@
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration as StdDuration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use agent_knights_core::prelude::*;
+use agent_knights_game::SeatHandle;
+use agent_knights_mtg::{EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep, RawGameEvent};
+use agent_knights_simulator::{Simulator, SimulatorConfig, StoreConfig};
+use agent_knights_web::{AdminAuth, AgentKnightsWeb};
+use axum::{
+    body::Body,
+    http::{Request, StatusCode, header},
+    response::Response,
+};
+use chrono::Duration;
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+const DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
+const SIGNING_SECRET: &[u8] = b"web-test-secret";
+
+fn fixture_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../shared/agent-knights-mtg/tests/fixtures/cards_small.json")
+}
+
+fn config(store: StoreConfig) -> SimulatorConfig {
+    SimulatorConfig::new(fixture_path())
+        .with_token_config(TokenConfig::new(
+            "agent-knights",
+            SIGNING_SECRET.to_vec(),
+            Duration::seconds(3600),
+        ))
+        .with_store(store)
+        .with_default_max_turns(5)
+        .with_default_message_timeout(Duration::seconds(30))
+}
+
+fn setup() -> GameSetup {
+    GameSetup {
+        decks: vec![DECK.to_owned(), DECK.to_owned()],
+        deck_names: None,
+        player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
+        base_seed: Some(7),
+        max_turns: Some(5),
+        message_timeout: None,
+        greetings: None,
+        silent_seats: None,
+        table_talk: None,
+        priority_prompt_policy: None,
+        simulator_revision: None,
+        simulator_revision_segments: None,
+    }
+}
+
+fn boolean_action(seat: SeatId) -> PendingGameAction {
+    PendingGameAction::new(
+        GameActionId::new(),
+        seat,
+        GameActionChoices::Boolean {
+            description: "Accept?".to_owned(),
+            can_accept: true,
+            source: None,
+            source_name: None,
+        },
+    )
+}
+
+fn raw_event(kind: &str, actor: SeatId, summary: &str) -> RawGameEvent {
+    RawGameEvent {
+        turn: 1,
+        kind: kind.to_owned(),
+        actor: Some(actor),
+        object: Some(summary.to_owned()),
+        source: None,
+        summary: summary.to_owned(),
+    }
+}
+
+fn snapshot_with_hands(seats: usize) -> EngineSnapshot {
+    EngineSnapshot {
+        round: 1,
+        turn: 1,
+        phase: "main1".to_owned(),
+        step: None,
+        active_seat: Some(SeatId::from_index(0)),
+        priority_seat: Some(SeatId::from_index(0)),
+        players: (0..seats)
+            .map(|index| {
+                let seat = SeatId::from_index(index);
+                EnginePlayer {
+                    public: PublicPlayerState {
+                        seat,
+                        player_name: format!("Player {}", index + 1),
+                        life: 40,
+                        hand_size: 1,
+                        library_size: 1,
+                        graveyard: Vec::new(),
+                        exile: Vec::new(),
+                        command_zone: Vec::new(),
+                        poison_counters: 0,
+                        commander_damage: Vec::new(),
+                    },
+                    hand: vec![GameObjectView {
+                        object_id: GameObjectId::from_raw(index as u64 * 10 + 1),
+                        name: format!("Seat {index} Secret"),
+                        zone: ZoneKind::Hand,
+                        owner: seat,
+                        controller: seat,
+                        tapped: false,
+                        face_down: false,
+                        is_commander: false,
+                        mana_cost: None,
+                        type_line: "Creature".to_owned(),
+                        power: Some(2),
+                        toughness: Some(2),
+                        counters: Default::default(),
+                        attached_to: None,
+                        attachments: Vec::new(),
+                        buffs: Vec::new(),
+                        command_tax: 0,
+                    }],
+                    library: vec![GameObjectView {
+                        object_id: GameObjectId::from_raw(index as u64 * 10 + 2),
+                        name: format!("Seat {index} Top"),
+                        zone: ZoneKind::Library,
+                        owner: seat,
+                        controller: seat,
+                        tapped: false,
+                        face_down: false,
+                        is_commander: false,
+                        mana_cost: None,
+                        type_line: "Land".to_owned(),
+                        power: None,
+                        toughness: None,
+                        counters: Default::default(),
+                        attached_to: None,
+                        attachments: Vec::new(),
+                        buffs: Vec::new(),
+                        command_tax: 0,
+                    }],
+                }
+            })
+            .collect(),
+        battlefield: Vec::new(),
+        stack: Vec::new(),
+        combat: None,
+    }
+}
+
+fn temp_db_path(label: &str) -> PathBuf {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    std::env::temp_dir().join(format!("agent-knights-web-{label}-{}-{nanos}.sqlite", std::process::id()))
+}
+
+fn cleanup_db(path: &Path) {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut os = path.as_os_str().to_owned();
+        os.push(suffix);
+        let _ = std::fs::remove_file(PathBuf::from(os));
+    }
+}
+
+struct WebEnv {
+    simulator: Simulator,
+    web: AgentKnightsWeb,
+}
+
+fn web_env(steps: Vec<FakeEngineStep>) -> WebEnv {
+    let driver = Arc::new(FakeEngineDriver::new(steps));
+    let simulator = Simulator::with_engine_driver(config(StoreConfig::Memory), driver).expect("simulator");
+    let web = AgentKnightsWeb::new(simulator.game_service().clone(), simulator.thought_service().clone());
+    WebEnv { simulator, web }
+}
+
+fn web_env_with_admin(steps: Vec<FakeEngineStep>, username: &str, password: &str) -> WebEnv {
+    let driver = Arc::new(FakeEngineDriver::new(steps));
+    let simulator = Simulator::with_engine_driver(config(StoreConfig::Memory), driver).expect("simulator");
+    let auth = AdminAuth::from_plain_password(username, password);
+    let web = AgentKnightsWeb::with_admin_auth(simulator.game_service().clone(), simulator.thought_service().clone(), auth);
+    WebEnv { simulator, web }
+}
+
+fn post_json(uri: &str, body: Value) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(serde_json::to_vec(&body).unwrap()))
+        .unwrap()
+}
+
+fn with_cookie(mut request: Request<Body>, cookie: &str) -> Request<Body> {
+    request
+        .headers_mut()
+        .insert(header::COOKIE, header::HeaderValue::from_str(cookie).unwrap());
+    request
+}
+
+fn with_header(mut request: Request<Body>, name: &str, value: &str) -> Request<Body> {
+    request.headers_mut().insert(
+        header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+        header::HeaderValue::from_str(value).unwrap(),
+    );
+    request
+}
+
+fn cookie_value(response: &Response, name: &str) -> String {
+    for value in response.headers().get_all(header::SET_COOKIE) {
+        let raw = value.to_str().unwrap();
+        if let Some(rest) = raw.strip_prefix(&format!("{name}=")) {
+            return rest.split(';').next().unwrap().to_owned();
+        }
+    }
+    panic!("missing Set-Cookie {name}");
+}
+
+async fn wait_for_pending(seat: &SeatHandle) -> PendingGameAction {
+    let mut stream = seat.subscribe_updates(None).unwrap();
+    loop {
+        let batch = stream.next().await.expect("update stream closed");
+        for event in batch.events {
+            if let UpdateEvent::GameActionPending(action) = event {
+                return action;
+            }
+        }
+    }
+}
+
+async fn send(web: &AgentKnightsWeb, request: Request<Body>) -> Response {
+    web.router().oneshot(request).await.expect("request failed")
+}
+
+fn request(method: &str, uri: &str, token: Option<&str>) -> Request<Body> {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(token) = token {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    builder.body(Body::empty()).expect("request")
+}
+
+fn get(uri: &str, token: Option<&str>) -> Request<Body> { request("GET", uri, token) }
+
+fn post(uri: &str, token: Option<&str>) -> Request<Body> { request("POST", uri, token) }
+
+async fn json_body(response: Response) -> Value {
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("read body");
+    serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("invalid JSON ({error}): {}", String::from_utf8_lossy(&bytes)))
+}
+
+async fn get_json(web: &AgentKnightsWeb, request: Request<Body>) -> (StatusCode, Value) {
+    let response = send(web, request).await;
+    let status = response.status();
+    (status, json_body(response).await)
+}
+
+#[tokio::test]
+async fn static_assets_health_and_cors() {
+    let env = web_env(Vec::new());
+
+    let dist_built = Path::new(env!("CARGO_MANIFEST_DIR")).join("client/dist/index.html").exists();
+    if dist_built {
+        for path in ["/", "/index.html", "/games/example"] {
+            let response = send(&env.web, get(path, None)).await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let actual = response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            assert!(actual.starts_with("text/html"), "{path}: {actual}");
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            assert!(String::from_utf8_lossy(&bytes).contains("<div id=\"root\"></div>"), "{path}");
+        }
+        let response = send(&env.web, get("/assets/missing.js", None)).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    } else {
+        let response = send(&env.web, get("/", None)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "client/dist is not built in this checkout"
+        );
+    }
+    let response = send(&env.web, get("/api/not-a-route", None)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let response = send(&env.web, get("/api/health", None)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_body(response).await, json!({"ok": true}));
+
+    let cors_request = Request::builder()
+        .method("GET")
+        .uri("/api/health")
+        .header(header::ORIGIN, "http://example.com")
+        .body(Body::empty())
+        .unwrap();
+    let response = send(&env.web, cors_request).await;
+    assert_eq!(
+        response
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|value| value.to_str().ok()),
+        Some("*")
+    );
+}
+
+#[tokio::test]
+async fn role_matrix_filters_state_history_messages_actions_and_thoughts() {
+    let env = web_env(vec![
+        FakeEngineStep::Events {
+            events: vec![
+                raw_event("Cast", SeatId::from_index(0), "Cast: Sol Ring"),
+                raw_event("Draw", SeatId::from_index(0), "Draw: Seat 0 Top"),
+            ],
+        },
+        FakeEngineStep::Decision {
+            action: boolean_action(SeatId::from_index(0)),
+            snapshot: Some(snapshot_with_hands(2)),
+        },
+    ]);
+    let created = env.simulator.game_service().create_game(setup()).await.unwrap();
+    let game_id = created.metadata.game_id.to_string();
+    let seat0 = created.seat_tokens[0].as_str();
+    let seat1 = created.seat_tokens[1].as_str();
+    let spectator = created.spectator_token.as_str();
+    let admin = created.admin_token.as_str();
+
+    let seat0_handle = created.game.seat(&created.seat_tokens[0]).unwrap();
+    wait_for_pending(&seat0_handle).await;
+    env.simulator
+        .thought_service()
+        .journal(&created.seat_tokens[0])
+        .unwrap()
+        .record("secret plan".to_owned())
+        .unwrap();
+    seat0_handle.send_message("hello table".to_owned()).unwrap();
+
+    for (token, expected) in [
+        (None, json!({"role": "public", "seat": null})),
+        (Some(seat0), json!({"role": "seat", "seat": 0})),
+        (Some(seat1), json!({"role": "seat", "seat": 1})),
+        (Some(spectator), json!({"role": "spectator", "seat": null})),
+        (Some(admin), json!({"role": "admin", "seat": null})),
+    ] {
+        let (status, body) = get_json(&env.web, get(&format!("/api/games/{game_id}/viewer"), token)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, expected);
+    }
+
+    let (status, public_state) = get_json(&env.web, get(&format!("/api/games/{game_id}/state"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(public_state["view"], "public");
+    assert!(!public_state.to_string().contains("Seat 0 Secret"));
+    assert!(!public_state.to_string().contains("Seat 0 Top"));
+
+    let (status, seat_state) = get_json(&env.web, get(&format!("/api/games/{game_id}/state"), Some(seat0))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(seat_state["view"], "seat");
+    assert_eq!(seat_state["state"]["seat"], 0);
+    assert_eq!(seat_state["state"]["hand"][0]["name"], "Seat 0 Secret");
+    assert!(!seat_state.to_string().contains("Seat 1 Secret"));
+
+    for token in [spectator, admin] {
+        let (status, full_state) = get_json(&env.web, get(&format!("/api/games/{game_id}/state"), Some(token))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(full_state["view"], "full");
+        assert_eq!(full_state["state"]["hidden"].as_array().unwrap().len(), 2);
+        assert_eq!(full_state["state"]["seed"], 7);
+        assert!(full_state.to_string().contains("Seat 0 Secret"));
+        assert!(full_state.to_string().contains("Seat 1 Top"));
+    }
+
+    let (status, public_history) = get_json(&env.web, get(&format!("/api/games/{game_id}/history"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        public_history["total"], 1,
+        "only public cast events belong to the public view"
+    );
+    assert_eq!(public_history["events"][0]["payload"]["summary"], "Cast: Sol Ring");
+
+    let (status, seat0_history) = get_json(&env.web, get(&format!("/api/games/{game_id}/history"), Some(seat0))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(seat0_history["total"], 3, "seat sees its draw and thought");
+    assert!(seat0_history.to_string().contains("Draw: Seat 0 Top"));
+    assert!(seat0_history.to_string().contains("secret plan"));
+
+    let (status, seat1_history) = get_json(&env.web, get(&format!("/api/games/{game_id}/history"), Some(seat1))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(seat1_history["total"], 1);
+
+    for token in [spectator, admin] {
+        let (status, history) = get_json(&env.web, get(&format!("/api/games/{game_id}/history"), Some(token))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(history["total"], 3);
+    }
+
+    let (status, messages) = get_json(&env.web, get(&format!("/api/games/{game_id}/messages"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(messages["messages"][0]["text"], "hello table");
+    assert_eq!(messages["round"]["current_responder"], 1);
+
+    for token in [None, Some(spectator), Some(admin)] {
+        let (status, _) = get_json(&env.web, get(&format!("/api/games/{game_id}/actions"), token)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{token:?}");
+    }
+    let (status, actions) = get_json(&env.web, get(&format!("/api/games/{game_id}/actions"), Some(seat0))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(actions["state"], "pending");
+    let (status, actions) = get_json(&env.web, get(&format!("/api/games/{game_id}/actions"), Some(seat1))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(actions["state"], "message_pending");
+
+    let (status, _) = get_json(&env.web, get("/api/thoughts", None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = get_json(&env.web, get("/api/thoughts", Some(spectator))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, thoughts) = get_json(&env.web, get("/api/thoughts", Some(seat0))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(thoughts["thoughts"][0]["text"], "secret plan");
+    let (status, thoughts) = get_json(&env.web, get("/api/thoughts", Some(seat1))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(thoughts["thoughts"].as_array().unwrap().len(), 0);
+
+    let (status, _) = get_json(&env.web, get(&format!("/api/games/{game_id}/state"), Some("not-a-token"))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let other = web_env(Vec::new());
+    let other_created = other.simulator.game_service().create_game(setup()).await.unwrap();
+    let foreign_seat = other_created.seat_tokens[0].as_str();
+    let (status, _) = get_json(&env.web, get(&format!("/api/games/{game_id}/state"), Some(foreign_seat))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = get_json(&env.web, get(&format!("/api/games/{game_id}/history"), Some(foreign_seat))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn pagination_covers_game_list_history_and_messages() {
+    let env = web_env(vec![
+        FakeEngineStep::Events {
+            events: vec![
+                raw_event("Cast", SeatId::from_index(0), "Cast: Sol Ring"),
+                raw_event("Cast", SeatId::from_index(1), "Cast: Arcane Signet"),
+            ],
+        },
+        FakeEngineStep::Decision {
+            action: boolean_action(SeatId::from_index(0)),
+            snapshot: Some(snapshot_with_hands(2)),
+        },
+    ]);
+
+    let mut created_games = Vec::new();
+    for _ in 0..3 {
+        created_games.push(env.simulator.game_service().create_game(setup()).await.unwrap());
+    }
+
+    let (status, page) = get_json(&env.web, get("/api/games?limit=1", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["total"], 3);
+    assert_eq!(page["games"].as_array().unwrap().len(), 1);
+    assert_eq!(page["next_offset"], 1);
+
+    let (status, page) = get_json(&env.web, get("/api/games?offset=2&limit=1", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["games"].as_array().unwrap().len(), 1);
+    assert_eq!(page["next_offset"], Value::Null);
+
+    let game = &created_games[0];
+    let game_id = game.metadata.game_id.to_string();
+    let seat0_handle = game.game.seat(&game.seat_tokens[0]).unwrap();
+    wait_for_pending(&seat0_handle).await;
+    seat0_handle.send_message("first".to_owned()).unwrap();
+    game.game.seat(&game.seat_tokens[1]).unwrap().pass_message_priority().unwrap();
+
+    let (status, history) = get_json(&env.web, get(&format!("/api/games/{game_id}/history?limit=1"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(history["events"].as_array().unwrap().len(), 1);
+    assert_eq!(history["next_offset"], 1);
+
+    let (status, history) = get_json(&env.web, get(&format!("/api/games/{game_id}/history?offset=1&limit=1"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(history["events"].as_array().unwrap().len(), 1);
+    assert_eq!(history["next_offset"], Value::Null);
+
+    let (status, messages) = get_json(
+        &env.web,
+        get(
+            &format!("/api/games/{game_id}/messages?limit=1"),
+            Some(game.seat_tokens[0].as_str()),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(messages["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(messages["messages"][0]["text"], "first");
+}
+
+#[tokio::test]
+async fn admin_controls_require_admin_and_apply() {
+    let env = web_env(vec![FakeEngineStep::Decision {
+        action: boolean_action(SeatId::from_index(0)),
+        snapshot: Some(snapshot_with_hands(2)),
+    }]);
+    let created = env.simulator.game_service().create_game(setup()).await.unwrap();
+    let game_id = created.metadata.game_id.to_string();
+    let seat0_token = created.seat_tokens[0].as_str();
+    let spectator = created.spectator_token.as_str();
+    let admin = created.admin_token.as_str();
+    let seat0_handle = created.game.seat(&created.seat_tokens[0]).unwrap();
+    wait_for_pending(&seat0_handle).await;
+
+    let other = env.simulator.game_service().create_game(setup()).await.unwrap();
+    let other_admin = other.admin_token.as_str();
+
+    let end_uri = format!("/api/games/{game_id}/admin/end");
+    let clear_uri = format!("/api/games/{game_id}/admin/clear-message-round");
+
+    for uri in [&end_uri, &clear_uri] {
+        for (token, expected) in [
+            (None, StatusCode::UNAUTHORIZED),
+            (Some("not-a-token"), StatusCode::UNAUTHORIZED),
+            (Some(seat0_token), StatusCode::FORBIDDEN),
+            (Some(spectator), StatusCode::FORBIDDEN),
+            (Some(other_admin), StatusCode::FORBIDDEN),
+        ] {
+            let (status, _) = get_json(&env.web, post(uri, token)).await;
+            assert_eq!(status, expected, "{uri} {token:?}");
+        }
+    }
+
+    let (status, body) = get_json(&env.web, post(&clear_uri, Some(admin))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["cleared_round_id"], Value::Null);
+
+    seat0_handle.send_message("hello table".to_owned()).unwrap();
+    let (status, body) = get_json(&env.web, post(&clear_uri, Some(admin))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["cleared_round_id"].is_string());
+    let (status, messages) = get_json(&env.web, get(&format!("/api/games/{game_id}/messages"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(messages["round"], Value::Null);
+
+    let (status, body) = get_json(&env.web, post(&end_uri, Some(admin))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], true);
+
+    let (status, metadata) = get_json(&env.web, get(&format!("/api/games/{game_id}"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(metadata["status"], "aborted");
+    assert_eq!(metadata["error"], "ended by admin");
+
+    let (status, _) = get_json(&env.web, post(&end_uri, Some(admin))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn events_stream_update_and_reject_bad_tokens() {
+    let env = web_env(vec![FakeEngineStep::Decision {
+        action: boolean_action(SeatId::from_index(0)),
+        snapshot: Some(snapshot_with_hands(2)),
+    }]);
+    let created = env.simulator.game_service().create_game(setup()).await.unwrap();
+    let game_id = created.metadata.game_id.to_string();
+    wait_for_pending(&created.game.seat(&created.seat_tokens[0]).unwrap()).await;
+
+    let events_uri = format!("/api/games/{game_id}/events");
+    let (status, _) = get_json(&env.web, get(&events_uri, Some("not-a-token"))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let response = send(&env.web, get(&events_uri, Some(created.spectator_token.as_str()))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let content_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert!(content_type.starts_with("text/event-stream"), "{content_type}");
+
+    let mut stream = response.into_body().into_data_stream();
+    let chunk = tokio::time::timeout(StdDuration::from_secs(2), stream.next())
+        .await
+        .expect("sse chunk timed out")
+        .expect("sse stream ended")
+        .expect("sse chunk error");
+    let text = String::from_utf8_lossy(&chunk);
+    assert!(text.contains("event: update"), "{text}");
+    assert!(text.contains("\"metadata\""), "{text}");
+    assert!(text.contains("\"state\""), "{text}");
+    assert!(text.contains("\"messages\""), "{text}");
+}
+
+#[tokio::test]
+async fn admin_resume_persisted_game_reports_progress_and_tokens() {
+    let path = temp_db_path("resume");
+    let driver = Arc::new(FakeEngineDriver::new(vec![FakeEngineStep::Decision {
+        action: boolean_action(SeatId::from_index(0)),
+        snapshot: Some(snapshot_with_hands(2)),
+    }]));
+
+    let first = Simulator::with_engine_driver(config(StoreConfig::Sqlite(path.clone())), driver.clone()).unwrap();
+    let created = first.game_service().create_game(setup()).await.unwrap();
+    let game_id = created.metadata.game_id.to_string();
+    let admin_token = created.admin_token.as_str().to_owned();
+    let old_seat_token = created.seat_tokens[0].as_str().to_owned();
+    wait_for_pending(&created.game.seat(&created.seat_tokens[0]).unwrap()).await;
+    first.shutdown();
+    drop(first);
+
+    let second = Simulator::with_engine_driver(config(StoreConfig::Sqlite(path.clone())), driver).unwrap();
+    let web = AgentKnightsWeb::new(second.game_service().clone(), second.thought_service().clone());
+
+    let (status, listed) = get_json(&web, get("/api/games", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["total"], 1);
+    assert_eq!(listed["games"][0]["game_id"], game_id);
+
+    let (status, metadata) = get_json(&web, get(&format!("/api/games/{game_id}"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(metadata["status"], "running");
+
+    let (status, _) = get_json(&web, get(&format!("/api/games/{game_id}/state"), Some(&old_seat_token))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "persisted game is not live before resume");
+
+    let resume_uri = format!("/api/games/{game_id}/resume");
+    let (status, _) = get_json(&web, get(&resume_uri, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = get_json(&web, get(&resume_uri, Some(&old_seat_token))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = get_json(&web, post(&resume_uri, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = get_json(&web, get(&resume_uri, Some(&admin_token))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "no resume job has started yet");
+
+    let (status, body) = get_json(&web, post(&resume_uri, Some(&admin_token))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(matches!(body["state"].as_str(), Some("resuming" | "ready")), "{body}");
+
+    let deadline = Instant::now() + StdDuration::from_secs(5);
+    let ready = loop {
+        let (status, status_body) = get_json(&web, get(&resume_uri, Some(&admin_token))).await;
+        assert_eq!(status, StatusCode::OK);
+        if status_body["state"] == "ready" {
+            break status_body;
+        }
+        assert_ne!(status_body["state"], "failed", "{status_body}");
+        assert!(Instant::now() < deadline, "resume timed out: {status_body}");
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    };
+    assert_eq!(ready["progress_percent"], 100);
+    assert_eq!(ready["metadata"]["game_id"], game_id);
+    assert_eq!(ready["seat_tokens"].as_array().unwrap().len(), 2);
+    assert!(ready["spectator_token"].is_string());
+    assert!(ready["admin_token"].is_string());
+
+    let resumed_seat = ready["seat_tokens"][0].as_str().unwrap();
+    let (status, state) = get_json(&web, get(&format!("/api/games/{game_id}/state"), Some(resumed_seat))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(state["view"], "seat");
+    assert_eq!(state["state"]["hand"][0]["name"], "Seat 0 Secret");
+
+    second.shutdown();
+    drop(second);
+    cleanup_db(&path);
+}
+
+#[tokio::test]
+async fn watch_session_admin_login_creation_and_handoff() {
+    let env = web_env_with_admin(
+        vec![FakeEngineStep::Decision {
+            action: boolean_action(SeatId::from_index(0)),
+            snapshot: Some(snapshot_with_hands(2)),
+        }],
+        "admin",
+        "secret",
+    );
+    let created = env.simulator.game_service().create_game(setup()).await.unwrap();
+    let game_id = created.metadata.game_id.to_string();
+    wait_for_pending(&created.game.seat(&created.seat_tokens[0]).unwrap()).await;
+
+    // Anonymous watch sets an HttpOnly spectator cookie and unlocks the omniscient view.
+    let response = send(&env.web, post(&format!("/api/games/{game_id}/watch"), None)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .any(|value| value.to_str().unwrap().contains("HttpOnly"))
+    );
+    let watch_cookie = format!("ak_token={}", cookie_value(&response, "ak_token"));
+    let (status, state) = get_json(
+        &env.web,
+        with_cookie(get(&format!("/api/games/{game_id}/state"), None), &watch_cookie),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(state["view"], "full");
+    assert!(state.to_string().contains("Seat 0 Secret"));
+    let (status, viewer) = get_json(
+        &env.web,
+        with_cookie(get(&format!("/api/games/{game_id}/viewer"), None), &watch_cookie),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(viewer["role"], "spectator");
+
+    // Auth me/login/logout.
+    let (status, me) = get_json(&env.web, get("/api/auth/me", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me, json!({"admin": false, "username": null}));
+
+    let (status, _) = get_json(
+        &env.web,
+        post_json("/api/auth/login", json!({"username": "admin", "password": "wrong"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let response = send(
+        &env.web,
+        post_json("/api/auth/login", json!({"username": "admin", "password": "secret"})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let login_cookie = format!("ak_admin_session={}", cookie_value(&response, "ak_admin_session"));
+    assert_eq!(json_body(response).await, json!({"admin": true, "username": "admin"}));
+
+    let (status, me) = get_json(&env.web, with_cookie(get("/api/auth/me", None), &login_cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me, json!({"admin": true, "username": "admin"}));
+
+    // Admin session reads the full view and gates mutations on X-AK-Admin.
+    let (status, admin_state) = get_json(
+        &env.web,
+        with_cookie(get(&format!("/api/games/{game_id}/state"), None), &login_cookie),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(admin_state["view"], "full");
+
+    let handoff_uri = format!("/api/games/{game_id}/admin/handoff");
+    let (status, handoff) = get_json(&env.web, with_cookie(get(&handoff_uri, None), &login_cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(handoff["seat_tokens"].as_array().unwrap().len(), 2);
+
+    let resume_uri = format!("/api/games/{game_id}/resume");
+    let (status, resume) = get_json(&env.web, with_cookie(get(&resume_uri, None), &login_cookie)).await;
+    assert_eq!(status, StatusCode::OK, "admin session GETs do not need the CSRF header");
+    assert_eq!(resume["state"], "ready");
+
+    let clear_uri = format!("/api/games/{game_id}/admin/clear-message-round");
+    let (status, _) = get_json(&env.web, with_cookie(post(&clear_uri, None), &login_cookie)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "session mutations require X-AK-Admin");
+    let (status, cleared) = get_json(
+        &env.web,
+        with_header(with_cookie(post(&clear_uri, None), &login_cookie), "x-ak-admin", "1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cleared["ok"], true);
+
+    // Create game through the admin session; core spectator/admin tokens are never returned.
+    let create_request = with_header(
+        with_cookie(
+            post_json(
+                "/api/games",
+                json!({
+                    "decks": [DECK, DECK],
+                    "player_names": ["One", "Two"],
+                    "table_talk": "off",
+                    "max_turns": 5
+                }),
+            ),
+            &login_cookie,
+        ),
+        "x-ak-admin",
+        "1",
+    );
+    let response = send(&env.web, create_request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let created_body = json_body(response).await;
+    assert!(created_body["game_id"].is_string());
+    assert_eq!(created_body["seat_tokens"].as_array().unwrap().len(), 2);
+    assert!(created_body.get("spectator_token").is_none());
+    assert!(created_body.get("admin_token").is_none());
+    let new_game_id = created_body["game_id"].as_str().unwrap();
+    let (status, detail) = get_json(&env.web, get(&format!("/api/games/{new_game_id}"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["live"], true);
+    assert_eq!(detail["seat_lives"].as_array().unwrap().len(), 2);
+    let (status, listed) = get_json(&env.web, get("/api/games", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let listed_entry = listed["games"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["game_id"] == new_game_id)
+        .expect("created game in list");
+    assert_eq!(listed_entry["live"], true);
+    assert_eq!(listed_entry["seat_lives"].as_array().unwrap().len(), 2);
+
+    // Logout destroys the session server-side and clears the cookie.
+    let response = send(&env.web, with_cookie(post("/api/auth/logout", None), &login_cookie)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .any(|value| value.to_str().unwrap().starts_with("ak_admin_session=;"))
+    );
+    let (status, me) = get_json(&env.web, with_cookie(get("/api/auth/me", None), &login_cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["admin"], false);
+}
+
+#[tokio::test]
+async fn card_lookup_reads_catalog() {
+    let env = web_env(Vec::new());
+    let response = send(&env.web, get("/api/cards/Isamaru%2C%20Hound%20of%20Konda", None)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let card = json_body(response).await;
+    assert_eq!(card["name"], "Isamaru, Hound of Konda");
+    assert_eq!(card["mana_cost"], "{W}");
+    assert_eq!(card["type_line"], "Legendary Creature — Dog");
+    assert_eq!(card["power"], "2");
+
+    let response = send(&env.web, get("/api/cards/savannah%20lions", None)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_body(response).await["name"], "Savannah Lions");
+
+    let response = send(&env.web, get("/api/cards/Not%20A%20Card", None)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}

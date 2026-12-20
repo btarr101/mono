@@ -1,4 +1,4 @@
-use chrono::Duration;
+use chrono::{DateTime, Duration, Utc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TableTalkMode {
@@ -27,6 +27,91 @@ pub enum PriorityPromptPolicy {
 
 impl PriorityPromptPolicy {
     pub const CURRENT: Self = Self::SkipEmptyStackPasses;
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            PriorityPromptPolicy::Legacy => "legacy",
+            PriorityPromptPolicy::SkipEmptyStackPasses => "skip_empty_stack_passes",
+        }
+    }
+
+    pub fn parse(label: &str) -> Option<Self> {
+        match label {
+            "legacy" => Some(PriorityPromptPolicy::Legacy),
+            "skip_empty_stack_passes" => Some(PriorityPromptPolicy::SkipEmptyStackPasses),
+            _ => None,
+        }
+    }
+}
+
+/// Behavioral revision of the simulator decision bridge that produced committed
+/// actions.
+///
+/// Replay uses the revision recorded with each action to emulate the bridge
+/// behavior that produced it instead of assuming current prompt/auto-resolve
+/// behavior. Bump this whenever a bridge change would change which decisions
+/// are surfaced or auto-resolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum SimulatorRevision {
+    /// Original bridge: prompt every surfaceable decision; no skip policy;
+    /// no single-answer auto-resolution.
+    #[default]
+    LegacyV1,
+    /// `49858c9`: `PriorityPromptPolicy` with the first skip rules, still no
+    /// single-answer auto-resolution.
+    SkipPolicyV1,
+    /// `9ca11ce`+: single-answer auto-resolution, expanded skip rules, and
+    /// `pass_until` auto-pass windows.
+    AutoResolveV1,
+    /// `AutoResolveV1` plus Ironsmith bounded priority-menu analysis (with a
+    /// proof budget) instead of exact payment proof search. Exact menus can
+    /// stall for seconds on a fresh main phase with an unaffordable commander
+    /// or spell, so new games use the bounded menu while older logs replay
+    /// under the revision that produced their action indexes.
+    BoundedMenuV1,
+}
+
+impl SimulatorRevision {
+    pub const CURRENT: Self = Self::BoundedMenuV1;
+    pub const ALL: [Self; 4] = [Self::LegacyV1, Self::SkipPolicyV1, Self::AutoResolveV1, Self::BoundedMenuV1];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            SimulatorRevision::LegacyV1 => "legacy_v1",
+            SimulatorRevision::SkipPolicyV1 => "skip_policy_v1",
+            SimulatorRevision::AutoResolveV1 => "auto_resolve_v1",
+            SimulatorRevision::BoundedMenuV1 => "bounded_menu_v1",
+        }
+    }
+
+    pub fn parse(label: &str) -> Option<Self> {
+        match label {
+            "legacy_v1" => Some(SimulatorRevision::LegacyV1),
+            "skip_policy_v1" => Some(SimulatorRevision::SkipPolicyV1),
+            "auto_resolve_v1" => Some(SimulatorRevision::AutoResolveV1),
+            "bounded_menu_v1" => Some(SimulatorRevision::BoundedMenuV1),
+            _ => None,
+        }
+    }
+
+    pub const fn uses_bounded_menu(self) -> bool {
+        match self {
+            SimulatorRevision::BoundedMenuV1 => true,
+            SimulatorRevision::LegacyV1 | SimulatorRevision::SkipPolicyV1 | SimulatorRevision::AutoResolveV1 => false,
+        }
+    }
+}
+
+impl std::fmt::Display for SimulatorRevision {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { formatter.write_str(self.label()) }
+}
+
+impl std::str::FromStr for SimulatorRevision {
+    type Err = String;
+
+    fn from_str(label: &str) -> Result<Self, Self::Err> {
+        Self::parse(label).ok_or_else(|| format!("unknown simulator revision '{label}'"))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,8 +132,165 @@ pub struct GameSetup {
     /// Priority prompt policy for this game; `None` on old persisted setups
     /// means `Legacy`.
     pub priority_prompt_policy: Option<PriorityPromptPolicy>,
+    /// Simulator bridge revision for games created by this build; `None` on
+    /// old persisted setups is inferred from `priority_prompt_policy`.
+    pub simulator_revision: Option<SimulatorRevision>,
+    /// Explicit revision/profile segments for unversioned legacy action logs.
+    /// Each segment applies from `from_action_index` (0-based committed action
+    /// index) until the next segment.
+    pub simulator_revision_segments: Option<Vec<SimulatorRevisionSegment>>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SimulatorRevisionSegment {
+    pub from_action_index: usize,
+    pub simulator_revision: SimulatorRevision,
+    pub priority_prompt_policy: Option<PriorityPromptPolicy>,
+}
+
+/// Legacy action logs predate per-action revision tracking. These cutoffs map
+/// unversioned actions to the bridge revision that was current when they were
+/// committed during the pre-versioning dev session (commit times in UTC):
+/// `49858c9` landed at 02:15:18Z and `9ca11ce` landed at 03:26:38Z.
+const LEGACY_SKIP_POLICY_CUTOFF_UNIX: i64 = 1_797_732_918;
+const LEGACY_AUTO_RESOLVE_CUTOFF_UNIX: i64 = 1_797_737_198;
 
 impl GameSetup {
     pub fn resolved_priority_prompt_policy(&self) -> PriorityPromptPolicy { self.priority_prompt_policy.unwrap_or_default() }
+
+    pub fn resolved_simulator_revision(&self) -> SimulatorRevision {
+        self.simulator_revision.unwrap_or_else(|| match self.priority_prompt_policy {
+            // Games created after the skip policy landed used single-answer
+            // auto-resolution from the next revision onward. Games with no
+            // persisted policy predate both features.
+            Some(PriorityPromptPolicy::SkipEmptyStackPasses) => SimulatorRevision::AutoResolveV1,
+            _ => SimulatorRevision::LegacyV1,
+        })
+    }
+
+    /// Resolve the bridge revision and prompt policy for an unversioned legacy
+    /// action. Explicit segments win; otherwise the pre-versioning dev cutoff
+    /// schedule applies.
+    pub fn resolve_legacy_action(
+        &self,
+        action_index: usize,
+        committed_at: DateTime<Utc>,
+    ) -> (SimulatorRevision, PriorityPromptPolicy) {
+        if let Some(segments) = &self.simulator_revision_segments {
+            if let Some(segment) = segments
+                .iter()
+                .filter(|segment| segment.from_action_index <= action_index)
+                .max_by_key(|segment| segment.from_action_index)
+            {
+                let policy = segment
+                    .priority_prompt_policy
+                    .unwrap_or_else(|| match segment.simulator_revision {
+                        SimulatorRevision::LegacyV1 => PriorityPromptPolicy::Legacy,
+                        SimulatorRevision::SkipPolicyV1 => PriorityPromptPolicy::SkipEmptyStackPasses,
+                        SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 => {
+                            self.resolved_priority_prompt_policy()
+                        }
+                    });
+                return (segment.simulator_revision, policy);
+            }
+        }
+        let unix = committed_at.timestamp();
+        if unix < LEGACY_SKIP_POLICY_CUTOFF_UNIX {
+            (SimulatorRevision::LegacyV1, PriorityPromptPolicy::Legacy)
+        } else if unix < LEGACY_AUTO_RESOLVE_CUTOFF_UNIX {
+            (SimulatorRevision::SkipPolicyV1, self.resolved_priority_prompt_policy())
+        } else {
+            (SimulatorRevision::AutoResolveV1, self.resolved_priority_prompt_policy())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn legacy_setup(policy: Option<PriorityPromptPolicy>) -> GameSetup {
+        GameSetup {
+            decks: Vec::new(),
+            deck_names: None,
+            player_names: None,
+            base_seed: None,
+            max_turns: None,
+            message_timeout: None,
+            greetings: None,
+            silent_seats: None,
+            table_talk: None,
+            priority_prompt_policy: policy,
+            simulator_revision: None,
+            simulator_revision_segments: None,
+        }
+    }
+
+    fn at(raw: &str) -> DateTime<Utc> { DateTime::parse_from_rfc3339(raw).unwrap().with_timezone(&Utc) }
+
+    #[test]
+    fn legacy_unversioned_actions_use_explicit_revision_cutoffs() {
+        let setup = legacy_setup(None);
+        assert_eq!(
+            setup.resolve_legacy_action(0, at("2026-12-20T01:08:45Z")),
+            (SimulatorRevision::LegacyV1, PriorityPromptPolicy::Legacy)
+        );
+        assert_eq!(
+            setup.resolve_legacy_action(243, at("2026-12-20T02:23:21Z")),
+            (SimulatorRevision::SkipPolicyV1, PriorityPromptPolicy::Legacy)
+        );
+        assert_eq!(
+            setup.resolve_legacy_action(532, at("2026-12-20T03:30:00Z")),
+            (SimulatorRevision::AutoResolveV1, PriorityPromptPolicy::Legacy)
+        );
+
+        let skip_setup = legacy_setup(Some(PriorityPromptPolicy::SkipEmptyStackPasses));
+        assert_eq!(
+            skip_setup.resolve_legacy_action(243, at("2026-12-20T02:23:21Z")),
+            (SimulatorRevision::SkipPolicyV1, PriorityPromptPolicy::SkipEmptyStackPasses)
+        );
+    }
+
+    #[test]
+    fn bounded_menu_revision_round_trips_and_keeps_legacy_cutoffs_old() {
+        assert_eq!(SimulatorRevision::CURRENT, SimulatorRevision::BoundedMenuV1);
+        assert_eq!(
+            SimulatorRevision::parse(SimulatorRevision::BoundedMenuV1.label()),
+            Some(SimulatorRevision::BoundedMenuV1)
+        );
+        assert!(SimulatorRevision::BoundedMenuV1.uses_bounded_menu());
+        assert!(!SimulatorRevision::AutoResolveV1.uses_bounded_menu());
+
+        let setup = legacy_setup(Some(PriorityPromptPolicy::SkipEmptyStackPasses));
+        assert_eq!(setup.resolved_simulator_revision(), SimulatorRevision::AutoResolveV1);
+        assert_eq!(
+            setup.resolve_legacy_action(532, at("2026-12-20T03:30:00Z")),
+            (SimulatorRevision::AutoResolveV1, PriorityPromptPolicy::SkipEmptyStackPasses)
+        );
+    }
+
+    #[test]
+    fn explicit_revision_segments_override_legacy_cutoffs() {
+        let mut setup = legacy_setup(None);
+        setup.simulator_revision_segments = Some(vec![
+            SimulatorRevisionSegment {
+                from_action_index: 0,
+                simulator_revision: SimulatorRevision::LegacyV1,
+                priority_prompt_policy: Some(PriorityPromptPolicy::Legacy),
+            },
+            SimulatorRevisionSegment {
+                from_action_index: 10,
+                simulator_revision: SimulatorRevision::SkipPolicyV1,
+                priority_prompt_policy: None,
+            },
+        ]);
+        assert_eq!(
+            setup.resolve_legacy_action(9, at("2026-12-20T02:23:21Z")),
+            (SimulatorRevision::LegacyV1, PriorityPromptPolicy::Legacy)
+        );
+        assert_eq!(
+            setup.resolve_legacy_action(10, at("2026-12-20T02:23:21Z")),
+            (SimulatorRevision::SkipPolicyV1, PriorityPromptPolicy::SkipEmptyStackPasses)
+        );
+    }
 }

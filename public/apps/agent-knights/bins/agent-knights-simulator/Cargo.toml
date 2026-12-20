@@ -16,6 +16,7 @@ agent-knights-core = { path = "../../crates/shared/agent-knights-core" }
 agent-knights-mcp = { path = "../../crates/simulator/adapters/agent-knights-mcp" }
 agent-knights-mtg = { path = "../../crates/shared/agent-knights-mtg" }
 agent-knights-simulator = { path = "../../crates/simulator/agent-knights-simulator" }
+agent-knights-web = { path = "../../crates/simulator/adapters/agent-knights-web" }
 anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true
@@ -24,5 +25,6 @@ rmcp.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+reqwest.workspace = true
 serde_json.workspace = true
 toon-format.workspace = true

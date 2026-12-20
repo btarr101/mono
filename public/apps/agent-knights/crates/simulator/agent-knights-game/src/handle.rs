@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use agent_knights_core::{
     CoreError, GameActionId, GameActionPayload, GameActionsView, GameMessage, GameMetadata, GameStateView, HistoryPage,
-    HistoryPageRequest, MessagePage, MessagePageRequest, MessageRoundView, SeatId, SeatToken, SubmissionOutcome, Token,
-    TokenRole, UpdateCursor, ViewerRole,
+    HistoryPageRequest, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundView, SeatId, SeatToken, SubmissionOutcome,
+    Token, TokenRole, UpdateCursor, ViewerRole,
 };
 
 use crate::{
@@ -114,6 +114,12 @@ pub struct AdminHandle {
 
 impl AdminHandle {
     pub fn state(&self) -> GameResult<GameStateView> { self.game.game.full_state_view() }
+
+    pub fn end_game(&self) -> GameResult<()> { self.game.game.admin_end_game() }
+
+    pub fn clear_message_priority_round(&self) -> GameResult<Option<MessageRoundId>> {
+        self.game.game.admin_clear_message_round()
+    }
 }
 
 #[derive(Clone)]

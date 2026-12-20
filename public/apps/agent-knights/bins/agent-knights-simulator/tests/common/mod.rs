@@ -33,6 +33,35 @@ impl McpClient {
         Self::start_in_internal(temp_dir, false)
     }
 
+    /// Start the combined MCP-stdio + web-adapter mode on a free local port.
+    /// Returns the client and the base HTTP URL.
+    pub fn start_all() -> (Self, String) {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!("agent-knights-all-test-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = probe.local_addr().unwrap().to_string();
+        drop(probe);
+        let cards_json = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/shared/agent-knights-mtg/tests/fixtures/cards_small.json");
+        let store_path = temp_dir.join("store.sqlite");
+        let child = Command::new(env!("CARGO_BIN_EXE_agent-knights-simulator"))
+            .args(["all", "--web-addr", &addr])
+            .env("AGENT_KNIGHTS_CARDS_PATH", &cards_json)
+            .env("AGENT_KNIGHTS_STORE_PATH", &store_path)
+            .env("AGENT_KNIGHTS_SIGNING_SECRET", "smoke-secret")
+            .env("AGENT_KNIGHTS_USER_AGENT", "agent-knights-smoke")
+            .env("AK_ADMIN_USERNAME", "admin")
+            .env("AK_ADMIN_PASSWORD", "secret")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("spawn agent-knights-simulator all");
+        let client = Self::from_child(child, temp_dir);
+        (client, format!("http://{addr}"))
+    }
+
     fn start_in_internal(temp_dir: PathBuf, owns_temp_dir: bool) -> Self {
         let cards_json = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../crates/shared/agent-knights-mtg/tests/fixtures/cards_small.json");

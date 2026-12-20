@@ -7,15 +7,16 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 ## Responsibilities
 
 - Typed identifiers (`GameId`, `SeatId`, `GameActionId`, `MessageId`, `MessageRoundId`, `ThoughtId`, `UpdateCursor`, `TimelineSeq`, `GameObjectId`)
-- `SeatScope`, typed `CoreError` / `PaginationError` errors, pagination requests/helpers
+- `SeatScope`, typed `CoreError` / `PaginationError` errors (including `CoreError::ActionRejected(ActionRejection)` for engine-rejected submissions), pagination requests/helpers
 - Stateless HS256 JWT tokens: claims/signer/verifier and redacted typed token wrappers (`Token`, `SeatToken`, `SpectatorToken`, `AdminToken`)
-- Public metadata and role-filtered state views (`Public` / `Seat` / `Full`), including `round` + `turn` (MTG rotation/position via `turn_position`)
-- Game action choices, typed submissions (including `ManaPaymentAction::Auto`, `PendingGameAction::submission_is_significant`, and `PendingGameAction::parse_submission` into a proof-carrying `AcceptedGameAction`), messaging/update events, and history types
+- Public metadata and role-filtered state views (`Public` / `Seat` / `Full`), including `round` + `turn` (MTG rotation/position via `turn_position`). Object views carry attachment relations (`AttachmentTargetView` for `attached_to` and host `attachments`), engine-derived `buffs` strings, and `command_tax` on command-zone commanders.
+- Game action choices, typed submissions (including `ManaPaymentAction::Auto`, `PassUntil`, `GameActionChoices::is_mechanical_cost`, `PendingGameAction::submission_is_significant`, and `PendingGameAction::parse_submission` into a proof-carrying `AcceptedGameAction`), typed `ActionRejection` / `InvalidAttackersReason` values for rules-engine rejections that leave the pending action open, messaging/update events, and history types
+- `SimulatorRevision` (`LegacyV1`, `SkipPolicyV1`, `AutoResolveV1`, `BoundedMenuV1`) recorded on committed actions and persisted setups, plus `SimulatorRevisionSegment` overrides and `GameSetup::resolve_legacy_action` timestamp cutoffs for unversioned legacy action logs. `BoundedMenuV1` is current: it keeps `AutoResolveV1` prompting/auto-resolution behavior and adds Ironsmith's bounded priority-menu analysis. Legacy setups with no explicit revision still infer `AutoResolveV1`/`LegacyV1` from `priority_prompt_policy`.
 - `PriorityPromptPolicy` in `GameSetup` (persisted per game; legacy records default to `Legacy`) and `MessageRoundTrigger` (`manual | turn_start | round_boundary | significant_event`) on message round views
 - `GameActionsView::MessagePending` for seats holding message priority, and `TableTalkMode` (`Off | TurnStart | RoundBoundary | SignificantEvent`) in `GameSetup`
-- Append-only `GameTimeline` contract with an in-memory implementation, role-filtered history pagination, seat-scoped thought queries, and `latest_thought_id` for restart-safe thought numbering
-- Storage traits (`GameStore` with metadata updates, committed action-log reads, and paginated records; `ThoughtStore`; `MessageStore` with full per-game message reads) implemented outside this crate
-- `CoreError::GameNotResumable` for games that are finished, aborted, or not otherwise resumable
+- Append-only `GameTimeline` contract with an in-memory implementation, role-filtered history pagination, seat-scoped thought queries, `latest_thought_id` for restart-safe thought numbering, and `remove_events_after` for trimming post-abort journal entries during legacy recovery
+- Storage traits (`GameStore` with metadata updates, committed action-log reads/removal, and paginated records; `ThoughtStore`; `MessageStore` with full per-game message reads) implemented outside this crate
+- `CoreError::GameNotResumable` for games that are finished, aborted, or not otherwise resumable, and `CoreError::GameNotReplayable { reason }` for action logs requiring unsupported simulator revisions
 
 ## Boundaries
 

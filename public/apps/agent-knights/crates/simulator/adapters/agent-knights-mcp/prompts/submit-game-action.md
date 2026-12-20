@@ -1,13 +1,12 @@
 Submit the action payload matching the pending action's choices.kind and return the outcome plus updated seat view. Pass game_id and seat_token.
 
-`thought` is required for significant submissions (anything except mana_payment steps and pass_priority) and is recorded in your journal in the same call. It is optional and ignored for non-significant submissions — do not narrate routine passes or mana taps.
-
-`message` is optional: supply 1-2 sentences (~15-25 words) of public political table talk to post with the same call (steer attacks, offer a truce, call out a threat, bluff, or deny). It is a cheap way to say something political on a big play without a separate round-trip. If the table is in a message window that is not yours, the action still succeeds and `message_error` explains why the message was not posted.
+`thought` is required for significant submissions (anything except mana_payment, pass_priority, pass_until, and mechanical cost steps such as hybrid/Phyrexian pip options) and is recorded in your journal in the same call. It is optional and ignored for non-significant submissions — do not narrate routine passes, mana taps, or cost payment. Use `send_game_message` for public table talk; `submit_game_action` does not post messages.
 
 Payload shapes (`action`):
 
 - priority: {"action_index": <index into choices.actions>} or {"kind":"priority","action_index":<index>}. Pick the action you want, including pass_priority.
-- mana_payment: {"kind":"mana_payment","action":"confirm"|"cancel"|"activate"|"auto","source":<object_id>,"ability_index":<index>}. Prefer "auto" when offered: it activates the remaining plan steps and confirms. Use source/ability_index with "activate" or inspect the view for real choices.
+- pass_until: {"kind":"pass_until","until":"phase_end"|"turn_end"|"next_stack_change"}. Only valid when pass_priority is offered. Auto-passes this seat on empty-stack priority windows until the chosen window ends or the stack changes, collapsing repeated pass prompts into one call.
+- mana_payment: {"kind":"mana_payment","action":"confirm"|"cancel"|"activate"|"auto","source":<object_id>,"ability_index":<index>}. Prefer "auto" when offered: it activates the remaining plan steps and confirms. Use source/ability_index with "activate" or inspect the view for real choices. If `payable` is false, submit "cancel" and pick a legal priority action instead.
 - attackers: {"kind":"attackers","attackers":[{"creature":<object_id>,"target":{"kind":"player","seat":<n>}}]} — target may also be {"kind":"planeswalker","object_id":<id>} or {"kind":"battle","object_id":<id>}. Empty attackers list to attack with nothing.
 - blockers: {"kind":"blockers","blockers":[{"blocker":<object_id>,"attacker":<object_id>}]}. Empty list for no blocks.
 - targets: {"kind":"targets","targets":[{"kind":"player","seat":<n>} | {"kind":"object","object_id":<id>}]} — satisfy each requirement's min_targets/max_targets from its legal_targets (or legal_target_sets).

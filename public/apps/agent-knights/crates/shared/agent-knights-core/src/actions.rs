@@ -174,6 +174,29 @@ impl GameActionChoices {
             GameActionChoices::ManaPayment { subject, .. } => Some(subject),
         }
     }
+
+    /// Mechanical cost/payment choices (mana plan steps and hybrid/Phyrexian
+    /// pip announcements) that never deserve a journal thought.
+    pub fn is_mechanical_cost(&self) -> bool {
+        match self {
+            GameActionChoices::ManaPayment { .. } => true,
+            GameActionChoices::Options { description, .. } => description.starts_with("Choose how to pay pip "),
+            GameActionChoices::Priority { .. }
+            | GameActionChoices::Boolean { .. }
+            | GameActionChoices::Number { .. }
+            | GameActionChoices::Text { .. }
+            | GameActionChoices::Objects { .. }
+            | GameActionChoices::Order { .. }
+            | GameActionChoices::Attackers { .. }
+            | GameActionChoices::Blockers { .. }
+            | GameActionChoices::Distribution { .. }
+            | GameActionChoices::Colors { .. }
+            | GameActionChoices::Counters { .. }
+            | GameActionChoices::Partition { .. }
+            | GameActionChoices::Proliferate { .. }
+            | GameActionChoices::Targets { .. } => false,
+        }
+    }
 }
 
 /// Proof that a raw submission matched the pending action's offered choices.
@@ -229,6 +252,13 @@ impl PendingGameAction {
                     Ok(())
                 } else {
                     Err(format!("priority action index {action_index} is out of range"))
+                }
+            }
+            (GameActionChoices::Priority { actions }, GameActionPayload::PassUntil(_)) => {
+                if actions.iter().any(|action| action.kind == "pass_priority") {
+                    Ok(())
+                } else {
+                    Err("pass_until requires pass_priority to be offered".to_owned())
                 }
             }
             (GameActionChoices::Boolean { can_accept, .. }, GameActionPayload::Boolean(value)) => {
@@ -587,6 +617,9 @@ impl PendingGameAction {
     /// A submission needs a journal thought unless it is routine plumbing
     /// (mana payment steps or passing priority).
     pub fn submission_is_significant(&self, payload: &GameActionPayload) -> bool {
+        if self.choices.is_mechanical_cost() {
+            return false;
+        }
         match self.kind() {
             GameActionKind::ManaPayment => false,
             GameActionKind::Priority => match payload {
@@ -597,6 +630,7 @@ impl PendingGameAction {
                         .unwrap_or(true),
                     _ => true,
                 },
+                GameActionPayload::PassUntil(_) => false,
                 _ => true,
             },
             GameActionKind::Boolean
@@ -756,9 +790,76 @@ pub struct ManaPaymentInput {
     pub ability_index: Option<usize>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PassUntil {
+    PhaseEnd,
+    TurnEnd,
+    NextStackChange,
+}
+
+/// Structured rejection of a game action that reached the engine validation
+/// boundary. The pending action stays live so the seat can retry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActionRejection {
+    InvalidAttackers { reason: InvalidAttackersReason },
+    InvalidBlockers { message: String },
+    InvalidTargets { message: String },
+    IllegalChoice { message: String },
+    WrongResponseType,
+    NoDecisionPending,
+    Other { message: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InvalidAttackersReason {
+    AttackRequirementsUnderSatisfied,
+    MustAttackNotDeclared { creature: GameObjectId },
+    Other { message: String },
+}
+
+impl ActionRejection {
+    pub fn other(message: impl Into<String>) -> Self { ActionRejection::Other { message: message.into() } }
+
+    pub fn from_attackers_message(message: String) -> Self {
+        if message.contains("obeys fewer attack requirements") {
+            ActionRejection::InvalidAttackers {
+                reason: InvalidAttackersReason::AttackRequirementsUnderSatisfied,
+            }
+        } else {
+            ActionRejection::InvalidAttackers {
+                reason: InvalidAttackersReason::Other { message },
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for ActionRejection {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ActionRejection::InvalidAttackers { reason } => match reason {
+                InvalidAttackersReason::AttackRequirementsUnderSatisfied => write!(
+                    formatter,
+                    "invalid attackers: the declaration obeys fewer attack requirements than another legal declaration"
+                ),
+                InvalidAttackersReason::MustAttackNotDeclared { creature } => {
+                    write!(formatter, "invalid attackers: creature {creature} must attack")
+                }
+                InvalidAttackersReason::Other { message } => write!(formatter, "invalid attackers: {message}"),
+            },
+            ActionRejection::InvalidBlockers { message } => write!(formatter, "invalid blockers: {message}"),
+            ActionRejection::InvalidTargets { message } => write!(formatter, "invalid targets: {message}"),
+            ActionRejection::IllegalChoice { message } => write!(formatter, "illegal choice: {message}"),
+            ActionRejection::WrongResponseType => write!(formatter, "response type does not match the pending decision"),
+            ActionRejection::NoDecisionPending => write!(formatter, "no decision is pending"),
+            ActionRejection::Other { message } => write!(formatter, "{message}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GameActionPayload {
     Priority { action_index: usize },
+    PassUntil(PassUntil),
     Boolean(bool),
     Number(u32),
     Text(String),
@@ -778,7 +879,7 @@ pub enum GameActionPayload {
 impl GameActionPayload {
     pub fn kind(&self) -> GameActionKind {
         match self {
-            GameActionPayload::Priority { .. } => GameActionKind::Priority,
+            GameActionPayload::Priority { .. } | GameActionPayload::PassUntil(_) => GameActionKind::Priority,
             GameActionPayload::Boolean(_) => GameActionKind::Boolean,
             GameActionPayload::Number(_) => GameActionKind::Number,
             GameActionPayload::Text(_) => GameActionKind::Text,
@@ -920,6 +1021,10 @@ mod tests {
                 .parse_submission(GameActionPayload::Priority { action_index: 1 })
                 .is_err()
         );
+        let pass_until = priority
+            .parse_submission(GameActionPayload::PassUntil(PassUntil::TurnEnd))
+            .unwrap();
+        assert!(!priority.submission_is_significant(pass_until.payload()));
         assert!(priority.parse_submission(GameActionPayload::Boolean(true)).is_err());
 
         let objects = PendingGameAction::new(
@@ -991,9 +1096,68 @@ mod tests {
     }
 
     #[test]
+    fn mechanical_cost_options_are_not_significant() {
+        let options = vec![OptionView {
+            index: 0,
+            description: "{B}".to_owned(),
+            legal: true,
+            point_cost: 1,
+            repeatable: false,
+            max_count: None,
+        }];
+        let hybrid = PendingGameAction::new(
+            GameActionId::new(),
+            SeatId::from_index(0),
+            GameActionChoices::Options {
+                description: "Choose how to pay pip 1 of The Great Goblin".to_owned(),
+                source: None,
+                options: options.clone(),
+                min: 1,
+                max: 1,
+            },
+        );
+        assert!(hybrid.choices.is_mechanical_cost());
+        assert!(!hybrid.submission_is_significant(&GameActionPayload::Options(vec![0])));
+
+        let mode = PendingGameAction::new(
+            GameActionId::new(),
+            SeatId::from_index(0),
+            GameActionChoices::Options {
+                description: "Choose a mode".to_owned(),
+                source: None,
+                options,
+                min: 1,
+                max: 1,
+            },
+        );
+        assert!(!mode.choices.is_mechanical_cost());
+        assert!(mode.submission_is_significant(&GameActionPayload::Options(vec![0])));
+
+        let mana = PendingGameAction::new(
+            GameActionId::new(),
+            SeatId::from_index(0),
+            GameActionChoices::ManaPayment {
+                subject: "Pay for Sol Ring".to_owned(),
+                source: None,
+                payable: true,
+                plan_id: 1,
+                request_hash: 2,
+                life_to_pay: 0,
+                mana_ability_steps: Vec::new(),
+                warnings: Vec::new(),
+            },
+        );
+        assert!(mana.choices.is_mechanical_cost());
+    }
+
+    #[test]
     fn payload_kind_matches_payload_variant() {
         assert_eq!(
             GameActionPayload::Priority { action_index: 0 }.kind(),
+            GameActionKind::Priority
+        );
+        assert_eq!(
+            GameActionPayload::PassUntil(PassUntil::PhaseEnd).kind(),
             GameActionKind::Priority
         );
         assert_eq!(GameActionPayload::Objects(vec![]).kind(), GameActionKind::Objects);

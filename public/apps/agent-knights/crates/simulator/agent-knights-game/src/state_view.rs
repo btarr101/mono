@@ -196,6 +196,7 @@ fn redact_object(mut object: GameObjectView, viewer_seat: Option<SeatId>, redact
         object.type_line = "face-down".to_owned();
         object.power = None;
         object.toughness = None;
+        object.buffs.clear();
     }
     object
 }

@@ -3,8 +3,8 @@ use std::str::FromStr;
 use agent_knights_core::{
     AttackTargetInput, AttackerInput, BlockerInput, CoreError, CounterAllocationInput, DistributionInput, GameActionPayload,
     GameHistoryEvent, GameId, GameMetadata, GameObjectId, GameOutcome, GameSetup, GameStatus, HistoryPayload, ManaPaymentAction,
-    ManaPaymentInput, PriorityPromptPolicy, ProliferateInput, SeatId, SeatMetadata, TableTalkMode, TargetInput, ThoughtId,
-    ThoughtRecorded,
+    ManaPaymentInput, PassUntil, PriorityPromptPolicy, ProliferateInput, SeatId, SeatMetadata, SimulatorRevision,
+    SimulatorRevisionSegment, TableTalkMode, TargetInput, ThoughtId, ThoughtRecorded,
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -179,6 +179,38 @@ pub struct GameSetupDto {
     pub table_talk: Option<TableTalkModeDto>,
     #[serde(default)]
     pub priority_prompt_policy: Option<PriorityPromptPolicyDto>,
+    #[serde(default)]
+    pub simulator_revision: Option<SimulatorRevisionDto>,
+    #[serde(default)]
+    pub simulator_revision_segments: Option<Vec<SimulatorRevisionSegmentDto>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SimulatorRevisionSegmentDto {
+    pub from_action_index: usize,
+    pub simulator_revision: SimulatorRevisionDto,
+    #[serde(default)]
+    pub priority_prompt_policy: Option<PriorityPromptPolicyDto>,
+}
+
+impl From<&SimulatorRevisionSegment> for SimulatorRevisionSegmentDto {
+    fn from(segment: &SimulatorRevisionSegment) -> Self {
+        Self {
+            from_action_index: segment.from_action_index,
+            simulator_revision: SimulatorRevisionDto::from(segment.simulator_revision),
+            priority_prompt_policy: segment.priority_prompt_policy.map(PriorityPromptPolicyDto::from),
+        }
+    }
+}
+
+impl From<SimulatorRevisionSegmentDto> for SimulatorRevisionSegment {
+    fn from(segment: SimulatorRevisionSegmentDto) -> Self {
+        Self {
+            from_action_index: segment.from_action_index,
+            simulator_revision: SimulatorRevision::from(segment.simulator_revision),
+            priority_prompt_policy: segment.priority_prompt_policy.map(PriorityPromptPolicy::from),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,6 +234,37 @@ impl From<PriorityPromptPolicyDto> for PriorityPromptPolicy {
         match policy {
             PriorityPromptPolicyDto::Legacy => PriorityPromptPolicy::Legacy,
             PriorityPromptPolicyDto::SkipEmptyStackPasses => PriorityPromptPolicy::SkipEmptyStackPasses,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SimulatorRevisionDto {
+    LegacyV1,
+    SkipPolicyV1,
+    AutoResolveV1,
+    BoundedMenuV1,
+}
+
+impl From<SimulatorRevision> for SimulatorRevisionDto {
+    fn from(revision: SimulatorRevision) -> Self {
+        match revision {
+            SimulatorRevision::LegacyV1 => SimulatorRevisionDto::LegacyV1,
+            SimulatorRevision::SkipPolicyV1 => SimulatorRevisionDto::SkipPolicyV1,
+            SimulatorRevision::AutoResolveV1 => SimulatorRevisionDto::AutoResolveV1,
+            SimulatorRevision::BoundedMenuV1 => SimulatorRevisionDto::BoundedMenuV1,
+        }
+    }
+}
+
+impl From<SimulatorRevisionDto> for SimulatorRevision {
+    fn from(revision: SimulatorRevisionDto) -> Self {
+        match revision {
+            SimulatorRevisionDto::LegacyV1 => SimulatorRevision::LegacyV1,
+            SimulatorRevisionDto::SkipPolicyV1 => SimulatorRevision::SkipPolicyV1,
+            SimulatorRevisionDto::AutoResolveV1 => SimulatorRevision::AutoResolveV1,
+            SimulatorRevisionDto::BoundedMenuV1 => SimulatorRevision::BoundedMenuV1,
         }
     }
 }
@@ -250,6 +313,11 @@ impl From<&GameSetup> for GameSetupDto {
             silent_seats: setup.silent_seats.clone(),
             table_talk: setup.table_talk.map(TableTalkModeDto::from),
             priority_prompt_policy: setup.priority_prompt_policy.map(PriorityPromptPolicyDto::from),
+            simulator_revision: setup.simulator_revision.map(SimulatorRevisionDto::from),
+            simulator_revision_segments: setup
+                .simulator_revision_segments
+                .as_ref()
+                .map(|segments| segments.iter().map(SimulatorRevisionSegmentDto::from).collect()),
         }
     }
 }
@@ -267,6 +335,10 @@ impl From<GameSetupDto> for GameSetup {
             silent_seats: setup.silent_seats,
             table_talk: setup.table_talk.map(TableTalkMode::from),
             priority_prompt_policy: setup.priority_prompt_policy.map(PriorityPromptPolicy::from),
+            simulator_revision: setup.simulator_revision.map(SimulatorRevision::from),
+            simulator_revision_segments: setup
+                .simulator_revision_segments
+                .map(|segments| segments.into_iter().map(SimulatorRevisionSegment::from).collect()),
         }
     }
 }
@@ -274,6 +346,7 @@ impl From<GameSetupDto> for GameSetup {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum GameActionPayloadDto {
     Priority { action_index: usize },
+    PassUntil(PassUntilDto),
     Boolean(bool),
     Number(u32),
     Text(String),
@@ -296,6 +369,7 @@ impl From<&GameActionPayload> for GameActionPayloadDto {
             GameActionPayload::Priority { action_index } => GameActionPayloadDto::Priority {
                 action_index: *action_index,
             },
+            GameActionPayload::PassUntil(until) => GameActionPayloadDto::PassUntil(PassUntilDto::from(*until)),
             GameActionPayload::Boolean(value) => GameActionPayloadDto::Boolean(*value),
             GameActionPayload::Number(value) => GameActionPayloadDto::Number(*value),
             GameActionPayload::Text(value) => GameActionPayloadDto::Text(value.clone()),
@@ -326,6 +400,34 @@ impl From<&GameActionPayload> for GameActionPayloadDto {
                 GameActionPayloadDto::Proliferate(ProliferateInputDto::from(proliferate))
             }
             GameActionPayload::ManaPayment(payment) => GameActionPayloadDto::ManaPayment(ManaPaymentInputDto::from(payment)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PassUntilDto {
+    PhaseEnd,
+    TurnEnd,
+    NextStackChange,
+}
+
+impl From<PassUntil> for PassUntilDto {
+    fn from(until: PassUntil) -> Self {
+        match until {
+            PassUntil::PhaseEnd => PassUntilDto::PhaseEnd,
+            PassUntil::TurnEnd => PassUntilDto::TurnEnd,
+            PassUntil::NextStackChange => PassUntilDto::NextStackChange,
+        }
+    }
+}
+
+impl From<PassUntilDto> for PassUntil {
+    fn from(until: PassUntilDto) -> Self {
+        match until {
+            PassUntilDto::PhaseEnd => PassUntil::PhaseEnd,
+            PassUntilDto::TurnEnd => PassUntil::TurnEnd,
+            PassUntilDto::NextStackChange => PassUntil::NextStackChange,
         }
     }
 }
@@ -580,6 +682,7 @@ impl TryFrom<GameActionPayloadDto> for GameActionPayload {
     fn try_from(payload: GameActionPayloadDto) -> Result<Self, Self::Error> {
         Ok(match payload {
             GameActionPayloadDto::Priority { action_index } => GameActionPayload::Priority { action_index },
+            GameActionPayloadDto::PassUntil(until) => GameActionPayload::PassUntil(until.into()),
             GameActionPayloadDto::Boolean(value) => GameActionPayload::Boolean(value),
             GameActionPayloadDto::Number(value) => GameActionPayload::Number(value),
             GameActionPayloadDto::Text(value) => GameActionPayload::Text(value),
@@ -727,6 +830,7 @@ mod tests {
         let seat = SeatId::from_index;
         for payload in [
             GameActionPayload::Priority { action_index: 3 },
+            GameActionPayload::PassUntil(PassUntil::NextStackChange),
             GameActionPayload::Boolean(true),
             GameActionPayload::Number(7),
             GameActionPayload::Text("Sol Ring".to_owned()),
@@ -818,7 +922,9 @@ mod tests {
             greetings: Some(vec!["hello".to_owned()]),
             silent_seats: Some(vec![0]),
             table_talk: Some(TableTalkMode::RoundBoundary),
-            priority_prompt_policy: None,
+            priority_prompt_policy: Some(PriorityPromptPolicy::SkipEmptyStackPasses),
+            simulator_revision: Some(SimulatorRevision::BoundedMenuV1),
+            simulator_revision_segments: None,
         };
         let setup_json = serde_json::to_string(&GameSetupDto::from(&setup)).unwrap();
         let setup_dto: GameSetupDto = serde_json::from_str(&setup_json).unwrap();
@@ -826,10 +932,9 @@ mod tests {
 
         let legacy_dto: GameSetupDto = serde_json::from_str(r#"{"decks":["1 Isamaru, Hound of Konda"]}"#).unwrap();
         assert_eq!(legacy_dto.priority_prompt_policy, None);
-        assert_eq!(
-            GameSetup::from(legacy_dto).resolved_priority_prompt_policy(),
-            PriorityPromptPolicy::Legacy
-        );
+        let legacy_setup = GameSetup::from(legacy_dto);
+        assert_eq!(legacy_setup.resolved_priority_prompt_policy(), PriorityPromptPolicy::Legacy);
+        assert_eq!(legacy_setup.resolved_simulator_revision(), SimulatorRevision::LegacyV1);
 
         for payload in [
             HistoryPayload::Game(GameHistoryEvent {

@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration as StdDuration,
 };
 
@@ -68,6 +68,8 @@ async fn create_game(service: &GameService, message_timeout: Option<Duration>) -
             silent_seats: None,
             table_talk: None,
             priority_prompt_policy: None,
+            simulator_revision: None,
+            simulator_revision_segments: None,
         })
         .await
         .expect("create game")
@@ -102,6 +104,10 @@ fn object(id: u64, name: &str, zone: ZoneKind, owner: SeatId, controller: SeatId
         power: Some(2),
         toughness: Some(2),
         counters: BTreeMap::new(),
+        attached_to: None,
+        attachments: Vec::new(),
+        buffs: Vec::new(),
+        command_tax: 0,
     }
 }
 
@@ -191,6 +197,116 @@ fn expect_err<T>(result: Result<T, GameError>) -> GameError {
         Ok(_) => panic!("expected an error"),
         Err(error) => error,
     }
+}
+
+#[derive(Default)]
+struct RecordingGameStore {
+    actions: Mutex<Vec<CommittedGameAction>>,
+}
+
+impl RecordingGameStore {
+    fn actions(&self) -> Vec<CommittedGameAction> { self.actions.lock().expect("store lock").clone() }
+}
+
+impl GameStore for RecordingGameStore {
+    fn save_game(&self, _record: &GameRecord) -> Result<(), CoreError> { Ok(()) }
+
+    fn update_game_metadata(&self, _metadata: &GameMetadata) -> Result<(), CoreError> { Ok(()) }
+
+    fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError> {
+        self.actions.lock().expect("store lock").push(action.clone());
+        Ok(())
+    }
+
+    fn game_actions(&self, game_id: GameId) -> Result<Vec<CommittedGameAction>, CoreError> {
+        Ok(self
+            .actions()
+            .into_iter()
+            .filter(|action| action.game_id == game_id)
+            .collect())
+    }
+
+    fn remove_game_action(&self, game_id: GameId, action_id: GameActionId) -> Result<(), CoreError> {
+        self.actions
+            .lock()
+            .expect("store lock")
+            .retain(|action| !(action.game_id == game_id && action.action_id == action_id));
+        Ok(())
+    }
+
+    fn game_record(&self, _game_id: GameId) -> Result<Option<GameRecord>, CoreError> { Ok(None) }
+
+    fn games_page(&self, page: ListGamesRequest) -> Result<GameListPage, CoreError> {
+        Ok(GameListPage {
+            games: Vec::new(),
+            total: 0,
+            next_offset: next_offset(0, page.offset, page.limit),
+        })
+    }
+}
+
+#[tokio::test]
+async fn engine_rejected_action_keeps_pending_and_can_be_corrected() {
+    let action = priority_action(GameActionId::new(), SeatId::from_index(0));
+    let store = Arc::new(RecordingGameStore::default());
+    let mut env = test_env(
+        vec![
+            FakeEngineStep::DecisionRejectedOnce {
+                action: action.clone(),
+                snapshot: Some(secret_snapshot()),
+                rejection: ActionRejection::InvalidAttackers {
+                    reason: InvalidAttackersReason::AttackRequirementsUnderSatisfied,
+                },
+            },
+            FakeEngineStep::Finish {
+                outcome: EngineOutcome {
+                    outcome: None,
+                    error: Some("test finish".to_owned()),
+                },
+                snapshot: Some(secret_snapshot()),
+                events: Vec::new(),
+            },
+        ],
+        Duration::seconds(30),
+    );
+    env.config.game_store = Some(store.clone());
+    let service = service(env);
+    let created = create_game(&service, None).await;
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    let pending = wait_for_pending(&seat0).await;
+    assert_eq!(pending.action_id, action.action_id);
+
+    let rejected = seat0
+        .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
+        .unwrap_err();
+    assert!(
+        matches!(
+            rejected,
+            GameError::Core(CoreError::ActionRejected(ActionRejection::InvalidAttackers {
+                reason: InvalidAttackersReason::AttackRequirementsUnderSatisfied
+            }))
+        ),
+        "expected a recoverable typed rejection, got {rejected:?}"
+    );
+    assert_eq!(created.game.metadata().unwrap().status, GameStatus::Running);
+    assert!(matches!(
+        seat0.get_game_actions().unwrap(),
+        GameActionsView::Pending(pending) if pending.action_id == action.action_id
+    ));
+    assert!(
+        store.actions().is_empty(),
+        "rejected action must not be committed to the game action log"
+    );
+
+    let outcome = seat0
+        .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
+        .unwrap();
+    assert_eq!(outcome.action_id, action.action_id);
+    assert_eq!(outcome.seat, SeatId::from_index(0));
+    let committed = store.actions();
+    assert_eq!(committed.len(), 1, "accepted action should be committed once");
+    assert_eq!(committed[0].action_id, action.action_id);
+    assert_eq!(committed[0].payload, GameActionPayload::Priority { action_index: 0 });
 }
 
 #[tokio::test]
@@ -713,6 +829,8 @@ async fn greetings_seed_the_board_and_silent_seats_are_skipped_in_message_rounds
             silent_seats: Some(vec![1]),
             table_talk: None,
             priority_prompt_policy: None,
+            simulator_revision: None,
+            simulator_revision_segments: None,
         })
         .await
         .unwrap();
@@ -818,6 +936,8 @@ async fn table_talk_round_boundary_opens_a_message_window_with_message_pending_s
             silent_seats: None,
             table_talk: Some(TableTalkMode::RoundBoundary),
             priority_prompt_policy: None,
+            simulator_revision: None,
+            simulator_revision_segments: None,
         })
         .await
         .unwrap();
@@ -881,6 +1001,8 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
             silent_seats: None,
             table_talk: Some(TableTalkMode::SignificantEvent),
             priority_prompt_policy: None,
+            simulator_revision: None,
+            simulator_revision_segments: None,
         })
         .await
         .unwrap();

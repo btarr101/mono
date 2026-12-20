@@ -1,12 +1,12 @@
 use std::str::FromStr;
 
 use agent_knights_core::{
-    GameActionId, GameActionsView, GameId, GameMessage, GameStateView, HistoryPageRequest,
+    CoreError, GameActionId, GameActionsView, GameId, GameMessage, GameStateView, HistoryPageRequest,
     ListGamesRequest as CoreListGamesRequest, MessageId, MessagePageRequest, MessageRoundView, SeatToken, TableTalkMode,
     ThoughtId, ThoughtPageRequest, Token, UpdateBatch, UpdateCursor, UpdateEvent,
     pagination::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT},
 };
-use agent_knights_game::{GameHandle, GameService, SeatHandle};
+use agent_knights_game::{GameError, GameHandle, GameService, SeatHandle};
 use agent_knights_thoughts::ThoughtService;
 use chrono::Duration;
 use rmcp::{
@@ -226,6 +226,8 @@ impl AgentKnightsMcpServer {
             silent_seats: request.silent_seats,
             table_talk: Some(table_talk),
             priority_prompt_policy: None,
+            simulator_revision: None,
+            simulator_revision_segments: None,
         };
         let created = self.games.create_game(setup).await.map_err(|error| error.to_string())?;
         to_toon(&CreatedGameResponse::from(&created))
@@ -401,48 +403,49 @@ impl AgentKnightsMcpServer {
             .thought
             .map(|text| text.trim().to_owned())
             .filter(|text| !text.is_empty());
-        let message_text = request
-            .message
-            .map(|text| text.trim().to_owned())
-            .filter(|text| !text.is_empty());
-        if let Some(text) = &message_text {
-            self.ensure_no_token_leak(text, &[token.as_str()])?;
-        }
-        let matching_pending = pending.as_ref().filter(|action| action.action_id == action_id);
-        if let Some(pending) = matching_pending {
+        let journal_thought = if let Some(pending) = pending.as_ref().filter(|action| action.action_id == action_id) {
             pending.parse_submission(payload.clone()).map_err(|error| error.to_string())?;
             let significant = pending.submission_is_significant(&payload);
             if significant && thought.is_none() {
                 return Err("thought is required for this significant game action".to_owned());
             }
-            // Routine passes and mana steps stay out of the journal even when
-            // a chatty model narrates them.
+            // Routine passes, mana steps, and mechanical cost steps stay out of
+            // the journal even when a chatty model narrates them.
             if significant {
                 if let Some(thought) = &thought {
                     self.ensure_no_token_leak(thought, &[token.as_str()])?;
-                    let journal = self.thoughts.journal(&token).map_err(|error| error.to_string())?;
-                    journal.record(thought.clone()).map_err(|error| error.to_string())?;
+                    Some(thought.clone())
+                } else {
+                    None
                 }
+            } else {
+                None
             }
-        }
-        // Post table talk before handing the action to the engine so a fast
-        // game finish cannot race the message out.
-        let (message, message_error) = match message_text {
-            Some(text) if matching_pending.is_some() => match seat.send_message(text) {
-                Ok(message) => (Some(GameMessageDto::from(&message)), None),
-                Err(error) => (None, Some(error.to_string())),
-            },
-            _ => (None, None),
+        } else {
+            None
         };
-        let outcome = seat
-            .submit_game_action(action_id, payload)
-            .map_err(|error| error.to_string())?;
+        let outcome = match seat.submit_game_action(action_id, payload) {
+            Ok(outcome) => outcome,
+            Err(GameError::Core(CoreError::ActionRejected(rejection))) => {
+                let retry = match seat.get_game_actions() {
+                    Ok(GameActionsView::Pending(action)) => to_toon(&PendingGameActionDto::from(&action))
+                        .unwrap_or_else(|_| "call get_game_actions to see the unchanged pending action".to_owned()),
+                    _ => "call get_game_actions to see the unchanged pending action".to_owned(),
+                };
+                return Err(format!(
+                    "{rejection}; the pending action remains open. Submit a corrected action against: {retry}"
+                ));
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        if let Some(thought) = journal_thought {
+            let journal = self.thoughts.journal(&token).map_err(|error| error.to_string())?;
+            journal.record(thought).map_err(|error| error.to_string())?;
+        }
         let view = seat.state().map_err(|error| error.to_string())?;
         to_toon(&SubmitGameActionResponse {
             outcome: SubmissionOutcomeDto::from(&outcome),
             view: GameStateViewDto::from(&view),
-            message,
-            message_error,
         })
     }
 }

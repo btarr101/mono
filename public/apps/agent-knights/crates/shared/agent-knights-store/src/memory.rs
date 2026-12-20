@@ -6,6 +6,7 @@ use agent_knights_core::{
     MessageStore, NewHistoryEvent, SeatId, SeatScope, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtStore,
     ViewerRole, pagination::next_offset,
 };
+use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 
 #[derive(Default)]
@@ -49,6 +50,13 @@ impl GameStore for MemoryStore {
             .filter(|action| action.game_id == game_id)
             .cloned()
             .collect())
+    }
+
+    fn remove_game_action(&self, game_id: GameId, action_id: agent_knights_core::GameActionId) -> Result<(), CoreError> {
+        self.game_actions
+            .lock()
+            .retain(|action| !(action.game_id == game_id && action.action_id == action_id));
+        Ok(())
     }
 
     fn game_record(&self, game_id: GameId) -> Result<Option<GameRecord>, CoreError> {
@@ -95,6 +103,17 @@ impl GameTimeline for MemoryStore {
 
     fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError> {
         self.timeline.latest_thought_id(scope)
+    }
+
+    fn remove_events_after(&self, game_id: GameId, cutoff: DateTime<Utc>) -> Result<usize, CoreError> {
+        let removed = self.timeline.remove_events_after(game_id, cutoff)?;
+        let mut removed_thoughts = 0usize;
+        for thoughts in self.thoughts.lock().values_mut() {
+            let before = thoughts.len();
+            thoughts.retain(|thought| thought.game_id != game_id || thought.created_at <= cutoff);
+            removed_thoughts += before - thoughts.len();
+        }
+        Ok(removed + removed_thoughts)
     }
 }
 

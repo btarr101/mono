@@ -1,15 +1,28 @@
 # agent-knights-simulator (CLI)
 
-> Standalone simulator CLI and MCP stdio host for Agent Knights.
+> Standalone simulator CLI, MCP stdio host, and web adapter host for Agent Knights.
 
-Package name is `agent-knights-simulator-cli`; the executable target is `agent-knights-simulator`. Wires the simulator facade and MCP adapter only.
+Package name is `agent-knights-simulator-cli`; the executable target is `agent-knights-simulator`. Wires the simulator facade plus the MCP and web adapters.
 
 ## Modes
 
 - `server` (default): serves MCP over stdio. Stdout stays reserved for protocol messages; diagnostics go to stderr. On stdin close the server shuts down live games and exits.
+- `web`: serves the HTTP/JSON + SSE spectator/admin adapter and embedded Vite frontend build on `--web-addr`. Build the client (`pnpm build` in `crates/simulator/adapters/agent-knights-web/client`) before compiling if you want the embedded UI. Uses the same cards, store, signing secret, and defaults as `server`; see `crates/simulator/adapters/agent-knights-web/README.md` for routes and auth.
+- `all`: runs **both** transports on one shared in-process `Simulator`: MCP over stdio and the web adapter on `--web-addr` use the same `GameService`/`ThoughtService`, so games created from the browser are immediately playable by seat agents over MCP (and browser spectators see the same live Ironsmith state, thoughts, messages, and admin actions). Diagnostics go to stderr; HTTP errors from the web task end the process.
 - `sync-cards`: downloads Scryfall oracle cards to the configured cards path.
 
 MCP tool results are TOON-encoded (Token-Oriented Object Notation) by the adapter; the JSON-RPC envelope and tool arguments stay JSON.
+
+## Running MCP + browser together
+
+```bash
+AK_ADMIN_USERNAME=admin AK_ADMIN_PASSWORD=secret \
+AGENT_KNIGHTS_SIGNING_SECRET=dev-secret \
+AGENT_KNIGHTS_STORE_PATH=data/dev.sqlite3 \
+cargo run --release -p agent-knights-simulator-cli -- all
+```
+
+Open `http://127.0.0.1:8787`, sign in, create a game, and copy the seat tokens/prompts from the handoff panel into your seat agents' MCP connection. Both transports hit the same `Simulator::from_config` instance, so there is one Ironsmith engine per game and one shared store/timeline/thought journal.
 
 ## Configuration
 
@@ -25,10 +38,11 @@ Flags override environment variables (`.env` is also loaded when present):
 | `--default-max-turns`  | `AGENT_KNIGHTS_DEFAULT_MAX_TURNS`  | `200`                                                                                     |
 | `--message-timeout-ms` | `AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS` | `10000`                                                                                   |
 | `--user-agent`         | `AGENT_KNIGHTS_USER_AGENT`         | `agent-knights/0.1 (Commander playtesting)`                                               |
+| `--web-addr`           | `AGENT_KNIGHTS_WEB_ADDR`           | `127.0.0.1:8787` (used by `web` mode)                                                     |
 
 The server binds no token identity to the process. Every seat-tool call passes `seat_token` (and `game_id`); viewer tool calls pass an optional `token` (or omit it for the public view).
 
-With a persistent store and an explicit signing secret, tokens stay valid across restarts. After a restart, `list_games`/`get_game` show persisted games, and `resume_game` starts restoring a `Running` game in the background by replaying its committed action log to the pending decision; it returns progress immediately (`state`, `phase`, `replayed_actions`/`total_actions`, `progress_percent`) and `get_resume_status` polls it (with fresh tokens once ready). Without a configured signing secret, the ephemeral secret changes on restart and old tokens are rejected (so the CLI refuses a store path without a secret). Message rounds, their timers, and the update log are intentionally dropped on restart; clients resync via state/history/updates, and pre-restart update cursors bootstrap-resync automatically.
+With a persistent store and an explicit signing secret, tokens stay valid across restarts. After a restart, `list_games`/`get_game` show persisted games, and `resume_game` starts restoring a `Running` game (or a pre-fix aborted game recoverable from a trailing engine-rejected response) in the background by replaying its committed action log under the matching simulator revision profile to the pending decision; it returns progress immediately (`state`, `phase`, `replayed_actions`/`total_actions`, `progress_percent`) and `get_resume_status` polls it (with fresh tokens once ready). Without a configured signing secret, the ephemeral secret changes on restart and old tokens are rejected (so the CLI refuses a store path without a secret). Message rounds, their timers, and the update log are intentionally dropped on restart; clients resync via state/history/updates, and pre-restart update cursors bootstrap-resync automatically.
 
 ## Local Zed multi-agent setup
 
@@ -54,7 +68,7 @@ With a persistent store and an explicit signing secret, tokens stay valid across
                     "-p",
                     "agent-knights-simulator-cli",
                     "--",
-                    "server"
+                    "all"
                 ],
                 "remote": true,
                 "env": {
@@ -67,7 +81,7 @@ With a persistent store and an explicit signing secret, tokens stay valid across
     }
     ```
 
-    The `public/apps/agent-knights/data/` directory is gitignored; put your `cards.json` there (or symlink an existing catalog). A store path requires `AGENT_KNIGHTS_SIGNING_SECRET`; the checked-in local-dev value above is fine for local play (replace it with a real secret for any shared deployment).
+    The `public/apps/agent-knights/data/` directory is gitignored; put your `cards.json` there (or symlink an existing catalog). A store path requires `AGENT_KNIGHTS_SIGNING_SECRET`; the checked-in local-dev value above is fine for local play (replace it with a real secret for any shared deployment). Use `all` (above) so the browser UI and the MCP agents share the same live games; switch back to `server` if you want MCP-only with no HTTP port.
 
 3. Allow-list the 15 `agent-knights` MCP tools in Zed's tool permissions so autonomous subagents can call `get_game_updates` / `submit_game_action` without per-call approval.
 

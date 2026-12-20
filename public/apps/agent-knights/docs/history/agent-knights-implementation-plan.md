@@ -429,7 +429,7 @@ Goal: restore live games after server restart from persisted setup plus the comm
 
 - [x] Persist `PriorityPromptPolicy` in `GameSetup` (`Legacy` default for existing records, `SkipEmptyStackPasses` for new games) so prompt-skipping changes keep old action logs replayable.
 - [x] Under `SkipEmptyStackPasses`, auto-pass non-active seats on empty-stack priority windows outside combat/ending, collapse identical consecutive empty-stack prompts after that seat passed, and filter priority offers outside `ctx.payment_proven_actions` when proofs are provided.
-- [x] Surface optional `message` in significant pending-action `submission_template` and `next_step` guidance.
+- [x] Surface optional `message` in significant pending-action `submission_template` and `next_step` guidance. (Superseded in round 2: `submit_game_action.message` was removed; table talk uses `send_game_message` only.)
 - [x] Frame table talk as politics in the embedded seat prompt and server instructions (threat calls, truces, proportional retaliation, asking for answers, bluff/deny; 1–2 sentences ~15–25 words tied to the board).
 - [x] Carry `MessageRoundTrigger` and last two `recent_messages` in `message_priority` updates and `message_pending` responses; `next_step` quotes the latest post.
 - [x] Tests: skip-policy replay determinism, non-active skip predicate, old setup policy default, message template/recent-context assertions.
@@ -443,29 +443,47 @@ P8 implementation notes:
 - Resumed games issue a fresh 32-bit update-cursor epoch in the high bits, so any pre-restart cursor (including one numerically equal to the fresh log's latest) bootstrap-resyncs; replayed decisions get new `GameActionId`s.
 - Tests: `agent-knights-mtg/tests/engine_bridge.rs` (fake + Ironsmith replay/determinism/divergence/progress), `agent-knights-simulator/tests/p8_resume.rs` (mid-game async resume status, live resume, terminal/unknown/divergence failures), `bins/agent-knights-simulator/tests/mcp_resume.rs` (stdio process restart with shared store and resume polling).
 
+Round 2 QA follow-up (landed on the P9 branch):
+
+- Removed the unused `submit_game_action.message` field and `message`/`message_error` response fields; table talk goes only through `send_game_message` (prompts, MCP DTOs, READMEs, and tests updated).
+- Added `PassUntil` (`phase_end | turn_end | next_stack_change`) to core payloads, MCP requests, and persistence DTOs; the engine bridge stores a per-seat auto-pass window that expires on phase/turn/stack changes.
+- Under `SkipEmptyStackPasses`, non-active empty-stack seats are skipped in all combat/ending sub-steps except declare-blockers and end-step windows; identical empty-stack pass signatures are reused across steps within a turn (no phase in the key), and `AGENT_KNIGHTS_TRACE_PRIORITY=1` logs prompt causes by seat/phase/step/action kinds.
+- Completed single-answer auto-resolution across boolean, number, text, objects, options, order, targets, distribution, counters, partition, proliferate, attackers/blockers, and colors decisions (with tests).
+- Mechanical cost steps (`ManaPayment` and hybrid/Phyrexian pip `Options` prompts starting "Choose how to pay pip") are marked non-significant; attached thoughts are dropped and prompts tell agents not to journal cost bookkeeping.
+
 ## P9 — Spectator/admin web adapter and frontend
 
 Goal: browser UI to watch and administer games: spectators are read-only, while an admin token unlocks full view plus admin controls.
 
 ### P9.1 Core and admin support
 
-- [ ] Add admin operations needed by the UI on `AdminHandle`: `end_game` and clear message priority round (resume is backed by P8 through the simulator).
-- [ ] Provide a spectator/admin live update feed (viewer update stream or long-poll method) or adapter polling over state/history/messages; define update events for non-seat viewers.
-- [ ] Include persisted and resumed games in the browser game list via P8.
+- [x] Add admin operations needed by the UI on `AdminHandle`: `end_game` and clear message priority round (resume is backed by P8 through the simulator).
+- [x] Provide a spectator/admin live update feed (viewer update stream or long-poll method) or adapter polling over state/history/messages; define update events for non-seat viewers.
+- [x] Include persisted and resumed games in the browser game list via P8.
 
 ### P9.2 `agent-knights-web` HTTP/SSE adapter
 
-- [ ] Build HTTP/JSON server over simulator services with routes for games list/metadata, state, history, messages, thoughts (role-filtered), admin actions, resume, and live updates/SSE.
-- [ ] Accept seat/spectator/admin tokens via bearer/query/cookie links; infer role from token claims; gate admin routes on admin role; public routes expose only public views.
-- [ ] Serve built frontend static assets; map core errors, pagination parameters, and CORS/config.
-- [ ] Tests: auth/role matrix, pagination, admin action enforcement, update/SSE behavior, static asset smoke.
+- [x] Build HTTP/JSON server over simulator services with routes for games list/metadata, state, history, messages, thoughts (role-filtered), admin actions, resume, and live updates/SSE.
+- [x] Accept seat/spectator/admin tokens via bearer/query/cookie links; infer role from token claims; gate admin routes on admin role; public routes expose only public views.
+- [x] Serve built frontend static assets; map core errors, pagination parameters, and CORS/config.
+- [x] Tests: auth/role matrix, pagination, admin action enforcement, update/SSE behavior, static asset smoke.
 
 ### P9.3 Frontend UI
 
-- [ ] Game list and game view: board/permanents, stack, combat, life totals, zones, full spectator/admin hands/libraries/face-down state, history timeline, message board, pending actions, and thoughts per role.
-- [ ] Spectator view is strictly read-only; admin controls cover end game, clear message round, resume persisted game, and admin session/token handling.
-- [ ] Live updates via SSE or polling; token entry/links without leaking the admin token; clear read-only vs admin indicators.
-- [ ] Bundle/build frontend served by the web adapter; smoke-test spectator and admin flows.
+- [x] Game list and game view: board/permanents, stack, combat, life totals, zones, full spectator/admin hands/libraries/face-down state, history timeline, message board, pending actions, and thoughts per role.
+- [x] Spectator view is strictly read-only; admin controls cover end game, clear message round, resume persisted game, and admin session/token handling.
+- [x] Live updates via SSE or polling; token entry/links without leaking the admin token; clear read-only vs admin indicators.
+- [x] Bundle/build frontend served by the web adapter; smoke-test spectator and admin flows.
+
+P9 implementation notes:
+
+- `Game::admin_end_game`/`admin_clear_message_round` back `AdminHandle::end_game` and `clear_message_priority_round`; end emits `MessageRoundClosed` + `GameFinished` updates and persists the aborted metadata, clear emits `MessageRoundClosed`.
+- `agent-knights-web` serves JSON routes for `/api/games`, metadata, `/viewer`, `/state`, `/history`, `/messages`, `/actions` (seat-only), `/thoughts` (seat-only), admin `/admin/end` + `/admin/clear-message-round`, and `/resume` GET/POST (admin-only progress/token polling). Tokens resolve from query, `Authorization: Bearer`, or `ak_token` cookie; roles come from JWT claims; CORS allows GET/POST with authorization/content-type headers.
+- Live browser feed is SSE `/api/games/{game_id}/events`: the adapter polls metadata/state/messages every 500 ms and emits `update` events with keepalive comments instead of introducing a non-seat update log.
+- Simulator CLI `web` mode serves the adapter on `--web-addr` / `AGENT_KNIGHTS_WEB_ADDR` (default `127.0.0.1:8787`) using the same config flags as the MCP server.
+- Frontend is the designed React 19 + TypeScript + Vite 8 + Mantine 9 client in `crates/simulator/adapters/agent-knights-web/client/` (matching the `the_peoples_edh_bracket` client stack: Mantine provider/theme, React Router 7 routes, TanStack Query, ky, nuqs): home live-tables list, mobile-first/wide Commander table with thoughts/history/talk/stack/card/zone/pending/admin sheets, create-game handoff, and admin login. `client/dist/` is embedded via `rust_embed` in `src/assets.rs` with SPA fallback; unknown `/api/*` paths stay 404; `client/dist` is gitignored and built with `pnpm build`.
+- Browser-facing adapter additions for the UI: HttpOnly spectator watch cookie (`POST /api/games/{id}/watch`), admin Argon2id login/session cookies seeded from `AK_ADMIN_USERNAME`/`AK_ADMIN_PASSWORD_HASH` (`AK_ADMIN_PASSWORD` dev fallback) with `X-AK-Admin` CSRF header on session mutations, admin `POST /api/games` + `/admin/handoff`, `GET /api/cards/{name}` from the card catalog, `live`/`seat_lives` fields on game list/detail, and state object DTOs with `attached_to`/`attachments`, concise `buffs`, and `command_tax` for attachment stacks, the card modal, and the command-zone Tax badge.
+- Tests: `crates/simulator/adapters/agent-knights-web/tests/p9_web.rs` covers static assets/CORS, role/privacy matrix across state/history/messages/actions/thoughts, pagination, admin control enforcement, SSE streaming, and persisted-game resume progress with fresh tokens.
 
 ## P10 — Recording artifacts
 
@@ -532,7 +550,7 @@ Tracked follow-ups once v1 is playable:
 - [ ] Replay/resume hardening beyond P8 (periodic engine snapshots/checkpoints, async resume jobs with `get_resume_job`, long-running resume progress).
 - [ ] Hosted HTTPS/Streamable HTTP transport; SSE/WebSocket push bridging `UpdateStream`. See P14 for multi-node sticky single-owner routing.
 - [ ] Private messages/whispers, editing/deletion/moderation, rate limiting, attachments.
-- [ ] Message-round timeout tuning beyond per-game `message_timeout_ms`; optional message attachment to actions.
+- [ ] Message-round timeout tuning beyond per-game `message_timeout_ms`.
 - [ ] `validate_deck` convenience tool only if clients need preflight validation independent of `create_game`.
 - [ ] Diagnostics/observability tooling if needed.
 
@@ -556,3 +574,6 @@ Goal: scale a hosted deployment past one node without replicating live game stat
 - Shared timeline: `GameService` and `ThoughtService` must receive the same timeline instance (wired by `Simulator`) but remain independent crates.
 - Adapter serialization: core domain types stay transport-free; MCP DTOs and wire shapes live in `agent-knights-mcp`, and store row formats live in `agent-knights-store`. MCP tool results are TOON-encoded via `toon-format`; MCP JSON-RPC envelopes, request arguments, and JSON Schemas remain JSON per protocol.
 - SQLite driver: the store uses `rusqlite` rather than `sqlx` because the core storage/timeline traits are synchronous; bridging async `sqlx` would add a worker thread and per-call channel round-trips. SQLite is local/single-writer for v1; a shared Postgres store can land later for multi-node deployments (see P14).
+- Bug fix (post-P9): engine-rejected agent actions are recoverable instead of aborting the game. `agent-knights-core` defines typed `ActionRejection` / `InvalidAttackersReason` + `CoreError::ActionRejected`; the engine bridge validates attacker/blocker declarations against a cloned game state with Ironsmith's own declaration rules and returns `DecisionVerdict::Rejected` while keeping the pending decision open; `Game::submit_game_action` uses a two-phase engine commit so rejected actions are never appended to `game_actions` and the pending action stays retryable. MCP exposes the rejection reason with the unchanged pending action's retry choices and only journals the thought after acceptance. Real engine/storage/replay faults still abort.
+- Replay compatibility (post-P9): persisted action logs record `SimulatorRevision` (`LegacyV1`/`SkipPolicyV1`/`AutoResolveV1`/`BoundedMenuV1`) and prompt policy per committed action (store schema v3), and replay switches bridge behavior profiles per action segment. Unversioned legacy logs resolve via explicit `simulator_revision_segments` setup overrides or the pre-versioning cutoff schedule (`49858c9` 02:15:18Z, `9ca11ce` 03:26:38Z); unknown revisions return `CoreError::GameNotReplayable`. `resume_game` also recovers legacy engine-`ResponseError` aborts by deleting the trailing rejected action and post-abort timeline/thought entries before replay. Note: replay divergence at the old action 176 was caused by `9ca11ce` unconditional single-answer auto-resolution; e774's post-resume actions ran with Legacy policy because its stored setup had no `priority_prompt_policy`, and replay now matches that.
+- Bounded priority menu (post-P9): profile of live e774 replay showed a 14.6s exact priority-menu computation at R4T1 first main (payment-proof search for unaffordable options; presentation pass was only 1.2ms). `SimulatorRevision::BoundedMenuV1` is now `CURRENT`: it enables Ironsmith's `set_priority_analysis_bounded(true)` with a 128-unit proof budget for current games, syncing the engine thread-local policy from the active revision before the first decision, after every consumed replay action, and at live handoff. Older revisions replay with exact menus so legacy index-based logs remain deterministic; new logs record `bounded_menu_v1` and replay under the same bounded policy. `SimulatorRevision` now has four labels (`legacy_v1`, `skip_policy_v1`, `auto_resolve_v1`, `bounded_menu_v1`) and store DTOs round-trip the new variant.

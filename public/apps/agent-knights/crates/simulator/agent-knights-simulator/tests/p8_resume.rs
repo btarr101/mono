@@ -5,12 +5,15 @@ use std::{
 };
 
 use agent_knights_core::{
-    CoreError, GameActionChoices, GameActionId, GameActionPayload, GameMetadata, GameOutcome, GameSetup, GameStatus,
-    PendingGameAction, PriorityActionView, SeatId, ThoughtPageRequest, TokenConfig, UpdateCursor, UpdateEvent,
+    CommittedGameAction, CoreError, GameActionChoices, GameActionId, GameActionPayload, GameMetadata, GameOutcome, GameRecord,
+    GameSetup, GameStatus, GameStore, GameTimeline, HistoryPageRequest, HistoryPayload, NewHistoryEvent, PendingGameAction,
+    PriorityActionView, SeatId, SeatMetadata, SeatScope, Thought, ThoughtId, ThoughtPageRequest, ThoughtRecorded, ThoughtStore,
+    TokenConfig, UpdateCursor, UpdateEvent, ViewerRole,
 };
 use agent_knights_game::{CreatedGame, GameError, ResumePhase, ResumeState};
 use agent_knights_mtg::{EngineOutcome, EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep, RawGameEvent};
 use agent_knights_simulator::{Simulator, SimulatorConfig, StoreConfig};
+use agent_knights_store::SqliteStore;
 use chrono::Duration;
 
 const DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
@@ -56,6 +59,8 @@ fn setup() -> GameSetup {
         silent_seats: None,
         table_talk: None,
         priority_prompt_policy: None,
+        simulator_revision: None,
+        simulator_revision_segments: None,
     }
 }
 
@@ -149,6 +154,10 @@ fn snapshot_with_hands(seats: usize) -> EngineSnapshot {
                         power: Some(2),
                         toughness: Some(2),
                         counters: Default::default(),
+                        attached_to: None,
+                        attachments: Vec::new(),
+                        buffs: Vec::new(),
+                        command_tax: 0,
                     }],
                     library: Vec::new(),
                 }
@@ -570,5 +579,132 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
 
     fourth.shutdown();
     drop(fourth);
+    cleanup_db(&path);
+}
+
+#[tokio::test]
+async fn resume_recovers_legacy_aborted_action_and_trims_post_abort_journal() {
+    let path = temp_db_path("legacy-abort");
+    let game_id = agent_knights_core::GameId::new();
+    let seat = SeatId::from_index(0);
+    let other = SeatId::from_index(1);
+    let abort_time = chrono::Utc::now();
+    let created_at = abort_time - Duration::seconds(60);
+    let recorded_action = priority_action(seat);
+    let payload = GameActionPayload::Priority { action_index: 0 };
+    let metadata = GameMetadata {
+        game_id,
+        status: GameStatus::Aborted,
+        round: 8,
+        turn: 1,
+        phase: "combat phase".to_owned(),
+        step: Some("declare attackers step".to_owned()),
+        active_seat: Some(seat),
+        priority_seat: Some(seat),
+        pending_seat: None,
+        seats: vec![
+            SeatMetadata {
+                seat,
+                player_name: "Alice".to_owned(),
+                deck_name: "Hounds".to_owned(),
+                commanders: vec!["Isamaru, Hound of Konda".to_owned()],
+            },
+            SeatMetadata {
+                seat: other,
+                player_name: "Bob".to_owned(),
+                deck_name: "Hounds".to_owned(),
+                commanders: vec!["Isamaru, Hound of Konda".to_owned()],
+            },
+        ],
+        outcome: None,
+        error: Some("engine error: Response error: Invalid attackers: bad declaration".to_owned()),
+        created_at,
+        updated_at: abort_time,
+    };
+    let store = SqliteStore::open(&path).unwrap();
+    store
+        .save_game(&GameRecord {
+            metadata: metadata.clone(),
+            setup: setup(),
+        })
+        .unwrap();
+    store
+        .append_game_action(&CommittedGameAction {
+            game_id,
+            action_id: recorded_action.action_id,
+            seat,
+            payload: payload.clone(),
+            committed_at: abort_time - Duration::seconds(5),
+            simulator_revision: None,
+            priority_prompt_policy: None,
+        })
+        .unwrap();
+    let after_abort = abort_time + Duration::seconds(1);
+    store
+        .append(
+            game_id,
+            NewHistoryEvent::public(
+                after_abort,
+                HistoryPayload::ThoughtRecorded(ThoughtRecorded {
+                    thought_id: ThoughtId::from_raw(1),
+                    seat,
+                    text: "post-abort note".to_owned(),
+                    created_at: after_abort,
+                }),
+            ),
+        )
+        .unwrap();
+    store
+        .append_thought(&Thought {
+            thought_id: ThoughtId::from_raw(1),
+            game_id,
+            seat,
+            text: "post-abort note".to_owned(),
+            created_at: after_abort,
+        })
+        .unwrap();
+    drop(store);
+
+    let driver = Arc::new(FakeEngineDriver::new(vec![
+        FakeEngineStep::Decision {
+            action: recorded_action.clone(),
+            snapshot: None,
+        },
+        FakeEngineStep::Decision {
+            action: boolean_action(other),
+            snapshot: Some(snapshot_with_hands(2)),
+        },
+        FakeEngineStep::Finish {
+            outcome: EngineOutcome {
+                outcome: None,
+                error: Some("done".to_owned()),
+            },
+            snapshot: Some(snapshot_with_hands(2)),
+            events: Vec::new(),
+        },
+    ]));
+    let simulator = Simulator::with_engine_driver(config(&path), driver).unwrap();
+    let resumed = wait_for_resume(&simulator, game_id).await;
+    assert_eq!(resumed.metadata.status, GameStatus::Running);
+    assert_eq!(resumed.metadata.error, None);
+    simulator.shutdown();
+    drop(simulator);
+
+    let reopened = SqliteStore::open(&path).unwrap();
+    assert!(
+        reopened.game_actions(game_id).unwrap().is_empty(),
+        "legacy recovery should remove the trailing rejected action"
+    );
+    let history = reopened
+        .history_page(game_id, &HistoryPageRequest::default(), ViewerRole::Spectator, None)
+        .unwrap();
+    assert_eq!(history.total, 0, "post-abort history/thought entries should be removed");
+    let thoughts = reopened
+        .thought_page(SeatScope::new(game_id, seat), ThoughtPageRequest::first(10).unwrap())
+        .unwrap();
+    assert!(thoughts.thoughts.is_empty());
+    let persisted = reopened.game_record(game_id).unwrap().unwrap();
+    assert_eq!(persisted.metadata.status, GameStatus::Running);
+    assert_eq!(persisted.metadata.error, None);
     cleanup_db(&path);
 }

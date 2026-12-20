@@ -31,6 +31,12 @@ pub enum ZoneKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttachmentTargetView {
+    Object { object_id: GameObjectId },
+    Player { seat: SeatId },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameObjectView {
     pub object_id: GameObjectId,
     pub name: String,
@@ -45,6 +51,10 @@ pub struct GameObjectView {
     pub power: Option<i32>,
     pub toughness: Option<i32>,
     pub counters: BTreeMap<String, u32>,
+    pub attached_to: Option<AttachmentTargetView>,
+    pub attachments: Vec<GameObjectId>,
+    pub buffs: Vec<String>,
+    pub command_tax: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

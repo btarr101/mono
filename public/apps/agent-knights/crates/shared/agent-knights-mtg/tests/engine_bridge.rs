@@ -5,12 +5,12 @@ use std::{
 };
 
 use agent_knights_core::{
-    GameActionChoices, GameActionId, GameActionPayload, ManaPaymentAction, ManaPaymentInput, PendingGameAction,
-    PriorityPromptPolicy, ProliferateInput, SeatId,
+    ActionRejection, AttackTargetInput, AttackTargetView, AttackerInput, GameActionChoices, GameActionId, GameActionPayload,
+    ManaPaymentAction, ManaPaymentInput, PendingGameAction, PriorityPromptPolicy, ProliferateInput, SeatId, SimulatorRevision,
 };
 use agent_knights_mtg::{
-    CardCatalog, EngineDriver, EngineEvent, EngineOutcome, EngineSession, EngineSetup, FakeEngineDriver, FakeEngineStep,
-    IronsmithEngine, MtgError, PreparedSeat, RawGameEvent, ReplayAction, validate_deck_text,
+    CardCatalog, DecisionVerdict, EngineDriver, EngineEvent, EngineOutcome, EngineSession, EngineSetup, FakeEngineDriver,
+    FakeEngineStep, IronsmithEngine, MtgError, PreparedSeat, RawGameEvent, ReplayAction, validate_deck_text,
 };
 
 const DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
@@ -406,6 +406,8 @@ async fn fake_engine_replay_suppresses_prefix_events_and_stops_at_pending_decisi
     let replay = vec![ReplayAction {
         seat: SeatId::from_index(0),
         payload: GameActionPayload::Boolean(true),
+        simulator_revision: SimulatorRevision::CURRENT,
+        priority_prompt_policy: PriorityPromptPolicy::Legacy,
     }];
     let mut session = driver.spawn_replay(setup, replay).unwrap();
 
@@ -491,6 +493,8 @@ async fn fake_engine_replay_reports_divergence_and_unused_actions() {
             vec![ReplayAction {
                 seat: SeatId::from_index(1),
                 payload: GameActionPayload::Boolean(true),
+                simulator_revision: SimulatorRevision::CURRENT,
+                priority_prompt_policy: PriorityPromptPolicy::Legacy,
             }],
         )
         .unwrap();
@@ -508,6 +512,8 @@ async fn fake_engine_replay_reports_divergence_and_unused_actions() {
             vec![ReplayAction {
                 seat: SeatId::from_index(0),
                 payload: GameActionPayload::Number(2),
+                simulator_revision: SimulatorRevision::CURRENT,
+                priority_prompt_policy: PriorityPromptPolicy::Legacy,
             }],
         )
         .unwrap();
@@ -526,10 +532,14 @@ async fn fake_engine_replay_reports_divergence_and_unused_actions() {
                 ReplayAction {
                     seat: SeatId::from_index(0),
                     payload: GameActionPayload::Boolean(true),
+                    simulator_revision: SimulatorRevision::CURRENT,
+                    priority_prompt_policy: PriorityPromptPolicy::Legacy,
                 },
                 ReplayAction {
                     seat: SeatId::from_index(0),
                     payload: GameActionPayload::Boolean(true),
+                    simulator_revision: SimulatorRevision::CURRENT,
+                    priority_prompt_policy: PriorityPromptPolicy::Legacy,
                 },
             ],
         )
@@ -543,6 +553,137 @@ async fn fake_engine_replay_reports_divergence_and_unused_actions() {
             other => panic!("expected unused actions, got {}", event_name(&other)),
         }
     }
+}
+
+const ATTACK_REQUIREMENT_DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n1 Solitary Warden\n\nDeck\n98 Plains\n";
+
+fn priority_reply_for_construction(action: &PendingGameAction) -> GameActionPayload {
+    match &action.choices {
+        GameActionChoices::Priority { actions } => {
+            let wanted = [
+                "keep_opening_hand",
+                "begin_game",
+                "continue_pregame",
+                "play_land",
+                "cast_spell",
+                "pass_priority",
+            ];
+            let index = wanted
+                .iter()
+                .find_map(|kind| actions.iter().find(|action| action.kind == *kind))
+                .or_else(|| actions.first())
+                .map(|action| action.index)
+                .unwrap_or(0);
+            GameActionPayload::Priority { action_index: index }
+        }
+        _ => default_reply(action),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ironsmith_rejects_invalid_attacker_declaration_and_accepts_correction() {
+    let catalog = Arc::new(CardCatalog::new(fixture_path()));
+    let deck = validate_deck_text(&catalog, ATTACK_REQUIREMENT_DECK, "Wardens".to_owned(), None).unwrap();
+    let setup = EngineSetup {
+        seats: vec![
+            PreparedSeat {
+                seat: SeatId::from_index(0),
+                player_name: "Alice".to_owned(),
+                deck: deck.clone(),
+            },
+            PreparedSeat {
+                seat: SeatId::from_index(1),
+                player_name: "Bob".to_owned(),
+                deck,
+            },
+        ],
+        seed: 7,
+        max_turns: 5,
+        priority_prompt_policy: PriorityPromptPolicy::Legacy,
+    };
+    let driver = IronsmithEngine::new(catalog);
+    let mut session = driver.spawn(setup).unwrap();
+    let mut rejections = Vec::new();
+    let mut declaration_rejected = false;
+
+    let finished = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            match session.next_event().await {
+                Some(EngineEvent::Decision(request)) => match &request.action.choices {
+                    GameActionChoices::Attackers { options }
+                        if !declaration_rejected && options.iter().any(|option| option.creature.name == "Solitary Warden") =>
+                    {
+                        let warden = options
+                            .iter()
+                            .find(|option| option.creature.name == "Solitary Warden")
+                            .expect("guard checked for Solitary Warden");
+                        assert!(
+                            options.iter().any(|option| option.creature.name == "Isamaru, Hound of Konda"),
+                            "Isamaru should also be on the battlefield so Solitary Warden can attack in a group"
+                        );
+                        let target = match warden.valid_targets.first().expect("warden has a legal target") {
+                            AttackTargetView::Player { seat, .. } => AttackTargetInput::Player { seat: *seat },
+                            other => panic!("expected a player attack target, got {other:?}"),
+                        };
+                        let illegal = GameActionPayload::Attackers(vec![AttackerInput {
+                            creature: warden.creature.object_id,
+                            target,
+                        }]);
+                        let accepted = request
+                            .action
+                            .parse_submission(illegal)
+                            .expect("core preview accepts the lone declaration");
+                        match request.responder.send(accepted).unwrap() {
+                            DecisionVerdict::Rejected(rejection) => rejections.push(rejection),
+                            DecisionVerdict::Accepted => {
+                                panic!("engine must reject Solitary Warden attacking alone")
+                            }
+                        }
+
+                        let corrected = request
+                            .action
+                            .parse_submission(GameActionPayload::Attackers(Vec::new()))
+                            .expect("empty declaration is legal");
+                        assert_eq!(
+                            request.responder.send(corrected).unwrap(),
+                            DecisionVerdict::Accepted,
+                            "corrected declaration should be accepted"
+                        );
+                        declaration_rejected = true;
+                    }
+                    _ => {
+                        let payload = priority_reply_for_construction(&request.action);
+                        let accepted = request
+                            .action
+                            .parse_submission(payload)
+                            .expect("test reply should match offered choices");
+                        let verdict = request.responder.send(accepted).unwrap();
+                        assert_eq!(verdict, DecisionVerdict::Accepted, "valid action should be accepted");
+                    }
+                },
+                Some(EngineEvent::Events { .. } | EngineEvent::ReplayProgress { .. }) => {}
+                Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
+                Some(EngineEvent::TurnCompleted { .. }) => {}
+                Some(EngineEvent::Finished { .. }) => return true,
+                Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
+                None => return false,
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+
+    assert!(finished, "engine did not finish before timeout");
+    assert!(
+        declaration_rejected,
+        "test should have reached the declare attackers decision"
+    );
+    assert_eq!(rejections.len(), 1);
+    assert!(
+        matches!(rejections[0], ActionRejection::InvalidAttackers { .. }),
+        "expected a typed invalid-attackers rejection, got {:?}",
+        rejections[0]
+    );
 }
 
 fn event_name(event: &Option<EngineEvent>) -> &'static str {
@@ -581,6 +722,7 @@ fn plains_engine_setup(catalog: &CardCatalog) -> EngineSetup {
 
 async fn play_ironsmith_to_finish(
     session: &mut EngineSession,
+    priority_prompt_policy: PriorityPromptPolicy,
 ) -> (Vec<ReplayAction>, EngineOutcome, agent_knights_mtg::EngineSnapshot) {
     let mut recorded = Vec::new();
     loop {
@@ -591,6 +733,8 @@ async fn play_ironsmith_to_finish(
                 recorded.push(ReplayAction {
                     seat: request.action.seat,
                     payload: accepted.payload().clone(),
+                    simulator_revision: SimulatorRevision::CURRENT,
+                    priority_prompt_policy,
                 });
                 let _ = request.responder.send(accepted);
             }
@@ -611,7 +755,7 @@ async fn ironsmith_replay_reproduces_finished_game_and_rejects_unused_actions() 
 
     let (recorded, outcome, snapshot) = tokio::time::timeout(Duration::from_secs(20), async {
         let mut session = driver.spawn(setup.clone()).unwrap();
-        play_ironsmith_to_finish(&mut session).await
+        play_ironsmith_to_finish(&mut session, PriorityPromptPolicy::Legacy).await
     })
     .await
     .expect("live game timed out");
@@ -688,6 +832,8 @@ async fn ironsmith_replay_reproduces_pending_decision_and_detects_seat_divergenc
                     recorded.push(ReplayAction {
                         seat: request.action.seat,
                         payload: accepted.payload().clone(),
+                        simulator_revision: SimulatorRevision::CURRENT,
+                        priority_prompt_policy: PriorityPromptPolicy::Legacy,
                     });
                     let _ = request.responder.send(accepted);
                 }
@@ -733,6 +879,8 @@ async fn ironsmith_replay_reproduces_pending_decision_and_detects_seat_divergenc
             vec![ReplayAction {
                 seat: wrong_seat,
                 payload: recorded[0].payload.clone(),
+                simulator_revision: recorded[0].simulator_revision,
+                priority_prompt_policy: recorded[0].priority_prompt_policy,
             }],
         )
         .unwrap();
@@ -767,13 +915,13 @@ async fn ironsmith_skip_empty_stack_policy_replays_cleanly() {
 
     let (legacy_recorded, legacy_outcome, legacy_snapshot) = tokio::time::timeout(Duration::from_secs(20), async {
         let mut session = driver.spawn(legacy_setup).unwrap();
-        play_ironsmith_to_finish(&mut session).await
+        play_ironsmith_to_finish(&mut session, PriorityPromptPolicy::Legacy).await
     })
     .await
     .expect("legacy live game timed out");
     let (skip_recorded, skip_outcome, skip_snapshot) = tokio::time::timeout(Duration::from_secs(20), async {
         let mut session = driver.spawn(skip_setup.clone()).unwrap();
-        play_ironsmith_to_finish(&mut session).await
+        play_ironsmith_to_finish(&mut session, PriorityPromptPolicy::SkipEmptyStackPasses).await
     })
     .await
     .expect("skip-policy live game timed out");
