@@ -331,6 +331,17 @@ async fn pending_action_validation_and_submission() {
     ));
     assert!(matches!(
         seat0
+            .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 5 })
+            .unwrap_err(),
+        GameError::Core(CoreError::InvalidGameAction { .. })
+    ));
+    assert_eq!(created.game.metadata().unwrap().status, GameStatus::Running);
+    assert!(matches!(
+        seat0.get_game_actions().unwrap(),
+        GameActionsView::Pending(pending) if pending.action_id == action.action_id
+    ));
+    assert!(matches!(
+        seat0
             .submit_game_action(GameActionId::new(), GameActionPayload::Priority { action_index: 0 })
             .unwrap_err(),
         GameError::Core(CoreError::StaleGameAction(_))

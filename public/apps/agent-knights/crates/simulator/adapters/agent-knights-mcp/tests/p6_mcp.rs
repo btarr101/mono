@@ -2,7 +2,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration as StdDuration};
 
 use agent_knights_core::{
     GameActionChoices, GameActionId, GameActionPayload, GameOutcome, InMemoryGameTimeline, PendingGameAction, PriorityActionView,
-    SeatId, SeatToken, TokenConfig, TokenSigner,
+    SeatId, TokenConfig, TokenSigner,
 };
 use agent_knights_game::{GameService, GameServiceConfig};
 use agent_knights_mcp::{AgentKnightsMcpServer, dto::*};
@@ -490,7 +490,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
 }
 
 #[tokio::test]
-async fn significant_thoughts_bound_tokens_and_redaction() {
+async fn significant_thoughts_and_redaction() {
     let (server, driver) = test_server_with_steps(vec![
         FakeEngineStep::Decision {
             action: PendingGameAction::new(
@@ -531,31 +531,73 @@ async fn significant_thoughts_bound_tokens_and_redaction() {
     let game_id = created["game_id"].as_str().unwrap().to_owned();
     let seat_zero = created["seat_tokens"][0].as_str().unwrap().to_owned();
     let seat_one = created["seat_tokens"][1].as_str().unwrap().to_owned();
-    let bound = server.clone().with_bound_seat_token(SeatToken::new(seat_zero.clone()));
 
-    let bounded_metadata = parse(bound.get_game(Parameters(GetGameRequest { game_id: None })).await);
-    assert_eq!(bounded_metadata["game_id"], game_id.as_str());
-
-    let bounded_state = parse(
-        bound
-            .get_game_state(Parameters(GetGameStateRequest {
-                game_id: None,
-                token: None,
+    let metadata = parse(
+        server
+            .get_game(Parameters(GetGameRequest {
+                game_id: Some(game_id.clone()),
             }))
             .await,
     );
-    assert_eq!(bounded_state["view"], "seat");
-    assert_eq!(bounded_state["state"]["seat"], 0);
+    assert_eq!(metadata["game_id"], game_id.as_str());
 
-    let actions = wait_for_pending(&bound, None, None).await;
+    let seat_state = parse(
+        server
+            .get_game_state(Parameters(GetGameStateRequest {
+                game_id: Some(game_id.clone()),
+                token: Some(seat_zero.clone()),
+            }))
+            .await,
+    );
+    assert_eq!(seat_state["view"], "seat");
+    assert_eq!(seat_state["state"]["seat"], 0);
+
+    let actions = wait_for_pending(&server, Some(game_id.clone()), Some(seat_zero.clone())).await;
     assert_eq!(actions["action"]["significant"], true);
     let action_id = actions["action"]["action_id"].as_str().unwrap().to_owned();
 
+    let invalid_submit = expect_error(
+        server
+            .submit_game_action(Parameters(SubmitGameActionRequest {
+                game_id: Some(game_id.clone()),
+                seat_token: Some(seat_zero.clone()),
+                action_id: action_id.clone(),
+                action: request(json!({ "action_index": 99 })),
+                thought: Some("should not be journaled".to_owned()),
+                message: Some("should not be posted".to_owned()),
+            }))
+            .await,
+    );
+    assert!(invalid_submit.contains("out of range"), "{invalid_submit}");
+    let still_pending = wait_for_pending(&server, Some(game_id.clone()), Some(seat_zero.clone())).await;
+    assert_eq!(still_pending["action"]["action_id"], action_id.as_str());
+    let no_thoughts = parse(
+        server
+            .get_thoughts(Parameters(GetThoughtsRequest {
+                seat_token: Some(seat_zero.clone()),
+                after: None,
+                limit: Some(10),
+            }))
+            .await,
+    );
+    assert!(no_thoughts["thoughts"].as_array().unwrap().is_empty());
+    let no_messages = parse(
+        server
+            .get_game_messages(Parameters(GetGameMessagesRequest {
+                game_id: Some(game_id.clone()),
+                token: None,
+                after: None,
+                limit: Some(10),
+            }))
+            .await,
+    );
+    assert!(no_messages["messages"].as_array().unwrap().is_empty());
+
     let updates = parse(
-        bound
+        server
             .get_game_updates(Parameters(GetGameUpdatesRequest {
-                game_id: None,
-                seat_token: None,
+                game_id: Some(game_id.clone()),
+                seat_token: Some(seat_zero.clone()),
                 cursor: None,
                 timeout_ms: Some(500),
             }))
@@ -563,21 +605,31 @@ async fn significant_thoughts_bound_tokens_and_redaction() {
     );
     assert!(updates["seat_state"].is_object());
 
-    let explicit_override = parse(
-        bound
+    let other_seat = parse(
+        server
             .get_game_actions(Parameters(GetGameActionsRequest {
-                game_id: None,
+                game_id: Some(game_id.clone()),
                 seat_token: Some(seat_one.clone()),
             }))
             .await,
     );
-    assert_eq!(explicit_override["state"], "waiting");
+    assert_eq!(other_seat["state"], "waiting");
+
+    let missing_token = expect_error(
+        server
+            .get_game_actions(Parameters(GetGameActionsRequest {
+                game_id: Some(game_id.clone()),
+                seat_token: None,
+            }))
+            .await,
+    );
+    assert!(missing_token.contains("seat_token is required"), "{missing_token}");
 
     let missing_thought = expect_error(
-        bound
+        server
             .submit_game_action(Parameters(SubmitGameActionRequest {
-                game_id: None,
-                seat_token: None,
+                game_id: Some(game_id.clone()),
+                seat_token: Some(seat_zero.clone()),
                 action_id: action_id.clone(),
                 action: request(json!({ "action_index": 1 })),
                 thought: None,
@@ -589,9 +641,9 @@ async fn significant_thoughts_bound_tokens_and_redaction() {
 
     let leaked_token = format!("play land with {seat_zero}");
     let token_error = expect_error(
-        bound
+        server
             .record_thought(Parameters(RecordThoughtRequest {
-                seat_token: None,
+                seat_token: Some(seat_zero.clone()),
                 text: leaked_token.clone(),
             }))
             .await,
@@ -600,10 +652,10 @@ async fn significant_thoughts_bound_tokens_and_redaction() {
 
     let jwt_like = "eyJhbGciOiJIUzI1NiJ9.eyJnYW1lX2lkIjoieCJ9.c2lnbmF0dXJlMTIz";
     let jwt_error = expect_error(
-        bound
+        server
             .send_game_message(Parameters(SendGameMessageRequest {
-                game_id: None,
-                seat_token: None,
+                game_id: Some(game_id.clone()),
+                seat_token: Some(seat_zero.clone()),
                 text: format!("here is a token {jwt_like}"),
             }))
             .await,
@@ -611,10 +663,10 @@ async fn significant_thoughts_bound_tokens_and_redaction() {
     assert!(jwt_error.contains("tokens may not appear"), "{jwt_error}");
 
     let submitted = parse(
-        bound
+        server
             .submit_game_action(Parameters(SubmitGameActionRequest {
-                game_id: None,
-                seat_token: None,
+                game_id: Some(game_id.clone()),
+                seat_token: Some(seat_zero.clone()),
                 action_id: action_id.clone(),
                 action: request(json!({ "action_index": 1 })),
                 thought: Some("Play the land to develop mana".to_owned()),
@@ -626,9 +678,9 @@ async fn significant_thoughts_bound_tokens_and_redaction() {
     assert_eq!(wait_for_reply(&driver), vec![GameActionPayload::Priority { action_index: 1 }]);
 
     let thoughts = parse(
-        bound
+        server
             .get_thoughts(Parameters(GetThoughtsRequest {
-                seat_token: None,
+                seat_token: Some(seat_zero.clone()),
                 after: None,
                 limit: Some(10),
             }))
@@ -637,10 +689,10 @@ async fn significant_thoughts_bound_tokens_and_redaction() {
     assert_eq!(thoughts["thoughts"][0]["text"], "Play the land to develop mana");
 
     let history = parse(
-        bound
+        server
             .get_game_history(Parameters(GetGameHistoryRequest {
-                game_id: None,
-                token: None,
+                game_id: Some(game_id.clone()),
+                token: Some(seat_zero.clone()),
                 offset: None,
                 limit: None,
             }))
@@ -654,8 +706,8 @@ async fn significant_thoughts_bound_tokens_and_redaction() {
             .any(|event| event["payload"]["type"] == "thought_recorded")
     );
 
-    let token_leak_on_submit = expect_error(
-        bound
+    let token_leak_on_thought = expect_error(
+        server
             .record_thought(Parameters(RecordThoughtRequest {
                 seat_token: Some(seat_one),
                 text: format!("leak {seat_zero}"),
@@ -663,8 +715,8 @@ async fn significant_thoughts_bound_tokens_and_redaction() {
             .await,
     );
     assert!(
-        token_leak_on_submit.contains("tokens may not appear"),
-        "{token_leak_on_submit}"
+        token_leak_on_thought.contains("tokens may not appear"),
+        "{token_leak_on_thought}"
     );
 }
 

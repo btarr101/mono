@@ -10,7 +10,7 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 - `SeatScope`, typed `CoreError` / `PaginationError` errors, pagination requests/helpers
 - Stateless HS256 JWT tokens: claims/signer/verifier and redacted typed token wrappers (`Token`, `SeatToken`, `SpectatorToken`, `AdminToken`)
 - Public metadata and role-filtered state views (`Public` / `Seat` / `Full`), including `round` + `turn` (MTG rotation/position via `turn_position`)
-- Game action choices, typed submissions (including `ManaPaymentAction::Auto` and `PendingGameAction::submission_is_significant`), messaging/update events, and history types
+- Game action choices, typed submissions (including `ManaPaymentAction::Auto`, `PendingGameAction::submission_is_significant`, and `PendingGameAction::parse_submission` into a proof-carrying `AcceptedGameAction`), messaging/update events, and history types
 - `GameActionsView::MessagePending` for seats holding message priority, and `TableTalkMode` (`Off | TurnStart | RoundBoundary | SignificantEvent`) in `GameSetup`
 - Append-only `GameTimeline` contract with an in-memory implementation, role-filtered history pagination, and seat-scoped thought queries
 - Storage traits (`GameStore`, `ThoughtStore`, `MessageStore`) implemented outside this crate

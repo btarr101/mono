@@ -6,7 +6,9 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use agent_knights_core::{GameActionChoices, GameActionId, GameActionPayload, GameOutcome, PendingGameAction, SeatId};
+use agent_knights_core::{
+    AcceptedGameAction, GameActionChoices, GameActionId, GameActionPayload, GameOutcome, PendingGameAction, SeatId,
+};
 use ironsmith::{
     CombatState, ExecutionProgress, GameResult, ObjectId, PlayerId, TriggerQueue, Zone,
     color::Color as IronsmithColor,
@@ -48,12 +50,12 @@ pub struct EngineOutcome {
 }
 
 pub struct EngineDecisionResponder {
-    sender: oneshot::Sender<GameActionPayload>,
+    sender: oneshot::Sender<AcceptedGameAction>,
 }
 
 impl EngineDecisionResponder {
-    pub fn send(self, payload: GameActionPayload) -> Result<(), GameActionPayload> {
-        self.sender.send(payload).map_err(|payload| payload)
+    pub fn send(self, action: AcceptedGameAction) -> Result<(), AcceptedGameAction> {
+        self.sender.send(action).map_err(|action| action)
     }
 }
 
@@ -208,9 +210,9 @@ impl EngineDriver for FakeEngineDriver {
                                 return;
                             }
                             match reply_rx.blocking_recv() {
-                                Ok(payload) => {
+                                Ok(accepted) => {
                                     if let Ok(mut replies) = replies.lock() {
-                                        replies.push(payload);
+                                        replies.push(accepted.into_payload());
                                     }
                                 }
                                 Err(_) => return,
@@ -457,7 +459,7 @@ impl IronsmithDecisionBridge {
         }
 
         match reply_rx.blocking_recv() {
-            Ok(payload) => match to_engine_reply(payload, reply_context) {
+            Ok(accepted) => match to_engine_reply(accepted.into_payload(), reply_context) {
                 Ok(reply) => Some(reply),
                 Err(_) => {
                     self.stop.store(true, Ordering::SeqCst);

@@ -1,4 +1,4 @@
-Submit the action payload matching the pending action's choices.kind and return the outcome plus updated seat view. Omit game_id/seat_token when the server is bound to your seat token; otherwise include them.
+Submit the action payload matching the pending action's choices.kind and return the outcome plus updated seat view. Pass game_id and seat_token.
 
 `thought` is required for significant submissions (anything except mana_payment steps and pass_priority) and is recorded in your journal in the same call. It is optional and ignored for non-significant submissions — do not narrate routine passes or mana taps.
 

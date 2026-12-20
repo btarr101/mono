@@ -7,11 +7,11 @@ use std::{
 };
 
 use agent_knights_core::{
-    CommittedGameAction, CoreError, EventVisibility, FullGameState, GameActionId, GameActionKind, GameActionPayload,
-    GameActionsView, GameHistoryEvent, GameId, GameMessage, GameMetadata, GameStateView, GameStatus, GameStore, GameTimeline,
-    HistoryPage, HistoryPageRequest, HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId,
-    MessageRoundView, MessageStore, NewHistoryEvent, PendingGameAction, SeatGameState, SeatId, SeatMetadata, SubmissionOutcome,
-    TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner, UpdateBatch, UpdateCursor, UpdateEvent, ViewerRole, turn_position,
+    CommittedGameAction, CoreError, EventVisibility, FullGameState, GameActionId, GameActionPayload, GameActionsView,
+    GameHistoryEvent, GameId, GameMessage, GameMetadata, GameStateView, GameStatus, GameStore, GameTimeline, HistoryPage,
+    HistoryPageRequest, HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundView,
+    MessageStore, NewHistoryEvent, PendingGameAction, SeatGameState, SeatId, SeatMetadata, SubmissionOutcome, TableTalkMode,
+    Token, TokenClaims, TokenRole, TokenSigner, UpdateBatch, UpdateCursor, UpdateEvent, ViewerRole, turn_position,
 };
 use agent_knights_mtg::{
     EngineDecisionRequest, EngineDecisionResponder, EngineEvent, EngineOutcome, EngineSession, EngineSnapshot, RawGameEvent,
@@ -289,7 +289,7 @@ impl Game {
         action_id: GameActionId,
         payload: GameActionPayload,
     ) -> GameResult<SubmissionOutcome> {
-        let (responder, outcome) = {
+        let (responder, accepted, outcome) = {
             let mut inner = self.state.lock();
             if inner.metadata.status.is_terminal() {
                 return Err(CoreError::GameFinished.into());
@@ -305,41 +305,31 @@ impl Game {
                 }
                 .into());
             }
-            let expected = pending.action.kind();
-            let actual = payload.kind();
-            let kind_matches = match (expected, actual) {
-                (GameActionKind::Order, GameActionKind::Objects) => true,
-                (expected, actual) => expected == actual,
-            };
-            if !kind_matches {
-                return Err(CoreError::InvalidGameAction {
-                    reason: format!("expected {expected:?} action, got {actual:?}"),
-                }
-                .into());
-            }
+            let accepted = pending.action.parse_submission(payload)?;
 
             let committed = CommittedGameAction {
                 game_id: self.id,
                 action_id,
                 seat,
-                payload: payload.clone(),
+                payload: accepted.payload().clone(),
                 committed_at: Utc::now(),
             };
             if let Some(store) = &self.game_store {
                 store.append_game_action(&committed).map_err(GameError::Core)?;
             }
-            if pending.action.submission_is_significant(&payload) && self.table_talk == TableTalkMode::SignificantEvent {
+            if pending.action.submission_is_significant(accepted.payload()) && self.table_talk == TableTalkMode::SignificantEvent
+            {
                 inner.open_table_talk_after_action = true;
             }
 
             let pending = inner.pending.take().expect("pending checked above");
             inner.metadata.pending_seat = None;
             inner.metadata.updated_at = Utc::now();
-            (pending.responder, SubmissionOutcome { action_id, seat })
+            (pending.responder, accepted, SubmissionOutcome { action_id, seat })
         };
 
         responder
-            .send(payload)
+            .send(accepted)
             .map_err(|_| GameError::Engine("engine closed before receiving action".to_owned()))?;
         Ok(outcome)
     }

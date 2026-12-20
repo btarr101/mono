@@ -46,23 +46,22 @@ pub struct ListGamesRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameRequest {
-    /// Required unless a token bound to the server can supply it.
     pub game_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameStateRequest {
-    /// Required unless a token (argument or bound) can supply it.
+    /// Optional when token supplies it.
     pub game_id: Option<String>,
-    /// Optional seat, spectator, or admin JWT. Omit for the public view unless a token is bound.
+    /// Optional seat, spectator, or admin JWT. Omit for the public view.
     pub token: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameHistoryRequest {
-    /// Required unless a token (argument or bound) can supply it.
+    /// Optional when token supplies it.
     pub game_id: Option<String>,
-    /// Optional seat, spectator, or admin JWT. Omit for public history unless a token is bound.
+    /// Optional seat, spectator, or admin JWT. Omit for public history.
     pub token: Option<String>,
     /// Result offset. Defaults to 0.
     pub offset: Option<usize>,
@@ -72,9 +71,9 @@ pub struct GetGameHistoryRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameMessagesRequest {
-    /// Required unless a token (argument or bound) can supply it.
+    /// Optional when token supplies it.
     pub game_id: Option<String>,
-    /// Optional seat, spectator, or admin JWT. Omit for the public board unless a token is bound.
+    /// Optional seat, spectator, or admin JWT. Omit for the public board.
     pub token: Option<String>,
     /// Optional message id cursor; only messages with a greater id are returned.
     pub after: Option<u64>,
@@ -84,22 +83,22 @@ pub struct GetGameMessagesRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameActionsRequest {
-    /// Optional when the server is bound to a seat token or seat_token supplies it.
+    /// Optional when seat_token supplies it.
     pub game_id: Option<String>,
-    /// Optional when the server is bound to AGENT_KNIGHTS_SEAT_TOKEN.
+    /// Required: the seat JWT for this seat.
     pub seat_token: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RecordThoughtRequest {
-    /// Optional when the server is bound to AGENT_KNIGHTS_SEAT_TOKEN.
+    /// Required: the seat JWT for this seat.
     pub seat_token: Option<String>,
     pub text: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetThoughtsRequest {
-    /// Optional when the server is bound to AGENT_KNIGHTS_SEAT_TOKEN.
+    /// Required: the seat JWT for this seat.
     pub seat_token: Option<String>,
     /// Optional thought id cursor; only thoughts with a greater id are returned.
     pub after: Option<u64>,
@@ -110,6 +109,7 @@ pub struct GetThoughtsRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SendGameMessageRequest {
     pub game_id: Option<String>,
+    /// Required: the seat JWT for this seat.
     pub seat_token: Option<String>,
     pub text: String,
 }
@@ -117,12 +117,14 @@ pub struct SendGameMessageRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PassGameMessagePriorityRequest {
     pub game_id: Option<String>,
+    /// Required: the seat JWT for this seat.
     pub seat_token: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameUpdatesRequest {
     pub game_id: Option<String>,
+    /// Required: the seat JWT for this seat.
     pub seat_token: Option<String>,
     /// Optional update cursor from a previous batch; omit for the initial bootstrap.
     pub cursor: Option<u64>,
@@ -133,6 +135,7 @@ pub struct GetGameUpdatesRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubmitGameActionRequest {
     pub game_id: Option<String>,
+    /// Required: the seat JWT for this seat.
     pub seat_token: Option<String>,
     pub action_id: String,
     /// Kind-appropriate action payload. Priority accepts `{ "action_index": n }` or `{ "kind": "priority", "action_index": n }`.

@@ -25,10 +25,8 @@ Flags override environment variables (`.env` is also loaded when present):
 | `--default-max-turns`  | `AGENT_KNIGHTS_DEFAULT_MAX_TURNS`  | `200`                                            |
 | `--message-timeout-ms` | `AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS` | `10000`                                          |
 | `--user-agent`         | `AGENT_KNIGHTS_USER_AGENT`         | `agent-knights/0.1 (Commander playtesting)`      |
-| `--seat-token`         | `AGENT_KNIGHTS_SEAT_TOKEN`         | unset (explicit `seat_token` args required)      |
-| `--token`              | `AGENT_KNIGHTS_TOKEN`              | unset (public viewer default)                    |
 
-When `AGENT_KNIGHTS_SEAT_TOKEN` is set, the server verifies it at startup and binds the process to that seat/game: seat tools accept omitted `game_id`/`seat_token`, and viewer tools default to the seat view. `AGENT_KNIGHTS_TOKEN` binds a spectator/admin/seat token as the default viewer credential; if it is a seat JWT it also binds seat tools (`bound_seat_token`). Explicit arguments still override bound tokens.
+The server binds no token identity to the process. Every seat-tool call passes `seat_token` (and `game_id`); viewer tool calls pass an optional `token` (or omit it for the public view).
 
 ## Local Zed multi-agent setup
 
@@ -38,7 +36,7 @@ When `AGENT_KNIGHTS_SEAT_TOKEN` is set, the server verifies it at startup and bi
     cargo build -p agent-knights-simulator-cli --release
     ```
 
-2. Register it as a context server in project `.zed/settings.json`. Zed spawns local stdio context servers with the project root as the working directory, so repo-root-relative paths work without absolute paths. Zed launches one shared stdio server process for the project; all threads and subagents share it, and it is **unbound** unless a token is configured in the process environment.
+2. Register it as a context server in project `.zed/settings.json`. Zed spawns local stdio context servers with the project root as the working directory, so repo-root-relative paths work without absolute paths. Zed launches one shared stdio server process for the project; all threads and subagents share it, and identity is never bound to the process.
 
     ```json
     {
@@ -72,7 +70,7 @@ When `AGENT_KNIGHTS_SEAT_TOKEN` is set, the server verifies it at startup and bi
 
 4. In a parent agent thread:
     - Call `create_game` with 2–4 decks. Keep the returned `admin_token` and `spectator_token` in the parent; never put them in shared instructions or subagent prompts. `create_game` also accepts optional `greetings` (one opening message per seat), `silent_seats` (seat indices that auto-pass message priority and are never woken for it), and `table_talk` (`off | turn_start | round_boundary | significant_event`; defaults to `round_boundary`).
-    - Spawn one subagent per seat. Each seat should get the `seat-agent` MCP prompt (listed in `prompts/list`). On Zed's shared/unbound stdio connection, pass `(game_id, seat_token)` explicitly on every seat-tool call; if your host can bind per-agent env, give each agent its own server process with `AGENT_KNIGHTS_SEAT_TOKEN=<seat_token>` so seat tools can omit them.
+    - Spawn one subagent per seat. Each seat should get the `seat-agent` MCP prompt (listed in `prompts/list`) and its own `(game_id, seat_token)`. Because all agents share one stdio server, every seat-tool call passes `seat_token` explicitly and viewer tools pass `token` for seat-filtered state/history/messages.
     - The parent keeps the admin/spectator token for observer views; both see full state/history, while public calls and seat tokens stay filtered.
     - Keep `message_timeout_ms` short when table talk is enabled (default 10s per responder) so a quiet table does not stall conversation windows.
 
@@ -87,7 +85,7 @@ When `AGENT_KNIGHTS_SEAT_TOKEN` is set, the server verifies it at startup and bi
 
 ### Subagent prompt
 
-The prompt now lives in the MCP server as the `seat-agent` prompt, sourced from `crates/simulator/adapters/agent-knights-mcp/prompts/seat-agent-prompt.md` and embedded in the binary at compile time. The server's `instructions` (from `prompts/server-instructions.md`) and `submit_game_action` description (from `prompts/submit-game-action.md`) carry the protocol details; the per-seat prompt covers identity (including explicit tokens on an unbound shared connection), play-to-win judgment, table-talk triggers, and journal expectations (a once-per-turn plan plus short per-action justifications).
+The prompt now lives in the MCP server as the `seat-agent` prompt, sourced from `crates/simulator/adapters/agent-knights-mcp/prompts/seat-agent-prompt.md` and embedded in the binary at compile time. The server's `instructions` (from `prompts/server-instructions.md`) and `submit_game_action` description (from `prompts/submit-game-action.md`) carry the protocol details; the per-seat prompt covers explicit per-call identity, play-to-win judgment, table-talk triggers, and journal expectations (a once-per-turn plan plus short per-action justifications).
 
 ## Build and test
 

@@ -1,4 +1,7 @@
+use std::collections::BTreeSet;
+
 use crate::{
+    error::CoreError,
     ids::{GameActionId, GameObjectId, SeatId},
     messaging::MessageRoundView,
     metadata::GameOutcome,
@@ -173,6 +176,23 @@ impl GameActionChoices {
     }
 }
 
+/// Proof that a raw submission matched the pending action's offered choices.
+///
+/// The inner payload is private so downstream code can consume an accepted
+/// action without re-validating it against the offer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcceptedGameAction(GameActionPayload);
+
+impl AcceptedGameAction {
+    pub fn payload(&self) -> &GameActionPayload { &self.0 }
+
+    pub fn into_payload(self) -> GameActionPayload { self.0 }
+}
+
+impl From<AcceptedGameAction> for GameActionPayload {
+    fn from(action: AcceptedGameAction) -> Self { action.0 }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingGameAction {
     pub action_id: GameActionId,
@@ -193,6 +213,376 @@ impl PendingGameAction {
     }
 
     pub fn kind(&self) -> GameActionKind { self.choices.kind() }
+
+    /// Parse a raw submission against the offered choices. Anything that
+    /// doesn't fit the offer is rejected here, before it reaches the engine.
+    pub fn parse_submission(&self, payload: GameActionPayload) -> Result<AcceptedGameAction, CoreError> {
+        self.check_submission(&payload)
+            .map_err(|reason| CoreError::InvalidGameAction { reason })?;
+        Ok(AcceptedGameAction(payload))
+    }
+
+    fn check_submission(&self, payload: &GameActionPayload) -> Result<(), String> {
+        match (&self.choices, payload) {
+            (GameActionChoices::Priority { actions }, GameActionPayload::Priority { action_index }) => {
+                if *action_index < actions.len() {
+                    Ok(())
+                } else {
+                    Err(format!("priority action index {action_index} is out of range"))
+                }
+            }
+            (GameActionChoices::Boolean { can_accept, .. }, GameActionPayload::Boolean(value)) => {
+                if *value && !*can_accept {
+                    Err("this choice cannot be accepted".to_owned())
+                } else {
+                    Ok(())
+                }
+            }
+            (GameActionChoices::Number { min, max, .. }, GameActionPayload::Number(value)) => {
+                if value < min || value > max {
+                    Err(format!("number {value} is outside {min}..={max}"))
+                } else {
+                    Ok(())
+                }
+            }
+            (
+                GameActionChoices::Text {
+                    require_known_value,
+                    allowed_names,
+                    ..
+                },
+                GameActionPayload::Text(text),
+            ) => {
+                if *require_known_value {
+                    if let Some(allowed) = allowed_names {
+                        if !allowed.iter().any(|name| name.eq_ignore_ascii_case(text.trim())) {
+                            return Err(format!("'{text}' is not one of the allowed values"));
+                        }
+                    }
+                }
+                Ok(())
+            }
+            (
+                GameActionChoices::Objects {
+                    candidates, min, max, ..
+                },
+                GameActionPayload::Objects(ids),
+            ) => {
+                let mut seen = BTreeSet::new();
+                for id in ids {
+                    if !seen.insert(*id) {
+                        return Err(format!("object {id} was selected more than once"));
+                    }
+                    let Some(candidate) = candidates.iter().find(|candidate| candidate.object_id == *id) else {
+                        return Err(format!("object {id} is not a candidate for this choice"));
+                    };
+                    if !candidate.legal {
+                        return Err(format!("object {} is not a legal choice", candidate.name));
+                    }
+                }
+                if ids.len() < *min {
+                    return Err(format!("select at least {min} object(s), got {}", ids.len()));
+                }
+                if let Some(max) = max {
+                    if ids.len() > *max {
+                        return Err(format!("select at most {max} object(s), got {}", ids.len()));
+                    }
+                }
+                Ok(())
+            }
+            (GameActionChoices::Order { items, .. }, GameActionPayload::Objects(ids)) => {
+                if ids.len() != items.len() {
+                    return Err(format!("order requires {} object(s), got {}", items.len(), ids.len()));
+                }
+                let mut seen = BTreeSet::new();
+                for id in ids {
+                    if !seen.insert(*id) {
+                        return Err(format!("object {id} appears more than once in the order"));
+                    }
+                    if !items.iter().any(|item| item.object_id == *id) {
+                        return Err(format!("object {id} is not part of this order"));
+                    }
+                }
+                Ok(())
+            }
+            (GameActionChoices::Options { options, min, max, .. }, GameActionPayload::Options(indices)) => {
+                if indices.len() < *min || indices.len() > *max {
+                    return Err(format!("select between {min} and {max} option(s), got {}", indices.len()));
+                }
+                let mut counts = std::collections::BTreeMap::new();
+                for index in indices {
+                    let Some(option) = options.iter().find(|option| option.index == *index) else {
+                        return Err(format!("option index {index} is not offered"));
+                    };
+                    if !option.legal {
+                        return Err(format!("option {} is not legal", option.description));
+                    }
+                    let count = counts.entry(*index).or_insert(0u32);
+                    *count += 1;
+                    if !option.repeatable && *count > 1 {
+                        return Err(format!("option {} cannot be chosen repeatedly", option.description));
+                    }
+                    if let Some(max_count) = option.max_count {
+                        if *count > max_count {
+                            return Err(format!(
+                                "option {} may be chosen at most {max_count} time(s)",
+                                option.description
+                            ));
+                        }
+                    }
+                }
+                Ok(())
+            }
+            (GameActionChoices::Attackers { options }, GameActionPayload::Attackers(attackers)) => {
+                let mut declared = BTreeSet::new();
+                for attacker in attackers {
+                    if !declared.insert(attacker.creature) {
+                        return Err(format!("creature {} was declared twice", attacker.creature));
+                    }
+                    let Some(option) = options.iter().find(|option| option.creature.object_id == attacker.creature) else {
+                        return Err(format!("creature {} cannot attack", attacker.creature));
+                    };
+                    if !option
+                        .valid_targets
+                        .iter()
+                        .any(|target| attack_target_matches(&attacker.target, target))
+                    {
+                        return Err(format!("{} cannot attack that target", option.creature.name));
+                    }
+                }
+                for option in options {
+                    if option.must_attack && !option.valid_targets.is_empty() && !declared.contains(&option.creature.object_id) {
+                        return Err(format!("{} must attack", option.creature.name));
+                    }
+                }
+                Ok(())
+            }
+            (GameActionChoices::Blockers { options }, GameActionPayload::Blockers(blockers)) => {
+                let mut by_attacker = std::collections::BTreeMap::new();
+                for blocker in blockers {
+                    let Some(option) = options.iter().find(|option| option.attacker.object_id == blocker.attacker) else {
+                        return Err(format!("attacker {} is not in this combat", blocker.attacker));
+                    };
+                    if !option
+                        .valid_blockers
+                        .iter()
+                        .any(|candidate| candidate.object_id == blocker.blocker)
+                    {
+                        return Err(format!("{} cannot block {}", blocker.blocker, option.attacker.name));
+                    }
+                    *by_attacker.entry(blocker.attacker).or_insert(0usize) += 1;
+                }
+                for option in options {
+                    let count = by_attacker.get(&option.attacker.object_id).copied().unwrap_or(0);
+                    if count > 0 && count < option.min_blockers {
+                        return Err(format!(
+                            "{} requires at least {} blocker(s), got {count}",
+                            option.attacker.name, option.min_blockers
+                        ));
+                    }
+                }
+                Ok(())
+            }
+            (
+                GameActionChoices::Distribution {
+                    total,
+                    min_per_target,
+                    targets,
+                    ..
+                },
+                GameActionPayload::Distribution(distribution),
+            ) => {
+                let mut sum = 0u32;
+                let mut seen: Vec<TargetInput> = Vec::new();
+                for entry in distribution {
+                    let Some(target) = targets
+                        .iter()
+                        .find(|target| target_input_matches(&entry.target, &target.target))
+                    else {
+                        return Err("distribution target is not offered".to_owned());
+                    };
+                    if seen.contains(&entry.target) {
+                        return Err(format!("{} appears twice in the distribution", target.name));
+                    }
+                    seen.push(entry.target.clone());
+                    if entry.amount < *min_per_target {
+                        return Err(format!(
+                            "{} needs at least {min_per_target}, got {}",
+                            target.name, entry.amount
+                        ));
+                    }
+                    sum = sum.saturating_add(entry.amount);
+                }
+                if sum != *total {
+                    return Err(format!("distribution must total {total}, got {sum}"));
+                }
+                Ok(())
+            }
+            (
+                GameActionChoices::Colors {
+                    count,
+                    same_color,
+                    distinct_colors,
+                    available_colors,
+                    ..
+                },
+                GameActionPayload::Colors(colors),
+            ) => {
+                if colors.len() as u32 != *count {
+                    return Err(format!("select {count} color(s), got {}", colors.len()));
+                }
+                let mut normalized = Vec::with_capacity(colors.len());
+                for color in colors {
+                    let name = normalize_color(color);
+                    if !available_colors
+                        .iter()
+                        .any(|available| available.eq_ignore_ascii_case(&name) || normalize_color(available) == name)
+                    {
+                        return Err(format!("color '{color}' is not available"));
+                    }
+                    normalized.push(name);
+                }
+                if *same_color && normalized.iter().any(|color| color != &normalized[0]) {
+                    return Err("all selected colors must be the same".to_owned());
+                }
+                if *distinct_colors && available_colors.len() >= normalized.len() {
+                    let unique = normalized.iter().collect::<BTreeSet<_>>();
+                    if unique.len() != normalized.len() {
+                        return Err("selected colors must be distinct".to_owned());
+                    }
+                }
+                Ok(())
+            }
+            (
+                GameActionChoices::Counters {
+                    min_total,
+                    max_total,
+                    available,
+                    ..
+                },
+                GameActionPayload::Counters(counters),
+            ) => {
+                let mut sum = 0u64;
+                let mut seen = BTreeSet::new();
+                for entry in counters {
+                    if !seen.insert(entry.index) {
+                        return Err(format!("counter index {} was listed twice", entry.index));
+                    }
+                    let Some(option) = available.iter().find(|option| option.index == entry.index) else {
+                        return Err(format!("counter index {} is not offered", entry.index));
+                    };
+                    if entry.count > option.available {
+                        return Err(format!("only {} {} counter(s) are available", option.available, option.name));
+                    }
+                    sum = sum.saturating_add(u64::from(entry.count));
+                }
+                if sum < *min_total || sum > *max_total {
+                    return Err(format!("allocate between {min_total} and {max_total} counters, got {sum}"));
+                }
+                Ok(())
+            }
+            (GameActionChoices::Partition { cards, .. }, GameActionPayload::Partition(ids)) => {
+                let mut seen = BTreeSet::new();
+                for id in ids {
+                    if !seen.insert(*id) {
+                        return Err(format!("object {id} appears twice in the partition"));
+                    }
+                    if !cards.iter().any(|card| card.object_id == *id) {
+                        return Err(format!("object {id} is not part of this partition"));
+                    }
+                }
+                Ok(())
+            }
+            (GameActionChoices::Proliferate { permanents, players }, GameActionPayload::Proliferate(input)) => {
+                let mut seen_permanents = BTreeSet::new();
+                for permanent in &input.permanents {
+                    if !seen_permanents.insert(*permanent) {
+                        return Err(format!("permanent {permanent} was selected twice"));
+                    }
+                    if !permanents.iter().any(|option| option.object_id == *permanent) {
+                        return Err(format!("permanent {permanent} cannot be proliferated"));
+                    }
+                }
+                let mut seen_players = BTreeSet::new();
+                for player in &input.players {
+                    if !seen_players.insert(*player) {
+                        return Err(format!("seat {player} was selected twice"));
+                    }
+                    if !players.iter().any(|option| option.seat == *player) {
+                        return Err(format!("seat {player} cannot be proliferated"));
+                    }
+                }
+                Ok(())
+            }
+            (GameActionChoices::Targets { requirements, .. }, GameActionPayload::Targets(targets)) => {
+                for target in targets {
+                    let legal = requirements.iter().any(|requirement| {
+                        requirement
+                            .legal_targets
+                            .iter()
+                            .any(|view| target_input_matches(target, view))
+                            || requirement
+                                .legal_target_sets
+                                .iter()
+                                .any(|set| set.iter().any(|view| target_input_matches(target, view)))
+                    });
+                    if !legal {
+                        return Err("target is not legal for this choice".to_owned());
+                    }
+                }
+                let min_total: usize = requirements.iter().map(|requirement| requirement.min_targets).sum();
+                let max_total: Option<usize> = requirements
+                    .iter()
+                    .try_fold(0usize, |total, requirement| requirement.max_targets.map(|max| total + max));
+                if targets.len() < min_total {
+                    return Err(format!("select at least {min_total} target(s), got {}", targets.len()));
+                }
+                if let Some(max_total) = max_total {
+                    if targets.len() > max_total {
+                        return Err(format!("select at most {max_total} target(s), got {}", targets.len()));
+                    }
+                }
+                if let [requirement] = requirements.as_slice() {
+                    if !requirement.legal_target_sets.is_empty() {
+                        let matches_set = requirement.legal_target_sets.iter().any(|set| {
+                            set.len() == targets.len()
+                                && set
+                                    .iter()
+                                    .all(|view| targets.iter().any(|target| target_input_matches(target, view)))
+                        });
+                        if !matches_set {
+                            return Err("target selection does not match a legal target set".to_owned());
+                        }
+                    }
+                }
+                Ok(())
+            }
+            (
+                GameActionChoices::ManaPayment {
+                    payable,
+                    mana_ability_steps,
+                    ..
+                },
+                GameActionPayload::ManaPayment(input),
+            ) => match input.action {
+                ManaPaymentAction::Confirm if !*payable => Err("mana payment plan is not payable".to_owned()),
+                ManaPaymentAction::Activate => {
+                    let (Some(source), Some(ability_index)) = (input.source, input.ability_index) else {
+                        return Err("activate mana payment requires source and ability_index".to_owned());
+                    };
+                    let offered = mana_ability_steps
+                        .iter()
+                        .any(|step| step.source == source && step.ability_index == ability_index);
+                    if !offered {
+                        return Err("mana ability is not part of the offered payment plan".to_owned());
+                    }
+                    Ok(())
+                }
+                ManaPaymentAction::Confirm | ManaPaymentAction::Cancel | ManaPaymentAction::Auto => Ok(()),
+            },
+            (choices, payload) => Err(format!("expected {:?} action, got {:?}", choices.kind(), payload.kind())),
+        }
+    }
 
     /// A submission needs a journal thought unless it is routine plumbing
     /// (mana payment steps or passing priority).
@@ -425,6 +815,40 @@ pub struct SubmissionOutcome {
     pub seat: SeatId,
 }
 
+fn attack_target_matches(input: &AttackTargetInput, view: &AttackTargetView) -> bool {
+    match (input, view) {
+        (AttackTargetInput::Player { seat: input }, AttackTargetView::Player { seat: view, .. }) => input == view,
+        (AttackTargetInput::Planeswalker { object_id: input }, AttackTargetView::Planeswalker { object_id: view, .. })
+        | (AttackTargetInput::Battle { object_id: input }, AttackTargetView::Battle { object_id: view, .. }) => input == view,
+        (AttackTargetInput::Player { .. }, AttackTargetView::Planeswalker { .. } | AttackTargetView::Battle { .. })
+        | (AttackTargetInput::Planeswalker { .. } | AttackTargetInput::Battle { .. }, AttackTargetView::Player { .. })
+        | (AttackTargetInput::Planeswalker { .. }, AttackTargetView::Battle { .. })
+        | (AttackTargetInput::Battle { .. }, AttackTargetView::Planeswalker { .. }) => false,
+    }
+}
+
+fn target_input_matches(input: &TargetInput, view: &TargetView) -> bool {
+    match (input, view) {
+        (TargetInput::Player { seat: input }, TargetView::Player { seat: view, .. }) => input == view,
+        (TargetInput::Object { object_id: input }, TargetView::Object { object_id: view, .. }) => input == view,
+        (TargetInput::Player { .. }, TargetView::Object { .. }) | (TargetInput::Object { .. }, TargetView::Player { .. }) => {
+            false
+        }
+    }
+}
+
+fn normalize_color(raw: &str) -> String {
+    let lowered = raw.trim().to_ascii_lowercase();
+    match lowered.as_str() {
+        "w" => "white".to_owned(),
+        "u" => "blue".to_owned(),
+        "b" => "black".to_owned(),
+        "r" => "red".to_owned(),
+        "g" => "green".to_owned(),
+        _ => lowered,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -472,6 +896,98 @@ mod tests {
         };
         assert_eq!(order.kind(), GameActionKind::Order);
         assert_eq!(order.prompt(), Some("Put these on top"));
+    }
+
+    #[test]
+    fn validation_rejects_unoffered_choices() {
+        let priority = PendingGameAction::new(
+            GameActionId::new(),
+            SeatId::from_index(0),
+            GameActionChoices::Priority {
+                actions: vec![PriorityActionView {
+                    index: 0,
+                    kind: "pass_priority".to_owned(),
+                    label: "Pass priority".to_owned(),
+                }],
+            },
+        );
+        let accepted = priority
+            .parse_submission(GameActionPayload::Priority { action_index: 0 })
+            .unwrap();
+        assert_eq!(accepted.payload().kind(), GameActionKind::Priority);
+        assert!(
+            priority
+                .parse_submission(GameActionPayload::Priority { action_index: 1 })
+                .is_err()
+        );
+        assert!(priority.parse_submission(GameActionPayload::Boolean(true)).is_err());
+
+        let objects = PendingGameAction::new(
+            GameActionId::new(),
+            SeatId::from_index(0),
+            GameActionChoices::Objects {
+                description: "Discard".to_owned(),
+                source: None,
+                candidates: vec![
+                    SelectableObjectView {
+                        object_id: GameObjectId::from_raw(1),
+                        name: "Legal".to_owned(),
+                        legal: true,
+                    },
+                    SelectableObjectView {
+                        object_id: GameObjectId::from_raw(2),
+                        name: "Illegal".to_owned(),
+                        legal: false,
+                    },
+                ],
+                min: 1,
+                max: Some(1),
+                allow_partial_completion: false,
+            },
+        );
+        assert!(objects.parse_submission(GameActionPayload::Objects(Vec::new())).is_err());
+        assert!(
+            objects
+                .parse_submission(GameActionPayload::Objects(vec![GameObjectId::from_raw(2)]))
+                .is_err()
+        );
+        assert!(
+            objects
+                .parse_submission(GameActionPayload::Objects(vec![GameObjectId::from_raw(1)]))
+                .is_ok()
+        );
+
+        let attackers = PendingGameAction::new(
+            GameActionId::new(),
+            SeatId::from_index(0),
+            GameActionChoices::Attackers {
+                options: vec![AttackerOptionView {
+                    creature: ObjectOptionView {
+                        object_id: GameObjectId::from_raw(10),
+                        name: "Bear".to_owned(),
+                    },
+                    valid_targets: vec![AttackTargetView::Player {
+                        seat: SeatId::from_index(1),
+                        name: "Bob".to_owned(),
+                    }],
+                    must_attack: false,
+                }],
+            },
+        );
+        let illegal_attacker = GameActionPayload::Attackers(vec![AttackerInput {
+            creature: GameObjectId::from_raw(10),
+            target: AttackTargetInput::Player {
+                seat: SeatId::from_index(2),
+            },
+        }]);
+        assert!(attackers.parse_submission(illegal_attacker).is_err());
+        let legal_attacker = GameActionPayload::Attackers(vec![AttackerInput {
+            creature: GameObjectId::from_raw(10),
+            target: AttackTargetInput::Player {
+                seat: SeatId::from_index(1),
+            },
+        }]);
+        assert!(attackers.parse_submission(legal_attacker).is_ok());
     }
 
     #[test]

@@ -25,8 +25,36 @@ fn default_action_payload(choices: &Value) -> Value {
         "boolean" => json!({ "kind": "boolean", "value": false }),
         "number" => json!({ "kind": "number", "value": choices["min"].as_u64().unwrap_or(0) }),
         "text" => json!({ "kind": "text", "text": choices["initial_value"].as_str().unwrap_or("") }),
-        "objects" => json!({ "kind": "objects", "object_ids": [] }),
-        "options" => json!({ "kind": "options", "indices": [] }),
+        "objects" => {
+            let min = choices["min"].as_u64().unwrap_or(0) as usize;
+            let object_ids: Vec<u64> = choices["candidates"]
+                .as_array()
+                .map(|candidates| {
+                    candidates
+                        .iter()
+                        .filter(|candidate| candidate["legal"] == true)
+                        .filter_map(|candidate| candidate["object_id"].as_u64())
+                        .take(min)
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({ "kind": "objects", "object_ids": object_ids })
+        }
+        "options" => {
+            let min = choices["min"].as_u64().unwrap_or(0) as usize;
+            let indices: Vec<u64> = choices["options"]
+                .as_array()
+                .map(|options| {
+                    options
+                        .iter()
+                        .filter(|option| option["legal"] == true)
+                        .filter_map(|option| option["index"].as_u64())
+                        .take(min)
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({ "kind": "options", "indices": indices })
+        }
         "order" => {
             let object_ids: Vec<u64> = choices["items"]
                 .as_array()
@@ -37,11 +65,43 @@ fn default_action_payload(choices: &Value) -> Value {
         "attackers" => json!({ "kind": "attackers", "attackers": [] }),
         "blockers" => json!({ "kind": "blockers", "blockers": [] }),
         "distribution" => json!({ "kind": "distribution", "distribution": [] }),
-        "colors" => json!({ "kind": "colors", "colors": [] }),
+        "colors" => {
+            let count = choices["count"].as_u64().unwrap_or(0) as usize;
+            let available: Vec<String> = choices["available_colors"]
+                .as_array()
+                .map(|colors| colors.iter().filter_map(|color| color.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default();
+            let mut colors = Vec::with_capacity(count);
+            for index in 0..count {
+                if let Some(color) = available.get(index).or_else(|| available.first()) {
+                    colors.push(color.clone());
+                }
+            }
+            json!({ "kind": "colors", "colors": colors })
+        }
         "counters" => json!({ "kind": "counters", "counters": [] }),
         "partition" => json!({ "kind": "partition", "object_ids": [] }),
         "proliferate" => json!({ "kind": "proliferate", "permanents": [], "players": [] }),
-        "targets" => json!({ "kind": "targets", "targets": [] }),
+        "targets" => {
+            let mut targets = Vec::new();
+            if let Some(requirements) = choices["requirements"].as_array() {
+                for requirement in requirements {
+                    let min = requirement["min_targets"].as_u64().unwrap_or(0) as usize;
+                    let legal = requirement["legal_targets"].as_array();
+                    for index in 0..min {
+                        let Some(target) = legal.and_then(|targets| targets.get(index)) else {
+                            break;
+                        };
+                        match target["kind"].as_str().unwrap_or("") {
+                            "player" => targets.push(json!({ "kind": "player", "seat": target["seat"] })),
+                            "object" => targets.push(json!({ "kind": "object", "object_id": target["object_id"] })),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            json!({ "kind": "targets", "targets": targets })
+        }
         "mana_payment" => json!({ "kind": "mana_payment", "action": "cancel", "source": null, "ability_index": null }),
         other => panic!("unexpected action choice kind {other}: {choices}"),
     }

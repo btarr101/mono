@@ -9,7 +9,7 @@ fn mcp_stdio_server_lists_tools_answers_calls_and_exits_on_stdin_close() {
     let initialized = client.initialize();
     let instructions = initialized["instructions"].as_str().unwrap_or("");
     assert!(instructions.contains("Round N, Turn M"), "{initialized}");
-    assert!(instructions.contains("AGENT_KNIGHTS_SEAT_TOKEN"), "{initialized}");
+    assert!(instructions.contains("seat_token"), "{initialized}");
 
     let prompts = client.request("prompts/list", Some(json!({})));
     assert!(

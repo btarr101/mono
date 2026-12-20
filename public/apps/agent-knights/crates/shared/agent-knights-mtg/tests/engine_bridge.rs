@@ -90,7 +90,11 @@ async fn ironsmith_engine_emits_and_accepts_decisions() {
                 Some(EngineEvent::Decision(request)) => {
                     decisions += 1;
                     let payload = default_reply(&request.action);
-                    let _ = request.responder.send(payload);
+                    let accepted = request
+                        .action
+                        .parse_submission(payload)
+                        .expect("test reply should match offered choices");
+                    let _ = request.responder.send(accepted);
                 }
                 Some(EngineEvent::Events { .. }) => {}
                 Some(EngineEvent::TurnCompleted { .. }) => {}
@@ -158,13 +162,22 @@ async fn ironsmith_engine_autopays_mana_and_skips_pass_only_priority() {
                         if actions.get(index).is_some_and(|action| action.kind == "cast_spell") {
                             cast_spell = true;
                         }
-                        let _ = request.responder.send(GameActionPayload::Priority { action_index: index });
+                        let accepted = request
+                            .action
+                            .parse_submission(GameActionPayload::Priority { action_index: index })
+                            .expect("test reply should match offered choices");
+                        let _ = request.responder.send(accepted);
                     }
                     GameActionChoices::ManaPayment { .. } => {
                         panic!("unambiguous mana payment should be auto-paid, not surfaced to the seat");
                     }
                     _ => {
-                        let _ = request.responder.send(default_reply(&request.action));
+                        let payload = default_reply(&request.action);
+                        let accepted = request
+                            .action
+                            .parse_submission(payload)
+                            .expect("test reply should match offered choices");
+                        let _ = request.responder.send(accepted);
                     }
                 },
                 Some(EngineEvent::Events { .. }) => {}
@@ -223,7 +236,12 @@ async fn ironsmith_engine_emits_events_mid_turn_and_across_turns() {
                     }
                 }
                 Some(EngineEvent::Decision(request)) => {
-                    let _ = request.responder.send(default_reply(&request.action));
+                    let payload = default_reply(&request.action);
+                    let accepted = request
+                        .action
+                        .parse_submission(payload)
+                        .expect("test reply should match offered choices");
+                    let _ = request.responder.send(accepted);
                 }
                 Some(EngineEvent::TurnCompleted { turn, events }) => {
                     completed_turns += 1;
@@ -292,7 +310,8 @@ async fn fake_engine_driver_records_submitted_replies() {
     match session.next_event().await {
         Some(EngineEvent::Decision(request)) => {
             assert_eq!(request.action, action);
-            request.responder.send(GameActionPayload::Boolean(true)).unwrap();
+            let accepted = request.action.parse_submission(GameActionPayload::Boolean(true)).unwrap();
+            request.responder.send(accepted).unwrap();
         }
         _ => panic!("expected decision event"),
     }
