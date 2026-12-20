@@ -1,0 +1,147 @@
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use agent_knights_core::{
+    GameActionChoices, GameActionId, GameActionPayload, ManaPaymentAction, ManaPaymentInput, PendingGameAction, ProliferateInput,
+    SeatId,
+};
+use agent_knights_mtg::{
+    CardCatalog, EngineDriver, EngineEvent, EngineOutcome, EngineSetup, FakeEngineDriver, FakeEngineStep, IronsmithEngine,
+    PreparedSeat, validate_deck_text,
+};
+
+const DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
+
+fn fixture_path() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cards_small.json") }
+
+fn default_reply(action: &PendingGameAction) -> GameActionPayload {
+    match &action.choices {
+        GameActionChoices::Priority { actions } => {
+            let index = actions
+                .iter()
+                .find(|action| action.kind == "pass_priority")
+                .or_else(|| actions.first())
+                .map(|action| action.index)
+                .unwrap_or(0);
+            GameActionPayload::Priority { action_index: index }
+        }
+        GameActionChoices::Boolean { .. } => GameActionPayload::Boolean(false),
+        GameActionChoices::Number { min, .. } => GameActionPayload::Number(*min),
+        GameActionChoices::Text { initial_value, .. } => GameActionPayload::Text(initial_value.clone().unwrap_or_default()),
+        GameActionChoices::Objects { .. } => GameActionPayload::Objects(Vec::new()),
+        GameActionChoices::Options { .. } => GameActionPayload::Options(Vec::new()),
+        GameActionChoices::Order { items, .. } => GameActionPayload::Objects(items.iter().map(|item| item.object_id).collect()),
+        GameActionChoices::Attackers { .. } => GameActionPayload::Attackers(Vec::new()),
+        GameActionChoices::Blockers { .. } => GameActionPayload::Blockers(Vec::new()),
+        GameActionChoices::Distribution { .. } => GameActionPayload::Distribution(Vec::new()),
+        GameActionChoices::Colors { .. } => GameActionPayload::Colors(Vec::new()),
+        GameActionChoices::Counters { .. } => GameActionPayload::Counters(Vec::new()),
+        GameActionChoices::Partition { .. } => GameActionPayload::Partition(Vec::new()),
+        GameActionChoices::Proliferate { .. } => GameActionPayload::Proliferate(ProliferateInput {
+            permanents: Vec::new(),
+            players: Vec::new(),
+        }),
+        GameActionChoices::Targets { .. } => GameActionPayload::Targets(Vec::new()),
+        GameActionChoices::ManaPayment { .. } => GameActionPayload::ManaPayment(ManaPaymentInput {
+            action: ManaPaymentAction::Cancel,
+            source: None,
+            ability_index: None,
+        }),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ironsmith_engine_emits_and_accepts_decisions() {
+    let catalog = Arc::new(CardCatalog::new(fixture_path()));
+    let deck = validate_deck_text(&catalog, DECK, "Plains".to_owned(), None).unwrap();
+    let setup = EngineSetup {
+        seats: vec![
+            PreparedSeat {
+                seat: SeatId::from_index(0),
+                player_name: "Alice".to_owned(),
+                deck: deck.clone(),
+            },
+            PreparedSeat {
+                seat: SeatId::from_index(1),
+                player_name: "Bob".to_owned(),
+                deck,
+            },
+        ],
+        seed: 7,
+        max_turns: 1,
+    };
+    let driver = IronsmithEngine::new(catalog);
+    let mut session = driver.spawn(setup).unwrap();
+    let mut decisions = 0usize;
+
+    let finished = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match session.next_event().await {
+                Some(EngineEvent::Decision(request)) => {
+                    decisions += 1;
+                    let payload = default_reply(&request.action);
+                    let _ = request.responder.send(payload);
+                }
+                Some(EngineEvent::TurnCompleted { .. }) => {}
+                Some(EngineEvent::Finished { .. }) => return true,
+                Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
+                None => return false,
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+
+    assert!(finished, "engine did not finish before timeout");
+    assert!(decisions > 0, "engine should ask for at least one decision");
+}
+
+#[tokio::test]
+async fn fake_engine_driver_records_submitted_replies() {
+    let action = PendingGameAction::new(
+        GameActionId::new(),
+        SeatId::from_index(0),
+        GameActionChoices::Boolean {
+            description: "Accept?".to_owned(),
+            can_accept: true,
+            source: None,
+            source_name: None,
+        },
+    );
+    let driver = FakeEngineDriver::new(vec![
+        FakeEngineStep::Decision {
+            action: action.clone(),
+            snapshot: None,
+        },
+        FakeEngineStep::Finish {
+            outcome: EngineOutcome {
+                outcome: None,
+                error: Some("test finish".to_owned()),
+            },
+            snapshot: None,
+            events: Vec::new(),
+        },
+    ]);
+    let setup = EngineSetup {
+        seats: Vec::new(),
+        seed: 0,
+        max_turns: 1,
+    };
+    let mut session = driver.spawn(setup).unwrap();
+
+    match session.next_event().await {
+        Some(EngineEvent::Decision(request)) => {
+            assert_eq!(request.action, action);
+            request.responder.send(GameActionPayload::Boolean(true)).unwrap();
+        }
+        _ => panic!("expected decision event"),
+    }
+    match session.next_event().await {
+        Some(EngineEvent::Finished { .. }) => {}
+        _ => panic!("expected finished event"),
+    }
+    assert_eq!(driver.replies(), vec![GameActionPayload::Boolean(true)]);
+}

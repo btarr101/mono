@@ -359,7 +359,8 @@ impl GameActionPayload {
             GameActionPayload::Number(_) => GameActionKind::Number,
             GameActionPayload::Text(_) => GameActionKind::Text,
             // Order decisions also submit an ordered Objects payload.
-            GameActionPayload::Objects(_) | GameActionPayload::Partition(_) => GameActionKind::Objects,
+            GameActionPayload::Objects(_) => GameActionKind::Objects,
+            GameActionPayload::Partition(_) => GameActionKind::Partition,
             GameActionPayload::Options(_) => GameActionKind::Options,
             GameActionPayload::Targets(_) => GameActionKind::Targets,
             GameActionPayload::Attackers(_) => GameActionKind::Attackers,

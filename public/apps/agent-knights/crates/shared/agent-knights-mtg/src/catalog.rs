@@ -1,0 +1,363 @@
+use std::{
+    borrow::Cow,
+    collections::{BTreeSet, HashMap},
+    fs::File,
+    io::BufReader,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::{Path, PathBuf},
+    sync::{Mutex, RwLock, RwLockReadGuard},
+};
+
+use ironsmith::{
+    card::LinkedFaceLayout,
+    cards::{CardDefinition, CardRegistry},
+};
+use ironsmith_card_source::{RegistryCardInput, build_parse_input, face_metadata_lines, normalize_lookup_name, value_to_string};
+use serde::{
+    Deserializer,
+    de::{SeqAccess, Visitor},
+};
+use serde_json::Value;
+
+use crate::error::{MtgError, MtgResult};
+
+struct CatalogState {
+    registry: CardRegistry,
+    aliases: HashMap<String, String>,
+}
+
+pub struct CardCatalog {
+    cards_json: PathBuf,
+    state: RwLock<CatalogState>,
+    load_lock: Mutex<()>,
+}
+
+impl CardCatalog {
+    pub fn new(cards_json: impl Into<PathBuf>) -> Self {
+        Self {
+            cards_json: cards_json.into(),
+            state: RwLock::new(CatalogState {
+                registry: CardRegistry::new(),
+                aliases: HashMap::new(),
+            }),
+            load_lock: Mutex::new(()),
+        }
+    }
+
+    pub fn cards_json_path(&self) -> &Path { &self.cards_json }
+
+    pub fn ensure_cards<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> MtgResult<()> {
+        let requested: BTreeSet<String> = names.into_iter().map(lookup_key).filter(|name| !name.is_empty()).collect();
+        if requested.is_empty() {
+            return Ok(());
+        }
+
+        if self.missing_names(&requested)?.is_empty() {
+            return Ok(());
+        }
+
+        let _load_guard = self
+            .load_lock
+            .lock()
+            .map_err(|_| MtgError::Catalog("card load lock poisoned".to_owned()))?;
+        let missing = self.missing_names(&requested)?;
+        if missing.is_empty() {
+            return Ok(());
+        }
+
+        let file = File::open(&self.cards_json)
+            .map_err(|error| MtgError::Catalog(format!("open card catalog {}: {error}", self.cards_json.display())))?;
+        let mut pending = Vec::new();
+        let mut matched = BTreeSet::new();
+        let mut compile_error = None;
+        let mut visit = |card: &Value| {
+            let card_names = card_lookup_names(card);
+            if !card_names.iter().any(|name| missing.contains(name)) {
+                return;
+            }
+            if card_names.iter().all(|name| matched.contains(name)) {
+                return;
+            }
+            match load_card_record(card, &missing) {
+                Ok(Some(loaded)) => {
+                    for name in card_names {
+                        matched.insert(name);
+                    }
+                    pending.push(loaded);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    if compile_error.is_none() {
+                        compile_error = Some(error);
+                    }
+                }
+            }
+        };
+
+        let mut deserializer = serde_json::Deserializer::from_reader(BufReader::new(file));
+        Deserializer::deserialize_seq(&mut deserializer, CardArrayVisitor(&mut visit))
+            .map_err(|error| MtgError::Catalog(format!("parse card catalog {}: {error}", self.cards_json.display())))?;
+        deserializer
+            .end()
+            .map_err(|error| MtgError::Catalog(format!("parse card catalog {}: {error}", self.cards_json.display())))?;
+
+        if let Some(error) = compile_error {
+            return Err(error);
+        }
+
+        let unresolved: Vec<String> = missing.into_iter().filter(|name| !matched.contains(name)).collect();
+        if !unresolved.is_empty() {
+            return Err(MtgError::UnknownCards(unresolved));
+        }
+
+        let mut state = self
+            .state
+            .write()
+            .map_err(|_| MtgError::Catalog("card catalog lock poisoned".to_owned()))?;
+        for loaded in pending {
+            register_loaded(&mut state, loaded);
+        }
+        Ok(())
+    }
+
+    pub fn definition(&self, name: &str) -> Option<CardDefinition> {
+        let state = self.state.read().ok()?;
+        let canonical = state.aliases.get(&lookup_key(name))?;
+        state.registry.get(canonical).cloned()
+    }
+
+    pub fn with_registry<R>(&self, f: impl FnOnce(&CardRegistry) -> MtgResult<R>) -> MtgResult<R> {
+        let state = self.read_state()?;
+        f(&state.registry)
+    }
+
+    fn read_state(&self) -> MtgResult<RwLockReadGuard<'_, CatalogState>> {
+        self.state
+            .read()
+            .map_err(|_| MtgError::Catalog("card catalog lock poisoned".to_owned()))
+    }
+
+    fn missing_names(&self, requested: &BTreeSet<String>) -> MtgResult<BTreeSet<String>> {
+        let state = self.read_state()?;
+        Ok(requested
+            .iter()
+            .filter(|name| !state.aliases.contains_key(*name))
+            .cloned()
+            .collect())
+    }
+}
+
+struct LoadedCard {
+    definitions: Vec<CardDefinition>,
+    aliases: Vec<(String, String)>,
+}
+
+fn register_loaded(state: &mut CatalogState, loaded: LoadedCard) {
+    for definition in loaded.definitions {
+        let canonical = definition.card.name.to_string();
+        state.registry.register(definition);
+        state.aliases.insert(lookup_key(&canonical), canonical);
+    }
+    for (alias, canonical) in loaded.aliases {
+        let key = lookup_key(&alias);
+        if key.is_empty() || key == lookup_key(&canonical) {
+            continue;
+        }
+        state.registry.register_alias(&alias, &canonical);
+        state.aliases.insert(key, canonical);
+    }
+}
+
+fn load_card_record(card: &Value, requested: &BTreeSet<String>) -> MtgResult<Option<LoadedCard>> {
+    let Some(card) = paper_printing(card) else {
+        return Ok(None);
+    };
+    let card = card.as_ref();
+    let input = RegistryCardInput::from_card(card, requested)
+        .ok_or_else(|| MtgError::Catalog("card is not admitted by the card source".to_owned()))?;
+
+    let faces = card
+        .get("card_faces")
+        .and_then(Value::as_array)
+        .filter(|faces| !faces.is_empty());
+    let names = card_lookup_names(card);
+
+    if let Some(faces) = faces {
+        let layout = linked_face_layout(card);
+        let mut definitions = Vec::with_capacity(faces.len());
+        for face in faces {
+            let Some(face_name) = face.get("name").and_then(Value::as_str).map(str::trim) else {
+                continue;
+            };
+            if face_name.is_empty() {
+                continue;
+            }
+            let raw_oracle_text = face.get("oracle_text").and_then(value_to_string).unwrap_or_default();
+            let metadata_lines = face_metadata_lines(card, face);
+            let parse_input = build_parse_input(&metadata_lines, &raw_oracle_text);
+            definitions.push(compile_definition(face_name, &parse_input, &raw_oracle_text)?);
+        }
+        if definitions.is_empty() {
+            return Err(MtgError::CardCompilation {
+                name: input.record.name.clone(),
+                reason: "card has no compilable faces".to_owned(),
+            });
+        }
+
+        for index in 0..definitions.len() {
+            let other_index = (0..definitions.len()).find(|other| *other != index);
+            definitions[index].card.linked_face_layout = layout;
+            definitions[index].card.transforming_dfc = layout == LinkedFaceLayout::TransformLike;
+            if let Some(other_index) = other_index {
+                let other_name = definitions[other_index].card.name.to_string();
+                let other_id = definitions[other_index].card.id;
+                definitions[index].card.other_face_name = Some(other_name);
+                definitions[index].card.other_face = Some(other_id);
+            }
+        }
+
+        let front_name = definitions[0].card.name.to_string();
+        let face_names: Vec<String> = definitions.iter().map(|def| def.card.name.to_string()).collect();
+        let mut aliases = Vec::new();
+        for face_name in &face_names {
+            aliases.push((face_name.clone(), face_name.clone()));
+        }
+        for name in names {
+            if !face_names.iter().any(|face| face.eq_ignore_ascii_case(&name)) {
+                aliases.push((name, front_name.clone()));
+            }
+        }
+        aliases.push((input.record.name.clone(), front_name));
+        Ok(Some(LoadedCard { definitions, aliases }))
+    } else {
+        let definition = compile_definition(&input.record.name, &input.record.parse_input, &input.record.raw_oracle_text)?;
+        let canonical = definition.card.name.to_string();
+        let mut aliases = Vec::new();
+        aliases.push((input.record.name.clone(), canonical.clone()));
+        for name in names {
+            aliases.push((name, canonical.clone()));
+        }
+        Ok(Some(LoadedCard {
+            definitions: vec![definition],
+            aliases,
+        }))
+    }
+}
+
+fn compile_definition(name: &str, parse_input: &str, raw_oracle_text: &str) -> MtgResult<CardDefinition> {
+    let compiled = catch_unwind(AssertUnwindSafe(|| {
+        ironsmith_registry::compile_to_runtime_definition(name, parse_input.to_owned(), false)
+    }));
+    match compiled {
+        Ok(Ok(definition)) => return Ok(definition),
+        Ok(Err(error)) if raw_oracle_text.trim().is_empty() => {
+            return Err(MtgError::CardCompilation {
+                name: name.to_owned(),
+                reason: error.to_string(),
+            });
+        }
+        Ok(Err(_)) | Err(_) => {}
+    }
+
+    let fallback = catch_unwind(AssertUnwindSafe(|| {
+        ironsmith_registry::compile_to_runtime_definition(name, raw_oracle_text.to_owned(), false)
+    }));
+    match fallback {
+        Ok(Ok(definition)) => Ok(definition),
+        Ok(Err(error)) => Err(MtgError::CardCompilation {
+            name: name.to_owned(),
+            reason: error.to_string(),
+        }),
+        Err(_) => Err(MtgError::CardCompilation {
+            name: name.to_owned(),
+            reason: "compiler panicked".to_owned(),
+        }),
+    }
+}
+
+fn paper_printing(card: &Value) -> Option<Cow<'_, Value>> {
+    if card.get("digital").and_then(Value::as_bool) != Some(true) {
+        return Some(Cow::Borrowed(card));
+    }
+    if card.pointer("/legalities/commander").and_then(Value::as_str) != Some("legal") {
+        return None;
+    }
+    let mut card = card.clone();
+    card["digital"] = Value::Bool(false);
+    Some(Cow::Owned(card))
+}
+
+fn card_lookup_names(card: &Value) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Some(name) = card.get("name").and_then(Value::as_str) {
+        let key = lookup_key(name);
+        if !key.is_empty() {
+            names.push(key);
+        }
+    }
+    if let Some(faces) = card.get("card_faces").and_then(Value::as_array) {
+        for face in faces {
+            if let Some(name) = face.get("name").and_then(Value::as_str) {
+                let key = lookup_key(name);
+                if !key.is_empty() && !names.contains(&key) {
+                    names.push(key);
+                }
+            }
+        }
+    }
+    names
+}
+
+fn linked_face_layout(card: &Value) -> LinkedFaceLayout {
+    match card.get("layout").and_then(Value::as_str).map(str::trim) {
+        Some("transform") => LinkedFaceLayout::TransformLike,
+        Some("split") => LinkedFaceLayout::Split,
+        Some("flip") => LinkedFaceLayout::Flip,
+        _ => LinkedFaceLayout::None,
+    }
+}
+
+fn lookup_key(name: &str) -> String { normalize_lookup_name(name.trim()).to_lowercase() }
+
+struct CardArrayVisitor<'a, F: FnMut(&Value)>(&'a mut F);
+
+impl<'de, F: FnMut(&Value)> Visitor<'de> for CardArrayVisitor<'_, F> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("an array of card records")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Self::Value, A::Error> {
+        while let Some(card) = sequence.next_element::<Value>()? {
+            (self.0)(&card);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture_path() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cards_small.json") }
+
+    #[test]
+    fn loads_and_caches_cards_from_fixture() {
+        let catalog = CardCatalog::new(fixture_path());
+        catalog.ensure_cards(["Plains", "isamaru, hound of konda"]).unwrap();
+        assert!(catalog.definition("PLAINS").is_some());
+        assert!(catalog.definition("Isamaru, Hound of Konda").is_some());
+        catalog.ensure_cards(["Plains"]).unwrap();
+    }
+
+    #[test]
+    fn reports_unknown_cards() {
+        let catalog = CardCatalog::new(fixture_path());
+        let error = catalog.ensure_cards(["Not A Real Card"]).unwrap_err();
+        match error {
+            MtgError::UnknownCards(names) => assert_eq!(names, vec!["not a real card".to_owned()]),
+            other => panic!("expected UnknownCards, got {other:?}"),
+        }
+    }
+}
