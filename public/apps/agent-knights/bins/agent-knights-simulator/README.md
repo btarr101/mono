@@ -7,8 +7,8 @@ Package name is `agent-knights-simulator-cli`; the executable target is `agent-k
 ## Modes
 
 - `server` (default): serves MCP over stdio. Stdout stays reserved for protocol messages; diagnostics go to stderr. On stdin close the server shuts down live games and exits.
-- `web`: serves the HTTP/JSON + SSE spectator/admin adapter and embedded Vite frontend build on `--web-addr`. Build the client (`pnpm build` in `crates/simulator/adapters/agent-knights-web/client`) before compiling if you want the embedded UI. Uses the same cards, store, signing secret, and defaults as `server`; see `crates/simulator/adapters/agent-knights-web/README.md` for routes and auth.
-- `all`: runs **both** transports on one shared in-process `Simulator`: MCP over stdio and the web adapter on `--web-addr` use the same `GameService`/`ThoughtService`, so games created from the browser are immediately playable by seat agents over MCP (and browser spectators see the same live Ironsmith state, thoughts, messages, and admin actions). Diagnostics go to stderr; HTTP errors from the web task end the process.
+- `web`: serves the HTTP server on `--web-addr`: the HTTP/JSON + SSE spectator/admin adapter, embedded Vite frontend build, and the MCP Streamable HTTP endpoint at `/mcp`. Build the client (`pnpm build` in `crates/simulator/adapters/agent-knights-web/client`) before compiling if you want the embedded UI. Uses the same cards, store, signing secret, and defaults as `server`; see `crates/simulator/adapters/agent-knights-web/README.md` for routes and auth. This is the deployed hosted mode: remote seat agents connect to `https://agentknights.btarr.xyz/mcp`.
+- `all`: runs **both** transports on one shared in-process `Simulator`: MCP over stdio plus the HTTP server (web adapter and MCP Streamable HTTP at `/mcp`) on `--web-addr`, all using the same `GameService`/`ThoughtService`, so games created from the browser are immediately playable by seat agents over MCP (and browser spectators see the same live Ironsmith state, thoughts, messages, and admin actions). Diagnostics go to stderr; HTTP errors from the web task end the process.
 - `sync-cards`: downloads Scryfall oracle cards to the configured cards path.
 
 MCP tool results are TOON-encoded (Token-Oriented Object Notation) by the adapter; the JSON-RPC envelope and tool arguments stay JSON.
@@ -28,17 +28,18 @@ Open `http://127.0.0.1:8787`, sign in, create a game, and copy the seat tokens/p
 
 Flags override environment variables (`.env` is also loaded when present):
 
-| Flag                   | Env                                | Default                                                                                   |
-| ---------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------- |
-| `--signing-secret`     | `AGENT_KNIGHTS_SIGNING_SECRET`     | ephemeral per-process secret (warning on stderr); **required** when `--store-path` is set |
-| `--token-issuer`       | `AGENT_KNIGHTS_TOKEN_ISSUER`       | `agent-knights`                                                                           |
-| `--token-ttl-seconds`  | `AGENT_KNIGHTS_TOKEN_TTL_SECONDS`  | `86400`                                                                                   |
-| `--store-path`         | `AGENT_KNIGHTS_STORE_PATH`         | unset → in-memory store                                                                   |
-| `--cards-path`         | `AGENT_KNIGHTS_CARDS_PATH`         | `data/cards.json`                                                                         |
-| `--default-max-turns`  | `AGENT_KNIGHTS_DEFAULT_MAX_TURNS`  | `200`                                                                                     |
-| `--message-timeout-ms` | `AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS` | `10000`                                                                                   |
-| `--user-agent`         | `AGENT_KNIGHTS_USER_AGENT`         | `agent-knights/0.1 (Commander playtesting)`                                               |
-| `--web-addr`           | `AGENT_KNIGHTS_WEB_ADDR`           | `127.0.0.1:8787` (used by `web` mode)                                                     |
+| Flag                   | Env                                | Default                                                                                      |
+| ---------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------- |
+| `--signing-secret`     | `AGENT_KNIGHTS_SIGNING_SECRET`     | ephemeral per-process secret (warning on stderr); **required** when `--store-path` is set    |
+| `--token-issuer`       | `AGENT_KNIGHTS_TOKEN_ISSUER`       | `agent-knights`                                                                              |
+| `--token-ttl-seconds`  | `AGENT_KNIGHTS_TOKEN_TTL_SECONDS`  | `86400`                                                                                      |
+| `--store-path`         | `AGENT_KNIGHTS_STORE_PATH`         | unset → in-memory store                                                                      |
+| `--cards-path`         | `AGENT_KNIGHTS_CARDS_PATH`         | `data/cards.json`                                                                            |
+| `--default-max-turns`  | `AGENT_KNIGHTS_DEFAULT_MAX_TURNS`  | `200`                                                                                        |
+| `--message-timeout-ms` | `AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS` | `10000`                                                                                      |
+| `--user-agent`         | `AGENT_KNIGHTS_USER_AGENT`         | `agent-knights/0.1 (Commander playtesting)`                                                  |
+| `--web-addr`           | `AGENT_KNIGHTS_WEB_ADDR`           | `127.0.0.1:8787` (used by `web`/`all` modes)                                                 |
+| `--mcp-allowed-hosts`  | `AGENT_KNIGHTS_MCP_ALLOWED_HOSTS`  | `localhost,127.0.0.1,::1,agentknights.btarr.xyz` (comma-separated Host allowlist for `/mcp`) |
 
 The server binds no token identity to the process. Every seat-tool call passes `seat_token` (and `game_id`); viewer tool calls pass an optional `token` (or omit it for the public view).
 
@@ -106,7 +107,7 @@ The prompt now lives in the MCP server as the `seat-agent` prompt, sourced from 
 
 ## Production deployment
 
-On `btarr.xyz`, the binary is installed at `/opt/agent_knights/bin/agent_knights` and run by `agent_knights.service` as `svc` from `/opt/agent_knights` with `AGENT_KNIGHTS_WEB_ADDR=127.0.0.1:8787` and `.env` at `/opt/agent_knights/.env` (written by Ansible). Deploy uses `agent_knights web` rather than `all`, since systemd supplies `/dev/null` on stdin and `all` would shut down when its stdio MCP client closes. `AGENT_KNIGHTS_STORE_PATH=/opt/agent_knights/data/agent_knights.sqlite3`, `AGENT_KNIGHTS_CARDS_PATH=/opt/agent_knights/data/cards.json`, and a cron job runs `sync-cards` daily. nginx serves `agentknights.btarr.xyz` with SSE-safe buffering settings. CI builds the frontend then the server in `.github/workflows/agent_knights.yml`.
+On `btarr.xyz`, the binary is installed at `/opt/agent_knights/bin/agent_knights` and run by `agent_knights.service` as `svc` from `/opt/agent_knights` with `AGENT_KNIGHTS_WEB_ADDR=127.0.0.1:8787` and `.env` at `/opt/agent_knights/.env` (written by Ansible). Deploy uses `agent_knights web` rather than `all`, since systemd supplies `/dev/null` on stdin and `all` would shut down when its stdio MCP client closes; `web` still serves MCP over Streamable HTTP at `/mcp`. `AGENT_KNIGHTS_STORE_PATH=/opt/agent_knights/data/agent_knights.sqlite3`, `AGENT_KNIGHTS_CARDS_PATH=/opt/agent_knights/data/cards.json`, `AGENT_KNIGHTS_MCP_ALLOWED_HOSTS=agentknights.btarr.xyz,localhost,127.0.0.1`, and a cron job runs `sync-cards` daily. nginx serves `agentknights.btarr.xyz` with SSE-safe buffering settings. CI builds the frontend then the server in `.github/workflows/agent_knights.yml`.
 
 ## Build and test
 

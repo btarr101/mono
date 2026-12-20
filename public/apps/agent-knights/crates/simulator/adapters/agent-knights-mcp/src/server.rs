@@ -1,4 +1,4 @@
-use std::str::FromStr;
+use std::{str::FromStr, sync::Arc};
 
 use agent_knights_core::{
     CoreError, GameActionId, GameActionsView, GameId, GameMessage, GameStateView, HistoryPageRequest,
@@ -14,6 +14,7 @@ use rmcp::{
     handler::server::{router::prompt::PromptRouter, wrapper::Parameters},
     model::{Implementation, PromptMessage, Role, ServerCapabilities, ServerConfig},
     prompt, prompt_handler, prompt_router, tool, tool_handler, tool_router,
+    transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -447,6 +448,15 @@ impl AgentKnightsMcpServer {
             outcome: SubmissionOutcomeDto::from(&outcome),
             view: GameStateViewDto::from(&view),
         })
+    }
+}
+
+impl AgentKnightsMcpServer {
+    /// Build the rmcp Streamable HTTP service; its session factory clones this
+    /// server so every session shares the same game/thought handles.
+    pub fn streamable_http(&self, config: StreamableHttpServerConfig) -> StreamableHttpService<Self, LocalSessionManager> {
+        let server = self.clone();
+        StreamableHttpService::new(move || Ok(server.clone()), Arc::new(LocalSessionManager::default()), config)
     }
 }
 

@@ -8,9 +8,10 @@ use agent_knights_simulator::{
 };
 use agent_knights_web::AgentKnightsWeb;
 use anyhow::{Context, Result};
+use axum::Router;
 use chrono::Duration;
 use clap::{Parser, ValueEnum};
-use rmcp::ServiceExt;
+use rmcp::{ServiceExt, transport::streamable_http_server::StreamableHttpServerConfig};
 
 const DEFAULT_TOKEN_TTL_SECONDS: i64 = 86_400;
 
@@ -51,6 +52,19 @@ struct Args {
     user_agent: String,
     #[arg(long, env = "AGENT_KNIGHTS_WEB_ADDR", default_value = "127.0.0.1:8787")]
     web_addr: String,
+    #[arg(
+        long,
+        env = "AGENT_KNIGHTS_MCP_ALLOWED_HOSTS",
+        value_delimiter = ',',
+        default_value = "localhost,127.0.0.1,::1,agentknights.btarr.xyz"
+    )]
+    mcp_allowed_hosts: Vec<String>,
+}
+
+fn http_router(web: &AgentKnightsWeb, mcp: &AgentKnightsMcpServer, args: &Args) -> Router {
+    let mcp_service =
+        mcp.streamable_http(StreamableHttpServerConfig::default().with_allowed_hosts(args.mcp_allowed_hosts.clone()));
+    web.router().merge(Router::new().route_service("/mcp", mcp_service))
 }
 
 fn simulator_config(args: &Args) -> Result<SimulatorConfig> {
@@ -103,12 +117,19 @@ async fn main() -> Result<()> {
         RunMode::Web => {
             let config = simulator_config(&args)?;
             let simulator = Simulator::from_config(config).context("start simulator")?;
-            let web = AgentKnightsWeb::new(simulator.game_service().clone(), simulator.thought_service().clone());
+            let games = simulator.game_service().clone();
+            let thoughts = simulator.thought_service().clone();
+            let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());
+            let mcp = AgentKnightsMcpServer::new(games, thoughts);
+            let router = http_router(&web, &mcp, &args);
             let listener = tokio::net::TcpListener::bind(&args.web_addr)
                 .await
                 .with_context(|| format!("bind web adapter at {}", args.web_addr))?;
-            eprintln!("agent-knights web listening on http://{}", args.web_addr);
-            let result = web.serve(listener).await.context("serve web adapter");
+            eprintln!(
+                "agent-knights web listening on http://{} (MCP at http://{}/mcp)",
+                args.web_addr, args.web_addr
+            );
+            let result = axum::serve(listener, router).await.context("serve web adapter");
             simulator.shutdown();
             result
         }
@@ -118,15 +139,16 @@ async fn main() -> Result<()> {
             let games = simulator.game_service().clone();
             let thoughts = simulator.thought_service().clone();
             let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());
+            let mcp = AgentKnightsMcpServer::new(games, thoughts);
+            let router = http_router(&web, &mcp, &args);
             let listener = tokio::net::TcpListener::bind(&args.web_addr)
                 .await
                 .with_context(|| format!("bind web adapter at {}", args.web_addr))?;
             eprintln!(
-                "agent-knights combined service: MCP on stdio, web on http://{}",
-                args.web_addr
+                "agent-knights combined service: MCP on stdio and http://{}/mcp, web on http://{}",
+                args.web_addr, args.web_addr
             );
-            let mut web_task = tokio::spawn(async move { web.serve(listener).await });
-            let mcp = AgentKnightsMcpServer::new(games, thoughts);
+            let mut web_task = tokio::spawn(async move { axum::serve(listener, router).await });
             let service = mcp.serve(rmcp::transport::stdio()).await.context("serve MCP over stdio")?;
             let outcome = tokio::select! {
                 wait = service.waiting() => {

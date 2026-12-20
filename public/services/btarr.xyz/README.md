@@ -26,11 +26,11 @@ which SCP the release binary and restart the matching systemd unit.
 
 Services and hostnames:
 
-| Service                   | Domain                       | Local upstream    | Unit                            |
-| ------------------------- | ---------------------------- | ----------------- | ------------------------------- |
-| `controlmylights`         | `controlmylights.btarr.xyz`  | `127.0.0.1:3000`  | `controlmylights.service`       |
-| `the_peoples_edh_bracket` | `thepeoplesedhbracket.btarr.xyz` | `127.0.0.1:3001`  | `the_peoples_edh_bracket.service` |
-| `agent_knights`           | `agentknights.btarr.xyz`     | `127.0.0.1:8787`  | `agent_knights.service`         |
+| Service                   | Domain                           | Local upstream   | Unit                              |
+| ------------------------- | -------------------------------- | ---------------- | --------------------------------- |
+| `controlmylights`         | `controlmylights.btarr.xyz`      | `127.0.0.1:3000` | `controlmylights.service`         |
+| `the_peoples_edh_bracket` | `thepeoplesedhbracket.btarr.xyz` | `127.0.0.1:3001` | `the_peoples_edh_bracket.service` |
+| `agent_knights`           | `agentknights.btarr.xyz`         | `127.0.0.1:8787` | `agent_knights.service`           |
 
 Nginx uses the wildcard `*.btarr.xyz` Let's Encrypt certificate. The
 `agentknights.btarr.xyz` server block disables proxy buffering and raises
@@ -40,24 +40,27 @@ Nginx uses the wildcard `*.btarr.xyz` Let's Encrypt certificate. The
 
 - Installed at `/opt/agent_knights/bin/agent_knights`.
 - Runs `agent_knights web` as user `svc` with `WorkingDirectory=/opt/agent_knights`
-  and `/opt/agent_knights/.env`. `web` mode serves the embedded React UI and
-  HTTP/SSE API without requiring an MCP stdio client; `all` mode would exit
-  under systemd because stdin is `/dev/null`.
+  and `/opt/agent_knights/.env`. `web` mode serves the embedded React UI,
+  HTTP/SSE API, and MCP Streamable HTTP endpoint at `/mcp` without requiring an
+  MCP stdio client; `all` mode would exit under systemd because stdin is
+  `/dev/null`. Off-box seat agents connect to
+  `https://agentknights.btarr.xyz/mcp`.
 - State lives under `/opt/agent_knights/data/`:
-  - `agent_knights.sqlite3` — persisted games, action logs, histories, thoughts
-  - `cards.json` — Scryfall oracle catalog (~203 MB); synced daily by cron and
-    on first deploy when missing
+    - `agent_knights.sqlite3` — persisted games, action logs, histories, thoughts
+    - `cards.json` — Scryfall oracle catalog (~203 MB); synced daily by cron and
+      on first deploy when missing
 - Environment written to `/opt/agent_knights/.env` by
   `ansible/playbooks/services/agent_knights.yml`:
 
-  | Ansible env var                   | Service env var               |
-  | --------------------------------- | ----------------------------- |
-  | `AGENT_KNIGHTS_SIGNING_SECRET`    | `AGENT_KNIGHTS_SIGNING_SECRET` |
-  | `AGENT_KNIGHTS_ADMIN_USERNAME`    | `AK_ADMIN_USERNAME`           |
-  | `AGENT_KNIGHTS_ADMIN_PASSWORD_HASH` | `AK_ADMIN_PASSWORD_HASH`    |
+    | Ansible env var                     | Service env var                |
+    | ----------------------------------- | ------------------------------ |
+    | `AGENT_KNIGHTS_SIGNING_SECRET`      | `AGENT_KNIGHTS_SIGNING_SECRET` |
+    | `AGENT_KNIGHTS_ADMIN_USERNAME`      | `AK_ADMIN_USERNAME`            |
+    | `AGENT_KNIGHTS_ADMIN_PASSWORD_HASH` | `AK_ADMIN_PASSWORD_HASH`       |
 
-  The playbook also sets `AGENT_KNIGHTS_STORE_PATH`,
-  `AGENT_KNIGHTS_CARDS_PATH`, and `AGENT_KNIGHTS_WEB_ADDR=127.0.0.1:8787`.
+    The playbook also sets `AGENT_KNIGHTS_STORE_PATH`,
+    `AGENT_KNIGHTS_CARDS_PATH`, `AGENT_KNIGHTS_WEB_ADDR=127.0.0.1:8787`, and
+    `AGENT_KNIGHTS_MCP_ALLOWED_HOSTS=agentknights.btarr.xyz,localhost,127.0.0.1`.
 
 CI runs `.github/workflows/agent_knights.yml` on `main` when
 `public/apps/agent-knights/**` or that workflow changes: it builds the Vite

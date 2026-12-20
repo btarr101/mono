@@ -485,6 +485,12 @@ P9 implementation notes:
 - Browser-facing adapter additions for the UI: HttpOnly spectator watch cookie (`POST /api/games/{id}/watch`), admin Argon2id login/session cookies seeded from `AK_ADMIN_USERNAME`/`AK_ADMIN_PASSWORD_HASH` (`AK_ADMIN_PASSWORD` dev fallback) with `X-AK-Admin` CSRF header on session mutations, admin `POST /api/games` + `/admin/handoff`, `GET /api/cards/{name}` from the card catalog, `live`/`seat_lives` fields on game list/detail, and state object DTOs with `attached_to`/`attachments`, concise `buffs`, and `command_tax` for attachment stacks, the card modal, and the command-zone Tax badge.
 - Tests: `crates/simulator/adapters/agent-knights-web/tests/p9_web.rs` covers static assets/CORS, role/privacy matrix across state/history/messages/actions/thoughts, pagination, admin control enforcement, SSE streaming, and persisted-game resume progress with fresh tokens.
 
+P9.3 remote MCP follow-up (landed on the p9.3 branch):
+
+- `agent-knights-mcp` exposes `AgentKnightsMcpServer::streamable_http(config)` backed by rmcp's Streamable HTTP server; the simulator CLI mounts it at `/mcp` in both `web` and `all` modes over the same `GameService`/`ThoughtService` as the web adapter.
+- Host validation is configured by `--mcp-allowed-hosts` / `AGENT_KNIGHTS_MCP_ALLOWED_HOSTS` (default loopback plus `agentknights.btarr.xyz`); the deployed `agent_knights.service` serves `https://agentknights.btarr.xyz/mcp` through the existing SSE-safe nginx proxy. Tokens remain explicit per tool call and are never bound to the transport session.
+- Integration test `bins/agent-knights-simulator/tests/http_mcp.rs` drives initialize, `tools/list`, `tools/call create_game`/`get_game` over `/mcp` and verifies the created game is visible to the web adapter.
+
 P9 deployment follow-up (landed on the P10 branch):
 
 - Hosted deployment wired in `public/services/btarr.xyz`: `agent_knights.service` runs `/opt/agent_knights/bin/agent_knights web` as `svc` with `.env` and data under `/opt/agent_knights`; Ansible playbook creates directories, writes `AGENT_KNIGHTS_SIGNING_SECRET`/`AK_ADMIN_USERNAME`/`AK_ADMIN_PASSWORD_HASH`, installs the unit, and schedules daily `sync-cards`; nginx adds `agentknights.btarr.xyz` with SSE-safe proxying to `127.0.0.1:8787`; `.github/workflows/agent_knights.yml` builds the Vite client + release server and deploys to the droplet; `dispatch_workflows.yml` invokes it on `agent-knights` changes; droplet bumped from `s-1vcpu-2gb` to `s-2vcpu-4gb`. Infrastructure changes are prepared but not applied until the live game maintenance window allows rebuilding/restarting the process.
@@ -552,7 +558,8 @@ Tracked follow-ups once v1 is playable:
 - [ ] Remaining admin operations over `AdminHandle` beyond P9 controls (state edits, moderation, round-clearing extras).
 - [ ] Admin token mint/revoke/denylist and signing key rotation.
 - [ ] Replay/resume hardening beyond P8 (periodic engine snapshots/checkpoints, async resume jobs with `get_resume_job`, long-running resume progress).
-- [ ] Hosted HTTPS/Streamable HTTP transport; SSE/WebSocket push bridging `UpdateStream`. See P14 for multi-node sticky single-owner routing.
+- [x] Hosted HTTPS/Streamable HTTP MCP transport at `/mcp` (deployed behind nginx TLS; explicit per-tool tokens).
+- [ ] SSE/WebSocket push bridging `UpdateStream`; see P14 for multi-node sticky single-owner routing.
 - [ ] Private messages/whispers, editing/deletion/moderation, rate limiting, attachments.
 - [ ] Message-round timeout tuning beyond per-game `message_timeout_ms`.
 - [ ] `validate_deck` convenience tool only if clients need preflight validation independent of `create_game`.
