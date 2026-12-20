@@ -13,3 +13,8 @@ agent-knights-mtg = { path = "../../shared/agent-knights-mtg" }
 agent-knights-store = { path = "../../shared/agent-knights-store" }
 agent-knights-game = { path = "../agent-knights-game" }
 agent-knights-thoughts = { path = "../agent-knights-thoughts" }
+chrono.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

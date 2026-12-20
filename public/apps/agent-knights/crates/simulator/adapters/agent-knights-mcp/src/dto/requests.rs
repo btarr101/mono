@@ -1,0 +1,354 @@
+use agent_knights_core::{
+    AttackTargetInput, AttackerInput, BlockerInput, CounterAllocationInput, DistributionInput, GameActionPayload, GameObjectId,
+    ManaPaymentAction, ManaPaymentInput, ProliferateInput, SeatId, TargetInput,
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateGameRequest {
+    /// 2 to 4 deck inputs in seat order: raw decklist text, a file path, or a Moxfield/Archidekt deck URL.
+    pub decks: Vec<String>,
+    /// Optional display names matching decks length.
+    pub deck_names: Option<Vec<String>>,
+    /// Optional player names matching decks length.
+    pub player_names: Option<Vec<String>>,
+    /// Optional engine RNG seed.
+    pub base_seed: Option<u64>,
+    /// Optional maximum turns before the game is aborted.
+    pub max_turns: Option<u32>,
+    /// Optional message priority round timeout in milliseconds.
+    pub message_timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListGamesRequest {
+    /// Result offset. Defaults to 0.
+    pub offset: Option<usize>,
+    /// Maximum games per page (default 50, max 200).
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetGameRequest {
+    pub game_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetGameStateRequest {
+    pub game_id: String,
+    /// Optional seat, spectator, or admin JWT. Omit for the public view.
+    pub token: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetGameHistoryRequest {
+    pub game_id: String,
+    /// Optional seat, spectator, or admin JWT. Omit for public history.
+    pub token: Option<String>,
+    /// Result offset. Defaults to 0.
+    pub offset: Option<usize>,
+    /// Maximum events per page (default 50, max 200).
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetGameMessagesRequest {
+    pub game_id: String,
+    /// Optional seat, spectator, or admin JWT. Omit for the public board.
+    pub token: Option<String>,
+    /// Optional message id cursor; only messages with a greater id are returned.
+    pub after: Option<u64>,
+    /// Maximum messages per page (default 50, max 200).
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetGameActionsRequest {
+    pub game_id: String,
+    pub seat_token: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RecordThoughtRequest {
+    pub seat_token: String,
+    pub text: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetThoughtsRequest {
+    pub seat_token: String,
+    /// Optional thought id cursor; only thoughts with a greater id are returned.
+    pub after: Option<u64>,
+    /// Maximum thoughts per page (default 50, max 200).
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SendGameMessageRequest {
+    pub game_id: String,
+    pub seat_token: String,
+    pub text: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PassGameMessagePriorityRequest {
+    pub game_id: String,
+    pub seat_token: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetGameUpdatesRequest {
+    pub game_id: String,
+    pub seat_token: String,
+    /// Optional update cursor from a previous batch; omit for the initial bootstrap.
+    pub cursor: Option<u64>,
+    /// Maximum time to wait for an update in milliseconds (default 30000).
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SubmitGameActionRequest {
+    pub game_id: String,
+    pub seat_token: String,
+    pub action_id: String,
+    /// Kind-appropriate action payload. Priority accepts `{ "action_index": n }` or `{ "kind": "priority", "action_index": n }`.
+    pub action: GameActionPayloadRequest,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum GameActionPayloadRequest {
+    PriorityShorthand { action_index: usize },
+    Tagged(GameActionPayloadTaggedRequest),
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GameActionPayloadTaggedRequest {
+    Priority {
+        action_index: usize,
+    },
+    Boolean {
+        value: bool,
+    },
+    Number {
+        value: u32,
+    },
+    Text {
+        text: String,
+    },
+    Objects {
+        object_ids: Vec<u64>,
+    },
+    Options {
+        indices: Vec<usize>,
+    },
+    Targets {
+        targets: Vec<TargetInputRequest>,
+    },
+    Attackers {
+        attackers: Vec<AttackerInputRequest>,
+    },
+    Blockers {
+        blockers: Vec<BlockerInputRequest>,
+    },
+    Distribution {
+        distribution: Vec<DistributionInputRequest>,
+    },
+    Colors {
+        colors: Vec<String>,
+    },
+    Counters {
+        counters: Vec<CounterAllocationRequest>,
+    },
+    Partition {
+        object_ids: Vec<u64>,
+    },
+    Proliferate {
+        permanents: Vec<u64>,
+        players: Vec<usize>,
+    },
+    ManaPayment {
+        action: ManaPaymentActionRequest,
+        source: Option<u64>,
+        ability_index: Option<usize>,
+    },
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TargetInputRequest {
+    Player { seat: usize },
+    Object { object_id: u64 },
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AttackTargetInputRequest {
+    Player { seat: usize },
+    Planeswalker { object_id: u64 },
+    Battle { object_id: u64 },
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AttackerInputRequest {
+    pub creature: u64,
+    pub target: AttackTargetInputRequest,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BlockerInputRequest {
+    pub blocker: u64,
+    pub attacker: u64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DistributionInputRequest {
+    pub target: TargetInputRequest,
+    pub amount: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CounterAllocationRequest {
+    pub index: usize,
+    pub count: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ManaPaymentActionRequest {
+    Confirm,
+    Cancel,
+    Activate,
+}
+
+impl GameActionPayloadRequest {
+    pub fn into_core(self) -> GameActionPayload {
+        let tagged = match self {
+            GameActionPayloadRequest::PriorityShorthand { action_index } => {
+                return GameActionPayload::Priority { action_index };
+            }
+            GameActionPayloadRequest::Tagged(tagged) => tagged,
+        };
+        match tagged {
+            GameActionPayloadTaggedRequest::Priority { action_index } => GameActionPayload::Priority { action_index },
+            GameActionPayloadTaggedRequest::Boolean { value } => GameActionPayload::Boolean(value),
+            GameActionPayloadTaggedRequest::Number { value } => GameActionPayload::Number(value),
+            GameActionPayloadTaggedRequest::Text { text } => GameActionPayload::Text(text),
+            GameActionPayloadTaggedRequest::Objects { object_ids } => {
+                GameActionPayload::Objects(object_ids.into_iter().map(GameObjectId::from_raw).collect())
+            }
+            GameActionPayloadTaggedRequest::Options { indices } => GameActionPayload::Options(indices),
+            GameActionPayloadTaggedRequest::Targets { targets } => {
+                GameActionPayload::Targets(targets.into_iter().map(TargetInput::from).collect())
+            }
+            GameActionPayloadTaggedRequest::Attackers { attackers } => {
+                GameActionPayload::Attackers(attackers.into_iter().map(AttackerInput::from).collect())
+            }
+            GameActionPayloadTaggedRequest::Blockers { blockers } => {
+                GameActionPayload::Blockers(blockers.into_iter().map(BlockerInput::from).collect())
+            }
+            GameActionPayloadTaggedRequest::Distribution { distribution } => {
+                GameActionPayload::Distribution(distribution.into_iter().map(DistributionInput::from).collect())
+            }
+            GameActionPayloadTaggedRequest::Colors { colors } => GameActionPayload::Colors(colors),
+            GameActionPayloadTaggedRequest::Counters { counters } => {
+                GameActionPayload::Counters(counters.into_iter().map(CounterAllocationInput::from).collect())
+            }
+            GameActionPayloadTaggedRequest::Partition { object_ids } => {
+                GameActionPayload::Partition(object_ids.into_iter().map(GameObjectId::from_raw).collect())
+            }
+            GameActionPayloadTaggedRequest::Proliferate { permanents, players } => {
+                GameActionPayload::Proliferate(ProliferateInput {
+                    permanents: permanents.into_iter().map(GameObjectId::from_raw).collect(),
+                    players: players.into_iter().map(SeatId::from_index).collect(),
+                })
+            }
+            GameActionPayloadTaggedRequest::ManaPayment {
+                action,
+                source,
+                ability_index,
+            } => GameActionPayload::ManaPayment(ManaPaymentInput {
+                action: ManaPaymentAction::from(action),
+                source: source.map(GameObjectId::from_raw),
+                ability_index,
+            }),
+        }
+    }
+}
+
+impl From<TargetInputRequest> for TargetInput {
+    fn from(target: TargetInputRequest) -> Self {
+        match target {
+            TargetInputRequest::Player { seat } => TargetInput::Player {
+                seat: SeatId::from_index(seat),
+            },
+            TargetInputRequest::Object { object_id } => TargetInput::Object {
+                object_id: GameObjectId::from_raw(object_id),
+            },
+        }
+    }
+}
+
+impl From<AttackTargetInputRequest> for AttackTargetInput {
+    fn from(target: AttackTargetInputRequest) -> Self {
+        match target {
+            AttackTargetInputRequest::Player { seat } => AttackTargetInput::Player {
+                seat: SeatId::from_index(seat),
+            },
+            AttackTargetInputRequest::Planeswalker { object_id } => AttackTargetInput::Planeswalker {
+                object_id: GameObjectId::from_raw(object_id),
+            },
+            AttackTargetInputRequest::Battle { object_id } => AttackTargetInput::Battle {
+                object_id: GameObjectId::from_raw(object_id),
+            },
+        }
+    }
+}
+
+impl From<AttackerInputRequest> for AttackerInput {
+    fn from(attacker: AttackerInputRequest) -> Self {
+        Self {
+            creature: GameObjectId::from_raw(attacker.creature),
+            target: AttackTargetInput::from(attacker.target),
+        }
+    }
+}
+
+impl From<BlockerInputRequest> for BlockerInput {
+    fn from(blocker: BlockerInputRequest) -> Self {
+        Self {
+            blocker: GameObjectId::from_raw(blocker.blocker),
+            attacker: GameObjectId::from_raw(blocker.attacker),
+        }
+    }
+}
+
+impl From<DistributionInputRequest> for DistributionInput {
+    fn from(distribution: DistributionInputRequest) -> Self {
+        Self {
+            target: TargetInput::from(distribution.target),
+            amount: distribution.amount,
+        }
+    }
+}
+
+impl From<CounterAllocationRequest> for CounterAllocationInput {
+    fn from(counter: CounterAllocationRequest) -> Self {
+        Self {
+            index: counter.index,
+            count: counter.count,
+        }
+    }
+}
+
+impl From<ManaPaymentActionRequest> for ManaPaymentAction {
+    fn from(action: ManaPaymentActionRequest) -> Self {
+        match action {
+            ManaPaymentActionRequest::Confirm => ManaPaymentAction::Confirm,
+            ManaPaymentActionRequest::Cancel => ManaPaymentAction::Cancel,
+            ManaPaymentActionRequest::Activate => ManaPaymentAction::Activate,
+        }
+    }
+}

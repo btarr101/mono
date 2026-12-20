@@ -1,0 +1,452 @@
+use std::{path::PathBuf, sync::Arc, time::Duration as StdDuration};
+
+use agent_knights_core::{
+    GameActionChoices, GameActionId, GameActionPayload, GameOutcome, InMemoryGameTimeline, PendingGameAction, PriorityActionView,
+    SeatId, TokenConfig, TokenSigner,
+};
+use agent_knights_game::{GameService, GameServiceConfig};
+use agent_knights_mcp::{AgentKnightsMcpServer, dto::*};
+use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, EngineOutcome, FakeEngineDriver, FakeEngineStep};
+use agent_knights_thoughts::{ThoughtService, ThoughtServiceConfig};
+use chrono::Duration;
+use rmcp::handler::server::wrapper::Parameters;
+use serde_json::{Value, json};
+
+const DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
+
+fn fixture_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../shared/agent-knights-mtg/tests/fixtures/cards_small.json")
+}
+
+fn test_server() -> (AgentKnightsMcpServer, Arc<FakeEngineDriver>) {
+    let catalog = Arc::new(CardCatalog::new(fixture_path()));
+    let driver = Arc::new(FakeEngineDriver::new(vec![
+        FakeEngineStep::Decision {
+            action: PendingGameAction::new(
+                GameActionId::new(),
+                SeatId::from_index(0),
+                GameActionChoices::Priority {
+                    actions: vec![PriorityActionView {
+                        index: 0,
+                        kind: "pass_priority".to_owned(),
+                        label: "Pass priority".to_owned(),
+                    }],
+                },
+            ),
+            snapshot: None,
+        },
+        FakeEngineStep::Finish {
+            outcome: EngineOutcome {
+                outcome: Some(GameOutcome::Winner {
+                    seat: SeatId::from_index(0),
+                    reason: "test".to_owned(),
+                }),
+                error: None,
+            },
+            snapshot: None,
+            events: Vec::new(),
+        },
+    ]));
+    let signer = TokenSigner::new(TokenConfig::new(
+        "agent-knights",
+        b"test-secret".to_vec(),
+        Duration::seconds(3600),
+    ));
+    let timeline = Arc::new(InMemoryGameTimeline::new());
+    let engine_driver: Arc<dyn EngineDriver> = driver.clone();
+    let games = GameService::new(GameServiceConfig {
+        token_signer: signer.clone(),
+        catalog,
+        importer: DeckImporter::new("agent-knights-tests").expect("importer"),
+        engine_driver,
+        timeline: timeline.clone(),
+        game_store: None,
+        message_store: None,
+        default_max_turns: 200,
+        default_message_timeout: Duration::milliseconds(1_000),
+    });
+    let thoughts = ThoughtService::new(ThoughtServiceConfig {
+        token_signer: signer,
+        timeline,
+        thought_store: None,
+    });
+    (AgentKnightsMcpServer::new(games, thoughts), driver)
+}
+
+fn parse(result: Result<String, String>) -> Value {
+    let text = result.expect("tool call failed");
+    serde_json::from_str(&text).unwrap_or_else(|error| panic!("tool returned non-JSON: {error}: {text}"))
+}
+
+fn expect_error(result: Result<String, String>) -> String { result.expect_err("expected tool error") }
+
+fn request<T: serde::de::DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).expect("request JSON must deserialize")
+}
+
+fn wait_for_reply(driver: &FakeEngineDriver) -> Vec<GameActionPayload> {
+    let deadline = std::time::Instant::now() + StdDuration::from_secs(1);
+    loop {
+        let replies = driver.replies();
+        if !replies.is_empty() || std::time::Instant::now() > deadline {
+            return replies;
+        }
+        std::thread::sleep(StdDuration::from_millis(5));
+    }
+}
+
+async fn wait_for_pending(server: &AgentKnightsMcpServer, game_id: &str, seat_token: &str) -> Value {
+    let deadline = std::time::Instant::now() + StdDuration::from_secs(1);
+    loop {
+        let actions = parse(
+            server
+                .get_game_actions(Parameters(GetGameActionsRequest {
+                    game_id: game_id.to_owned(),
+                    seat_token: seat_token.to_owned(),
+                }))
+                .await,
+        );
+        if actions["state"] == "pending" || std::time::Instant::now() > deadline {
+            return actions;
+        }
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test]
+async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
+    let (server, driver) = test_server();
+
+    let created = parse(
+        server
+            .create_game(Parameters(CreateGameRequest {
+                decks: vec![DECK.to_owned(), DECK.to_owned()],
+                deck_names: None,
+                player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
+                base_seed: Some(7),
+                max_turns: Some(2),
+                message_timeout_ms: Some(1_000),
+            }))
+            .await,
+    );
+    let game_id = created["game_id"].as_str().unwrap().to_owned();
+    let seat_zero = created["seat_tokens"][0].as_str().unwrap().to_owned();
+    let seat_one = created["seat_tokens"][1].as_str().unwrap().to_owned();
+    let spectator = created["spectator_token"].as_str().unwrap().to_owned();
+    let admin = created["admin_token"].as_str().unwrap().to_owned();
+    assert_eq!(created["metadata"]["status"], "running");
+    assert_eq!(created["metadata"]["seats"].as_array().unwrap().len(), 2);
+
+    let listed = parse(
+        server
+            .list_games(Parameters(ListGamesRequest {
+                offset: None,
+                limit: None,
+            }))
+            .await,
+    );
+    assert_eq!(listed["total"], 1);
+    assert_eq!(listed["games"][0]["game_id"], game_id.as_str());
+    assert_eq!(listed["next_offset"], Value::Null);
+
+    let metadata = parse(
+        server
+            .get_game(Parameters(GetGameRequest {
+                game_id: game_id.clone(),
+            }))
+            .await,
+    );
+    assert_eq!(metadata["game_id"], game_id.as_str());
+    assert_eq!(metadata["status"], "running");
+
+    let public_state = parse(
+        server
+            .get_game_state(Parameters(GetGameStateRequest {
+                game_id: game_id.clone(),
+                token: None,
+            }))
+            .await,
+    );
+    assert_eq!(public_state["view"], "public");
+    assert_eq!(public_state["state"]["game_id"], game_id.as_str());
+    assert_eq!(public_state["state"]["players"].as_array().unwrap().len(), 2);
+
+    let seat_state = parse(
+        server
+            .get_game_state(Parameters(GetGameStateRequest {
+                game_id: game_id.clone(),
+                token: Some(seat_zero.clone()),
+            }))
+            .await,
+    );
+    assert_eq!(seat_state["view"], "seat");
+    assert_eq!(seat_state["state"]["seat"], 0);
+    assert!(seat_state["state"]["hand"].is_array());
+
+    for token in [&spectator, &admin] {
+        let full_state = parse(
+            server
+                .get_game_state(Parameters(GetGameStateRequest {
+                    game_id: game_id.clone(),
+                    token: Some(token.clone()),
+                }))
+                .await,
+        );
+        assert_eq!(full_state["view"], "full");
+        assert!(full_state["state"]["hidden"].is_array());
+        assert_eq!(full_state["state"]["seed"], 7);
+    }
+
+    let seat_actions = wait_for_pending(&server, &game_id, &seat_zero).await;
+    assert_eq!(seat_actions["state"], "pending");
+    let action_id = seat_actions["action"]["action_id"].as_str().unwrap().to_owned();
+
+    let other_actions = parse(
+        server
+            .get_game_actions(Parameters(GetGameActionsRequest {
+                game_id: game_id.clone(),
+                seat_token: seat_one.clone(),
+            }))
+            .await,
+    );
+    assert_eq!(other_actions["state"], "waiting");
+
+    let updates = parse(
+        server
+            .get_game_updates(Parameters(GetGameUpdatesRequest {
+                game_id: game_id.clone(),
+                seat_token: seat_zero.clone(),
+                cursor: None,
+                timeout_ms: Some(1_000),
+            }))
+            .await,
+    );
+    let cursor = updates["cursor"].as_u64().unwrap();
+    assert!(
+        updates["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["kind"] == "game_action_pending" && event["action"]["action_id"] == action_id.as_str())
+    );
+
+    let timed_out = parse(
+        server
+            .get_game_updates(Parameters(GetGameUpdatesRequest {
+                game_id: game_id.clone(),
+                seat_token: seat_zero.clone(),
+                cursor: Some(cursor),
+                timeout_ms: Some(20),
+            }))
+            .await,
+    );
+    assert_eq!(timed_out["cursor"], cursor);
+    assert!(timed_out["events"].as_array().unwrap().is_empty());
+    assert_eq!(timed_out["status"], "running");
+
+    let thought = parse(
+        server
+            .record_thought(Parameters(RecordThoughtRequest {
+                seat_token: seat_zero.clone(),
+                text: "keep mana open".to_owned(),
+            }))
+            .await,
+    );
+    assert_eq!(thought["thought_id"], 1);
+    assert_eq!(thought["seat"], 0);
+    assert_eq!(thought["game_id"], game_id.as_str());
+
+    let own_thoughts = parse(
+        server
+            .get_thoughts(Parameters(GetThoughtsRequest {
+                seat_token: seat_zero.clone(),
+                after: None,
+                limit: Some(10),
+            }))
+            .await,
+    );
+    assert_eq!(own_thoughts["thoughts"].as_array().unwrap().len(), 1);
+    assert_eq!(own_thoughts["thoughts"][0]["text"], "keep mana open");
+    assert_eq!(own_thoughts["next"], Value::Null);
+
+    let other_thoughts = parse(
+        server
+            .get_thoughts(Parameters(GetThoughtsRequest {
+                seat_token: seat_one.clone(),
+                after: None,
+                limit: Some(10),
+            }))
+            .await,
+    );
+    assert!(other_thoughts["thoughts"].as_array().unwrap().is_empty());
+
+    let public_history = parse(
+        server
+            .get_game_history(Parameters(GetGameHistoryRequest {
+                game_id: game_id.clone(),
+                token: None,
+                offset: None,
+                limit: None,
+            }))
+            .await,
+    );
+    assert_eq!(public_history["total"], 0);
+
+    let seat_history = parse(
+        server
+            .get_game_history(Parameters(GetGameHistoryRequest {
+                game_id: game_id.clone(),
+                token: Some(seat_zero.clone()),
+                offset: Some(0),
+                limit: Some(1),
+            }))
+            .await,
+    );
+    assert_eq!(seat_history["total"], 1);
+    assert_eq!(seat_history["events"][0]["payload"]["type"], "thought_recorded");
+    assert_eq!(seat_history["events"][0]["payload"]["text"], "keep mana open");
+    assert_eq!(seat_history["next_offset"], Value::Null);
+
+    let message = parse(
+        server
+            .send_game_message(Parameters(SendGameMessageRequest {
+                game_id: game_id.clone(),
+                seat_token: seat_zero.clone(),
+                text: "I will remember this".to_owned(),
+            }))
+            .await,
+    );
+    assert_eq!(message["message_id"], 1);
+    assert_eq!(message["seat"], 0);
+
+    let messages = parse(
+        server
+            .get_game_messages(Parameters(GetGameMessagesRequest {
+                game_id: game_id.clone(),
+                token: None,
+                after: None,
+                limit: Some(10),
+            }))
+            .await,
+    );
+    assert_eq!(messages["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(messages["round"]["current_responder"], 1);
+    assert_eq!(messages["next"], Value::Null);
+
+    let pass_one = parse(
+        server
+            .pass_game_message_priority(Parameters(PassGameMessagePriorityRequest {
+                game_id: game_id.clone(),
+                seat_token: seat_one.clone(),
+            }))
+            .await,
+    );
+    assert_eq!(pass_one["state"], "open");
+    assert_eq!(pass_one["round"]["current_responder"], 0);
+
+    let pass_zero = parse(
+        server
+            .pass_game_message_priority(Parameters(PassGameMessagePriorityRequest {
+                game_id: game_id.clone(),
+                seat_token: seat_zero.clone(),
+            }))
+            .await,
+    );
+    assert_eq!(pass_zero["state"], "closed");
+
+    let submit_request: SubmitGameActionRequest = request(json!({
+        "game_id": game_id,
+        "seat_token": seat_zero,
+        "action_id": action_id,
+        "action": { "action_index": 0 }
+    }));
+    let submitted = parse(server.submit_game_action(Parameters(submit_request)).await);
+    assert_eq!(submitted["outcome"]["action_id"], action_id.as_str());
+    assert_eq!(submitted["outcome"]["seat"], 0);
+    assert_eq!(submitted["view"]["view"], "seat");
+    assert_eq!(wait_for_reply(&driver), vec![GameActionPayload::Priority { action_index: 0 }]);
+
+    let invalid_token = expect_error(
+        server
+            .get_game_state(Parameters(GetGameStateRequest {
+                game_id: game_id.clone(),
+                token: Some("not-a-jwt".to_owned()),
+            }))
+            .await,
+    );
+    assert!(invalid_token.contains("invalid token"), "{invalid_token}");
+
+    let spectator_seat_tool = expect_error(
+        server
+            .get_game_actions(Parameters(GetGameActionsRequest {
+                game_id: game_id.clone(),
+                seat_token: spectator.clone(),
+            }))
+            .await,
+    );
+    assert!(spectator_seat_tool.contains("token scope"), "{spectator_seat_tool}");
+
+    let spectator_thought = expect_error(
+        server
+            .record_thought(Parameters(RecordThoughtRequest {
+                seat_token: spectator,
+                text: "cheat".to_owned(),
+            }))
+            .await,
+    );
+    assert!(spectator_thought.contains("token scope"), "{spectator_thought}");
+
+    let invalid_game_id = expect_error(
+        server
+            .get_game(Parameters(GetGameRequest {
+                game_id: "nope".to_owned(),
+            }))
+            .await,
+    );
+    assert!(invalid_game_id.contains("invalid game_id"), "{invalid_game_id}");
+
+    let zero_limit = expect_error(
+        server
+            .list_games(Parameters(ListGamesRequest {
+                offset: None,
+                limit: Some(0),
+            }))
+            .await,
+    );
+    assert!(zero_limit.contains("limit must be greater than zero"), "{zero_limit}");
+}
+
+#[test]
+fn request_schemas_and_action_payload_shapes() {
+    let schema = serde_json::to_value(schemars::schema_for!(CreateGameRequest)).unwrap();
+    assert!(schema["properties"]["decks"].is_object());
+    let schema = serde_json::to_value(schemars::schema_for!(SubmitGameActionRequest)).unwrap();
+    assert!(schema["properties"]["action"].is_object());
+
+    let shorthand: GameActionPayloadRequest = serde_json::from_value(json!({ "action_index": 2 })).unwrap();
+    assert_eq!(shorthand.into_core(), GameActionPayload::Priority { action_index: 2 });
+
+    let tagged: GameActionPayloadRequest = serde_json::from_value(json!({ "kind": "objects", "object_ids": [4, 5] })).unwrap();
+    assert_eq!(
+        tagged.into_core(),
+        GameActionPayload::Objects(vec![
+            agent_knights_core::GameObjectId::from_raw(4),
+            agent_knights_core::GameObjectId::from_raw(5)
+        ])
+    );
+
+    let attackers: GameActionPayloadRequest = serde_json::from_value(json!({
+        "kind": "attackers",
+        "attackers": [{ "creature": 9, "target": { "kind": "player", "seat": 1 } }]
+    }))
+    .unwrap();
+    assert_eq!(
+        attackers.into_core(),
+        GameActionPayload::Attackers(vec![agent_knights_core::AttackerInput {
+            creature: agent_knights_core::GameObjectId::from_raw(9),
+            target: agent_knights_core::AttackTargetInput::Player {
+                seat: SeatId::from_index(1),
+            },
+        }])
+    );
+}

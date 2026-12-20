@@ -321,16 +321,16 @@ Goal: run the local stdio MCP server over the simulator services.
 
 ### P6.1 `agent-knights-simulator` facade
 
-- [ ] Add `Simulator`/builder that constructs shared token verifier, timeline, store, `GameService`, and `ThoughtService`.
-- [ ] Configure signing secret/issuer/TTL, store path or in-memory mode, card catalog path, default `message_timeout_ms`.
-- [ ] Expose typed accessors to `GameService` and `ThoughtService`; provide `shutdown()` for live game threads.
-- [ ] Treat controller-driven games as asynchronous service state; do not add batch `run_game` semantics.
-- [ ] Tests: construct simulator with memory and SQLite stores; create game, access services, shutdown cleanly.
+- [x] Add `Simulator`/builder that constructs shared token verifier, timeline, store, `GameService`, and `ThoughtService`.
+- [x] Configure signing secret/issuer/TTL, store path or in-memory mode, card catalog path, default `message_timeout_ms`.
+- [x] Expose typed accessors to `GameService` and `ThoughtService`; provide `shutdown()` for live game threads.
+- [x] Treat controller-driven games as asynchronous service state; do not add batch `run_game` semantics.
+- [x] Tests: construct simulator with memory and SQLite stores; create game, access services, shutdown cleanly.
 
 ### P6.2 `agent-knights-mcp` adapter
 
-- [ ] Build rmcp stdio server with adapter-owned request/response DTOs and JSON schemas.
-- [ ] Implement exactly the v1 tool set from the PRD:
+- [x] Build rmcp stdio server with adapter-owned request/response DTOs and JSON schemas.
+- [x] Implement exactly the v1 tool set from the PRD:
     - `create_game`
     - `list_games`
     - `get_game`
@@ -344,20 +344,20 @@ Goal: run the local stdio MCP server over the simulator services.
     - `pass_game_message_priority`
     - `get_game_updates`
     - `submit_game_action`
-- [ ] Map tool inputs to handles/core calls exactly as in the PRD table; map core errors to MCP errors.
-- [ ] `get_game_updates` bounds `subscribe_updates` with adapter-level `timeout_ms`; timeout returns an empty batch with unchanged cursor.
-- [ ] Do not expose calls for deferred features (`validate_deck`, `run_simulation`, `get_legal_actions`, etc.).
-- [ ] Adapter tests: DTO/schema serialization, each tool happy path against a test simulator, timeout behavior, wrong-token/role errors, pagination parameters.
+- [x] Map tool inputs to handles/core calls exactly as in the PRD table; map core errors to MCP errors.
+- [x] `get_game_updates` bounds `subscribe_updates` with adapter-level `timeout_ms`; timeout returns an empty batch with unchanged cursor.
+- [x] Do not expose calls for deferred features (`validate_deck`, `run_simulation`, `get_legal_actions`, etc.).
+- [x] Adapter tests: DTO/schema serialization, each tool happy path against a test simulator, timeout behavior, wrong-token/role errors, pagination parameters.
 
 ### P6.3 CLI bin
 
-- [ ] Implement `bins/agent-knights-simulator`:
+- [x] Implement `bins/agent-knights-simulator`:
     - default mode serves MCP over stdio;
     - keep stdout clean for protocol; send logs to stderr;
     - add `sync-cards` mode ported from `mtg-mcp`;
     - read config from env/flags (signing secret, store path, cards path, defaults).
-- [ ] Compose `Simulator` + MCP adapter only in the bin.
-- [ ] Smoke test that the binary starts, answers MCP initialize/tools/list, and exits cleanly on stdin close.
+- [x] Compose `Simulator` + MCP adapter only in the bin.
+- [x] Smoke test that the binary starts, answers MCP initialize/tools/list, and exits cleanly on stdin close.
 
 ## P7 — End-to-end validation
 

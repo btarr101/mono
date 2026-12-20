@@ -2,7 +2,7 @@
 
 > Simulator facade for Agent Knights.
 
-Composes the game service, thought service, shared timeline, and persistence, and owns recording/snapshot orchestration for controller-driven Commander games.
+Composes the game service, thought service, shared timeline, engine driver, and persistence for controller-driven Commander games.
 
 ## Boundaries
 
@@ -10,6 +10,31 @@ Composes the game service, thought service, shared timeline, and persistence, an
 - Must not depend on adapters, producer, or renderer.
 - Exposes services to adapters; does not own MCP or HTTP transport.
 
-## Status
+## API
 
-Placeholder crate; implementation lands in milestone P6. See `docs/history/agent-knights-implementation-plan.md`.
+- `SimulatorConfig::new(cards_path)` with builder methods:
+    - `with_token_config(TokenConfig)` for signing secret / issuer / TTL
+    - `with_store(StoreConfig::Memory | StoreConfig::Sqlite(path))`
+    - `with_default_max_turns(u32)`
+    - `with_default_message_timeout(chrono::Duration)`
+    - `with_deck_importer_user_agent(String)`
+- `Simulator::from_config(config)` builds the default Ironsmith engine driver.
+- `Simulator::with_engine_driver(config, driver)` builds the same services with an injected `EngineDriver` (used by tests).
+- `Simulator::game_service()` / `Simulator::thought_service()` return the services shared with adapters.
+- `Simulator::shutdown()` aborts live games and signals engine threads to stop.
+
+Both services share the same token signer and the same `GameTimeline` instance. Memory and SQLite modes both wire a store as timeline, `GameStore`, `MessageStore`, and `ThoughtStore`. Games are asynchronous controller-driven service state; there is no batch `run_game`.
+
+## Modules
+
+| Module      | Contents                                                          |
+| ----------- | ----------------------------------------------------------------- |
+| `simulator` | `SimulatorConfig`, `StoreConfig`, `Simulator` facade and builders |
+| `error`     | `SimulatorError` wrapping core and MTG errors                     |
+
+## Testing
+
+```bash
+cargo test -p agent-knights-simulator
+cargo fmt --all --check
+```

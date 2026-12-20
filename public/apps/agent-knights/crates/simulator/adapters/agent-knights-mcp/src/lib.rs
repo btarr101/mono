@@ -1,4 +1,13 @@
-//! MCP stdio adapter: tool DTOs and schemas plus token-to-handle mapping over
-//! simulator services.
+//! MCP stdio adapter exposing simulator services as tools.
 //!
-//! Depends on core and services, never on the concrete store.
+//! Owns wire DTOs/JSON schemas; contains no game rules or persistence code and
+//! never depends on the concrete store.
+
+pub mod dto;
+pub mod server;
+
+pub mod prelude {
+    pub use crate::{dto::*, server::*};
+}
+
+pub use prelude::*;
