@@ -6,18 +6,19 @@ Owns `GameService` and `GameHandle`/viewer/seat handles, engine lifecycle, pendi
 
 ## Status
 
-P3 implemented and tested against the fake engine driver.
+P3 and P8 (persisted metadata, action log, replay-based resume, and background resume progress) implemented and tested against the fake engine driver.
 
 ## Modules
 
-| Module       | Contents                                                                                                              |
-| ------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `service`    | `GameService`, `GameServiceConfig`, `CreatedGame`, paginated game listing                                             |
-| `game`       | Per-game runtime state, engine task, pending action slot, message rounds/timers, update log, history writes, shutdown |
-| `handle`     | `GameHandle`, `Viewer`, `SeatHandle`, `SpectatorHandle`, `AdminHandle`, `PublicHandle`                                |
-| `state_view` | Role filtering/redaction of `EngineSnapshot` into public/seat/full views                                              |
-| `updates`    | Global update sequencing, audience filtering, cursor log                                                              |
-| `error`      | `GameError`, `GameResult`                                                                                             |
+| Module       | Contents                                                                                                                   |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `service`    | `GameService`, `GameServiceConfig`, `CreatedGame`, async create/resume jobs, persisted metadata lookups, paginated listing |
+| `resume`     | `ResumeStatus`, `ResumeState`, `ResumePhase`, and the internal job state used to report background resume progress         |
+| `game`       | Per-game runtime state, engine task, pending action slot, message rounds/timers, update log, history writes, shutdown      |
+| `handle`     | `GameHandle`, `Viewer`, `SeatHandle`, `SpectatorHandle`, `AdminHandle`, `PublicHandle`                                     |
+| `state_view` | Role filtering/redaction of `EngineSnapshot` into public/seat/full views                                                   |
+| `updates`    | Global update sequencing, audience filtering, cursor log with per-incarnation epochs                                       |
+| `error`      | `GameError`, `GameResult`                                                                                                  |
 
 ## Behavior notes
 
@@ -26,6 +27,7 @@ P3 implemented and tested against the fake engine driver.
 - `SeatHandle::pass_message_priority()` returns `Option<MessageRoundView>` where `None` means the round closed.
 - Message priority rounds use core-owned timers that auto-pass expired responders and emit `MessagePriorityExpired`; expired seats get `MessagePriorityExpired` on late calls.
 - `GameSetup::greetings` seeds opening messages on the message board at creation; `GameSetup::silent_seats` are skipped when choosing message-round responders (and never receive `MessagePriority`).
+- Message rounds carry a `MessageRoundTrigger` (`manual`, `turn_start`, `round_boundary`, `significant_event`) on `MessageRoundView` so adapters can explain why a window opened.
 - `GameSetup::table_talk` opens server-initiated message windows at turn boundaries (`TurnStart`), round boundaries (`RoundBoundary`), or after a significant submission resolves (`SignificantEvent`); `Off` disables server-opened windows. Silent seats are skipped when choosing the first responder.
 - Engine events arrive incrementally during a turn (`EngineEvent::Events`) as well as on turn completion, so public history advances with live state. Turn-completion events are appended before metadata advances to the next turn.
 - `GameActionsView::MessagePending` reports when a seat holds an active message window while no game action is pending for it.
@@ -33,6 +35,12 @@ P3 implemented and tested against the fake engine driver.
 - `GameMetadata`/`PublicGameState` and history/messages report `round` + `turn` (Round N, Turn M) derived from the engine's monotonic turn number and seat count; `GameService::verify_token` / `verify_seat_scope` let adapters resolve token-derived identities.
 - `SeatHandle::subscribe_updates(after)` is cancellation-driven: dropping the `UpdateStream` cancels it. With `None`, the first batch bootstraps current pending action/message priority without replaying old chat.
 - Engine raw events map into history with draw events seat-scoped and other events public; thoughts from the shared timeline remain role-filtered.
+- With a configured store, creation persists the resolved setup and metadata is updated as actions, decisions, turns, finishes, and failures occur. `GameService::resume_game(game_id)` starts a background resume job and returns a `ResumeStatus` immediately (or `Ready` with fresh tokens synchronously when the game is already live); `resume_status(game_id)` polls the same snapshot. Persisted `Running` games are rebuilt by loading the ordered action log, `spawn_replay` to the first unresolved decision, restoring persisted messages, and reattaching the engine; timeline/thought reads come from the shared store. Finished/aborted records and unknown games return `CoreError::GameNotResumable` / `GameNotFound`.
+- Resume progress reports `state` (`resuming | ready | failed`), `phase` (`preparing_setup | loading_action_log | replaying | ready | failed`), `replayed_actions` / `total_actions`, and `progress_percent` (0–100; 100 when ready). Engine `ReplayProgress` events drive the replay counters via a progress callback; `replayed_actions` is counted against the persisted action log. A ready snapshot carries `metadata` and fresh seat/spectator/admin tokens.
+- `Game::shutdown()` marks live games aborted in memory but leaves the persisted record `Running` so a restart can resume it.
+- Resume issues an update-log epoch encoded in the high 32 bits of `UpdateCursor`; any cursor issued before the restart fails the epoch check and gets a bootstrap resync batch. Replayed decisions receive new `GameActionId`s, so pre-restart action ids fail as `StaleGameAction`.
+- Replay failures (`ReplayDivergence` / `ReplayUnusedActions`) persist the game as `Aborted` with the typed error, drop it from the live registry, and mark the resume job `Failed` with the error message; a failed job stays queryable (`resume_game` returns the same failed status).
+- Message rounds, their timers, and the update log are intentionally not restored; persisted messages and rounds' absence are returned after resume, and clients resync via state/history/updates.
 
 ## Boundaries
 

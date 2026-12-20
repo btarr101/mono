@@ -16,6 +16,7 @@ pub struct McpClient {
     stdout: BufReader<ChildStdout>,
     next_id: u64,
     temp_dir: PathBuf,
+    owns_temp_dir: bool,
 }
 
 impl McpClient {
@@ -23,6 +24,16 @@ impl McpClient {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let temp_dir = std::env::temp_dir().join(format!("agent-knights-mcp-test-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&temp_dir).unwrap();
+        Self::start_in_internal(temp_dir, true)
+    }
+
+    /// Reuse an existing temp directory (and its store) across server restarts.
+    pub fn start_in(temp_dir: PathBuf) -> Self {
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        Self::start_in_internal(temp_dir, false)
+    }
+
+    fn start_in_internal(temp_dir: PathBuf, owns_temp_dir: bool) -> Self {
         let cards_json = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../crates/shared/agent-knights-mtg/tests/fixtures/cards_small.json");
         let store_path = temp_dir.join("store.sqlite");
@@ -36,7 +47,9 @@ impl McpClient {
             .stderr(Stdio::inherit())
             .spawn()
             .expect("spawn agent-knights-simulator");
-        Self::from_child(child, temp_dir)
+        let mut client = Self::from_child(child, temp_dir);
+        client.owns_temp_dir = owns_temp_dir;
+        client
     }
 
     fn from_child(mut child: Child, temp_dir: PathBuf) -> Self {
@@ -48,6 +61,7 @@ impl McpClient {
             stdout,
             next_id: 1,
             temp_dir,
+            owns_temp_dir: true,
         }
     }
 
@@ -139,6 +153,8 @@ impl Drop for McpClient {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.temp_dir);
+        if self.owns_temp_dir {
+            let _ = std::fs::remove_dir_all(&self.temp_dir);
+        }
     }
 }

@@ -366,7 +366,15 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
     );
     assert_eq!(message_actions["state"], "message_pending");
     assert_eq!(message_actions["round"]["current_responder"], 1);
-    assert!(message_actions["next_step"].is_string());
+    assert_eq!(message_actions["round"]["trigger"], "manual");
+    assert_eq!(message_actions["recent_messages"].as_array().unwrap().len(), 1);
+    assert_eq!(message_actions["recent_messages"][0]["text"], "I will remember this");
+    assert!(
+        message_actions["next_step"]
+            .as_str()
+            .unwrap()
+            .contains("I will remember this")
+    );
     assert!(message_actions["submission_template"].is_object());
 
     let message_updates = parse(
@@ -387,6 +395,15 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
         .find(|event| event["kind"] == "message_priority")
         .expect("responder should get a message_priority event");
     assert!(message_priority["next_step"].is_string());
+    assert!(
+        message_priority["next_step"]
+            .as_str()
+            .unwrap()
+            .contains("I will remember this")
+    );
+    assert_eq!(message_priority["recent_messages"].as_array().unwrap().len(), 1);
+    assert_eq!(message_priority["recent_messages"][0]["text"], "I will remember this");
+    assert_eq!(message_priority["round"]["trigger"], "manual");
     assert!(message_priority["submission_template"].is_object());
 
     let pass_one = parse(
@@ -554,6 +571,8 @@ async fn significant_thoughts_and_redaction() {
 
     let actions = wait_for_pending(&server, Some(game_id.clone()), Some(seat_zero.clone())).await;
     assert_eq!(actions["action"]["significant"], true);
+    assert!(actions["action"]["submission_template"]["message"].is_string());
+    assert!(actions["action"]["next_step"].as_str().unwrap().contains("message"));
     let action_id = actions["action"]["action_id"].as_str().unwrap().to_owned();
 
     let invalid_submit = expect_error(

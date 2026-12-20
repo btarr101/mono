@@ -7,12 +7,13 @@
 pub mod error;
 pub mod game;
 pub mod handle;
+pub mod resume;
 pub mod service;
 pub mod state_view;
 pub mod updates;
 
 pub mod prelude {
-    pub use crate::{error::*, game::*, handle::*, service::*, state_view::*, updates::*};
+    pub use crate::{error::*, game::*, handle::*, resume::*, service::*, state_view::*, updates::*};
 }
 
 pub use prelude::*;

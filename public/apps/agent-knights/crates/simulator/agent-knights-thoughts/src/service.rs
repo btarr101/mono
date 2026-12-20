@@ -54,7 +54,19 @@ impl ThoughtJournal {
 
     pub fn record(&self, text: String) -> Result<Thought, CoreError> {
         let mut next_ids = self.service.inner.next_thought_ids.lock();
-        let next_id = next_ids.get(&self.scope).copied().unwrap_or(0) + 1;
+        let next_id = match next_ids.get(&self.scope).copied() {
+            Some(last) => last + 1,
+            None => {
+                self.service
+                    .inner
+                    .config
+                    .timeline
+                    .latest_thought_id(self.scope)?
+                    .map(|id| id.raw())
+                    .unwrap_or(0)
+                    + 1
+            }
+        };
         let created_at = Utc::now();
         let thought = Thought {
             thought_id: ThoughtId::from_raw(next_id),

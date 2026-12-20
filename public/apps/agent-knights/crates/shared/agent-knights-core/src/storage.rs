@@ -30,7 +30,11 @@ pub struct GameRecord {
 pub trait GameStore: Send + Sync {
     fn save_game(&self, record: &GameRecord) -> Result<(), CoreError>;
 
+    fn update_game_metadata(&self, metadata: &GameMetadata) -> Result<(), CoreError>;
+
     fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError>;
+
+    fn game_actions(&self, game_id: GameId) -> Result<Vec<CommittedGameAction>, CoreError>;
 
     fn game_record(&self, game_id: GameId) -> Result<Option<GameRecord>, CoreError>;
 
@@ -45,6 +49,8 @@ pub trait ThoughtStore: Send + Sync {
 
 pub trait MessageStore: Send + Sync {
     fn append_message(&self, message: &GameMessage) -> Result<(), CoreError>;
+
+    fn messages_for_game(&self, game_id: GameId) -> Result<Vec<GameMessage>, CoreError>;
 
     fn message_page(&self, game_id: GameId, page: MessagePageRequest) -> Result<MessagePage, CoreError>;
 }

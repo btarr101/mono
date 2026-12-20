@@ -50,6 +50,11 @@ pub struct GetGameRequest {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct ResumeGameRequest {
+    pub game_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameStateRequest {
     /// Optional when token supplies it.
     pub game_id: Option<String>,

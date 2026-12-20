@@ -25,6 +25,8 @@ Composes the game service, thought service, shared timeline, engine driver, and 
 
 Both services share the same token signer and the same `GameTimeline` instance. Memory and SQLite modes both wire a store as timeline, `GameStore`, `MessageStore`, and `ThoughtStore`. Games are asynchronous controller-driven service state; there is no batch `run_game`.
 
+Resume is exposed through `GameService::resume_game(game_id)` (wired to the MCP `resume_game` tool): with SQLite persistence and an explicit signing secret, a restarted simulator restores a `Running` game from its persisted resolved setup and committed action log.
+
 ## Modules
 
 | Module      | Contents                                                          |

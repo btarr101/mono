@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -7,7 +8,8 @@ use std::{
 };
 
 use agent_knights_core::{
-    AcceptedGameAction, GameActionChoices, GameActionId, GameActionPayload, GameOutcome, PendingGameAction, SeatId,
+    AcceptedGameAction, GameActionChoices, GameActionId, GameActionPayload, GameOutcome, PendingGameAction, PriorityActionView,
+    PriorityPromptPolicy, SeatId,
 };
 use ironsmith::{
     CombatState, ExecutionProgress, GameResult, ObjectId, PlayerId, TriggerQueue, Zone,
@@ -23,7 +25,7 @@ use ironsmith::{
         spec::{AttackerDeclaration, BlockerDeclaration},
     },
     engine::prelude::{GameState, execute_turn_with},
-    game_state::Target,
+    game_state::{Phase, Target},
     mana_payment::ManaPaymentResponse,
     object::CounterType,
 };
@@ -65,11 +67,24 @@ pub struct EngineDecisionRequest {
     pub responder: EngineDecisionResponder,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplayAction {
+    pub seat: SeatId,
+    pub payload: GameActionPayload,
+}
+
 pub enum EngineEvent {
     /// Events observed since the last decision, emitted while a turn is still
     /// running so public history does not lag behind live state.
     Events {
         events: Vec<RawGameEvent>,
+    },
+    ReplayProgress {
+        replayed: usize,
+        total: usize,
+    },
+    ReplayFailed {
+        error: MtgError,
     },
     Decision(EngineDecisionRequest),
     TurnCompleted {
@@ -113,6 +128,8 @@ impl Drop for EngineSession {
 
 pub trait EngineDriver: Send + Sync {
     fn spawn(&self, setup: EngineSetup) -> MtgResult<EngineSession>;
+
+    fn spawn_replay(&self, setup: EngineSetup, actions: Vec<ReplayAction>) -> MtgResult<EngineSession>;
 }
 
 #[derive(Clone)]
@@ -122,23 +139,29 @@ pub struct IronsmithEngine {
 
 impl IronsmithEngine {
     pub fn new(catalog: Arc<CardCatalog>) -> Self { Self { catalog } }
-}
 
-impl EngineDriver for IronsmithEngine {
-    fn spawn(&self, setup: EngineSetup) -> MtgResult<EngineSession> {
+    fn spawn_with_replay(&self, setup: EngineSetup, replay: Option<Vec<ReplayAction>>) -> MtgResult<EngineSession> {
         let (tx, rx) = mpsc::unbounded_channel();
         let stop = Arc::new(AtomicBool::new(false));
         let catalog = self.catalog.clone();
         let stop_thread = stop.clone();
         let join = thread::Builder::new()
             .name("agent-knights-engine".to_owned())
-            .spawn(move || run_ironsmith_engine(catalog, setup, tx, stop_thread))
+            .spawn(move || run_ironsmith_engine(catalog, setup, tx, stop_thread, replay))
             .map_err(|error| MtgError::Engine(format!("spawn engine thread: {error}")))?;
         Ok(EngineSession {
             events: rx,
             stop,
             join: Some(join),
         })
+    }
+}
+
+impl EngineDriver for IronsmithEngine {
+    fn spawn(&self, setup: EngineSetup) -> MtgResult<EngineSession> { self.spawn_with_replay(setup, None) }
+
+    fn spawn_replay(&self, setup: EngineSetup, actions: Vec<ReplayAction>) -> MtgResult<EngineSession> {
+        self.spawn_with_replay(setup, Some(actions))
     }
 }
 
@@ -179,8 +202,8 @@ impl FakeEngineDriver {
     pub fn replies(&self) -> Vec<GameActionPayload> { self.replies.lock().map(|replies| replies.clone()).unwrap_or_default() }
 }
 
-impl EngineDriver for FakeEngineDriver {
-    fn spawn(&self, _setup: EngineSetup) -> MtgResult<EngineSession> {
+impl FakeEngineDriver {
+    fn spawn_with_replay(&self, replay: Option<Vec<ReplayAction>>) -> MtgResult<EngineSession> {
         let (tx, rx) = mpsc::unbounded_channel();
         let stop = Arc::new(AtomicBool::new(false));
         let steps = self.steps.clone();
@@ -188,56 +211,7 @@ impl EngineDriver for FakeEngineDriver {
         let stop_thread = stop.clone();
         let join = thread::Builder::new()
             .name("agent-knights-fake-engine".to_owned())
-            .spawn(move || {
-                for step in steps.iter() {
-                    if stop_thread.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    match step.clone() {
-                        FakeEngineStep::Events { events } => {
-                            if tx.send(EngineEvent::Events { events }).is_err() {
-                                return;
-                            }
-                        }
-                        FakeEngineStep::Decision { action, snapshot } => {
-                            let (reply_tx, reply_rx) = oneshot::channel();
-                            let event = EngineEvent::Decision(EngineDecisionRequest {
-                                action,
-                                snapshot: snapshot.unwrap_or_default(),
-                                responder: EngineDecisionResponder { sender: reply_tx },
-                            });
-                            if tx.send(event).is_err() {
-                                return;
-                            }
-                            match reply_rx.blocking_recv() {
-                                Ok(accepted) => {
-                                    if let Ok(mut replies) = replies.lock() {
-                                        replies.push(accepted.into_payload());
-                                    }
-                                }
-                                Err(_) => return,
-                            }
-                        }
-                        FakeEngineStep::TurnCompleted { turn, events } => {
-                            if tx.send(EngineEvent::TurnCompleted { turn, events }).is_err() {
-                                return;
-                            }
-                        }
-                        FakeEngineStep::Finish {
-                            outcome,
-                            snapshot,
-                            events,
-                        } => {
-                            let _ = tx.send(EngineEvent::Finished {
-                                outcome,
-                                snapshot: snapshot.unwrap_or_default(),
-                                events,
-                            });
-                            return;
-                        }
-                    }
-                }
-            })
+            .spawn(move || run_fake_engine(steps, replies, tx, stop_thread, replay))
             .map_err(|error| MtgError::Engine(format!("spawn fake engine thread: {error}")))?;
         Ok(EngineSession {
             events: rx,
@@ -247,11 +221,132 @@ impl EngineDriver for FakeEngineDriver {
     }
 }
 
+impl EngineDriver for FakeEngineDriver {
+    fn spawn(&self, _setup: EngineSetup) -> MtgResult<EngineSession> { self.spawn_with_replay(None) }
+
+    fn spawn_replay(&self, _setup: EngineSetup, actions: Vec<ReplayAction>) -> MtgResult<EngineSession> {
+        self.spawn_with_replay(Some(actions))
+    }
+}
+
+fn run_fake_engine(
+    steps: Arc<Vec<FakeEngineStep>>,
+    replies: Arc<Mutex<Vec<GameActionPayload>>>,
+    tx: mpsc::UnboundedSender<EngineEvent>,
+    stop: Arc<AtomicBool>,
+    replay: Option<Vec<ReplayAction>>,
+) {
+    // An empty replay log still means "rebuilding persisted state": suppress
+    // events until the first live decision so history is not appended twice.
+    let replay_total = replay.as_ref().map_or(0, Vec::len);
+    let mut replaying = replay.is_some();
+    let mut replay = std::collections::VecDeque::from(replay.unwrap_or_default());
+    let mut consumed = 0usize;
+
+    for step in steps.iter() {
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        match step.clone() {
+            FakeEngineStep::Events { events } => {
+                if !replaying && tx.send(EngineEvent::Events { events }).is_err() {
+                    return;
+                }
+            }
+            FakeEngineStep::Decision { action, snapshot } => {
+                if replaying {
+                    if let Some(recorded) = replay.pop_front() {
+                        let index = consumed;
+                        consumed += 1;
+                        if recorded.seat != action.seat {
+                            let _ = tx.send(EngineEvent::ReplayFailed {
+                                error: MtgError::ReplayDivergence {
+                                    index,
+                                    reason: format!(
+                                        "recorded seat {} does not match decision seat {}",
+                                        recorded.seat, action.seat
+                                    ),
+                                },
+                            });
+                            return;
+                        }
+                        if let Err(error) = action.parse_submission(recorded.payload.clone()) {
+                            let _ = tx.send(EngineEvent::ReplayFailed {
+                                error: MtgError::ReplayDivergence {
+                                    index,
+                                    reason: error.to_string(),
+                                },
+                            });
+                            return;
+                        }
+                        if let Ok(mut replies) = replies.lock() {
+                            replies.push(recorded.payload);
+                        }
+                        let _ = tx.send(EngineEvent::ReplayProgress {
+                            replayed: index + 1,
+                            total: replay_total,
+                        });
+                        continue;
+                    }
+                    replaying = false;
+                }
+
+                let (reply_tx, reply_rx) = oneshot::channel();
+                let event = EngineEvent::Decision(EngineDecisionRequest {
+                    action,
+                    snapshot: snapshot.unwrap_or_default(),
+                    responder: EngineDecisionResponder { sender: reply_tx },
+                });
+                if tx.send(event).is_err() {
+                    return;
+                }
+                match reply_rx.blocking_recv() {
+                    Ok(accepted) => {
+                        if let Ok(mut replies) = replies.lock() {
+                            replies.push(accepted.into_payload());
+                        }
+                    }
+                    Err(_) => return,
+                }
+            }
+            FakeEngineStep::TurnCompleted { turn, events } => {
+                if !replaying && tx.send(EngineEvent::TurnCompleted { turn, events }).is_err() {
+                    return;
+                }
+            }
+            FakeEngineStep::Finish {
+                outcome,
+                snapshot,
+                events,
+            } => {
+                if replaying && !replay.is_empty() {
+                    let _ = tx.send(EngineEvent::ReplayFailed {
+                        error: MtgError::ReplayUnusedActions { remaining: replay.len() },
+                    });
+                    return;
+                }
+                let _ = tx.send(EngineEvent::Finished {
+                    outcome,
+                    snapshot: snapshot.unwrap_or_default(),
+                    events: if replaying { Vec::new() } else { events },
+                });
+                return;
+            }
+        }
+    }
+    if replaying && !replay.is_empty() {
+        let _ = tx.send(EngineEvent::ReplayFailed {
+            error: MtgError::ReplayUnusedActions { remaining: replay.len() },
+        });
+    }
+}
+
 fn run_ironsmith_engine(
     catalog: Arc<CardCatalog>,
     setup: EngineSetup,
     tx: mpsc::UnboundedSender<EngineEvent>,
     stop: Arc<AtomicBool>,
+    replay: Option<Vec<ReplayAction>>,
 ) {
     let mut game = match build_game_state(&catalog, &setup) {
         Ok(game) => game,
@@ -263,7 +358,13 @@ fn run_ironsmith_engine(
         }
     };
 
-    let mut bridge = IronsmithDecisionBridge::new(tx.clone(), stop.clone(), game.turn.turn_number);
+    let mut bridge = IronsmithDecisionBridge::new(
+        tx.clone(),
+        stop.clone(),
+        game.turn.turn_number,
+        replay,
+        setup.priority_prompt_policy,
+    );
     let mut combat = CombatState::default();
     let mut trigger_queue = TriggerQueue::new();
     let mut turns_played = 0u32;
@@ -274,7 +375,19 @@ fn run_ironsmith_engine(
             return;
         }
         if turns_played >= max_turns {
-            let events = bridge.drain_events(&game);
+            if bridge.is_replaying() && bridge.replay_remaining() > 0 {
+                let _ = tx.send(EngineEvent::ReplayFailed {
+                    error: MtgError::ReplayUnusedActions {
+                        remaining: bridge.replay_remaining(),
+                    },
+                });
+                return;
+            }
+            let events = if bridge.is_replaying() {
+                Vec::new()
+            } else {
+                bridge.drain_events(&game)
+            };
             let _ = tx.send(EngineEvent::Finished {
                 outcome: EngineOutcome {
                     outcome: None,
@@ -292,20 +405,31 @@ fn run_ironsmith_engine(
         // per turn instead of relying on the new record list being shorter.
         bridge.start_turn(active_turn);
         let result = execute_turn_with(&mut game, &mut combat, &mut trigger_queue, &mut bridge);
-        let events = bridge.drain_events(&game);
+        let replaying = bridge.is_replaying();
+        let events = if replaying { Vec::new() } else { bridge.drain_events(&game) };
 
         match result {
             Ok(ExecutionProgress::Complete(())) => {
                 if stop.load(Ordering::SeqCst) {
                     return;
                 }
-                let _ = tx.send(EngineEvent::TurnCompleted {
-                    turn: active_turn,
-                    events,
-                });
+                if !replaying {
+                    let _ = tx.send(EngineEvent::TurnCompleted {
+                        turn: active_turn,
+                        events,
+                    });
+                }
                 game.next_turn();
             }
             Ok(ExecutionProgress::GameOver(game_result)) => {
+                if bridge.is_replaying() && bridge.replay_remaining() > 0 {
+                    let _ = tx.send(EngineEvent::ReplayFailed {
+                        error: MtgError::ReplayUnusedActions {
+                            remaining: bridge.replay_remaining(),
+                        },
+                    });
+                    return;
+                }
                 let outcome = map_game_result(game_result);
                 let _ = tx.send(EngineEvent::Finished {
                     outcome,
@@ -327,6 +451,70 @@ fn run_ironsmith_engine(
                 return;
             }
         }
+    }
+}
+
+fn filter_proven_priority_context(game: &GameState, ctx: &PriorityContext) -> Option<PriorityContext> {
+    let proven = ctx.payment_proven_actions.as_ref()?;
+    let actions: Vec<LegalAction> = ctx
+        .actions
+        .iter()
+        .filter(|action| matches!(action, LegalAction::PassPriority) || proven.contains(action))
+        .cloned()
+        .collect();
+    if actions.len() == ctx.actions.len() {
+        return None;
+    }
+    let mut filtered = PriorityContext::new(game, ctx.player, actions).ok()?;
+    filtered.analysis_complete = ctx.analysis_complete;
+    filtered.payment_proven_actions = Some(proven.clone());
+    filtered.presentation_actions = ctx.presentation_actions.clone();
+    filtered.payment_unresolved = ctx.payment_unresolved;
+    filtered.payment_unknown_actions = ctx.payment_unknown_actions.clone();
+    Some(filtered)
+}
+
+fn should_skip_non_active_priority(game: &GameState, player: PlayerId, actions: &[PriorityActionView]) -> bool {
+    let has_pass = actions.iter().any(|action| action.kind == "pass_priority");
+    let has_pregame = actions.iter().any(|action| {
+        matches!(
+            action.kind.as_str(),
+            "keep_opening_hand"
+                | "take_mulligan"
+                | "choose_pregame_teammate"
+                | "continue_pregame"
+                | "begin_game"
+                | "use_pregame_action"
+        )
+    });
+    should_skip_non_active_flags(
+        game.stack.is_empty(),
+        player == game.turn.active_player,
+        game.turn.phase,
+        has_pass,
+        has_pregame,
+    )
+}
+
+fn should_skip_non_active_flags(
+    stack_empty: bool,
+    player_is_active: bool,
+    phase: Phase,
+    has_pass: bool,
+    has_pregame: bool,
+) -> bool {
+    stack_empty && !player_is_active && !matches!(phase, Phase::Combat | Phase::Ending) && has_pass && !has_pregame
+}
+
+fn priority_signature(game: &GameState, actions: &[PriorityActionView]) -> PrioritySignature {
+    PrioritySignature {
+        active_player: SeatId::from_index(game.turn.active_player.index()),
+        turn_number: game.turn.turn_number,
+        phase: game.turn.phase,
+        actions: actions
+            .iter()
+            .map(|action| (action.kind.clone(), action.label.clone()))
+            .collect(),
     }
 }
 
@@ -402,21 +590,57 @@ fn map_game_result(result: GameResult) -> EngineOutcome {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PrioritySignature {
+    active_player: SeatId,
+    turn_number: u32,
+    phase: Phase,
+    actions: Vec<(String, String)>,
+}
+
 struct IronsmithDecisionBridge {
     tx: mpsc::UnboundedSender<EngineEvent>,
     stop: Arc<AtomicBool>,
     event_cursor: usize,
     current_turn: u32,
+    replay: std::collections::VecDeque<ReplayAction>,
+    replay_total: usize,
+    replaying: bool,
+    priority_policy: PriorityPromptPolicy,
+    last_priority_passes: HashMap<SeatId, PrioritySignature>,
 }
 
 impl IronsmithDecisionBridge {
-    fn new(tx: mpsc::UnboundedSender<EngineEvent>, stop: Arc<AtomicBool>, current_turn: u32) -> Self {
+    fn new(
+        tx: mpsc::UnboundedSender<EngineEvent>,
+        stop: Arc<AtomicBool>,
+        current_turn: u32,
+        replay: Option<Vec<ReplayAction>>,
+        priority_policy: PriorityPromptPolicy,
+    ) -> Self {
+        let replaying = replay.is_some();
+        let replay = std::collections::VecDeque::from(replay.unwrap_or_default());
+        let replay_total = replay.len();
         Self {
             tx,
             stop,
             event_cursor: 0,
             current_turn,
+            replaying,
+            replay,
+            replay_total,
+            priority_policy,
+            last_priority_passes: HashMap::new(),
         }
+    }
+
+    fn is_replaying(&self) -> bool { self.replaying }
+
+    fn replay_remaining(&self) -> usize { self.replay.len() }
+
+    fn fail_replay(&mut self, error: MtgError) {
+        let _ = self.tx.send(EngineEvent::ReplayFailed { error });
+        self.stop.store(true, Ordering::SeqCst);
     }
 
     fn start_turn(&mut self, turn: u32) {
@@ -437,6 +661,39 @@ impl IronsmithDecisionBridge {
     ) -> Option<EngineReply> {
         if self.stop.load(Ordering::SeqCst) {
             return None;
+        }
+
+        if self.replaying {
+            if let Some(recorded) = self.replay.pop_front() {
+                let index = self.replay_total - self.replay.len() - 1;
+                let expected_seat = SeatId::from_index(player.index());
+                if recorded.seat != expected_seat {
+                    self.fail_replay(MtgError::ReplayDivergence {
+                        index,
+                        reason: format!("recorded seat {} does not match decision seat {expected_seat}", recorded.seat),
+                    });
+                    return None;
+                }
+                return match to_engine_reply(recorded.payload, reply_context) {
+                    Ok(reply) => {
+                        let _ = self.tx.send(EngineEvent::ReplayProgress {
+                            replayed: index + 1,
+                            total: self.replay_total,
+                        });
+                        Some(reply)
+                    }
+                    Err(error) => {
+                        self.fail_replay(MtgError::ReplayDivergence {
+                            index,
+                            reason: error.to_string(),
+                        });
+                        None
+                    }
+                };
+            }
+            // Replay is done; drop events from the replayed prefix and go live.
+            self.replaying = false;
+            let _ = self.drain_events(game);
         }
 
         let events = self.drain_events(game);
@@ -608,7 +865,12 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_priority(&mut self, game: &GameState, ctx: &PriorityContext) -> LegalAction {
+        let skip_empty_stack = self.priority_policy == PriorityPromptPolicy::SkipEmptyStackPasses;
+        let filtered_ctx = skip_empty_stack.then(|| filter_proven_priority_context(game, ctx)).flatten();
+        let ctx = filtered_ctx.as_ref().unwrap_or(ctx);
+        let seat = SeatId::from_index(ctx.player.index());
         let choices = choices_priority(game, ctx);
+        let mut signature = None;
         if let GameActionChoices::Priority { actions } = &choices {
             // Mana abilities alone are never a reason to wake a seat: casting a
             // spell pays its own mana, and pre-tapping lands just loses mana.
@@ -618,15 +880,34 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
             {
                 return LegalAction::PassPriority;
             }
+            if skip_empty_stack && should_skip_non_active_priority(game, ctx.player, actions) {
+                return LegalAction::PassPriority;
+            }
+            if skip_empty_stack && game.stack.is_empty() {
+                let current = priority_signature(game, actions);
+                if self.last_priority_passes.get(&seat) == Some(&current) {
+                    return LegalAction::PassPriority;
+                }
+                signature = Some(current);
+            }
         }
         let reply_context = ReplyContext {
             priority: Some(ctx),
             ..ReplyContext::default()
         };
-        match self.ask(game, ctx.player, choices, reply_context) {
+        let action = match self.ask(game, ctx.player, choices, reply_context) {
             Some(EngineReply::Priority(action)) => action,
             _ => LegalAction::PassPriority,
+        };
+        match (&signature, matches!(action, LegalAction::PassPriority)) {
+            (Some(signature), true) => {
+                self.last_priority_passes.insert(seat, signature.clone());
+            }
+            _ => {
+                self.last_priority_passes.remove(&seat);
+            }
         }
+        action
     }
 
     fn decide_targets(&mut self, game: &GameState, ctx: &TargetsContext) -> Vec<Target> {
@@ -635,5 +916,23 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
             Some(EngineReply::Targets(targets)) => targets,
             _ => Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_active_empty_stack_priority_is_skipped_outside_combat_and_ending() {
+        assert!(should_skip_non_active_flags(true, false, Phase::FirstMain, true, false));
+        assert!(should_skip_non_active_flags(true, false, Phase::NextMain, true, false));
+        assert!(should_skip_non_active_flags(true, false, Phase::Beginning, true, false));
+        assert!(!should_skip_non_active_flags(false, false, Phase::FirstMain, true, false));
+        assert!(!should_skip_non_active_flags(true, true, Phase::FirstMain, true, false));
+        assert!(!should_skip_non_active_flags(true, false, Phase::Combat, true, false));
+        assert!(!should_skip_non_active_flags(true, false, Phase::Ending, true, false));
+        assert!(!should_skip_non_active_flags(true, false, Phase::FirstMain, false, false));
+        assert!(!should_skip_non_active_flags(true, false, Phase::Beginning, true, true));
     }
 }

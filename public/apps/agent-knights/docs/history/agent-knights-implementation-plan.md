@@ -397,25 +397,51 @@ Goal: restore live games after server restart from persisted setup plus the comm
 
 ### P8.1 Persistence for resume
 
-- [ ] Extend `GameStore` and both store implementations with ordered read access to the committed game-action log; define the commit boundary so the log contains only actions applied by the engine (handle crash between commit and engine apply).
-- [ ] Update persisted game metadata as the game progresses (turn, phase, status, outcome, error, updated_at) so `get_game` and `list_games` reflect persisted games; merge live and persisted records in `list_games` without duplicates.
-- [ ] Persist the resolved engine seed and all setup inputs needed for deterministic replay (decks, names, seed, max_turns, message timeout); document card-catalog/code version assumptions for replay.
-- [ ] Require/configure a persistent JWT signing secret when persistence is enabled; document that the ephemeral secret invalidates tokens on restart.
-- [ ] Restore persisted messages, thoughts, and timeline reads on startup; document that in-flight message rounds/timers and the update log are dropped and clients resync via state/history/updates.
+- [x] Extend `GameStore` and both store implementations with ordered read access to the committed game-action log; define the commit boundary so the log contains only actions applied by the engine (handle crash between commit and engine apply).
+- [x] Update persisted game metadata as the game progresses (turn, phase, status, outcome, error, updated_at) so `get_game` and `list_games` reflect persisted games; merge live and persisted records in `list_games` without duplicates.
+- [x] Persist the resolved engine seed and all setup inputs needed for deterministic replay (decks, names, seed, max_turns, message timeout); document card-catalog/code version assumptions for replay.
+- [x] Require/configure a persistent JWT signing secret when persistence is enabled; document that the ephemeral secret invalidates tokens on restart.
+- [x] Restore persisted messages, thoughts, and timeline reads on startup; document that in-flight message rounds/timers and the update log are dropped and clients resync via state/history/updates.
 
 ### P8.2 Replay engine driver
 
-- [ ] Add an engine resume path (`EngineDriver` spawn-resume or equivalent) that starts from `EngineSetup`, feeds recorded action payloads in order without surfacing intermediate decisions or side effects, and stops at the first unresolved pending decision.
-- [ ] Avoid duplicate timeline/thought/message writes during replay: load persisted history into the read path and append only after the last persisted event, or dedupe by action/event identity.
-- [ ] Verify Ironsmith determinism with fixed seed and identical setup using tests that compare live-play state/history/pending action against replayed state.
-- [ ] Define typed errors for replay divergence/failure (invalid log, engine mismatch, exhausted log while decisions remain).
+- [x] Add an engine resume path (`EngineDriver` spawn-resume or equivalent) that starts from `EngineSetup`, feeds recorded action payloads in order without surfacing intermediate decisions or side effects, and stops at the first unresolved pending decision.
+- [x] Avoid duplicate timeline/thought/message writes during replay: load persisted history into the read path and append only after the last persisted event, or dedupe by action/event identity.
+- [x] Verify Ironsmith determinism with fixed seed and identical setup using tests that compare live-play state/history/pending action against replayed state.
+- [x] Define typed errors for replay divergence/failure (invalid log, engine mismatch, exhausted log while decisions remain).
 
 ### P8.3 Resume service and MCP/Core API
 
-- [ ] Add async `GameService::resume_game(game_id)` that loads `GameRecord` plus the action log, rebuilds the runtime, replays to the pending decision, registers the live `Game`, and returns the handle/status; tokens are reused or reissued through the configured signer.
-- [ ] Add `resume_game` MCP tool and persisted `list_games`/`get_game` behavior; for local stdio the host is trusted to resume.
-- [ ] Reset/epoch update cursors and stale pending `action_id`s on resume so old clients resync cleanly.
-- [ ] Tests: mid-game resume matches pre-restart state/history/messages/thoughts/pending action; no duplicate timeline entries; tokens stay valid across restart with configured secret; persisted games appear in metadata/list; replay failures map to typed errors.
+- [x] Add async `GameService::resume_game(game_id)` that loads `GameRecord` plus the action log, rebuilds the runtime, replays to the pending decision, registers the live `Game`, and returns the handle/status; tokens are reused or reissued through the configured signer.
+- [x] Add `resume_game` MCP tool and persisted `list_games`/`get_game` behavior; for local stdio the host is trusted to resume.
+- [x] Reset/epoch update cursors and stale pending `action_id`s on resume so old clients resync cleanly.
+- [x] Tests: mid-game resume matches pre-restart state/history/messages/thoughts/pending action; no duplicate timeline entries; tokens stay valid across restart with configured secret; persisted games appear in metadata/list; replay failures map to typed errors.
+
+### P8.4 Async resume progress (follow-up)
+
+- [x] Start persisted-game resume in a background job: `resume_game` returns immediately with `ResumeStatus` (`state`, `phase`, `replayed_actions`, `total_actions`, `progress_percent`, `message`, and tokens/metadata once `ready`); live games return `Ready` synchronously.
+- [x] Add `GameService::resume_status(game_id)` and MCP `get_resume_status`; polling the same job is idempotent.
+- [x] Emit `EngineEvent::ReplayProgress { replayed, total }` from both engine drivers and drive job progress through a callback; phases are `preparing_setup`, `loading_action_log`, `replaying`, `ready`, `failed`.
+- [x] Batch catalog loading in `prepare_engine_setup` (parse all resolved decks, call `CardCatalog::ensure_cards` once) so resume/create no longer scans the real ~200MB catalog once per seat.
+- [x] Tests: replay progress events, resume status/progress fields, async MCP polling, failure status persistence.
+
+### P8.5 Live-game pacing and table-talk improvements (QA follow-up)
+
+- [x] Persist `PriorityPromptPolicy` in `GameSetup` (`Legacy` default for existing records, `SkipEmptyStackPasses` for new games) so prompt-skipping changes keep old action logs replayable.
+- [x] Under `SkipEmptyStackPasses`, auto-pass non-active seats on empty-stack priority windows outside combat/ending, collapse identical consecutive empty-stack prompts after that seat passed, and filter priority offers outside `ctx.payment_proven_actions` when proofs are provided.
+- [x] Surface optional `message` in significant pending-action `submission_template` and `next_step` guidance.
+- [x] Frame table talk as politics in the embedded seat prompt and server instructions (threat calls, truces, proportional retaliation, asking for answers, bluff/deny; 1–2 sentences ~15–25 words tied to the board).
+- [x] Carry `MessageRoundTrigger` and last two `recent_messages` in `message_priority` updates and `message_pending` responses; `next_step` quotes the latest post.
+- [x] Tests: skip-policy replay determinism, non-active skip predicate, old setup policy default, message template/recent-context assertions.
+
+P8 implementation notes:
+
+- Commit boundary: `Game::submit_game_action` parses the submission against the pending action, appends the committed action record, then replies to the engine; metadata is persisted after the lock releases. A crash between append and engine reply/apply is safe because replay re-consumes the log through the same typed parser.
+- Resolved setups are stored at creation time as canonical decklist text (`ResolvedDeck::to_decklist`) plus names, seed, max turns, message timeout, and table-talk mode, so resume never touches the network. Replay assumes an unchanged card catalog and engine/code version.
+- Both engine drivers treat an empty replay log as replay mode: events, turn completions, and finish events are suppressed until the first live decision so persisted history is never re-appended.
+- `Game::shutdown` keeps the persisted record `Running` (aborts only the in-memory runtime) so restarts can resume; replay divergence/unused-action failures are deterministic and persist the record `Aborted` with the typed error.
+- Resumed games issue a fresh 32-bit update-cursor epoch in the high bits, so any pre-restart cursor (including one numerically equal to the fresh log's latest) bootstrap-resyncs; replayed decisions get new `GameActionId`s.
+- Tests: `agent-knights-mtg/tests/engine_bridge.rs` (fake + Ironsmith replay/determinism/divergence/progress), `agent-knights-simulator/tests/p8_resume.rs` (mid-game async resume status, live resume, terminal/unknown/divergence failures), `bins/agent-knights-simulator/tests/mcp_resume.rs` (stdio process restart with shared store and resume polling).
 
 ## P9 — Spectator/admin web adapter and frontend
 

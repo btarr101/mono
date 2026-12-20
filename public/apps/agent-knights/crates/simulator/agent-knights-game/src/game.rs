@@ -9,12 +9,13 @@ use std::{
 use agent_knights_core::{
     CommittedGameAction, CoreError, EventVisibility, FullGameState, GameActionId, GameActionPayload, GameActionsView,
     GameHistoryEvent, GameId, GameMessage, GameMetadata, GameStateView, GameStatus, GameStore, GameTimeline, HistoryPage,
-    HistoryPageRequest, HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundView,
-    MessageStore, NewHistoryEvent, PendingGameAction, SeatGameState, SeatId, SeatMetadata, SubmissionOutcome, TableTalkMode,
-    Token, TokenClaims, TokenRole, TokenSigner, UpdateBatch, UpdateCursor, UpdateEvent, ViewerRole, turn_position,
+    HistoryPageRequest, HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundTrigger,
+    MessageRoundView, MessageStore, NewHistoryEvent, PendingGameAction, SeatGameState, SeatId, SeatMetadata, SubmissionOutcome,
+    TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner, UpdateBatch, UpdateCursor, UpdateEvent, ViewerRole, turn_position,
 };
 use agent_knights_mtg::{
-    EngineDecisionRequest, EngineDecisionResponder, EngineEvent, EngineOutcome, EngineSession, EngineSnapshot, RawGameEvent,
+    EngineDecisionRequest, EngineDecisionResponder, EngineEvent, EngineOutcome, EngineSession, EngineSnapshot, MtgError,
+    RawGameEvent,
 };
 use chrono::{DateTime, Duration, Utc};
 use parking_lot::Mutex;
@@ -26,6 +27,8 @@ use crate::{
     updates::{UpdateAudience, UpdateLog},
 };
 
+pub type ReplayProgressCallback = Arc<dyn Fn(usize, usize) + Send + Sync>;
+
 pub struct Game {
     pub id: GameId,
     token_signer: TokenSigner,
@@ -34,10 +37,12 @@ pub struct Game {
     message_store: Option<Arc<dyn MessageStore>>,
     state: Mutex<GameInner>,
     update_notify: watch::Sender<UpdateCursor>,
+    resume_ready: watch::Sender<bool>,
     engine_stop: Mutex<Option<Arc<AtomicBool>>>,
     message_timeout: Duration,
     silent_seats: BTreeSet<SeatId>,
     table_talk: TableTalkMode,
+    replay_progress: Option<ReplayProgressCallback>,
 }
 
 struct GameInner {
@@ -49,6 +54,7 @@ struct GameInner {
     updates: UpdateLog,
     seed: u64,
     open_table_talk_after_action: bool,
+    replay_failure: Option<MtgError>,
 }
 
 struct PendingActionState {
@@ -64,6 +70,7 @@ struct ActiveMessageRound {
     consecutive_passes: usize,
     generation: u64,
     expired_seats: BTreeSet<SeatId>,
+    trigger: MessageRoundTrigger,
 }
 
 impl ActiveMessageRound {
@@ -73,6 +80,7 @@ impl ActiveMessageRound {
             current_responder: self.current_responder,
             last_message_id: self.last_message_id,
             expires_at: self.expires_at,
+            trigger: self.trigger,
         }
     }
 }
@@ -89,8 +97,10 @@ impl Game {
         message_timeout: Duration,
         silent_seats: BTreeSet<SeatId>,
         table_talk: TableTalkMode,
+        replay_progress: Option<ReplayProgressCallback>,
     ) -> Self {
         let (update_notify, _) = watch::channel(UpdateCursor::from_raw(0));
+        let (resume_ready, _) = watch::channel(false);
         Self {
             id,
             token_signer,
@@ -106,12 +116,15 @@ impl Game {
                 updates: UpdateLog::new(),
                 seed,
                 open_table_talk_after_action: false,
+                replay_failure: None,
             }),
             update_notify,
+            resume_ready,
             engine_stop: Mutex::new(None),
             message_timeout,
             silent_seats,
             table_talk,
+            replay_progress,
         }
     }
 
@@ -151,6 +164,50 @@ impl Game {
     }
 
     pub fn metadata(&self) -> GameMetadata { self.state.lock().metadata.clone() }
+
+    /// Give a resumed game a fresh update cursor epoch so cursors from before
+    /// the restart never collide with the fresh update log.
+    pub fn start_update_epoch(&self, epoch: u32) {
+        let cursor = {
+            let mut inner = self.state.lock();
+            inner.updates = UpdateLog::with_epoch(epoch);
+            inner.updates.latest()
+        };
+        self.update_notify.send_replace(cursor);
+    }
+
+    pub fn load_messages(&self) -> GameResult<()> {
+        let Some(store) = &self.message_store else {
+            return Ok(());
+        };
+        let messages = store.messages_for_game(self.id).map_err(GameError::Core)?;
+        self.state.lock().messages = messages;
+        Ok(())
+    }
+
+    pub async fn wait_until_ready(&self) {
+        let mut receiver = self.resume_ready.subscribe();
+        loop {
+            if *receiver.borrow() {
+                return;
+            }
+            if receiver.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
+    pub fn take_replay_failure(&self) -> Option<MtgError> { self.state.lock().replay_failure.take() }
+
+    fn mark_ready(&self) { self.resume_ready.send_replace(true); }
+
+    fn persist_metadata(&self, metadata: &GameMetadata) {
+        if let Some(store) = &self.game_store {
+            if let Err(error) = store.update_game_metadata(metadata) {
+                eprintln!("warning: persist metadata for {}: {error}", self.id);
+            }
+        }
+    }
 
     pub fn has_seat(&self, seat: SeatId) -> bool { self.state.lock().metadata.seats.iter().any(|entry| entry.seat == seat) }
 
@@ -289,7 +346,7 @@ impl Game {
         action_id: GameActionId,
         payload: GameActionPayload,
     ) -> GameResult<SubmissionOutcome> {
-        let (responder, accepted, outcome) = {
+        let (responder, accepted, outcome, metadata) = {
             let mut inner = self.state.lock();
             if inner.metadata.status.is_terminal() {
                 return Err(CoreError::GameFinished.into());
@@ -325,9 +382,15 @@ impl Game {
             let pending = inner.pending.take().expect("pending checked above");
             inner.metadata.pending_seat = None;
             inner.metadata.updated_at = Utc::now();
-            (pending.responder, accepted, SubmissionOutcome { action_id, seat })
+            (
+                pending.responder,
+                accepted,
+                SubmissionOutcome { action_id, seat },
+                inner.metadata.clone(),
+            )
         };
 
+        self.persist_metadata(&metadata);
         responder
             .send(accepted)
             .map_err(|_| GameError::Engine("engine closed before receiving action".to_owned()))?;
@@ -414,6 +477,7 @@ impl Game {
                         consecutive_passes: 0,
                         generation: 1,
                         expired_seats: BTreeSet::new(),
+                        trigger: MessageRoundTrigger::Manual,
                     };
                     let view = round.view();
                     inner.round = Some(round);
@@ -447,7 +511,7 @@ impl Game {
 
     /// Open a server-initiated table-talk window. Does nothing when a round is
     /// already open or fewer than two active seats remain.
-    pub fn open_message_round(self: &Arc<Self>, preferred_first: Option<SeatId>) -> bool {
+    pub fn open_message_round(self: &Arc<Self>, preferred_first: Option<SeatId>, trigger: MessageRoundTrigger) -> bool {
         let now = Utc::now();
         let cursor;
         let timer;
@@ -477,6 +541,7 @@ impl Game {
                 consecutive_passes: 0,
                 generation: 1,
                 expired_seats: BTreeSet::new(),
+                trigger,
             };
             let view = round.view();
             inner.round = Some(round);
@@ -657,6 +722,10 @@ impl Game {
             let latest = inner.updates.latest();
             let metadata = inner.metadata.clone();
             let status = metadata.status;
+            // Cursors from before a resume/restart belong to a different epoch
+            // (or are ahead of the fresh log); resync those clients from the
+            // current pending state.
+            let after = after.filter(|cursor| inner.updates.is_current_epoch(*cursor) && cursor.raw() <= latest.raw());
             match after {
                 None => {
                     let mut events = Vec::new();
@@ -723,6 +792,15 @@ impl Game {
                         return;
                     }
                 }
+                EngineEvent::ReplayProgress { replayed, total } => {
+                    if let Some(callback) = &self.replay_progress {
+                        callback(replayed, total);
+                    }
+                }
+                EngineEvent::ReplayFailed { error } => {
+                    self.fail_replay(error);
+                    return;
+                }
                 EngineEvent::Decision(request) => {
                     if !self.accept_decision(request) {
                         return;
@@ -756,7 +834,7 @@ impl Game {
     }
 
     fn accept_decision(self: &Arc<Self>, request: EngineDecisionRequest) -> bool {
-        let (cursor, open_table_talk_for) = {
+        let (cursor, open_table_talk_for, metadata) = {
             let mut inner = self.state.lock();
             if inner.metadata.status.is_terminal() {
                 return false;
@@ -781,17 +859,19 @@ impl Game {
                 UpdateEvent::GameActionPending(action.clone()),
             );
             inner.pending = Some(PendingActionState { action, responder });
-            (inner.updates.latest(), open_table_talk_for)
+            (inner.updates.latest(), open_table_talk_for, inner.metadata.clone())
         };
         self.update_notify.send_replace(cursor);
+        self.persist_metadata(&metadata);
+        self.mark_ready();
         if let Some(seat) = open_table_talk_for {
-            self.open_message_round(Some(seat));
+            self.open_message_round(Some(seat), MessageRoundTrigger::SignificantEvent);
         }
         true
     }
 
     fn note_turn_completed(self: &Arc<Self>, turn: u32) {
-        let open_for = {
+        let (open_for, metadata) = {
             let mut inner = self.state.lock();
             if inner.metadata.status.is_terminal() {
                 return;
@@ -802,21 +882,28 @@ impl Game {
             inner.metadata.turn = position.turn;
             inner.metadata.updated_at = Utc::now();
 
-            if seat_count == 0 {
-                return;
-            }
-            let next_active = Some(SeatId::from_index(turn as usize % seat_count));
-            match self.table_talk {
-                TableTalkMode::Off | TableTalkMode::SignificantEvent => None,
-                TableTalkMode::TurnStart => next_active,
-                TableTalkMode::RoundBoundary => {
-                    let next = turn_position(turn + 1, seat_count);
-                    if next.turn == 1 && next.round > 1 { next_active } else { None }
+            let open_for = if seat_count == 0 {
+                None
+            } else {
+                let next_active = Some(SeatId::from_index(turn as usize % seat_count));
+                match self.table_talk {
+                    TableTalkMode::Off | TableTalkMode::SignificantEvent => None,
+                    TableTalkMode::TurnStart => next_active.map(|seat| (seat, MessageRoundTrigger::TurnStart)),
+                    TableTalkMode::RoundBoundary => {
+                        let next = turn_position(turn + 1, seat_count);
+                        if next.turn == 1 && next.round > 1 {
+                            next_active.map(|seat| (seat, MessageRoundTrigger::RoundBoundary))
+                        } else {
+                            None
+                        }
+                    }
                 }
-            }
+            };
+            (open_for, inner.metadata.clone())
         };
-        if let Some(seat) = open_for {
-            self.open_message_round(Some(seat));
+        self.persist_metadata(&metadata);
+        if let Some((seat, trigger)) = open_for {
+            self.open_message_round(Some(seat), trigger);
         }
     }
 
@@ -855,7 +942,7 @@ impl Game {
     }
 
     fn finish(&self, outcome: EngineOutcome, final_snapshot: EngineSnapshot) {
-        let cursor = {
+        let (cursor, metadata) = {
             let mut inner = self.state.lock();
             if inner.metadata.status.is_terminal() {
                 return;
@@ -887,13 +974,15 @@ impl Game {
                     error: outcome.error,
                 },
             );
-            inner.updates.latest()
+            (inner.updates.latest(), inner.metadata.clone())
         };
         self.update_notify.send_replace(cursor);
+        self.persist_metadata(&metadata);
+        self.mark_ready();
     }
 
     fn fail(&self, error: String) {
-        let cursor = {
+        let (cursor, metadata) = {
             let mut inner = self.state.lock();
             if inner.metadata.status.is_terminal() {
                 return;
@@ -919,9 +1008,45 @@ impl Game {
                     error: Some(error),
                 },
             );
-            inner.updates.latest()
+            (inner.updates.latest(), inner.metadata.clone())
         };
         self.update_notify.send_replace(cursor);
+        self.persist_metadata(&metadata);
+        self.mark_ready();
+    }
+
+    fn fail_replay(&self, error: MtgError) {
+        let (cursor, metadata) = {
+            let mut inner = self.state.lock();
+            if inner.metadata.status.is_terminal() {
+                return;
+            }
+            inner.metadata.status = GameStatus::Aborted;
+            inner.metadata.outcome = None;
+            inner.metadata.error = Some(error.to_string());
+            inner.metadata.pending_seat = None;
+            inner.metadata.updated_at = Utc::now();
+            inner.pending = None;
+            inner.replay_failure = Some(error);
+            if let Some(round) = inner.round.take() {
+                inner.updates.append(
+                    UpdateAudience::All,
+                    UpdateEvent::MessageRoundClosed {
+                        round_id: round.round_id,
+                    },
+                );
+            }
+            let error = inner.metadata.error.clone();
+            inner
+                .updates
+                .append(UpdateAudience::All, UpdateEvent::GameFinished { outcome: None, error });
+            (inner.updates.latest(), inner.metadata.clone())
+        };
+        self.update_notify.send_replace(cursor);
+        // A divergent log is deterministic, so persist the terminal aborted state
+        // instead of leaving a record that always looks resumable.
+        self.persist_metadata(&metadata);
+        self.mark_ready();
     }
 
     pub fn shutdown(&self) {
@@ -930,6 +1055,8 @@ impl Game {
         }
         let mut inner = self.state.lock();
         if !inner.metadata.status.is_terminal() {
+            // Keep the persisted record Running: the game is resumable from
+            // the action log after a server restart.
             inner.metadata.status = GameStatus::Aborted;
             inner.metadata.error = Some("server shutdown".to_owned());
             inner.metadata.pending_seat = None;

@@ -2,7 +2,7 @@ Submit the action payload matching the pending action's choices.kind and return 
 
 `thought` is required for significant submissions (anything except mana_payment steps and pass_priority) and is recorded in your journal in the same call. It is optional and ignored for non-significant submissions — do not narrate routine passes or mana taps.
 
-`message` is optional: supply a short public table message to post with the same call (a cheap way to comment on a big play). If the table is in a message window that is not yours, the action still succeeds and `message_error` explains why the message was not posted.
+`message` is optional: supply 1-2 sentences (~15-25 words) of public political table talk to post with the same call (steer attacks, offer a truce, call out a threat, bluff, or deny). It is a cheap way to say something political on a big play without a separate round-trip. If the table is in a message window that is not yours, the action still succeeds and `message_error` explains why the message was not posted.
 
 Payload shapes (`action`):
 

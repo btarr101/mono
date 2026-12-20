@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use agent_knights_core::{GameSetup, SeatId};
+use agent_knights_core::{GameSetup, PriorityPromptPolicy, SeatId};
 use ironsmith::{
     cards::CardDefinition,
     color::ColorSet,
@@ -44,6 +44,19 @@ impl ResolvedDeck {
     pub fn commander_names(&self) -> impl Iterator<Item = &str> { self.commander.iter().map(|entry| entry.name.as_str()) }
 
     pub fn mainboard_names(&self) -> impl Iterator<Item = &str> { self.mainboard.iter().map(|entry| entry.name.as_str()) }
+
+    /// Canonical decklist text that re-imports deterministically without network access.
+    pub fn to_decklist(&self) -> String {
+        let mut text = String::from("Commander\n");
+        for entry in &self.commander {
+            text.push_str(&format!("{} {}\n", entry.count, entry.name));
+        }
+        text.push_str("\nDeck\n");
+        for entry in &self.mainboard {
+            text.push_str(&format!("{} {}\n", entry.count, entry.name));
+        }
+        text
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +71,7 @@ pub struct EngineSetup {
     pub seats: Vec<PreparedSeat>,
     pub seed: u64,
     pub max_turns: u32,
+    pub priority_prompt_policy: PriorityPromptPolicy,
 }
 
 pub fn parse_deck_text(text: &str) -> MtgResult<ParsedDeck> {
@@ -230,10 +244,27 @@ pub async fn prepare_engine_setup(catalog: &CardCatalog, importer: &DeckImporter
         }
     }
 
-    let mut seats = Vec::with_capacity(setup.decks.len());
+    let mut resolved_inputs = Vec::with_capacity(setup.decks.len());
     for (index, input) in setup.decks.iter().enumerate() {
         let fallback_name = format!("Deck {}", index + 1);
-        let resolved_input = importer.resolve(input, &fallback_name).await?;
+        resolved_inputs.push(importer.resolve(input, &fallback_name).await?);
+    }
+
+    // Load every deck's cards in one catalog pass. Each `ensure_cards` call can
+    // stream the full cards.json, so validating decks one-by-one scans it once
+    // per seat (minutes on the real catalog during resume).
+    let mut parsed_decks = Vec::with_capacity(resolved_inputs.len());
+    for resolved_input in &resolved_inputs {
+        parsed_decks.push(parse_deck_text(&resolved_input.text)?);
+    }
+    let requested_names = parsed_decks
+        .iter()
+        .flat_map(|parsed| parsed.commander.iter().chain(&parsed.mainboard))
+        .map(|entry| entry.name.as_str());
+    catalog.ensure_cards(requested_names)?;
+
+    let mut seats = Vec::with_capacity(setup.decks.len());
+    for (index, (resolved_input, parsed)) in resolved_inputs.into_iter().zip(parsed_decks).enumerate() {
         let deck_name = setup
             .deck_names
             .as_ref()
@@ -244,7 +275,7 @@ pub async fn prepare_engine_setup(catalog: &CardCatalog, importer: &DeckImporter
             .as_ref()
             .map(|names| names[index].clone())
             .unwrap_or_else(|| format!("Seat {}", index + 1));
-        let deck = validate_deck_text(catalog, &resolved_input.text, deck_name, resolved_input.source)?;
+        let deck = validate_parsed_deck(catalog, parsed, deck_name, resolved_input.source)?;
         seats.push(PreparedSeat {
             seat: SeatId::from_index(index),
             player_name,
@@ -256,6 +287,7 @@ pub async fn prepare_engine_setup(catalog: &CardCatalog, importer: &DeckImporter
         seats,
         seed: setup.base_seed.unwrap_or(0),
         max_turns: setup.max_turns.unwrap_or(DEFAULT_MAX_TURNS).max(1),
+        priority_prompt_policy: setup.resolved_priority_prompt_policy(),
     })
 }
 

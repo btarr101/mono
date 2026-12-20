@@ -20,8 +20,10 @@ A single `SqliteStore` or `MemoryStore` can be shared as `Arc` and passed to `Ga
 
 ## Persistence model
 
-- Live games remain in memory in `GameService`; persistence is write-through and does not imply resume/replay yet. Restarting the process drops live games and chat unless replay is added later.
+- Live games remain in memory in `GameService`; persistence is write-through and supports resume after restart.
+- `GameStore` persists game records (setup + metadata), updates metadata in place (`update_game_metadata`), appends committed game actions, and reads the ordered action log (`game_actions`) used for replay. `MessageStore::messages_for_game` restores the board on resume.
 - Tables: `games` (setup + metadata), `game_actions` (committed action log), `timeline_events` (history/thought events with visibility and SQL-queryable thought keys), `messages`, and `thoughts`.
+- `GameService` persists the resolved setup at creation (canonical decklists, deck/player names, seed, max turns, message timeout, table-talk mode, and `priority_prompt_policy`) so resume never hits the network. Older setups missing `priority_prompt_policy` deserialize as legacy, keeping their recorded action logs replayable. Replay assumes the same card catalog contents and engine/code version; changing either can diverge from the committed log.
 - Timeline `seq` is assigned atomically per game inside an immediate transaction; concurrent appends get unique monotonic sequences.
 - Timestamps are stored as fixed-width UTC RFC3339 strings to preserve nanoseconds; JSON payload columns use private DTOs (`src/dto.rs`), including the optional `table_talk` setup mode.
 - Store failures map to `CoreError::Storage` without mutating other tables.

@@ -10,16 +10,16 @@ P2 implemented: card catalog caching, Scryfall bulk sync, deck parsing/import/va
 
 ## Modules
 
-| Module     | Contents                                                                                      |
-| ---------- | --------------------------------------------------------------------------------------------- |
-| `catalog`  | Shared cached `CardCatalog`, lazy streaming card loading, on-demand compilation, alias lookup |
-| `sync`     | Scryfall bulk oracle-cards download and conversion to JSON array                              |
-| `deck`     | Decklist parsing, Commander validation, resolved decks, prepared `EngineSetup`                |
-| `import`   | Deck input resolution for raw text, files, Moxfield, and Archidekt URLs                       |
-| `decision` | Ironsmith decision contexts -> core `GameActionChoices`; core payloads -> typed `EngineReply` |
-| `state`    | Raw `EngineSnapshot` extraction (public + hidden zones), stack, and combat                    |
-| `event`    | Incremental raw game-event extraction with a cursor (no duplicate replay)                     |
-| `engine`   | `EngineDriver`, `EngineSession`, `EngineEvent`, `IronsmithEngine`, `FakeEngineDriver`         |
+| Module     | Contents                                                                                                            |
+| ---------- | ------------------------------------------------------------------------------------------------------------------- |
+| `catalog`  | Shared cached `CardCatalog`, lazy streaming card loading, on-demand compilation, alias lookup                       |
+| `sync`     | Scryfall bulk oracle-cards download and conversion to JSON array                                                    |
+| `deck`     | Decklist parsing, Commander validation, resolved decks, prepared `EngineSetup` (one batched catalog load per setup) |
+| `import`   | Deck input resolution for raw text, files, Moxfield, and Archidekt URLs                                             |
+| `decision` | Ironsmith decision contexts -> core `GameActionChoices`; core payloads -> typed `EngineReply`                       |
+| `state`    | Raw `EngineSnapshot` extraction (public + hidden zones), stack, and combat                                          |
+| `event`    | Incremental raw game-event extraction with a cursor (no duplicate replay)                                           |
+| `engine`   | `EngineDriver`, `EngineSession`, `EngineEvent`, `IronsmithEngine`, `FakeEngineDriver`                               |
 
 ## Engine boundary
 
@@ -28,6 +28,10 @@ P2 implemented: card catalog caching, Scryfall bulk sync, deck parsing/import/va
 - The engine bridge auto-pays unambiguous mana plans (no seat prompt), auto-passes priority windows whose only options are pass/mana abilities, auto-submits empty attacker/blocker declarations, and auto-picks forced single-option color choices; `ManaPaymentAction::Auto` is also accepted explicitly. Snapshots report `round` + `turn` (turn within rotation) derived from the engine's monotonic turn number.
 - `EngineEvent::Events` streams new raw events as decisions are requested, so callers can update live public history before a turn completes. Event extraction tracks a per-turn cursor that resets whenever a new turn starts.
 - `FakeEngineDriver` scripts decisions/turn/finish events and records submitted replies for `agent-knights-game` tests.
+- `EngineSetup::priority_prompt_policy` controls the bridge's priority prompting. `Legacy` asks on every offered window (pre-existing behavior); `SkipEmptyStackPasses` skips non-active empty-stack windows outside combat/ending, collapses identical consecutive empty-stack prompts after a pass, and drops offers outside `ctx.payment_proven_actions` when the context provides proofs. Because prompt skipping changes the committed action log, the policy is persisted with the game so old logs replay under `Legacy`.
+- `EngineDriver::spawn_replay(setup, actions)` resumes a saved game deterministically: recorded `ReplayAction`s are validated against the live decisions (seat and `parse_submission`) and fed back through the same decision bridge, while intermediate events, turn completions, and finish events are suppressed so persisted history is not appended twice. It emits `EngineEvent::ReplayProgress { replayed, total }` after each consumed action and stops at the first unresolved pending decision; divergent seats/payloads return `EngineEvent::ReplayFailed` with `MtgError::ReplayDivergence`, and leftover actions return `MtgError::ReplayUnusedActions`.
+- `prepare_engine_setup` resolves all deck inputs and parses them before calling `CardCatalog::ensure_cards` once for every deck's cards, avoiding one full catalog scan per seat (the real catalog is ~200MB).
+- `ResolvedDeck::to_decklist()` emits canonical, deterministic decklist text so persisted setups re-import identically without network access.
 - Role filtering/redaction stays out of this crate; callers filter raw snapshots into public/seat/full views.
 
 ## Performance notes
@@ -47,4 +51,4 @@ P2 implemented: card catalog caching, Scryfall bulk sync, deck parsing/import/va
 cargo test -p agent-knights-mtg
 ```
 
-Tests cover fixture catalog loading, deck parsing, Moxfield/Archidekt payload parsing, decision choices and payload conversion, fake-engine scripting, and a fixture-deck Ironsmith smoke game.
+Tests cover fixture catalog loading, deck parsing, Moxfield/Archidekt payload parsing, decision choices and payload conversion, fake-engine scripting, Ironsmith smoke games, and replay (event suppression, progress events, pending-decision reproduction, full-game determinism, divergence/unused-action errors).

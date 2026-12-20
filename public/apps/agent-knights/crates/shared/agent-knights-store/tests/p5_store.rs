@@ -82,6 +82,7 @@ fn sample_record(
             greetings: None,
             silent_seats: None,
             table_talk: None,
+            priority_prompt_policy: None,
         },
     }
 }
@@ -194,8 +195,22 @@ fn run_game_store_contract(store: &dyn GameStore) {
         })
         .unwrap();
 
-    let mut updated = record_one.clone();
-    updated.metadata.status = GameStatus::Finished;
+    let actions = store.game_actions(first).unwrap();
+    assert_eq!(actions.len(), 2);
+    assert_eq!(actions[0].seat, SeatId::from_index(0));
+    assert_eq!(actions[0].payload, GameActionPayload::Priority { action_index: 2 });
+    assert_eq!(actions[1].seat, SeatId::from_index(1));
+    assert!(store.game_actions(second).unwrap().is_empty());
+
+    let mut updated_metadata = record_one.metadata.clone();
+    updated_metadata.status = GameStatus::Finished;
+    store.update_game_metadata(&updated_metadata).unwrap();
+    let updated_record = store.game_record(first).unwrap().unwrap();
+    assert_eq!(updated_record.metadata, updated_metadata);
+    assert_eq!(updated_record.setup, record_one.setup);
+
+    let mut updated = updated_record;
+    updated.metadata.error = Some("saved again".to_owned());
     store.save_game(&updated).unwrap();
     assert_eq!(store.game_record(first).unwrap(), Some(updated));
 }
@@ -326,6 +341,9 @@ fn run_timeline_contract(timeline: &dyn GameTimeline) {
         .unwrap();
     assert_eq!(seat_two_thoughts.thoughts.len(), 1);
     assert_eq!(seat_two_thoughts.thoughts[0].text, "thought three");
+    assert_eq!(timeline.latest_thought_id(scope_one).unwrap(), Some(ThoughtId::from_raw(12)));
+    assert_eq!(timeline.latest_thought_id(scope_two).unwrap(), Some(ThoughtId::from_raw(13)));
+    assert_eq!(timeline.latest_thought_id(SeatScope::new(game_b, seat_one)).unwrap(), None);
 
     assert_eq!(
         timeline
@@ -352,6 +370,9 @@ fn run_message_store_contract(store: &dyn MessageStore) {
         store.append_message(message).unwrap();
     }
     store.append_message(&sample_message(other_game, 1, 0, now)).unwrap();
+
+    assert_eq!(store.messages_for_game(game).unwrap(), messages);
+    assert_eq!(store.messages_for_game(other_game).unwrap().len(), 1);
 
     let first = store.message_page(game, MessagePageRequest::first(2).unwrap()).unwrap();
     assert_eq!(first.messages, messages[..2]);
