@@ -1,0 +1,13 @@
+[package]
+name = "agent-knights-renderer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Renderer facade executing animation timelines through the Blender and FFmpeg backends"
+
+[dependencies]
+agent-knights-artifacts = { path = "../../shared/agent-knights-artifacts" }
+agent-knights-blender = { path = "../backends/agent-knights-blender" }
+agent-knights-ffmpeg = { path = "../backends/agent-knights-ffmpeg" }

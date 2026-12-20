@@ -1,0 +1,13 @@
+[package]
+name = "agent-knights"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Parent workflow CLI composing the Agent Knights simulator, producer, and renderer."
+
+[dependencies]
+agent-knights-producer = { path = "../../crates/producer/agent-knights-producer" }
+agent-knights-renderer = { path = "../../crates/renderer/agent-knights-renderer" }
+agent-knights-simulator = { path = "../../crates/simulator/agent-knights-simulator" }

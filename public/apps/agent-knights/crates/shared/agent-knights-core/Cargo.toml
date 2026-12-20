@@ -1,0 +1,8 @@
+[package]
+name = "agent-knights-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Shared Agent Knights domain contracts: identifiers, errors, SeatScope, JWT, timeline, and storage traits"

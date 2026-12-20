@@ -1,0 +1,13 @@
+[package]
+name = "agent-knights-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Future HTTP/SSE browser adapter over simulator services"
+
+[dependencies]
+agent-knights-core = { path = "../../../shared/agent-knights-core" }
+agent-knights-game = { path = "../../agent-knights-game" }
+agent-knights-thoughts = { path = "../../agent-knights-thoughts" }

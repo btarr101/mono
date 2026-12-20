@@ -1,0 +1,11 @@
+[package]
+name = "agent-knights-blender"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Blender animation/render execution backend"
+
+[dependencies]
+agent-knights-artifacts = { path = "../../../shared/agent-knights-artifacts" }

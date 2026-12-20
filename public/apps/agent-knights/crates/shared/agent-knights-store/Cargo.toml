@@ -1,0 +1,12 @@
+[package]
+name = "agent-knights-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Concrete persistence implementations (SQLite/file/in-memory) for shared storage and timeline traits"
+
+[dependencies]
+agent-knights-artifacts = { path = "../agent-knights-artifacts" }
+agent-knights-core = { path = "../agent-knights-core" }

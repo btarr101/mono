@@ -1,0 +1,12 @@
+[package]
+name = "agent-knights-game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Game service, handles, engine lifecycle, action queue, and update streams"
+
+[dependencies]
+agent-knights-core = { path = "../../shared/agent-knights-core" }
+agent-knights-mtg = { path = "../../shared/agent-knights-mtg" }

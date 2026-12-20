@@ -1,0 +1,15 @@
+[package]
+name = "agent-knights-producer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Producer facade over the narrative, story, director, and timeline compiler stages"
+
+[dependencies]
+agent-knights-artifacts = { path = "../../shared/agent-knights-artifacts" }
+agent-knights-narrative = { path = "../stages/agent-knights-narrative" }
+agent-knights-story = { path = "../stages/agent-knights-story" }
+agent-knights-director = { path = "../stages/agent-knights-director" }
+agent-knights-timeline-compiler = { path = "../stages/agent-knights-timeline-compiler" }

@@ -1,0 +1,11 @@
+[package]
+name = "agent-knights-narrative"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Stage A narrative analysis over recordings"
+
+[dependencies]
+agent-knights-artifacts = { path = "../../../shared/agent-knights-artifacts" }
