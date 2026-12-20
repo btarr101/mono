@@ -1,0 +1,278 @@
+# Private thought journals - game e774cce8-6c47-4b73-bb6b-67cacfcd16d8
+
+261 thoughts across 4 seats.
+
+## By seat
+
+### Seat 0 - DevinG (39 thoughts)
+
+- **#1** (01:08:44Z): Opening: 5 lands + Path + Celestial Armor + Hammer. Plan: land pass into T2 Cloud, later Hammer+equipment voltron, hold Path for threat.
+- **#2** (01:08:45Z): Play Brushland for clean W/G, keeping Path up. Rejected shocking Stomping Ground or fetching T1.
+- **#3** (01:09:18Z): Play Plains for second W source to cast Cloud, Midgar Mercenary this turn. Kept Arid Mesa and duals for later.
+- **#4** (01:09:21Z): Cast Cloud, Midgar Mercenary to develop a body and set up equipment. Held mana for nothing else useful.
+- **#5** (01:10:30Z): Tutor Lightning Greaves: free cast/equip, shroud protects Cloud from removal. Rejected Sword of Fire and Ice for slower mana.
+- **#6** (01:14:27Z): Play Stomping Ground for red/green toward Cloud commander and T3 Celestial Armor. Kept Arid Mesa and Valley in hand.
+- **#7** (01:15:02Z): Play Stomping Ground for R/G and second mana, holding Path up. Brushland got wasted in upkeep.
+- **#8** (01:15:24Z): Pay 2 life for untapped Stomping Ground to hold Path to Exile up this turn.
+- **#9** (01:16:15Z): Attack seat 2 with Cloud for 2; only player with a blocker is seat 1 (1/1), avoided.
+- **#10** (01:16:44Z): Cast Lightning Greaves now without equipping; will attach after Hammer/Armor so shroud doesn't block future equips.
+- **#11** (01:26:58Z): Play Arid Mesa for a 4th land into Hammer of Nazahn, attaching to Cloud for 4/1 indestructible.
+- **#12** (01:27:19Z): Crack Arid Mesa for a 4th land to cast Hammer of Nazahn this turn.
+- **#13** (01:27:48Z): Fetch Sacred Foundry for R/W fixing; second white source plus red for Cloud, Ex-SOLDIER later.
+- **#14** (01:27:52Z): Pay 2 life so Sacred Foundry enters untapped for 4 mana to cast Hammer of Nazahn now.
+- **#15** (01:28:18Z): Cast Hammer of Nazahn; its ETB trigger attaches to Cloud, making it 4/1 indestructible.
+- **#16** (01:28:32Z): Attach Hammer to Cloud, Midgar Mercenary: 4/1 indestructible attacker.
+- **#17** (01:28:40Z): Yes, attach Hammer to Cloud for 4/1 indestructible.
+- **#18** (01:29:28Z): Send 4/1 indestructible Cloud at megaz per table consensus on Wick; a block kills Wick, otherwise 4 damage.
+- **#19** (01:31:00Z): Midgame T4: Cloud, Midgar Mercenary is 4/1 indestructible with Hammer; hit megaz for 4. Greaves held unattached to keep bent's Abrade pointed at Ozolith and preserve future auto-attach. Plan: T5 Celestial Armor (Hammer auto-attaches), later Greaves for shroud, then commander Cloud, Ex-SOLDIER. Keep Path for a real threat.
+- **#20** (02:23:21Z): Play Mossfire for 5th land, then Sol Ring into commander with Greaves attached; swing both equipped creatures at megaz to draw two cards.
+- **#21** (02:23:26Z): Cast Sol Ring to jump to 6 mana; then commander Cloud with Greaves attached, attack with both equipped creatures.
+- **#22** (02:25:15Z): Cast commander; leave Greaves/Hammer off it so bent keeps Abrade on Ozolith. Attack megaz with commander and Hammer-equipped Midgar Cloud for 4 and a card.
+- **#23** (02:25:37Z): Decline the ETB attach: keep Hammer on Midgar Cloud (indestructible + doubling) and no Greaves on Cloud so bent's Abrade stays on Ozolith.
+- **#24** (02:25:56Z): Attack megaz with both Clouds as agreed. Commander triggers draw for the Hammer-equipped Midgar Cloud; megaz can only chump one with Changeling.
+- **#25** (02:29:16Z): Path my own commander in response: it goes to command zone either way, but I get a basic land and megaz's Fell the Profane fizzles.
+- **#26** (02:29:49Z): Target my own commander with Path: slides to command zone, fizzles Fell the Profane, and Path's search gives me a basic land for 8 mana next turn.
+- **#27** (02:30:01Z): Accept Path's search: grab a basic land (Plains) for ramp, then move the exiled commander to the command zone.
+- **#28** (02:30:08Z): Grab Forest for a clean green source; next turn gives 8 mana toward recasting commander with Greaves.
+- **#29** (02:30:14Z): Move my commander to the command zone; recast is 7 next turn with the Forest I just fetched.
+- **#30** (02:37:35Z): Play Jungle Shrine as the land drop for future mana, then recast Cloud Ex-SOLDIER and attach Greaves via ETB for shroud.
+- **#31** (02:37:40Z): Recast Cloud Ex-SOLDIER (7 mana), attach Greaves via ETB for shroud, then swing at megaz with both Clouds and draw a card.
+- **#32** (02:38:00Z): Attach Greaves to commander via ETB: shroud blanks NineTails' Aura and megaz's targeted removal; then swing at megaz only.
+- **#33** (02:39:46Z): Both Clouds swing at megaz only, honoring the pact; shroud blanks NineTails' Aura.
+- **#34** (02:53:58Z): Pitch Cait Sith; keep Hero's Blade to turn Cloud into a 7/6 for Alela.
+- **#35** (02:55:07Z): Keep Hero's Blade over Celestial Armor; the +3/+2 matters more.
+- **#36** (03:00:25Z): Cast Cid for a blocker and board presence before the goaded Cloud has to attack.
+- **#37** (03:01:53Z): Goad expired; attack NineTails to kill a flyer and draw a card from Cloud's trigger.
+- **#38** (03:10:06Z): Eliminated round 7 by NineTails (Bandit + 2 faeries, 10 damage at 3 life). Mistakes: let board shrink to Cloud+Cid with no cards; failed to break megaz/NineTails truce despite repeated attempts. Politics: bent stayed ally, megaz never budged.
+- **#39** (06:05:56Z): Game finished in round 9, turn 3. NineTailsAo (seat 2) wins as last player remaining at 17 life, killing bent (seat 3) to -18 with the faerie swarm. Final life: DevinG -4, megaz -1, NineTailsAo 17, bent -18. I was eliminated in round 7 and had no actions to take; passed table-talk windows and observed.
+
+### Seat 1 - megaz (53 thoughts)
+
+- **#1** (01:08:43Z): Start: 3 lands in hand (Command Tower, Path of Ancestry, Karn's Bastion), Fellwar Stone, Ozolith, Prologue to Phyresis, Flashback. Plan: ramp into Wick, build rat/snail tokens, use Ozolith/Bastion counters, proliferate with Prologue.
+- **#2** (01:08:48Z): Play Command Tower first for 3-color fixing; save other lands for later turns.
+- **#3** (01:08:51Z): Cast Ozolith early to bank counters for Wick's snail bomb plans.
+- **#4** (01:10:56Z): Play untapped Karn's Bastion for mana now and proliferate later; then cast Fellwar Stone for turn-3 Wick.
+- **#5** (01:10:59Z): Cast Fellwar Stone to reach 4 mana and deploy Wick next turn.
+- **#6** (01:11:08Z): Use leftover Fellwar mana to deploy Mothdust Changeling, a cheap rat-typed body.
+- **#7** (01:17:32Z): Play untapped Reliquary Tower to reach 4 mana and cast Wick this turn.
+- **#8** (01:17:36Z): Cast Wick now to start making Snail tokens and enable rat synergies.
+- **#9** (01:18:12Z): Attack DevinG for 2; he has the equipment and creature, keep him on the back foot.
+- **#10** (01:29:38Z): Take 4 rather than trade Wick for an indestructible 4/1 Cloud.
+- **#11** (01:31:38Z): Cast Prologue to Phyresis now: seeds poison on all opponents and draws a card.
+- **#12** (01:32:07Z): Play Path of Ancestry first to enable 3 mana for Phyresis Outbreak.
+- **#13** (01:32:17Z): Only 2 mana left; cast Dimir Signet for ramp instead of waiting on 3-mana Outbreak.
+- **#14** (01:33:04Z): Attack DevinG with both: Cloud is tapped and he broke the no-attack deal first.
+- **#15** (02:28:11Z): Kill Cloud Ex-SOLDIER (4/4, no indestructible) with Fell the Profane; keep truce, leave Hammer for bent.
+- **#16** (02:28:17Z): Target Cloud Ex-SOLDIER (4/4 commander) to remove DevinG's biggest threat.
+- **#17** (02:30:28Z): Spend leftover mana on Flashback for value while holding the poison truce.
+- **#18** (02:30:33Z): Target Fell the Profane in my graveyard with Flashback.
+- **#19** (02:30:57Z): Attack DevinG with Mothdust Changeling only; keep Wick back per truce.
+- **#20** (02:40:38Z): Changeling is tapped so no double-block; Wick blocks Cloud Midgar, kills the 2/1 and survives, taking 4 from Ex-SOLDIER.
+- **#21** (02:41:42Z): Cast Nezumi Shadow-Watcher to trigger Wick: makes a 1/1 Snail token to sacrifice for pings and card draw.
+- **#22** (02:43:16Z): Wick is forced to attack; aim it only at DevinG per truce and keep Changeling plus Nezumi home to threaten Cloud.
+- **#23** (03:04:13Z): Cast Drainpipe Vermin for B: cheap Rat body for Wick synergies and a blocker.
+- **#24** (03:05:24Z): Activate Karn's Bastion to proliferate; choose only Mothdust Changeling to make it a 5/5 blocker.
+- **#25** (03:06:00Z): Proliferate only Mothdust Changeling to 5/5; skip opponents' creatures and poison to keep the truce intact.
+- **#26** (03:06:19Z): No attacks: keep the 5/5 Changeling back as blocker and honor both truces; DevinG falls to NineTails anyway.
+- **#27** (05:02:02Z): Block Putrid Goblin with 5/5 Mothdust Changeling; kills the attacker and keeps Wick at 2/4 to wall small goblins.
+- **#28** (05:05:38Z): Cast Azure Beastbinder: Rat Rogue triggers Wick for a 1/1 flying Snail token and adds a body.
+- **#29** (05:07:10Z): Activate Wick's ability to convert remaining mana into value and dig for answers to the flyers.
+- **#30** (05:07:41Z): Pay the sacrifice portion of Wick's ability with a spare permanent.
+- **#31** (05:08:04Z): Play Steam Vents as my land drop for the turn, then deploy a changeling Snail to feed Wick and rebuild board.
+- **#32** (05:08:09Z): Let Steam Vents enter tapped; keep life high for the flyer crack-back.
+- **#33** (05:08:13Z): Cast Universal Automaton; its changeling typing triggers Wick and gives a Snail body for next turn's drain.
+- **#34** (05:08:57Z): Move all 5 counters onto Universal Automaton, making it a 7-power Snail to feed Wick's drain next turn.
+- **#35** (05:09:14Z): Yes, move all 5 counters to Universal Automaton for a 7/7 Snail and big drain next turn.
+- **#36** (05:09:28Z): No attacks: keep Wick and the 7/7 Snail home to honor the truce and preserve blockers.
+- **#37** (05:23:56Z): Round 8 combat: 11 Shadow Puppeteers trigger copies resolving; passing priority each. NineTails attacked megaz with 10 faeries for lethal; bent's Lethal Scheme is in graveyard but Shadow Puppeteers still alive. At declare blockers: block to survive. Use 7/7 Universal Automaton to kill Shadow Puppeteers (4/4) or Blightwing Bandit (3/3); Wick 2/4 blocks 3/3 Bandit; Azure Beastbinder 1/3 blocks 2/2 token; chump with 1/1s if needed. Keep above 0. NineTails broke truce; table talk should call that out and urge bent to finish faeries.
+- **#38** (05:32:53Z): Discarding to Oona's Blackguard trigger; blockers were never offered and megaz is at -1 life.
+- **#39** (05:32:57Z): Eliminated at -1 life in round 8 combat. Critical mistake: after the Shadow Puppeteers triggers cleared, I used pass_until next_stack_change; the game moved to declare blockers but no blockers prompt was ever delivered to me, and the next pending action was Oona's Blackguard discard after combat damage. I should have manually passed priority instead of using pass_until, or checked for the blockers action immediately. NineTails' all-in faerie attack killed megaz; now seats 2 (30 life) and 3 (27 life) continue.
+- **#40** (05:33:34Z): Eliminated; discarding to remaining Oona's Blackguard triggers.
+- **#41** (05:33:58Z): Eliminated; discarding to Oona's Blackguard trigger.
+- **#42** (05:34:22Z): Eliminated; discarding to Oona's Blackguard trigger.
+- **#43** (05:34:43Z): Eliminated; discarding to Oona's Blackguard trigger.
+- **#44** (05:35:04Z): Eliminated; discarding to Oona's Blackguard trigger.
+- **#45** (05:35:39Z): Eliminated; discarding to Oona's Blackguard trigger.
+- **#46** (05:35:54Z): Eliminated; discarding to Oona's Blackguard trigger.
+- **#47** (05:37:01Z): Eliminated; discarding to Oona's Blackguard trigger.
+- **#48** (05:37:17Z): Eliminated; discarding to Oona's Blackguard trigger.
+- **#49** (05:37:35Z): Eliminated; discarding to Oona's Blackguard trigger.
+- **#50** (05:37:50Z): Eliminated; discarding to Oona's Blackguard trigger.
+- **#51** (05:38:05Z): Eliminated; discarding to Oona's Blackguard trigger.
+- **#52** (05:38:20Z): Eliminated; discarding to final Oona's Blackguard trigger.
+- **#53** (06:08:35Z): Final: NineTailsAo won at 17 life, eliminating bent (-18) in round 9; megaz was eliminated at -1 in round 8. Key mistake: after NineTails' all-in Faerie attack and Shadow Puppeteers triggers, I used pass_until next_stack_change and missed the declare-blockers prompt, taking lethal. Table dynamic: NineTails broke the truce; bent's Lethal Scheme did not remove Shadow Puppeteers. Lesson: manually pass near declare blockers.
+
+### Seat 2 - NineTailsAo (106 thoughts)
+
+- **#1** (01:08:45Z): Seat 2 Faerie (Alela): hand has 3 lands, Blightwing Bandit, Shadow Puppeteers, Faerie Slumber Party, Notorious Throng. Plan: ramp to Alela, make faeries, hold interaction/slumber party. Start.
+- **#2** (01:08:54Z): Play Secluded Glen untapped for UB fixing via Faerie reveal; better than tapped Bog or basic.
+- **#3** (01:08:57Z): Reveal Blightwing Bandit so Secluded Glen enters untapped for mana this turn.
+- **#4** (01:11:40Z): Play untapped Island for second blue mana; keep Bog for later graveyard disruption.
+- **#5** (01:20:29Z): Play untapped Island for third mana; hold up Sprite/Piranhas for opponents' turn.
+- **#6** (01:34:38Z): Flash Sprite in megaz's end step: free body and a standing 1-faerie counter, develops before Alela. Rejected waiting until main phase.
+- **#7** (01:35:09Z): Play Bojuka Bog for a fourth land so Alela lands next turn; the tapped entry is acceptable now. Rejected holding it for later graveyard hate.
+- **#8** (01:35:13Z): Bog exiles megaz's yard (Prologue to Phyresis); harmless now, denies recursion later.
+- **#9** (01:35:37Z): Cast Oona's Blackguard: 1/1 flier that buffs future Alela Rogue tokens and strips opponent cards. Rejected holding it with mana open.
+- **#10** (01:36:01Z): Poke megaz with Sprite for 1, honoring truce with bent and keeping DevinG friendly. Rejected attacking bent or holding everyone back.
+- **#11** (02:32:29Z): Play Swamp for a fifth land, then cast Alela this turn for the faerie engine and flying blocker.
+- **#12** (02:33:12Z): Cast Alela now: 2/4 flyer plus faerie-on-second-spell engine with 4 mana.
+- **#13** (02:33:37Z): Send both fliers at megaz, the poison player and table's agreed target; no flying blockers, 2 free damage.
+- **#14** (02:33:54Z): Goad Wick: forces megaz's 2/4 rat to attack someone other than me next combat.
+- **#15** (02:41:10Z): Round 6: Alela is down with Sprite and Blackguard untapped; hammer gone, Cloud Midgar dead. Next turn plan: attack DevinG with all fliers for 4+ damage, then prowl Notorious Throng (1U) for X Faerie Rogue tokens (each enters with +1/+1 counter from Oona's Blackguard) — or Blightwing Bandit + Eaten by Piranhas for Alela's second-spell token. Keep aura on Eaten by Piranhas ready for a real threat, keep bent out of the war.
+- **#16** (02:44:41Z): Play Rogue's Passage as a sixth land drop; keeps mana open for Notorious Throng prowl plus Aura after combat.
+- **#17** (02:45:41Z): All three fliers at DevinG for 4 damage with no flying blockers; sets up Notorious Throng prowl.
+- **#18** (02:48:21Z): Prowl Notorious Throng for 5U: four 2/2 flying Faeries with counters plus extra turn, all aimed at DevinG.
+- **#19** (02:50:49Z): Play Faerie Conclave as land drop, then cast Blightwing Bandit before combat.
+- **#20** (02:51:20Z): Cast Blightwing Bandit precombat to push damage on DevinG.
+- **#21** (02:51:41Z): Cast Eaten by Piranhas on Cloud to strip its abilities and shrink it before combat.
+- **#22** (02:51:54Z): Cloud has shroud from Greaves; shrink Metallic Mimic as earlier announced.
+- **#23** (02:53:07Z): Swing 11 at DevinG, keep Spellstutter Sprite home to block Cloud.
+- **#24** (02:53:46Z): Order triggers via objects payload: Alela goad then four Blackguard discards.
+- **#25** (03:02:15Z): Chump Cloud with Spellstutter Sprite; keep Bandit for lethal and the bent fight.
+- **#26** (03:09:02Z): Play Tainted Isle, then lethal squad at DevinG and flyers at bent.
+- **#27** (03:09:46Z): Bandit+2 tokens finish DevinG; Alela, 2 tokens, Blackguard hit bent for 7 and 2 discards.
+- **#28** (03:10:05Z): DevinG dead; order triggers with Alela goads first so bent must attack on his own turn.
+- **#29** (03:10:10Z): Goad Putrid Goblin so bent must swing his 3/3 at megaz.
+- **#30** (03:11:44Z): Cast Shadow Puppeteers in second main to add a flyer and keep pressure on bent.
+- **#31** (05:11:07Z): Cast Roaming Throne naming Faerie to add a 4/4 body and double Alela/Blackguard triggers before swinging for lethal at megaz.
+- **#32** (05:12:13Z): Name Faerie so Roaming Throne doubles Alela and Oona's Blackguard triggers.
+- **#33** (05:12:59Z): Alpha strike: all 10 flyers at megaz for 22 power, lethal over his 21 life with no flying blockers.
+- **#34** (05:13:08Z): All Shadow Puppeteers attack triggers are identical; order them all to resolve and produce tokens.
+- **#35** (05:13:32Z): Order the duplicate ward triggers from Shadow Puppeteers; bent has no mana to pay and Lethal Scheme should fizzle.
+- **#36** (05:16:44Z): Decline the Dragon transformation; Shadow Puppeteers is already a 4/4 flyer and needs no type change.
+- **#37** (05:17:09Z): Decline Dragon transformation again; no effect on combat math.
+- **#38** (05:18:49Z): Decline Dragon transformation; no combat impact.
+- **#39** (05:19:37Z): Decline Dragon form.
+- **#40** (05:19:56Z): Decline.
+- **#41** (05:21:07Z): Decline.
+- **#42** (05:21:47Z): Decline.
+- **#43** (05:22:29Z): Decline.
+- **#44** (05:23:10Z): Decline.
+- **#45** (05:23:53Z): Decline Dragon transformation; no combat impact.
+- **#46** (05:24:34Z): Decline Dragon transformation; no combat impact.
+- **#47** (05:25:08Z): Decline Dragon transformation; no combat impact.
+- **#48** (05:25:53Z): Decline Dragon transformation; no combat impact.
+- **#49** (05:26:33Z): Decline Dragon transformation; no combat impact.
+- **#50** (05:27:13Z): Decline Dragon transformation; no combat impact.
+- **#51** (05:27:53Z): Decline Dragon transformation; no combat impact.
+- **#52** (05:28:33Z): Decline Dragon transformation; no combat impact.
+- **#53** (05:29:30Z): Decline Dragon transformation; no combat impact.
+- **#54** (05:31:12Z): Decline final Dragon transformation; combat proceeds.
+- **#55** (05:31:48Z): Decline last Dragon trigger; stack empties, combat moves on.
+- **#56** (05:32:36Z): Order damage triggers; megaz is dead at -1, keep triggers stacked cleanly.
+- **#57** (05:43:17Z): Roaming Throne blocks The Great Goblin: 4/4 kills the 3/2 commander and survives, taking only 5 chip damage.
+- **#58** (05:45:35Z): Alpha strike all 10 flyers (29 power) at bent on 27 life; he has no flyers or reach.
+- **#59** (05:45:39Z): All 20 Shadow Puppeteers triggers are identical; order them to resolve in sequence.
+- **#60** (05:45:48Z): Decline Dragon transformation; Shadow Puppeteers already attacks as a 4/4 flyer.
+- **#61** (05:46:29Z): Decline Dragon form.
+- **#62** (05:46:38Z): Decline Dragon form.
+- **#63** (05:47:20Z): Decline Dragon form.
+- **#64** (05:47:27Z): Decline Dragon form.
+- **#65** (05:47:39Z): Decline Dragon form.
+- **#66** (05:47:47Z): Decline Dragon form.
+- **#67** (05:47:56Z): Decline Dragon form.
+- **#68** (05:48:04Z): Decline Dragon form.
+- **#69** (05:48:44Z): Decline Dragon form.
+- **#70** (05:48:52Z): Decline Dragon form.
+- **#71** (05:49:18Z): Decline Dragon form.
+- **#72** (05:49:59Z): Decline Dragon form.
+- **#73** (05:50:08Z): Decline Dragon form.
+- **#74** (05:50:16Z): Decline Dragon form.
+- **#75** (05:50:25Z): Decline Dragon form.
+- **#76** (05:50:34Z): Decline Dragon form.
+- **#77** (05:50:43Z): Decline Dragon form.
+- **#78** (05:50:52Z): Decline Dragon form.
+- **#79** (05:51:01Z): Decline final Dragon form; stack is empty and damage is lethal.
+- **#80** (05:51:45Z): Order Alela goads first, then Oona's Blackguard discard triggers; bent down to 5.
+- **#81** (05:51:49Z): Goad Scuzzback Scrounger, bent's largest creature.
+- **#82** (05:51:53Z): Goad second creature: Impulsive Pilferer.
+- **#83** (05:56:57Z): Roaming Throne blocks the 3/3 Impulsive Pilferer; it survives and kills it.
+- **#84** (06:01:14Z): All 11 creatures swing at bent; bent has no flyers or reach and is at 4 life.
+- **#85** (06:01:21Z): Order all 20 Shadow Puppeteers triggers; stack order irrelevant, bent dies to combat damage.
+- **#86** (06:01:33Z): Decline Dragon transformation; lethal is already locked in.
+- **#87** (06:01:44Z): Decline Dragon transformation again; combat lethal already guaranteed.
+- **#88** (06:01:53Z): Decline Dragon transformation; no need for it before lethal.
+- **#89** (06:02:26Z): Decline Dragon transformation again.
+- **#90** (06:03:05Z): Decline Dragon transformation.
+- **#91** (06:03:14Z): Decline Dragon transformation.
+- **#92** (06:03:22Z): Decline Dragon transformation.
+- **#93** (06:03:31Z): Decline Dragon transformation.
+- **#94** (06:03:40Z): Decline Dragon transformation.
+- **#95** (06:03:50Z): Decline Dragon transformation.
+- **#96** (06:03:58Z): Decline Dragon transformation.
+- **#97** (06:04:06Z): Decline Dragon transformation.
+- **#98** (06:04:16Z): Decline Dragon transformation.
+- **#99** (06:04:23Z): Decline Dragon transformation.
+- **#100** (06:04:32Z): Decline Dragon transformation.
+- **#101** (06:04:40Z): Decline Dragon transformation.
+- **#102** (06:04:50Z): Decline Dragon transformation.
+- **#103** (06:04:58Z): Decline Dragon transformation.
+- **#104** (06:05:09Z): Decline Dragon transformation; one trigger left.
+- **#105** (06:05:16Z): Decline final Dragon transformation; combat damage is lethal.
+- **#106** (06:05:57Z): Final: NineTailsAo (Faerie/Alela) wins as last player standing at 17 life. Second alpha strike with 10 flyers + Roaming Throne dealt lethal to bent (4 life) after all 20 optional Shadow Puppeteers Dragon triggers were declined. Key plays: 22-damage flyer alpha in Round 9, Alela goad triggers and Oona's Blackguard discard kept bent's hand empty.
+
+### Seat 3 - bent (63 thoughts)
+
+- **#1** (01:08:43Z): Opening hand: Deadly Dispute, Midgar, Metallic Mimic, Impulsive Pilferer, Blazemire Verge, Putrid Goblin, Lethal Scheme. Two lands, ramp into Great Goblin. Plan: play lands, deploy goblins, use commander for value/raid.
+- **#2** (01:09:03Z): Play Blazemire Verge untapped for black; hold Midgar for next turn.
+- **#3** (01:09:09Z): Use spare mana on Tarrian's Soulcleaver; artifact also enables Deadly Dispute.
+- **#4** (01:13:14Z): Second land drop, Midgar, to unlock two mana and cast a goblin/value two-drop this turn.
+- **#5** (01:21:55Z): Cast Metallic Mimic naming Goblin: 2/1 body, buffs future goblins including commander, and is Dispute fodder.
+- **#6** (01:22:08Z): Name Goblin so commander and goblin tokens enter with +1/+1 counters.
+- **#7** (01:36:32Z): Play Raucous Theater as third land so I can cast The Great Goblin next turn.
+- **#8** (01:36:46Z): Keep Moria Scavenger on top; likely a Goblin and I want creatures.
+- **#9** (01:37:22Z): Cast Putrid Goblin: Mimic makes it a 3/3 Goblin with persist and a counter, resilient body.
+- **#10** (01:37:29Z): No attack; honoring truces and keeping Mimic back as a blocker.
+- **#11** (02:34:22Z): Honor deal: Abrade Hammer of Nazahn, stripping indestructible from Cloud. Credibility plus real removal.
+- **#12** (02:34:59Z): Destroy artifact mode to remove Hammer of Nazahn, as promised.
+- **#13** (02:35:03Z): Target Hammer of Nazahn to strip indestructible from DevinG's board as promised.
+- **#14** (02:36:29Z): Develop board with Impulsive Pilferer, a 2/2 goblin with Mimic counter and Treasure on death.
+- **#15** (02:37:03Z): No attacks; keep goblins back as blockers and honor the truce while others fight.
+- **#16** (02:57:20Z): Cast March before combat: attack trigger makes an Orc Army token that grows each swing, and it's a strong engine vs the table.
+- **#17** (02:58:50Z): Tap last land to equip Soulcleaver on Putrid Goblin so the swing at DevinG is 7 damage.
+- **#18** (02:59:18Z): Honor the deal: swing all three at DevinG for 6, knocking him to 3 with no blockers on his side.
+- **#19** (03:11:19Z): Discard Rakdos Signet; keep Lethal Scheme for a flyer and Deadly Dispute for cards/treasure.
+- **#20** (03:11:26Z): Discard Dreadhorde Invasion; keep Lethal Scheme to kill a flyer and Deadly Dispute for cards.
+- **#21** (03:13:59Z): Cast The Great Goblin to add a body, then attack NineTails with everything per the deal with megaz.
+- **#22** (03:14:04Z): Pay hybrid pip with black mana; keep red open for Impulsive Pilferer-related options if needed.
+- **#23** (03:14:07Z): Pay the second hybrid pip with red mana, using my Mountain-capable land.
+- **#24** (03:14:43Z): Swing all four goblins at NineTails per megaz deal; amass pumps the Army and forces blocks.
+- **#25** (05:01:43Z): Goaded Putrid Goblin must hit megaz; keep Mimic, Pilferer, Army back rather than feed NineTails's untapped flyers.
+- **#26** (05:02:23Z): Putrid Goblin persist top so it returns immediately, then Great Goblin raid trigger, then Soulcleaver counter.
+- **#27** (05:03:13Z): Ping NineTails with Great Goblin's damage trigger; they're the leader with the faerie swarm.
+- **#28** (05:13:21Z): Cast Lethal Scheme via convoke to kill Shadow Puppeteers mid-combat and cut megaz's incoming damage.
+- **#29** (05:13:26Z): Destroy Shadow Puppeteers, the 4/4 attacker and token engine, cutting damage to megaz and future faeries.
+- **#30** (05:13:59Z): Cannot pay Shadow Puppeteers' ward {2} with all lands tapped; decline.
+- **#31** (05:39:41Z): Play Sulfurous Springs for a fourth land and red/black mana.
+- **#32** (05:39:46Z): Cast Scuzzback Scrounger from exile while Mimic is on board so it enters with a +1/+1 counter.
+- **#33** (05:41:26Z): Cast Deadly Dispute, sacrificing the Orc Army token for two cards and a Treasure.
+- **#34** (05:41:34Z): Pay the sacrifice cost, targeting the Orc Army token.
+- **#35** (05:41:36Z): Sacrifice the disposable Orc Army token; March from the Black Gate will make a fresh one on attack.
+- **#36** (05:41:41Z): Order death triggers; Soulcleaver first, Great Goblin's play-from-exile second.
+- **#37** (05:42:19Z): Cast Skirk Prospector with the Treasure for another goblin body and sac outlet before combat.
+- **#38** (05:42:42Z): Alpha swing with all four legal attackers at NineTails; March amasses an Orc Army.
+- **#39** (05:43:23Z): Move The Great Goblin to the command zone from the graveyard.
+- **#40** (05:52:14Z): Discard Malakir Rebirth first; hold Murderous Redcap if any trigger is skipped.
+- **#41** (05:53:22Z): Put the Scuzzback Scrounger counter on itself: a 4/3 can trade with Roaming Throne or hit for 4.
+- **#42** (05:53:37Z): Accept Blight 1; the -1/-1 and +1/+1 counters net out on Scuzzback, keeping it 3/2.
+- **#43** (05:53:44Z): Put the Blight -1/-1 counter on Scuzzback Scrounger so its +1/+1 counter cancels it out.
+- **#44** (05:54:21Z): Play Bloodstained Mire for an extra land to fund The Great Goblin and follow-up plays.
+- **#45** (05:54:25Z): Crack Bloodstained Mire for a Swamp/Mountain to get a fifth mana source this turn.
+- **#46** (05:54:58Z): Fetch a Swamp untapped so I have five mana this turn.
+- **#47** (05:55:21Z): Recast The Great Goblin from the command zone to add a body and counter-trigger damage.
+- **#48** (05:55:39Z): Sacrifice Putrid Goblin to Skirk Prospector for mana; Great Goblin's death trigger exiles a card, then equip Soulcleaver.
+- **#49** (05:55:41Z): Sacrifice Putrid Goblin (stuck with a -1/-1 counter) for red mana and a Great Goblin exile trigger.
+- **#50** (05:55:45Z): Order Great Goblin's exile trigger first; Soulcleaver's trigger does nothing until equipped.
+- **#51** (05:56:05Z): Sacrifice Skirk Prospector to itself for red mana so I can equip Tarrian's Soulcleaver on The Great Goblin.
+- **#52** (05:56:08Z): Sacrifice Skirk Prospector itself; keeps both 2-power attackers for the swing.
+- **#53** (05:56:12Z): Order Great Goblin's exile trigger first; Soulcleaver still unequipped.
+- **#54** (05:56:25Z): Equip Soulcleaver to The Great Goblin so any combat death gives him a counter and triggers his 2-damage ping.
+- **#55** (05:56:27Z): Attach Soulcleaver to The Great Goblin.
+- **#56** (05:56:46Z): Attack with Mimic, Pilferer, and Scuzzback at NineTails; the goaded two must attack anyway.
+- **#57** (05:57:05Z): Resolve Soulcleaver counter on Great Goblin first to trigger his 2-damage ping, then exile and Treasure.
+- **#58** (05:58:10Z): Cast Wild Magic Surge from exile to destroy Roaming Throne, their trigger-doubler and blocker.
+- **#59** (05:58:16Z): Destroy Roaming Throne; removing their 4/4 blocker and trigger-doubler is the best target.
+- **#60** (05:59:19Z): Order the two Soulcleaver triggers from the sacrificed Treasures; each counter pings with Great Goblin.
+- **#61** (05:59:29Z): Cannot pay Roaming Throne's ward {2} with no mana left; decline and let Wild Magic Surge be countered.
+- **#62** (06:05:51Z): Block Roaming Throne with The Great Goblin: it kills the 4/4, survives, and Soulcleaver pings.
+- **#63** (06:06:09Z): Game over: NineTailsAo (faerie swarm) killed bent in Round 9 combat; bent finished at -18, NineTails wins at 17. Kept truces and honored Abrade/Hammer deal, but my board was too slow against flying tokens; ward {2} misplays on Shadow Puppeteers and Roaming Throne cost tempo/cards. Good politics, lost the arms race.
