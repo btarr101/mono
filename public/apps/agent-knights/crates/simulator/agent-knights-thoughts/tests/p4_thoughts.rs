@@ -1,12 +1,12 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use agent_knights_core::{
     CoreError, GameId, GameTimeline, HistoryPageRequest, HistoryPayload, InMemoryGameTimeline, PaginationError, SeatId,
     SeatScope, SeatToken, Thought, ThoughtPage, ThoughtPageRequest, ThoughtStore, TokenConfig, TokenSigner, ViewerRole,
 };
 use agent_knights_thoughts::{ThoughtService, ThoughtServiceConfig};
+use async_trait::async_trait;
 use chrono::Duration;
-use parking_lot::Mutex;
 
 struct TestService {
     service: ThoughtService,
@@ -71,16 +71,16 @@ fn journal_accepts_only_seat_tokens() {
     assert_eq!(expired_service.journal(&expired).err(), Some(CoreError::ExpiredToken));
 }
 
-#[test]
-fn seat_journals_are_isolated() {
+#[tokio::test]
+async fn seat_journals_are_isolated() {
     let env = setup();
     let game_id = GameId::new();
     let seat_one = env.service.journal(&seat_token(&env.signer, game_id, 0)).unwrap();
     let seat_two = env.service.journal(&seat_token(&env.signer, game_id, 1)).unwrap();
 
-    let first = seat_one.record("alpha".to_owned()).unwrap();
-    let second = seat_one.record("beta".to_owned()).unwrap();
-    let other = seat_two.record("gamma".to_owned()).unwrap();
+    let first = seat_one.record("alpha".to_owned()).await.unwrap();
+    let second = seat_one.record("beta".to_owned()).await.unwrap();
+    let other = seat_two.record("gamma".to_owned()).await.unwrap();
 
     assert_eq!(first.thought_id.raw(), 1);
     assert_eq!(second.thought_id.raw(), 2);
@@ -88,7 +88,7 @@ fn seat_journals_are_isolated() {
     assert_eq!(first.seat, SeatId::from_index(0));
     assert_eq!(other.seat, SeatId::from_index(1));
 
-    let seat_one_page = seat_one.entries(ThoughtPageRequest::first(10).unwrap()).unwrap();
+    let seat_one_page = seat_one.entries(ThoughtPageRequest::first(10).unwrap()).await.unwrap();
     assert_eq!(
         seat_one_page
             .thoughts
@@ -98,7 +98,7 @@ fn seat_journals_are_isolated() {
         vec!["alpha", "beta"]
     );
 
-    let seat_two_page = seat_two.entries(ThoughtPageRequest::first(10).unwrap()).unwrap();
+    let seat_two_page = seat_two.entries(ThoughtPageRequest::first(10).unwrap()).await.unwrap();
     assert_eq!(
         seat_two_page
             .thoughts
@@ -112,6 +112,7 @@ fn seat_journals_are_isolated() {
     assert_eq!(
         reopened
             .entries(ThoughtPageRequest::first(10).unwrap())
+            .await
             .unwrap()
             .thoughts
             .len(),
@@ -119,26 +120,28 @@ fn seat_journals_are_isolated() {
     );
 }
 
-#[test]
-fn recorded_thought_appears_on_shared_timeline_with_seat_visibility() {
+#[tokio::test]
+async fn recorded_thought_appears_on_shared_timeline_with_seat_visibility() {
     let env = setup();
     let game_id = GameId::new();
     let seat_one = SeatId::from_index(0);
     let seat_two = SeatId::from_index(1);
     let journal = env.service.journal(&seat_token(&env.signer, game_id, 0)).unwrap();
 
-    let thought = journal.record("keep mana open".to_owned()).unwrap();
+    let thought = journal.record("keep mana open".to_owned()).await.unwrap();
     let request = HistoryPageRequest { offset: 0, limit: 10 };
 
     let public = env
         .timeline
         .history_page(game_id, &request, ViewerRole::Public, None)
+        .await
         .unwrap();
     assert!(public.events.is_empty());
 
     let own_seat = env
         .timeline
         .history_page(game_id, &request, ViewerRole::Seat, Some(seat_one))
+        .await
         .unwrap();
     assert_eq!(own_seat.events.len(), 1);
     assert_eq!(
@@ -158,32 +161,36 @@ fn recorded_thought_appears_on_shared_timeline_with_seat_visibility() {
     let other_seat = env
         .timeline
         .history_page(game_id, &request, ViewerRole::Seat, Some(seat_two))
+        .await
         .unwrap();
     assert!(other_seat.events.is_empty());
 
     for role in [ViewerRole::Spectator, ViewerRole::Admin] {
-        let full = env.timeline.history_page(game_id, &request, role, None).unwrap();
+        let full = env.timeline.history_page(game_id, &request, role, None).await.unwrap();
         assert_eq!(full.events.len(), 1);
     }
 }
 
-#[test]
-fn entries_paginate_chronologically_with_after_cursor() {
+#[tokio::test]
+async fn entries_paginate_chronologically_with_after_cursor() {
     let env = setup();
     let game_id = GameId::new();
     let journal = env.service.journal(&seat_token(&env.signer, game_id, 0)).unwrap();
     for index in 1..=5 {
-        journal.record(format!("thought {index}")).unwrap();
+        journal.record(format!("thought {index}")).await.unwrap();
     }
 
-    let first = journal.entries(ThoughtPageRequest::first(2).unwrap()).unwrap();
+    let first = journal.entries(ThoughtPageRequest::first(2).unwrap()).await.unwrap();
     assert_eq!(
         first.thoughts.iter().map(|thought| thought.text.as_str()).collect::<Vec<_>>(),
         vec!["thought 1", "thought 2"]
     );
     assert_eq!(first.next.map(|id| id.raw()), Some(2));
 
-    let second = journal.entries(ThoughtPageRequest::new(first.next, 2).unwrap()).unwrap();
+    let second = journal
+        .entries(ThoughtPageRequest::new(first.next, 2).unwrap())
+        .await
+        .unwrap();
     assert_eq!(
         second
             .thoughts
@@ -194,7 +201,10 @@ fn entries_paginate_chronologically_with_after_cursor() {
     );
     assert_eq!(second.next.map(|id| id.raw()), Some(4));
 
-    let last = journal.entries(ThoughtPageRequest::new(second.next, 5).unwrap()).unwrap();
+    let last = journal
+        .entries(ThoughtPageRequest::new(second.next, 5).unwrap())
+        .await
+        .unwrap();
     assert_eq!(
         last.thoughts.iter().map(|thought| thought.text.as_str()).collect::<Vec<_>>(),
         vec!["thought 5"]
@@ -202,7 +212,10 @@ fn entries_paginate_chronologically_with_after_cursor() {
     assert_eq!(last.next, None);
 
     assert_eq!(
-        journal.entries(ThoughtPageRequest { after: None, limit: 0 }).unwrap_err(),
+        journal
+            .entries(ThoughtPageRequest { after: None, limit: 0 })
+            .await
+            .unwrap_err(),
         CoreError::InvalidPagination(PaginationError::ZeroLimit)
     );
 }
@@ -212,15 +225,16 @@ struct RecordingThoughtStore {
     thoughts: Mutex<Vec<Thought>>,
 }
 
+#[async_trait]
 impl ThoughtStore for RecordingThoughtStore {
-    fn append_thought(&self, thought: &Thought) -> Result<(), CoreError> {
-        self.thoughts.lock().push(thought.clone());
+    async fn append_thought(&self, thought: &Thought) -> Result<(), CoreError> {
+        self.thoughts.lock().unwrap().push(thought.clone());
         Ok(())
     }
 
-    fn thought_page(&self, scope: SeatScope, page: ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
+    async fn thought_page(&self, scope: SeatScope, page: ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
         let page = ThoughtPageRequest::new(page.after, page.limit)?;
-        let stored = self.thoughts.lock();
+        let stored = self.thoughts.lock().unwrap();
         let mut thoughts: Vec<Thought> = stored
             .iter()
             .filter(|thought| thought.game_id == scope.game_id && thought.seat == scope.seat)
@@ -238,15 +252,15 @@ impl ThoughtStore for RecordingThoughtStore {
     }
 }
 
-#[test]
-fn writes_through_to_thought_store_when_configured() {
+#[tokio::test]
+async fn writes_through_to_thought_store_when_configured() {
     let store = Arc::new(RecordingThoughtStore::default());
     let env = setup_with_store(Some(store.clone()));
     let game_id = GameId::new();
     let journal = env.service.journal(&seat_token(&env.signer, game_id, 0)).unwrap();
 
-    let thought = journal.record("remember this".to_owned()).unwrap();
+    let thought = journal.record("remember this".to_owned()).await.unwrap();
 
-    let stored = store.thoughts.lock();
+    let stored = store.thoughts.lock().unwrap();
     assert_eq!(stored.as_slice(), &[thought]);
 }

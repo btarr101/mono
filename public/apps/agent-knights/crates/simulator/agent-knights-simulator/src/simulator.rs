@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use agent_knights_core::{GameStore, GameTimeline, MessageStore, ThoughtStore, TokenConfig, TokenSigner};
 use agent_knights_game::{GameService, GameServiceConfig};
 use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, IronsmithEngine};
-use agent_knights_store::{MemoryStore, SqliteStore};
+use agent_knights_store::{MemoryStore, PostgresStore, SqliteStore};
 use agent_knights_thoughts::{ThoughtService, ThoughtServiceConfig};
 use chrono::Duration;
 
@@ -17,6 +17,7 @@ pub const DEFAULT_DECK_IMPORTER_USER_AGENT: &str = "agent-knights/0.1 (Commander
 pub enum StoreConfig {
     Memory,
     Sqlite(PathBuf),
+    Postgres(String),
 }
 
 #[derive(Clone)]
@@ -74,7 +75,7 @@ pub struct Simulator {
 }
 
 impl Simulator {
-    pub fn from_config(config: SimulatorConfig) -> SimulatorResult<Self> {
+    pub async fn from_config(config: SimulatorConfig) -> SimulatorResult<Self> {
         let catalog = Arc::new(CardCatalog::new(&config.cards_path));
         let engine_driver: Arc<dyn EngineDriver> = Arc::new(IronsmithEngine::new(catalog.clone()));
         match config.store.clone() {
@@ -83,15 +84,23 @@ impl Simulator {
                 let store = Arc::new(SqliteStore::open(path)?);
                 Self::build_with_store(config, catalog, engine_driver, store)
             }
+            StoreConfig::Postgres(database_url) => {
+                let store = Arc::new(PostgresStore::connect(&database_url).await?);
+                Self::build_with_store(config, catalog, engine_driver, store)
+            }
         }
     }
 
-    pub fn with_engine_driver(config: SimulatorConfig, engine_driver: Arc<dyn EngineDriver>) -> SimulatorResult<Self> {
+    pub async fn with_engine_driver(config: SimulatorConfig, engine_driver: Arc<dyn EngineDriver>) -> SimulatorResult<Self> {
         let catalog = Arc::new(CardCatalog::new(&config.cards_path));
         match config.store.clone() {
             StoreConfig::Memory => Self::build_with_store(config, catalog, engine_driver, Arc::new(MemoryStore::new())),
             StoreConfig::Sqlite(path) => {
                 let store = Arc::new(SqliteStore::open(path)?);
+                Self::build_with_store(config, catalog, engine_driver, store)
+            }
+            StoreConfig::Postgres(database_url) => {
+                let store = Arc::new(PostgresStore::connect(&database_url).await?);
                 Self::build_with_store(config, catalog, engine_driver, store)
             }
         }

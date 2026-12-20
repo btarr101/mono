@@ -3,6 +3,7 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
 use crate::{
@@ -14,10 +15,11 @@ use crate::{
     scope::SeatScope,
 };
 
+#[async_trait]
 pub trait GameTimeline: Send + Sync {
-    fn append(&self, game_id: GameId, event: NewHistoryEvent) -> Result<HistoryEvent, CoreError>;
+    async fn append(&self, game_id: GameId, event: NewHistoryEvent) -> Result<HistoryEvent, CoreError>;
 
-    fn history_page(
+    async fn history_page(
         &self,
         game_id: GameId,
         page: &HistoryPageRequest,
@@ -25,13 +27,13 @@ pub trait GameTimeline: Send + Sync {
         viewer_seat: Option<SeatId>,
     ) -> Result<HistoryPage, CoreError>;
 
-    fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError>;
+    async fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError>;
 
-    fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError>;
+    async fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError>;
 
     /// Remove journal/history entries recorded after `cutoff`. Used only to
     /// discard post-abort journal notes when recovering a legacy aborted game.
-    fn remove_events_after(&self, game_id: GameId, cutoff: DateTime<Utc>) -> Result<usize, CoreError>;
+    async fn remove_events_after(&self, game_id: GameId, cutoff: DateTime<Utc>) -> Result<usize, CoreError>;
 }
 
 pub fn visible_history_events(events: &[HistoryEvent], role: ViewerRole, viewer_seat: Option<SeatId>) -> Vec<HistoryEvent> {
@@ -57,8 +59,9 @@ impl InMemoryGameTimeline {
     }
 }
 
+#[async_trait]
 impl GameTimeline for InMemoryGameTimeline {
-    fn append(&self, game_id: GameId, event: NewHistoryEvent) -> Result<HistoryEvent, CoreError> {
+    async fn append(&self, game_id: GameId, event: NewHistoryEvent) -> Result<HistoryEvent, CoreError> {
         let mut games = self.lock_games()?;
         let events = games.entry(game_id).or_default();
         let seq = TimelineSeq::from_raw(events.len() as u64 + 1);
@@ -72,7 +75,7 @@ impl GameTimeline for InMemoryGameTimeline {
         Ok(stored)
     }
 
-    fn history_page(
+    async fn history_page(
         &self,
         game_id: GameId,
         page: &HistoryPageRequest,
@@ -96,7 +99,7 @@ impl GameTimeline for InMemoryGameTimeline {
         })
     }
 
-    fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError> {
+    async fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError> {
         let games = self.lock_games()?;
         let events = games.get(&scope.game_id).map(Vec::as_slice).unwrap_or(&[]);
         Ok(events
@@ -108,7 +111,7 @@ impl GameTimeline for InMemoryGameTimeline {
             .max())
     }
 
-    fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
+    async fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
         let page = ThoughtPageRequest::new(page.after, page.limit)?;
         let games = self.lock_games()?;
         let events = games.get(&scope.game_id).map(Vec::as_slice).unwrap_or(&[]);
@@ -139,7 +142,7 @@ impl GameTimeline for InMemoryGameTimeline {
         Ok(ThoughtPage { thoughts, next })
     }
 
-    fn remove_events_after(&self, game_id: GameId, cutoff: DateTime<Utc>) -> Result<usize, CoreError> {
+    async fn remove_events_after(&self, game_id: GameId, cutoff: DateTime<Utc>) -> Result<usize, CoreError> {
         let mut games = self.lock_games()?;
         let Some(events) = games.get_mut(&game_id) else {
             return Ok(0);
@@ -183,26 +186,30 @@ mod tests {
         })
     }
 
-    fn append_public(timeline: &InMemoryGameTimeline, game_id: GameId, summary: &str) {
+    async fn append_public(timeline: &InMemoryGameTimeline, game_id: GameId, summary: &str) {
         timeline
             .append(game_id, NewHistoryEvent::public(Utc::now(), game_payload(summary)))
+            .await
             .unwrap();
     }
 
-    #[test]
-    fn append_assigns_monotonic_sequence_per_game() {
+    #[tokio::test]
+    async fn append_assigns_monotonic_sequence_per_game() {
         let timeline = InMemoryGameTimeline::new();
         let game_a = GameId::new();
         let game_b = GameId::new();
 
         let a1 = timeline
             .append(game_a, NewHistoryEvent::public(Utc::now(), game_payload("a1")))
+            .await
             .unwrap();
         let a2 = timeline
             .append(game_a, NewHistoryEvent::public(Utc::now(), game_payload("a2")))
+            .await
             .unwrap();
         let b1 = timeline
             .append(game_b, NewHistoryEvent::public(Utc::now(), game_payload("b1")))
+            .await
             .unwrap();
 
         assert_eq!(a1.seq, TimelineSeq::from_raw(1));
@@ -210,16 +217,17 @@ mod tests {
         assert_eq!(b1.seq, TimelineSeq::from_raw(1));
     }
 
-    #[test]
-    fn history_page_paginates_with_offsets() {
+    #[tokio::test]
+    async fn history_page_paginates_with_offsets() {
         let timeline = InMemoryGameTimeline::new();
         let game_id = GameId::new();
         for summary in ["one", "two", "three", "four", "five"] {
-            append_public(&timeline, game_id, summary);
+            append_public(&timeline, game_id, summary).await;
         }
 
         let page = timeline
             .history_page(game_id, &HistoryPageRequest { offset: 1, limit: 2 }, ViewerRole::Public, None)
+            .await
             .unwrap();
         assert_eq!(page.total, 5);
         assert_eq!(
@@ -230,6 +238,7 @@ mod tests {
 
         let last = timeline
             .history_page(game_id, &HistoryPageRequest { offset: 4, limit: 2 }, ViewerRole::Public, None)
+            .await
             .unwrap();
         assert_eq!(last.events.len(), 1);
         assert_eq!(last.next_offset, None);
@@ -241,14 +250,15 @@ mod tests {
                 ViewerRole::Public,
                 None,
             )
+            .await
             .unwrap();
         assert!(past_end.events.is_empty());
         assert_eq!(past_end.total, 5);
         assert_eq!(past_end.next_offset, None);
     }
 
-    #[test]
-    fn history_page_filters_by_role_before_paginating() {
+    #[tokio::test]
+    async fn history_page_filters_by_role_before_paginating() {
         let timeline = InMemoryGameTimeline::new();
         let game_id = GameId::new();
         let seat_one = SeatId::from_index(0);
@@ -257,31 +267,40 @@ mod tests {
 
         timeline
             .append(game_id, NewHistoryEvent::public(now, game_payload("public")))
+            .await
             .unwrap();
         timeline
             .append(game_id, NewHistoryEvent::at_seat(now, seat_one, game_payload("s1")))
+            .await
             .unwrap();
         timeline
             .append(game_id, NewHistoryEvent::at_seat(now, seat_two, game_payload("s2")))
+            .await
             .unwrap();
         timeline
             .append(game_id, NewHistoryEvent::full_only(now, game_payload("full")))
+            .await
             .unwrap();
         timeline
             .append(
                 game_id,
                 NewHistoryEvent::at_seat(now, seat_one, thought_payload(seat_one, "secret")),
             )
+            .await
             .unwrap();
 
         let request = HistoryPageRequest { offset: 0, limit: 10 };
 
-        let public = timeline.history_page(game_id, &request, ViewerRole::Public, None).unwrap();
+        let public = timeline
+            .history_page(game_id, &request, ViewerRole::Public, None)
+            .await
+            .unwrap();
         assert_eq!(public.total, 1);
         assert_eq!(public.events[0].seq.raw(), 1);
 
         let seat_one_page = timeline
             .history_page(game_id, &request, ViewerRole::Seat, Some(seat_one))
+            .await
             .unwrap();
         assert_eq!(seat_one_page.total, 3);
         assert_eq!(
@@ -291,6 +310,7 @@ mod tests {
 
         let seat_two_page = timeline
             .history_page(game_id, &request, ViewerRole::Seat, Some(seat_two))
+            .await
             .unwrap();
         assert_eq!(seat_two_page.total, 2);
         assert_eq!(
@@ -299,13 +319,13 @@ mod tests {
         );
 
         for role in [ViewerRole::Spectator, ViewerRole::Admin] {
-            let full = timeline.history_page(game_id, &request, role, None).unwrap();
+            let full = timeline.history_page(game_id, &request, role, None).await.unwrap();
             assert_eq!(full.total, 5);
         }
     }
 
-    #[test]
-    fn thoughts_page_filters_by_seat_and_paginates_by_thought_id() {
+    #[tokio::test]
+    async fn thoughts_page_filters_by_seat_and_paginates_by_thought_id() {
         let timeline = InMemoryGameTimeline::new();
         let game_id = GameId::new();
         let seat_one = SeatId::from_index(0);
@@ -314,6 +334,7 @@ mod tests {
 
         timeline
             .append(game_id, NewHistoryEvent::public(now, game_payload("game event")))
+            .await
             .unwrap();
         for (thought_id, seat, text) in [
             (1, seat_one, "one"),
@@ -329,11 +350,15 @@ mod tests {
             });
             timeline
                 .append(game_id, NewHistoryEvent::at_seat(now, seat, payload))
+                .await
                 .unwrap();
         }
 
         let scope = SeatScope::new(game_id, seat_one);
-        let first = timeline.thoughts_page(scope, &ThoughtPageRequest::first(2).unwrap()).unwrap();
+        let first = timeline
+            .thoughts_page(scope, &ThoughtPageRequest::first(2).unwrap())
+            .await
+            .unwrap();
         assert_eq!(
             first.thoughts.iter().map(|thought| thought.text.as_str()).collect::<Vec<_>>(),
             vec!["one", "two"]
@@ -342,6 +367,7 @@ mod tests {
 
         let rest = timeline
             .thoughts_page(scope, &ThoughtPageRequest::new(first.next, 2).unwrap())
+            .await
             .unwrap();
         assert_eq!(
             rest.thoughts.iter().map(|thought| thought.text.as_str()).collect::<Vec<_>>(),
@@ -353,17 +379,19 @@ mod tests {
         assert_eq!(
             timeline
                 .thoughts_page(scope, &ThoughtPageRequest { after: None, limit: 0 })
+                .await
                 .unwrap_err(),
             CoreError::InvalidPagination(PaginationError::ZeroLimit)
         );
     }
 
-    #[test]
-    fn zero_limit_page_is_rejected() {
+    #[tokio::test]
+    async fn zero_limit_page_is_rejected() {
         let timeline = InMemoryGameTimeline::new();
         let game_id = GameId::new();
         let error = timeline
             .history_page(game_id, &HistoryPageRequest { offset: 0, limit: 0 }, ViewerRole::Public, None)
+            .await
             .unwrap_err();
         assert_eq!(error, CoreError::InvalidPagination(PaginationError::ZeroLimit));
     }

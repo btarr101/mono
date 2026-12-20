@@ -3,84 +3,84 @@
   become: true
 
   tasks:
-    - name: Ensure agent_knights directories exist
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: directory
-        owner: svc
-        group: svc
-        mode: "0755"
-      loop:
-        - /opt/agent_knights
-        - /opt/agent_knights/data
+      - name: Ensure agent_knights directories exist
+        ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            owner: svc
+            group: svc
+            mode: "0755"
+        loop:
+            - /opt/agent_knights
+            - /opt/agent_knights/data
 
-    - name: Set agent_knights environment variables
-      ansible.builtin.lineinfile:
-        path: /opt/agent_knights/.env
-        regexp: "{{ item.regexp }}"
-        line: "{{ item.line }}"
-        create: true
-        owner: svc
-        group: svc
-        mode: "0600"
-      loop:
-        - regexp: "^AGENT_KNIGHTS_SIGNING_SECRET="
-          line: "AGENT_KNIGHTS_SIGNING_SECRET={{ env.AGENT_KNIGHTS_SIGNING_SECRET }}"
-        - regexp: "^AGENT_KNIGHTS_STORE_PATH="
-          line: "AGENT_KNIGHTS_STORE_PATH=/opt/agent_knights/data/agent_knights.sqlite3"
-        - regexp: "^AGENT_KNIGHTS_CARDS_PATH="
-          line: "AGENT_KNIGHTS_CARDS_PATH=/opt/agent_knights/data/cards.json"
-        - regexp: "^AGENT_KNIGHTS_WEB_ADDR="
-          line: "AGENT_KNIGHTS_WEB_ADDR=127.0.0.1:8787"
-        - regexp: "^AGENT_KNIGHTS_MCP_ALLOWED_HOSTS="
-          line: "AGENT_KNIGHTS_MCP_ALLOWED_HOSTS=agentknights.btarr.xyz,localhost,127.0.0.1"
-        - regexp: "^AK_ADMIN_USERNAME="
-          line: "AK_ADMIN_USERNAME={{ env.AGENT_KNIGHTS_ADMIN_USERNAME }}"
-        - regexp: "^AK_ADMIN_PASSWORD_HASH="
-          line: "AK_ADMIN_PASSWORD_HASH={{ env.AGENT_KNIGHTS_ADMIN_PASSWORD_HASH }}"
-      notify: Restart agent_knights service
+      - name: Set agent_knights environment variables
+        ansible.builtin.lineinfile:
+            path: /opt/agent_knights/.env
+            regexp: "{{ item.regexp }}"
+            line: "{{ item.line }}"
+            create: true
+            owner: svc
+            group: svc
+            mode: "0600"
+        loop:
+            - regexp: "^AGENT_KNIGHTS_SIGNING_SECRET="
+              line: "AGENT_KNIGHTS_SIGNING_SECRET={{ env.AGENT_KNIGHTS_SIGNING_SECRET }}"
+            - regexp: "^DATABASE_URL="
+              line: "DATABASE_URL=postgresql://agent_knights:{{ env.AGENT_KNIGHTS_PG_PASSWORD | urlencode }}@127.0.0.1:5432/agent_knights"
+            - regexp: "^AGENT_KNIGHTS_CARDS_PATH="
+              line: "AGENT_KNIGHTS_CARDS_PATH=/opt/agent_knights/data/cards.json"
+            - regexp: "^AGENT_KNIGHTS_WEB_ADDR="
+              line: "AGENT_KNIGHTS_WEB_ADDR=127.0.0.1:8787"
+            - regexp: "^AGENT_KNIGHTS_MCP_ALLOWED_HOSTS="
+              line: "AGENT_KNIGHTS_MCP_ALLOWED_HOSTS=agentknights.btarr.xyz,localhost,127.0.0.1"
+            - regexp: "^AK_ADMIN_USERNAME="
+              line: "AK_ADMIN_USERNAME={{ env.AGENT_KNIGHTS_ADMIN_USERNAME }}"
+            - regexp: "^AK_ADMIN_PASSWORD_HASH="
+              line: "AK_ADMIN_PASSWORD_HASH={{ env.AGENT_KNIGHTS_ADMIN_PASSWORD_HASH }}"
+        notify: Restart agent_knights service
 
-    - name: Install agent_knights systemd unit
-      ansible.builtin.copy:
-        src: "{{ files }}/agent_knights.service"
-        dest: /etc/systemd/system/agent_knights.service
-        owner: root
-        group: root
-        mode: "0644"
-      notify: agent_knights unit changed
+      - name: Install agent_knights systemd unit
+        ansible.builtin.copy:
+            src: "{{ files }}/agent_knights.service"
+            dest: /etc/systemd/system/agent_knights.service
+            owner: root
+            group: root
+            mode: "0644"
+        notify: agent_knights unit changed
 
-    - name: Ensure agent_knights service is enabled
-      ansible.builtin.service:
-        name: agent_knights
-        enabled: true
+      - name: Ensure agent_knights service is enabled
+        ansible.builtin.service:
+            name: agent_knights
+            enabled: true
 
-    - name: Schedule daily card sync for agent_knights
-      ansible.builtin.cron:
-        name: agent_knights sync cards
-        user: svc
-        special_time: daily
-        job: "[ -x /opt/agent_knights/bin/agent_knights ] && cd /opt/agent_knights && /opt/agent_knights/bin/agent_knights sync-cards"
+      - name: Schedule daily card sync for agent_knights
+        ansible.builtin.cron:
+            name: agent_knights sync cards
+            user: svc
+            special_time: daily
+            job: "[ -x /opt/agent_knights/bin/agent_knights ] && cd /opt/agent_knights && /opt/agent_knights/bin/agent_knights sync-cards"
 
-    - name: Check whether agent_knights binary exists
-      ansible.builtin.stat:
-        path: /opt/agent_knights/bin/agent_knights
-      register: binary
+      - name: Check whether agent_knights binary exists
+        ansible.builtin.stat:
+            path: /opt/agent_knights/bin/agent_knights
+        register: binary
 
-    - name: Start agent_knights service when binary is present
-      ansible.builtin.service:
-        name: agent_knights
-        state: started
-      when: binary.stat.exists
+      - name: Start agent_knights service when binary is present
+        ansible.builtin.service:
+            name: agent_knights
+            state: started
+        when: binary.stat.exists
 
   handlers:
-    - name: Reload systemd daemon
-      ansible.builtin.systemd_service:
-        daemon_reload: true
-      listen: agent_knights unit changed
+      - name: Reload systemd daemon
+        ansible.builtin.systemd_service:
+            daemon_reload: true
+        listen: agent_knights unit changed
 
-    - name: Restart agent_knights service
-      ansible.builtin.service:
-        name: agent_knights
-        state: restarted
-      when: binary.stat.exists
-      listen: agent_knights unit changed
+      - name: Restart agent_knights service
+        ansible.builtin.service:
+            name: agent_knights
+            state: restarted
+        when: binary.stat.exists
+        listen: agent_knights unit changed

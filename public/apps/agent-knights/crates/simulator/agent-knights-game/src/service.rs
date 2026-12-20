@@ -130,7 +130,7 @@ impl GameService {
                 metadata: metadata.clone(),
                 setup: stored_setup,
             };
-            store.save_game(&record).map_err(GameError::Core)?;
+            store.save_game(&record).await.map_err(GameError::Core)?;
         }
 
         let seed = engine_setup.seed;
@@ -150,7 +150,7 @@ impl GameService {
             None,
         ));
         if let Some(greetings) = &setup.greetings {
-            game.seed_greetings(greetings)?;
+            game.seed_greetings(greetings).await?;
         }
         let session = self.inner.config.engine_driver.spawn(engine_setup)?;
         self.inner.games.write().insert(game_id, game.clone());
@@ -187,7 +187,7 @@ impl GameService {
     /// its current progress. Calling this again (or `resume_status`) polls the
     /// same job; once ready the snapshot carries fresh tokens.
     pub async fn resume_game(&self, game_id: GameId) -> GameResult<ResumeStatus> {
-        if let Some(status) = self.live_resume_status(game_id)? {
+        if let Some(status) = self.live_resume_status(game_id).await? {
             return Ok(status);
         }
         if let Some(job) = self.inner.resumes.read().get(&game_id).cloned() {
@@ -202,6 +202,7 @@ impl GameService {
             .ok_or_else(|| CoreError::GameNotResumable(game_id))?;
         let record = store
             .game_record(game_id)
+            .await
             .map_err(GameError::Core)?
             .ok_or(CoreError::GameNotFound(game_id))?;
         if record.metadata.status != GameStatus::Running && !is_recoverable_legacy_abort(&record.metadata) {
@@ -227,15 +228,16 @@ impl GameService {
     }
 
     /// Report resume progress for a live game or an in-flight/finished resume job.
-    pub fn resume_status(&self, game_id: GameId) -> GameResult<ResumeStatus> {
+    pub async fn resume_status(&self, game_id: GameId) -> GameResult<ResumeStatus> {
         if let Some(job) = self.inner.resumes.read().get(&game_id).cloned() {
             return Ok(job.snapshot());
         }
-        self.live_resume_status(game_id)?
+        self.live_resume_status(game_id)
+            .await?
             .ok_or_else(|| CoreError::GameNotFound(game_id).into())
     }
 
-    fn live_resume_status(&self, game_id: GameId) -> GameResult<Option<ResumeStatus>> {
+    async fn live_resume_status(&self, game_id: GameId) -> GameResult<Option<ResumeStatus>> {
         let Some(game) = self.inner.games.read().get(&game_id).cloned() else {
             return Ok(None);
         };
@@ -263,7 +265,7 @@ impl GameService {
             spectator_token,
             admin_token,
         };
-        let total_actions = self.persisted_action_count(game_id);
+        let total_actions = self.persisted_action_count(game_id).await;
         Ok(Some(ResumeStatus {
             game_id,
             state: ResumeState::Ready,
@@ -277,12 +279,14 @@ impl GameService {
         }))
     }
 
-    fn persisted_action_count(&self, game_id: GameId) -> u32 {
-        self.inner
-            .config
-            .game_store
-            .as_ref()
-            .and_then(|store| store.game_actions(game_id).ok())
+    async fn persisted_action_count(&self, game_id: GameId) -> u32 {
+        let Some(store) = self.inner.config.game_store.as_ref() else {
+            return 0;
+        };
+        store
+            .game_actions(game_id)
+            .await
+            .ok()
             .and_then(|actions| u32::try_from(actions.len()).ok())
             .unwrap_or(0)
     }
@@ -296,6 +300,7 @@ impl GameService {
             .ok_or_else(|| CoreError::GameNotResumable(game_id))?;
         let mut record = store
             .game_record(game_id)
+            .await
             .map_err(GameError::Core)?
             .ok_or(CoreError::GameNotFound(game_id))?;
         let legacy_abort_recovery = is_recoverable_legacy_abort(&record.metadata);
@@ -305,7 +310,7 @@ impl GameService {
         let setup = record.setup;
         let setup_policy = setup.resolved_priority_prompt_policy();
         job.set_phase(ResumePhase::LoadingActionLog, None);
-        let mut committed = store.game_actions(game_id).map_err(GameError::Core)?;
+        let mut committed = store.game_actions(game_id).await.map_err(GameError::Core)?;
         if legacy_abort_recovery {
             let Some(last) = committed.last() else {
                 return Err(CoreError::GameNotResumable(game_id).into());
@@ -318,16 +323,18 @@ impl GameService {
             committed.pop();
             store
                 .remove_game_action(game_id, rejected_action_id)
+                .await
                 .map_err(GameError::Core)?;
             self.inner
                 .config
                 .timeline
                 .remove_events_after(game_id, abort_cutoff)
+                .await
                 .map_err(GameError::Core)?;
             record.metadata.status = GameStatus::Running;
             record.metadata.error = None;
             record.metadata.pending_seat = None;
-            store.update_game_metadata(&record.metadata).map_err(GameError::Core)?;
+            store.update_game_metadata(&record.metadata).await.map_err(GameError::Core)?;
         }
         let total_actions = u32::try_from(committed.len()).unwrap_or(u32::MAX);
 
@@ -382,7 +389,7 @@ impl GameService {
         ));
         let epoch = (GameActionId::new().as_uuid().as_u128() as u32).max(1);
         game.start_update_epoch(epoch);
-        game.load_messages()?;
+        game.load_messages().await?;
         let session = self.inner.config.engine_driver.spawn_replay(engine_setup.clone(), replay)?;
         self.inner.games.write().insert(game_id, game.clone());
         game.attach_engine(session);
@@ -409,8 +416,8 @@ impl GameService {
     pub fn catalog(&self) -> &Arc<CardCatalog> { &self.inner.config.catalog }
 
     /// Issue fresh tokens scoped to an existing game (live or persisted).
-    pub fn game_tokens(&self, game_id: GameId) -> GameResult<GameTokens> {
-        let metadata = self.game_metadata(game_id)?;
+    pub async fn game_tokens(&self, game_id: GameId) -> GameResult<GameTokens> {
+        let metadata = self.game_metadata(game_id).await?;
         let seats = metadata
             .seats
             .iter()
@@ -434,24 +441,24 @@ impl GameService {
         })
     }
 
-    pub fn game_metadata(&self, game_id: GameId) -> GameResult<GameMetadata> {
+    pub async fn game_metadata(&self, game_id: GameId) -> GameResult<GameMetadata> {
         if let Some(game) = self.inner.games.read().get(&game_id) {
             return Ok(game.metadata());
         }
         let Some(store) = &self.inner.config.game_store else {
             return Err(CoreError::GameNotFound(game_id).into());
         };
-        let record = store.game_record(game_id).map_err(GameError::Core)?;
+        let record = store.game_record(game_id).await.map_err(GameError::Core)?;
         record
             .map(|record| record.metadata)
             .ok_or_else(|| CoreError::GameNotFound(game_id).into())
     }
 
-    pub fn games(&self, page: ListGamesRequest) -> GameResult<GameListPage> {
+    pub async fn games(&self, page: ListGamesRequest) -> GameResult<GameListPage> {
         let page = ListGamesRequest::new(page.offset, page.limit)?;
         let mut by_id: HashMap<GameId, GameMetadata> = HashMap::new();
         if let Some(store) = &self.inner.config.game_store {
-            for metadata in all_persisted_games(store.as_ref())? {
+            for metadata in all_persisted_games(store.as_ref()).await? {
                 by_id.insert(metadata.game_id, metadata);
             }
         }
@@ -570,12 +577,13 @@ fn resolved_setup(
     }
 }
 
-fn all_persisted_games(store: &dyn GameStore) -> GameResult<Vec<GameMetadata>> {
+async fn all_persisted_games(store: &dyn GameStore) -> GameResult<Vec<GameMetadata>> {
     let mut all = Vec::new();
     let mut offset = 0usize;
     loop {
         let page = store
             .games_page(ListGamesRequest::new(offset, MAX_PAGE_LIMIT).map_err(GameError::Core)?)
+            .await
             .map_err(GameError::Core)?;
         let count = page.games.len();
         all.extend(page.games);

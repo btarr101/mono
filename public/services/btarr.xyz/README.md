@@ -45,22 +45,26 @@ Nginx uses the wildcard `*.btarr.xyz` Let's Encrypt certificate. The
   MCP stdio client; `all` mode would exit under systemd because stdin is
   `/dev/null`. Off-box seat agents connect to
   `https://agentknights.btarr.xyz/mcp`.
-- State lives under `/opt/agent_knights/data/`:
-    - `agent_knights.sqlite3` — persisted games, action logs, histories, thoughts
+- State is split between Postgres and `/opt/agent_knights/data/`:
+    - Postgres database `agent_knights` (role `agent_knights` on `127.0.0.1:5432`) — persisted games, action logs, histories, thoughts, messages; selected via `DATABASE_URL`
     - `cards.json` — Scryfall oracle catalog (~203 MB); synced daily by cron and
       on first deploy when missing
+    - `agent_knights.sqlite3` — legacy pre-P9.5 SQLite store, no longer read when `DATABASE_URL` is set
 - Environment written to `/opt/agent_knights/.env` by
   `ansible/playbooks/services/agent_knights.yml`:
 
     | Ansible env var                     | Service env var                |
     | ----------------------------------- | ------------------------------ |
     | `AGENT_KNIGHTS_SIGNING_SECRET`      | `AGENT_KNIGHTS_SIGNING_SECRET` |
+    | `AGENT_KNIGHTS_PG_PASSWORD`         | (embedded in `DATABASE_URL`)   |
     | `AGENT_KNIGHTS_ADMIN_USERNAME`      | `AK_ADMIN_USERNAME`            |
     | `AGENT_KNIGHTS_ADMIN_PASSWORD_HASH` | `AK_ADMIN_PASSWORD_HASH`       |
 
-    The playbook also sets `AGENT_KNIGHTS_STORE_PATH`,
-    `AGENT_KNIGHTS_CARDS_PATH`, `AGENT_KNIGHTS_WEB_ADDR=127.0.0.1:8787`, and
+    The playbook also sets `DATABASE_URL` (pointing at the local `agent_knights`
+    Postgres database), `AGENT_KNIGHTS_CARDS_PATH`, `AGENT_KNIGHTS_WEB_ADDR=127.0.0.1:8787`, and
     `AGENT_KNIGHTS_MCP_ALLOWED_HOSTS=agentknights.btarr.xyz,localhost,127.0.0.1`.
+    `services/postgres.yml` creates the `agent_knights` role/database alongside
+    `the_peoples_edh_bracket`.
 
 CI runs `.github/workflows/agent_knights.yml` on `main` when
 `public/apps/agent-knights/**` or that workflow changes: it builds the Vite

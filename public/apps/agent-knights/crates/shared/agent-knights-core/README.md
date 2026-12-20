@@ -15,7 +15,7 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 - `PriorityPromptPolicy` in `GameSetup` (persisted per game; legacy records default to `Legacy`) and `MessageRoundTrigger` (`manual | turn_start | round_boundary | significant_event`) on message round views
 - `GameActionsView::MessagePending` for seats holding message priority, and `TableTalkMode` (`Off | TurnStart | RoundBoundary | SignificantEvent`) in `GameSetup`
 - Append-only `GameTimeline` contract with an in-memory implementation, role-filtered history pagination, seat-scoped thought queries, `latest_thought_id` for restart-safe thought numbering, and `remove_events_after` for trimming post-abort journal entries during legacy recovery
-- Storage traits (`GameStore` with metadata updates, committed action-log reads/removal, and paginated records; `ThoughtStore`; `MessageStore` with full per-game message reads) implemented outside this crate
+- Async storage traits (`async_trait`) — `GameStore` with metadata updates, committed action-log reads/removal, and paginated records; `ThoughtStore`; `MessageStore` with full per-game message reads; plus `GameTimeline` — implemented outside this crate
 - `CoreError::GameNotResumable` for games that are finished, aborted, or not otherwise resumable, and `CoreError::GameNotReplayable { reason }` for action logs requiring unsupported simulator revisions
 
 ## Boundaries

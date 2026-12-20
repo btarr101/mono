@@ -79,7 +79,9 @@ fn setup(decks: Vec<String>) -> GameSetup {
 #[tokio::test]
 async fn simulator_memory_mode_creates_game_runs_thoughts_and_shuts_down() {
     let driver = fake_driver();
-    let simulator = Simulator::with_engine_driver(config(StoreConfig::Memory), driver.clone()).unwrap();
+    let simulator = Simulator::with_engine_driver(config(StoreConfig::Memory), driver.clone())
+        .await
+        .unwrap();
 
     let created = simulator
         .game_service()
@@ -90,14 +92,14 @@ async fn simulator_memory_mode_creates_game_runs_thoughts_and_shuts_down() {
     assert_eq!(created.metadata.status, GameStatus::Running);
 
     let journal = simulator.thought_service().journal(&created.seat_tokens[0]).unwrap();
-    let thought = journal.record("watch the board".to_owned()).unwrap();
+    let thought = journal.record("watch the board".to_owned()).await.unwrap();
     assert_eq!(thought.game_id, created.metadata.game_id);
     let scope = SeatScope::new(created.metadata.game_id, SeatId::from_index(0));
-    let entries = journal.entries(ThoughtPageRequest::first(10).unwrap()).unwrap();
+    let entries = journal.entries(ThoughtPageRequest::first(10).unwrap()).await.unwrap();
     assert_eq!(entries.thoughts, vec![thought]);
     assert_eq!(scope.seat, SeatId::from_index(0));
 
-    let games = simulator.game_service().games(Default::default()).unwrap();
+    let games = simulator.game_service().games(Default::default()).await.unwrap();
     assert_eq!(games.total, 1);
 
     simulator.shutdown();
@@ -111,7 +113,9 @@ async fn simulator_memory_mode_creates_game_runs_thoughts_and_shuts_down() {
 async fn simulator_sqlite_mode_wires_store_and_cleans_up() {
     let path = temp_db_path();
     let driver = fake_driver();
-    let simulator = Simulator::with_engine_driver(config(StoreConfig::Sqlite(path.clone())), driver).unwrap();
+    let simulator = Simulator::with_engine_driver(config(StoreConfig::Sqlite(path.clone())), driver)
+        .await
+        .unwrap();
 
     let created = simulator
         .game_service()
@@ -123,25 +127,24 @@ async fn simulator_sqlite_mode_wires_store_and_cleans_up() {
     drop(simulator);
 
     let reopened = SqliteStore::open(&path).unwrap();
-    let record = reopened.game_record(game_id).unwrap().expect("game record persisted");
+    let record = reopened.game_record(game_id).await.unwrap().expect("game record persisted");
     assert_eq!(record.metadata.game_id, game_id);
 
     drop(reopened);
     cleanup_db(&path);
 }
 
-#[test]
-fn simulator_uses_configured_token_signer_for_tokens() {
+#[tokio::test]
+async fn simulator_uses_configured_token_signer_for_tokens() {
     let driver = fake_driver();
-    let simulator = Simulator::with_engine_driver(config(StoreConfig::Memory), driver).unwrap();
+    let simulator = Simulator::with_engine_driver(config(StoreConfig::Memory), driver)
+        .await
+        .unwrap();
     let signer = TokenSigner::new(token_config());
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let created = runtime
-        .block_on(
-            simulator
-                .game_service()
-                .create_game(setup(vec![DECK.to_owned(), DECK.to_owned()])),
-        )
+    let created = simulator
+        .game_service()
+        .create_game(setup(vec![DECK.to_owned(), DECK.to_owned()]))
+        .await
         .unwrap();
     let scope = signer.verify_seat_scope(&created.seat_tokens[0]).unwrap();
     assert_eq!(scope.game_id, created.metadata.game_id);

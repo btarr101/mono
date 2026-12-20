@@ -84,12 +84,49 @@ pub enum SubmitDecisionError {
     EngineClosed,
 }
 
+/// A submitted decision waiting for the engine's verdict and commit ack.
+///
+/// Split out from `submit_with_commit` so async callers can do the engine
+/// validation on a blocking thread, run an async commit, and then acknowledge.
+pub struct PendingDecision {
+    verdict: std_mpsc::Receiver<DecisionVerdict>,
+    ready: std_mpsc::SyncSender<()>,
+}
+
+impl PendingDecision {
+    /// Block until the engine returns its verdict. Intended to run inside a
+    /// blocking task so the caller does not occupy an async worker thread.
+    pub fn receive_verdict(&mut self) -> Result<DecisionVerdict, SubmitDecisionError> {
+        self.verdict.recv().map_err(|_| SubmitDecisionError::EngineClosed)
+    }
+
+    /// Silence the engine's wait for the commit acknowledgment.
+    pub fn acknowledge(self) { let _ = self.ready.send(()); }
+}
+
 #[derive(Clone)]
 pub struct EngineDecisionResponder {
     sender: mpsc::UnboundedSender<DecisionSubmission>,
 }
 
 impl EngineDecisionResponder {
+    /// Submit an action and return a handle to await the engine's verdict.
+    pub fn begin(&self, action: AcceptedGameAction) -> Result<PendingDecision, SubmitDecisionError> {
+        let (verdict_tx, verdict_rx) = std_mpsc::sync_channel(0);
+        let (ready_tx, ready_rx) = std_mpsc::sync_channel(0);
+        self.sender
+            .send(DecisionSubmission {
+                action,
+                verdict: verdict_tx,
+                ready: ready_rx,
+            })
+            .map_err(|_| SubmitDecisionError::EngineClosed)?;
+        Ok(PendingDecision {
+            verdict: verdict_rx,
+            ready: ready_tx,
+        })
+    }
+
     /// Submit an action and block until the engine validates it.
     pub fn send(&self, action: AcceptedGameAction) -> Result<DecisionVerdict, SubmitDecisionError> {
         self.submit_with_commit(action, || {})
@@ -101,19 +138,11 @@ impl EngineDecisionResponder {
     where
         F: FnOnce(),
     {
-        let (verdict_tx, verdict_rx) = std_mpsc::sync_channel(0);
-        let (ready_tx, ready_rx) = std_mpsc::sync_channel(0);
-        self.sender
-            .send(DecisionSubmission {
-                action,
-                verdict: verdict_tx,
-                ready: ready_rx,
-            })
-            .map_err(|_| SubmitDecisionError::EngineClosed)?;
-        let verdict = verdict_rx.recv().map_err(|_| SubmitDecisionError::EngineClosed)?;
+        let mut pending = self.begin(action)?;
+        let verdict = pending.receive_verdict()?;
         if matches!(verdict, DecisionVerdict::Accepted) {
             commit();
-            let _ = ready_tx.send(());
+            pending.acknowledge();
         }
         Ok(verdict)
     }

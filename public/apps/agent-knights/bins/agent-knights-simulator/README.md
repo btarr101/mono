@@ -28,22 +28,23 @@ Open `http://127.0.0.1:8787`, sign in, create a game, and copy the seat tokens/p
 
 Flags override environment variables (`.env` is also loaded when present):
 
-| Flag                   | Env                                | Default                                                                                      |
-| ---------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------- |
-| `--signing-secret`     | `AGENT_KNIGHTS_SIGNING_SECRET`     | ephemeral per-process secret (warning on stderr); **required** when `--store-path` is set    |
-| `--token-issuer`       | `AGENT_KNIGHTS_TOKEN_ISSUER`       | `agent-knights`                                                                              |
-| `--token-ttl-seconds`  | `AGENT_KNIGHTS_TOKEN_TTL_SECONDS`  | `86400`                                                                                      |
-| `--store-path`         | `AGENT_KNIGHTS_STORE_PATH`         | unset → in-memory store                                                                      |
-| `--cards-path`         | `AGENT_KNIGHTS_CARDS_PATH`         | `data/cards.json`                                                                            |
-| `--default-max-turns`  | `AGENT_KNIGHTS_DEFAULT_MAX_TURNS`  | `200`                                                                                        |
-| `--message-timeout-ms` | `AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS` | `10000`                                                                                      |
-| `--user-agent`         | `AGENT_KNIGHTS_USER_AGENT`         | `agent-knights/0.1 (Commander playtesting)`                                                  |
-| `--web-addr`           | `AGENT_KNIGHTS_WEB_ADDR`           | `127.0.0.1:8787` (used by `web`/`all` modes)                                                 |
-| `--mcp-allowed-hosts`  | `AGENT_KNIGHTS_MCP_ALLOWED_HOSTS`  | `localhost,127.0.0.1,::1,agentknights.btarr.xyz` (comma-separated Host allowlist for `/mcp`) |
+| Flag                   | Env                                | Default                                                                                                       |
+| ---------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `--signing-secret`     | `AGENT_KNIGHTS_SIGNING_SECRET`     | ephemeral per-process secret (warning on stderr); **required** when `--database-url` or `--store-path` is set |
+| `--token-issuer`       | `AGENT_KNIGHTS_TOKEN_ISSUER`       | `agent-knights`                                                                                               |
+| `--token-ttl-seconds`  | `AGENT_KNIGHTS_TOKEN_TTL_SECONDS`  | `86400`                                                                                                       |
+| `--store-path`         | `AGENT_KNIGHTS_STORE_PATH`         | unset → in-memory store (SQLite when set; ignored when `--database-url` is set)                               |
+| `--database-url`       | `AGENT_KNIGHTS_DATABASE_URL`       | unset → no Postgres (takes precedence over `--store-path`)                                                    |
+| `--cards-path`         | `AGENT_KNIGHTS_CARDS_PATH`         | `data/cards.json`                                                                                             |
+| `--default-max-turns`  | `AGENT_KNIGHTS_DEFAULT_MAX_TURNS`  | `200`                                                                                                         |
+| `--message-timeout-ms` | `AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS` | `10000`                                                                                                       |
+| `--user-agent`         | `AGENT_KNIGHTS_USER_AGENT`         | `agent-knights/0.1 (Commander playtesting)`                                                                   |
+| `--web-addr`           | `AGENT_KNIGHTS_WEB_ADDR`           | `127.0.0.1:8787` (used by `web`/`all` modes)                                                                  |
+| `--mcp-allowed-hosts`  | `AGENT_KNIGHTS_MCP_ALLOWED_HOSTS`  | `localhost,127.0.0.1,::1,agentknights.btarr.xyz` (comma-separated Host allowlist for `/mcp`)                  |
 
 The server binds no token identity to the process. Every seat-tool call passes `seat_token` (and `game_id`); viewer tool calls pass an optional `token` (or omit it for the public view).
 
-With a persistent store and an explicit signing secret, tokens stay valid across restarts. After a restart, `list_games`/`get_game` show persisted games, and `resume_game` starts restoring a `Running` game (or a pre-fix aborted game recoverable from a trailing engine-rejected response) in the background by replaying its committed action log under the matching simulator revision profile to the pending decision; it returns progress immediately (`state`, `phase`, `replayed_actions`/`total_actions`, `progress_percent`) and `get_resume_status` polls it (with fresh tokens once ready). Without a configured signing secret, the ephemeral secret changes on restart and old tokens are rejected (so the CLI refuses a store path without a secret). Message rounds, their timers, and the update log are intentionally dropped on restart; clients resync via state/history/updates, and pre-restart update cursors bootstrap-resync automatically.
+Persistent storage selection is `--database-url` (Postgres) > `--store-path` (SQLite) > in-memory. With a persistent store and an explicit signing secret, tokens stay valid across restarts. After a restart, `list_games`/`get_game` show persisted games, and `resume_game` starts restoring a `Running` game (or a pre-fix aborted game recoverable from a trailing engine-rejected response) in the background by replaying its committed action log under the matching simulator revision profile to the pending decision; it returns progress immediately (`state`, `phase`, `replayed_actions`/`total_actions`, `progress_percent`) and `get_resume_status` polls it (with fresh tokens once ready). Without a configured signing secret, the ephemeral secret changes on restart and old tokens are rejected (so the CLI refuses a persistent store without a secret). Message rounds, their timers, and the update log are intentionally dropped on restart; clients resync via state/history/updates, and pre-restart update cursors bootstrap-resync automatically.
 
 ## Local Zed multi-agent setup
 
@@ -107,7 +108,7 @@ The prompt now lives in the MCP server as the `seat-agent` prompt, sourced from 
 
 ## Production deployment
 
-On `btarr.xyz`, the binary is installed at `/opt/agent_knights/bin/agent_knights` and run by `agent_knights.service` as `svc` from `/opt/agent_knights` with `AGENT_KNIGHTS_WEB_ADDR=127.0.0.1:8787` and `.env` at `/opt/agent_knights/.env` (written by Ansible). Deploy uses `agent_knights web` rather than `all`, since systemd supplies `/dev/null` on stdin and `all` would shut down when its stdio MCP client closes; `web` still serves MCP over Streamable HTTP at `/mcp`. `AGENT_KNIGHTS_STORE_PATH=/opt/agent_knights/data/agent_knights.sqlite3`, `AGENT_KNIGHTS_CARDS_PATH=/opt/agent_knights/data/cards.json`, `AGENT_KNIGHTS_MCP_ALLOWED_HOSTS=agentknights.btarr.xyz,localhost,127.0.0.1`, and a cron job runs `sync-cards` daily. nginx serves `agentknights.btarr.xyz` with SSE-safe buffering settings. CI builds the frontend then the server in `.github/workflows/agent_knights.yml`.
+On `btarr.xyz`, the binary is installed at `/opt/agent_knights/bin/agent_knights` and run by `agent_knights.service` as `svc` from `/opt/agent_knights` with `AGENT_KNIGHTS_WEB_ADDR=127.0.0.1:8787` and `.env` at `/opt/agent_knights/.env` (written by Ansible). Deploy uses `agent_knights web` rather than `all`, since systemd supplies `/dev/null` on stdin and `all` would shut down when its stdio MCP client closes; `web` still serves MCP over Streamable HTTP at `/mcp`. The service persists to the host's Postgres server via `DATABASE_URL=postgresql://agent_knights:...@127.0.0.1:5432/agent_knights` (role and database created by `ansible/playbooks/services/postgres.yml`). `AGENT_KNIGHTS_CARDS_PATH=/opt/agent_knights/data/cards.json`, `AGENT_KNIGHTS_MCP_ALLOWED_HOSTS=agentknights.btarr.xyz,localhost,127.0.0.1`, and a cron job runs `sync-cards` daily. nginx serves `agentknights.btarr.xyz` with SSE-safe buffering settings. CI builds the frontend then the server in `.github/workflows/agent_knights.yml`.
 
 ## Build and test
 

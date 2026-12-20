@@ -168,16 +168,20 @@ struct WebEnv {
     web: AgentKnightsWeb,
 }
 
-fn web_env(steps: Vec<FakeEngineStep>) -> WebEnv {
+async fn web_env(steps: Vec<FakeEngineStep>) -> WebEnv {
     let driver = Arc::new(FakeEngineDriver::new(steps));
-    let simulator = Simulator::with_engine_driver(config(StoreConfig::Memory), driver).expect("simulator");
+    let simulator = Simulator::with_engine_driver(config(StoreConfig::Memory), driver)
+        .await
+        .expect("simulator");
     let web = AgentKnightsWeb::new(simulator.game_service().clone(), simulator.thought_service().clone());
     WebEnv { simulator, web }
 }
 
-fn web_env_with_admin(steps: Vec<FakeEngineStep>, username: &str, password: &str) -> WebEnv {
+async fn web_env_with_admin(steps: Vec<FakeEngineStep>, username: &str, password: &str) -> WebEnv {
     let driver = Arc::new(FakeEngineDriver::new(steps));
-    let simulator = Simulator::with_engine_driver(config(StoreConfig::Memory), driver).expect("simulator");
+    let simulator = Simulator::with_engine_driver(config(StoreConfig::Memory), driver)
+        .await
+        .expect("simulator");
     let auth = AdminAuth::from_plain_password(username, password);
     let web = AgentKnightsWeb::with_admin_auth(simulator.game_service().clone(), simulator.thought_service().clone(), auth);
     WebEnv { simulator, web }
@@ -260,7 +264,7 @@ async fn get_json(web: &AgentKnightsWeb, request: Request<Body>) -> (StatusCode,
 
 #[tokio::test]
 async fn static_assets_health_and_cors() {
-    let env = web_env(Vec::new());
+    let env = web_env(Vec::new()).await;
 
     let dist_built = Path::new(env!("CARGO_MANIFEST_DIR")).join("client/dist/index.html").exists();
     if dist_built {
@@ -323,7 +327,8 @@ async fn role_matrix_filters_state_history_messages_actions_and_thoughts() {
             action: boolean_action(SeatId::from_index(0)),
             snapshot: Some(snapshot_with_hands(2)),
         },
-    ]);
+    ])
+    .await;
     let created = env.simulator.game_service().create_game(setup()).await.unwrap();
     let game_id = created.metadata.game_id.to_string();
     let seat0 = created.seat_tokens[0].as_str();
@@ -338,8 +343,9 @@ async fn role_matrix_filters_state_history_messages_actions_and_thoughts() {
         .journal(&created.seat_tokens[0])
         .unwrap()
         .record("secret plan".to_owned())
+        .await
         .unwrap();
-    seat0_handle.send_message("hello table".to_owned()).unwrap();
+    seat0_handle.send_message("hello table".to_owned()).await.unwrap();
 
     for (token, expected) in [
         (None, json!({"role": "public", "seat": null})),
@@ -430,7 +436,7 @@ async fn role_matrix_filters_state_history_messages_actions_and_thoughts() {
     let (status, _) = get_json(&env.web, get(&format!("/api/games/{game_id}/state"), Some("not-a-token"))).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-    let other = web_env(Vec::new());
+    let other = web_env(Vec::new()).await;
     let other_created = other.simulator.game_service().create_game(setup()).await.unwrap();
     let foreign_seat = other_created.seat_tokens[0].as_str();
     let (status, _) = get_json(&env.web, get(&format!("/api/games/{game_id}/state"), Some(foreign_seat))).await;
@@ -452,7 +458,8 @@ async fn pagination_covers_game_list_history_and_messages() {
             action: boolean_action(SeatId::from_index(0)),
             snapshot: Some(snapshot_with_hands(2)),
         },
-    ]);
+    ])
+    .await;
 
     let mut created_games = Vec::new();
     for _ in 0..3 {
@@ -474,8 +481,13 @@ async fn pagination_covers_game_list_history_and_messages() {
     let game_id = game.metadata.game_id.to_string();
     let seat0_handle = game.game.seat(&game.seat_tokens[0]).unwrap();
     wait_for_pending(&seat0_handle).await;
-    seat0_handle.send_message("first".to_owned()).unwrap();
-    game.game.seat(&game.seat_tokens[1]).unwrap().pass_message_priority().unwrap();
+    seat0_handle.send_message("first".to_owned()).await.unwrap();
+    game.game
+        .seat(&game.seat_tokens[1])
+        .unwrap()
+        .pass_message_priority()
+        .await
+        .unwrap();
 
     let (status, history) = get_json(&env.web, get(&format!("/api/games/{game_id}/history?limit=1"), None)).await;
     assert_eq!(status, StatusCode::OK);
@@ -505,7 +517,8 @@ async fn admin_controls_require_admin_and_apply() {
     let env = web_env(vec![FakeEngineStep::Decision {
         action: boolean_action(SeatId::from_index(0)),
         snapshot: Some(snapshot_with_hands(2)),
-    }]);
+    }])
+    .await;
     let created = env.simulator.game_service().create_game(setup()).await.unwrap();
     let game_id = created.metadata.game_id.to_string();
     let seat0_token = created.seat_tokens[0].as_str();
@@ -538,7 +551,7 @@ async fn admin_controls_require_admin_and_apply() {
     assert_eq!(body["ok"], true);
     assert_eq!(body["cleared_round_id"], Value::Null);
 
-    seat0_handle.send_message("hello table".to_owned()).unwrap();
+    seat0_handle.send_message("hello table".to_owned()).await.unwrap();
     let (status, body) = get_json(&env.web, post(&clear_uri, Some(admin))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body["cleared_round_id"].is_string());
@@ -564,7 +577,8 @@ async fn events_stream_update_and_reject_bad_tokens() {
     let env = web_env(vec![FakeEngineStep::Decision {
         action: boolean_action(SeatId::from_index(0)),
         snapshot: Some(snapshot_with_hands(2)),
-    }]);
+    }])
+    .await;
     let created = env.simulator.game_service().create_game(setup()).await.unwrap();
     let game_id = created.metadata.game_id.to_string();
     wait_for_pending(&created.game.seat(&created.seat_tokens[0]).unwrap()).await;
@@ -604,7 +618,9 @@ async fn admin_resume_persisted_game_reports_progress_and_tokens() {
         snapshot: Some(snapshot_with_hands(2)),
     }]));
 
-    let first = Simulator::with_engine_driver(config(StoreConfig::Sqlite(path.clone())), driver.clone()).unwrap();
+    let first = Simulator::with_engine_driver(config(StoreConfig::Sqlite(path.clone())), driver.clone())
+        .await
+        .unwrap();
     let created = first.game_service().create_game(setup()).await.unwrap();
     let game_id = created.metadata.game_id.to_string();
     let admin_token = created.admin_token.as_str().to_owned();
@@ -613,7 +629,9 @@ async fn admin_resume_persisted_game_reports_progress_and_tokens() {
     first.shutdown();
     drop(first);
 
-    let second = Simulator::with_engine_driver(config(StoreConfig::Sqlite(path.clone())), driver).unwrap();
+    let second = Simulator::with_engine_driver(config(StoreConfig::Sqlite(path.clone())), driver)
+        .await
+        .unwrap();
     let web = AgentKnightsWeb::new(second.game_service().clone(), second.thought_service().clone());
 
     let (status, listed) = get_json(&web, get("/api/games", None)).await;
@@ -679,7 +697,8 @@ async fn watch_session_admin_login_creation_and_handoff() {
         }],
         "admin",
         "secret",
-    );
+    )
+    .await;
     let created = env.simulator.game_service().create_game(setup()).await.unwrap();
     let game_id = created.metadata.game_id.to_string();
     wait_for_pending(&created.game.seat(&created.seat_tokens[0]).unwrap()).await;
@@ -823,7 +842,7 @@ async fn watch_session_admin_login_creation_and_handoff() {
 
 #[tokio::test]
 async fn card_lookup_reads_catalog() {
-    let env = web_env(Vec::new());
+    let env = web_env(Vec::new()).await;
     let response = send(&env.web, get("/api/cards/Isamaru%2C%20Hound%20of%20Konda", None)).await;
     assert_eq!(response.status(), StatusCode::OK);
     let card = json_body(response).await;

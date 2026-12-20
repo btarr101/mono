@@ -63,8 +63,8 @@ pub struct PublicHandle {
 impl PublicHandle {
     pub fn state(&self) -> GameResult<GameStateView> { self.game.game.public_state_view() }
 
-    pub fn history(&self, page: HistoryPageRequest) -> GameResult<HistoryPage> {
-        self.game.game.history_page(ViewerRole::Public, None, &page)
+    pub async fn history(&self, page: HistoryPageRequest) -> GameResult<HistoryPage> {
+        self.game.game.history_page(ViewerRole::Public, None, &page).await
     }
 
     pub fn messages(&self, page: MessagePageRequest) -> GameResult<MessagePage> { self.game.game.messages_page(&page) }
@@ -87,14 +87,16 @@ impl SeatHandle {
         self.game.game.subscribe_updates(self.seat, after)
     }
 
-    pub fn send_message(&self, text: String) -> GameResult<GameMessage> { self.game.game.send_message(self.seat, text) }
-
-    pub fn pass_message_priority(&self) -> GameResult<Option<MessageRoundView>> {
-        self.game.game.pass_message_priority(self.seat)
+    pub async fn send_message(&self, text: String) -> GameResult<GameMessage> {
+        self.game.game.send_message(self.seat, text).await
     }
 
-    pub fn submit_game_action(&self, action_id: GameActionId, action: GameActionPayload) -> GameResult<SubmissionOutcome> {
-        self.game.game.submit_game_action(self.seat, action_id, action)
+    pub async fn pass_message_priority(&self) -> GameResult<Option<MessageRoundView>> {
+        self.game.game.pass_message_priority(self.seat).await
+    }
+
+    pub async fn submit_game_action(&self, action_id: GameActionId, action: GameActionPayload) -> GameResult<SubmissionOutcome> {
+        self.game.game.submit_game_action(self.seat, action_id, action).await
     }
 }
 
@@ -115,10 +117,10 @@ pub struct AdminHandle {
 impl AdminHandle {
     pub fn state(&self) -> GameResult<GameStateView> { self.game.game.full_state_view() }
 
-    pub fn end_game(&self) -> GameResult<()> { self.game.game.admin_end_game() }
+    pub async fn end_game(&self) -> GameResult<()> { self.game.game.admin_end_game().await }
 
-    pub fn clear_message_priority_round(&self) -> GameResult<Option<MessageRoundId>> {
-        self.game.game.admin_clear_message_round()
+    pub async fn clear_message_priority_round(&self) -> GameResult<Option<MessageRoundId>> {
+        self.game.game.admin_clear_message_round().await
     }
 }
 
@@ -167,8 +169,11 @@ impl Viewer {
         }
     }
 
-    pub fn history(&self, page: HistoryPageRequest) -> GameResult<HistoryPage> {
-        self.game_handle().game.history_page(self.role(), self.viewer_seat(), &page)
+    pub async fn history(&self, page: HistoryPageRequest) -> GameResult<HistoryPage> {
+        self.game_handle()
+            .game
+            .history_page(self.role(), self.viewer_seat(), &page)
+            .await
     }
 
     pub fn messages(&self, page: MessagePageRequest) -> GameResult<MessagePage> { self.game_handle().game.messages_page(&page) }

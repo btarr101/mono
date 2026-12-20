@@ -1099,8 +1099,8 @@ async fn seat_handles_are_compact_scoped_and_leak_checked() {
     assert!(cross.contains("token scope"), "{cross}");
 }
 
-#[test]
-fn request_schemas_and_action_payload_shapes() {
+#[tokio::test]
+async fn request_schemas_and_action_payload_shapes() {
     let schema = serde_json::to_value(schemars::schema_for!(CreateGameRequest)).unwrap();
     assert!(schema["properties"]["decks"].is_object());
     assert!(schema["properties"]["greetings"].is_object());

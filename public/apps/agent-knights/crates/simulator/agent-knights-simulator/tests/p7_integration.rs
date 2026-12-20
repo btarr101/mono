@@ -212,7 +212,9 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
         },
     ];
 
-    let simulator = Simulator::with_engine_driver(simulator_config(), Arc::new(FakeEngineDriver::new(steps))).unwrap();
+    let simulator = Simulator::with_engine_driver(simulator_config(), Arc::new(FakeEngineDriver::new(steps)))
+        .await
+        .unwrap();
     let created = simulator
         .game_service()
         .create_game(agent_knights_core::GameSetup {
@@ -241,26 +243,27 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
 
     let journal0 = simulator.thought_service().journal(&created.seat_tokens[0]).unwrap();
     let journal1 = simulator.thought_service().journal(&created.seat_tokens[1]).unwrap();
-    journal0.record("seat zero thought".to_owned()).unwrap();
-    journal1.record("seat one thought".to_owned()).unwrap();
+    journal0.record("seat zero thought".to_owned()).await.unwrap();
+    journal1.record("seat one thought".to_owned()).await.unwrap();
     assert_eq!(
         journal0
             .entries(ThoughtPageRequest::first(10).unwrap())
+            .await
             .unwrap()
             .thoughts
             .len(),
         1
     );
 
-    let message = seats[0].send_message("table talk".to_owned()).unwrap();
+    let message = seats[0].send_message("table talk".to_owned()).await.unwrap();
     assert_eq!(message.message_id, MessageId::from_raw(1));
     let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
     assert_eq!(page.messages.len(), 1);
     assert_eq!(page.round.as_ref().unwrap().current_responder, SeatId::from_index(1));
-    let advanced = seats[1].pass_message_priority().unwrap().expect("round advances");
+    let advanced = seats[1].pass_message_priority().await.unwrap().expect("round advances");
     assert_eq!(advanced.current_responder, SeatId::from_index(2));
     for seat in [2, 3, 0] {
-        seats[seat].pass_message_priority().unwrap();
+        seats[seat].pass_message_priority().await.unwrap();
     }
     let closed = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
     assert_eq!(closed.round, None);
@@ -268,21 +271,25 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
     let pending0 = wait_for_pending(&seats[0]).await;
     seats[0]
         .submit_game_action(pending0.action_id, GameActionPayload::Boolean(true))
+        .await
         .unwrap();
 
     let pending1 = wait_for_pending(&seats[1]).await;
     seats[1]
         .submit_game_action(pending1.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
         .unwrap();
 
     let pending2 = wait_for_pending(&seats[2]).await;
     seats[2]
         .submit_game_action(pending2.action_id, GameActionPayload::Number(2))
+        .await
         .unwrap();
 
     let pending3 = wait_for_pending(&seats[3]).await;
     seats[3]
         .submit_game_action(pending3.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
         .unwrap();
 
     wait_for_terminal(&created.game).await;
@@ -338,6 +345,7 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
         .viewer(None)
         .unwrap()
         .history(HistoryPageRequest { offset: 0, limit: 10 })
+        .await
         .unwrap();
     assert_eq!(public_history.total, 1);
     assert_eq!(history_summaries(&public_history), vec!["Cast: Sol Ring"]);
@@ -347,6 +355,7 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
         .viewer(Some(created.seat_tokens[0].as_token()))
         .unwrap()
         .history(HistoryPageRequest { offset: 0, limit: 10 })
+        .await
         .unwrap();
     assert_eq!(seat0_history.total, 3);
     assert!(history_summaries(&seat0_history).contains(&"Draw: Seat 0 Top".to_owned()));
@@ -361,6 +370,7 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
         .viewer(Some(created.seat_tokens[1].as_token()))
         .unwrap()
         .history(HistoryPageRequest { offset: 0, limit: 10 })
+        .await
         .unwrap();
     assert_eq!(seat1_history.total, 3);
     assert!(history_summaries(&seat1_history).contains(&"Draw: Seat 1 Top".to_owned()));
@@ -375,6 +385,7 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
         .viewer(Some(created.seat_tokens[2].as_token()))
         .unwrap()
         .history(HistoryPageRequest { offset: 0, limit: 10 })
+        .await
         .unwrap();
     assert_eq!(seat2_history.total, 1);
 
@@ -384,6 +395,7 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
             .viewer(Some(token))
             .unwrap()
             .history(HistoryPageRequest { offset: 0, limit: 10 })
+            .await
             .unwrap();
         assert_eq!(full_history.total, 5);
         let page = created
@@ -391,6 +403,7 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
             .viewer(Some(token))
             .unwrap()
             .history(HistoryPageRequest { offset: 0, limit: 2 })
+            .await
             .unwrap();
         assert_eq!(page.events.len(), 2);
         assert_eq!(page.next_offset, Some(2));
@@ -408,6 +421,7 @@ async fn message_timeout_auto_passes_through_facade() {
             snapshot: Some(snapshot_with_hands(2)),
         }])),
     )
+    .await
     .unwrap();
     let created = simulator
         .game_service()
@@ -431,7 +445,7 @@ async fn message_timeout_auto_passes_through_facade() {
     let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
     wait_for_pending(&seat0).await;
 
-    seat0.send_message("start".to_owned()).unwrap();
+    seat0.send_message("start".to_owned()).await.unwrap();
     tokio::task::yield_now().await;
     tokio::time::advance(StdDuration::from_secs(2)).await;
     for _ in 0..5 {
@@ -442,7 +456,7 @@ async fn message_timeout_auto_passes_through_facade() {
     let round = page.round.expect("round still active");
     assert_eq!(round.current_responder, SeatId::from_index(0));
 
-    match seat1.pass_message_priority() {
+    match seat1.pass_message_priority().await {
         Err(GameError::Core(CoreError::MessagePriorityExpired)) => {}
         other => panic!("expected MessagePriorityExpired, got {other:?}"),
     }

@@ -1,24 +1,32 @@
-use std::{path::Path, str::FromStr};
+use std::{path::Path, str::FromStr, sync::Arc};
 
 use agent_knights_core::{
-    CommittedGameAction, CoreError, EventVisibility, GameActionPayload, GameId, GameListPage, GameMessage, GameMetadata,
-    GameRecord, GameStore, GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest,
-    MessageId, MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope,
-    SimulatorRevision, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtStore, TimelineSeq, ViewerRole,
-    pagination::next_offset,
+    CommittedGameAction, CoreError, GameActionPayload, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameStore,
+    GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest, MessagePage,
+    MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope, SimulatorRevision, Thought,
+    ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtStore, TimelineSeq, ViewerRole, pagination::next_offset,
 };
-use chrono::{DateTime, SecondsFormat, Utc};
+use async_trait::async_trait;
+use chrono::Utc;
 use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use crate::{
+    common::{
+        RawMessageRow, RawThoughtRow, RawTimelineRow, decode_thought_payload, format_timestamp, parse_timestamp,
+        raw_to_history_event, raw_to_message, raw_to_thought, to_i64, to_u64, to_usize, to_usize_i64, visibility_columns,
+    },
     dto::{GameActionPayloadDto, GameMetadataDto, GameSetupDto, HistoryPayloadDto},
     error::storage_error,
     schema::apply_migrations,
 };
 
-pub struct SqliteStore {
+struct SqliteInner {
     conn: Mutex<Connection>,
+}
+
+pub struct SqliteStore {
+    inner: Arc<SqliteInner>,
 }
 
 impl SqliteStore {
@@ -36,40 +44,21 @@ impl SqliteStore {
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(|error| storage_error("set sqlite busy timeout", error))?;
         apply_migrations(&mut conn)?;
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self {
+            inner: Arc::new(SqliteInner { conn: Mutex::new(conn) }),
+        })
     }
-}
 
-fn format_timestamp(value: DateTime<Utc>) -> String { value.to_rfc3339_opts(SecondsFormat::Nanos, true) }
-
-fn parse_timestamp(value: &str, context: &str) -> Result<DateTime<Utc>, CoreError> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|parsed| parsed.with_timezone(&Utc))
-        .map_err(|error| storage_error(context, error))
-}
-
-fn to_i64(value: u64, context: &str) -> Result<i64, CoreError> {
-    i64::try_from(value).map_err(|error| storage_error(context, error))
-}
-
-fn to_usize_i64(value: usize, context: &str) -> Result<i64, CoreError> {
-    i64::try_from(value).map_err(|error| storage_error(context, error))
-}
-
-fn to_u64(value: i64, context: &str) -> Result<u64, CoreError> {
-    u64::try_from(value).map_err(|error| storage_error(context, error))
-}
-
-fn to_usize(value: i64, context: &str) -> Result<usize, CoreError> {
-    usize::try_from(value).map_err(|error| storage_error(context, error))
-}
-
-fn visibility_columns(visibility: &EventVisibility) -> Result<(&'static str, Option<i64>), CoreError> {
-    Ok(match visibility {
-        EventVisibility::Public => ("public", None),
-        EventVisibility::Seat(seat) => ("seat", Some(to_usize_i64(seat.index(), "visibility seat")?)),
-        EventVisibility::FullOnly => ("full", None),
-    })
+    async fn run<T, F>(&self, f: F) -> Result<T, CoreError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&SqliteInner) -> Result<T, CoreError> + Send + 'static,
+    {
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || f(&inner))
+            .await
+            .map_err(|error| storage_error("sqlite worker", error))?
+    }
 }
 
 fn visibility_clause(role: ViewerRole, viewer_seat: Option<SeatId>) -> Result<(&'static str, Option<i64>), CoreError> {
@@ -86,14 +75,6 @@ fn visibility_clause(role: ViewerRole, viewer_seat: Option<SeatId>) -> Result<(&
     })
 }
 
-struct RawTimelineRow {
-    seq: i64,
-    occurred_at: String,
-    visibility_type: String,
-    visibility_seat: Option<i64>,
-    payload_json: String,
-}
-
 fn map_timeline_row(row: &Row<'_>) -> rusqlite::Result<RawTimelineRow> {
     Ok(RawTimelineRow {
         seq: row.get(0)?,
@@ -104,44 +85,7 @@ fn map_timeline_row(row: &Row<'_>) -> rusqlite::Result<RawTimelineRow> {
     })
 }
 
-fn raw_to_history_event(row: RawTimelineRow) -> Result<HistoryEvent, CoreError> {
-    let visibility = match row.visibility_type.as_str() {
-        "public" => EventVisibility::Public,
-        "seat" => {
-            let seat = row
-                .visibility_seat
-                .ok_or_else(|| storage_error("timeline event", "seat visibility is missing its seat"))?;
-            EventVisibility::Seat(SeatId::from_index(to_usize(seat, "timeline visibility seat")?))
-        }
-        "full" => EventVisibility::FullOnly,
-        other => return Err(storage_error("timeline event", format!("unknown visibility type {other}"))),
-    };
-    let payload_dto: HistoryPayloadDto =
-        serde_json::from_str(&row.payload_json).map_err(|error| storage_error("deserialize timeline payload", error))?;
-    Ok(HistoryEvent {
-        seq: TimelineSeq::from_raw(to_u64(row.seq, "timeline seq")?),
-        occurred_at: parse_timestamp(&row.occurred_at, "timeline occurred_at")?,
-        visibility,
-        payload: HistoryPayload::from(payload_dto),
-    })
-}
-
-fn decode_thought_payload(game_id: GameId, payload_json: &str) -> Result<Thought, CoreError> {
-    let payload_dto: HistoryPayloadDto =
-        serde_json::from_str(payload_json).map_err(|error| storage_error("deserialize thought payload", error))?;
-    match HistoryPayload::from(payload_dto) {
-        HistoryPayload::ThoughtRecorded(recorded) => Ok(Thought {
-            thought_id: recorded.thought_id,
-            game_id,
-            seat: recorded.seat,
-            text: recorded.text,
-            created_at: recorded.created_at,
-        }),
-        HistoryPayload::Game(_) => Err(storage_error("decode thought", "timeline payload is not a thought")),
-    }
-}
-
-impl GameStore for SqliteStore {
+impl SqliteInner {
     fn save_game(&self, record: &GameRecord) -> Result<(), CoreError> {
         let metadata_json = serde_json::to_string(&GameMetadataDto::from(&record.metadata))
             .map_err(|error| storage_error("serialize game metadata", error))?;
@@ -325,7 +269,7 @@ impl GameStore for SqliteStore {
     }
 }
 
-impl GameTimeline for SqliteStore {
+impl SqliteInner {
     fn append(&self, game_id: GameId, event: NewHistoryEvent) -> Result<HistoryEvent, CoreError> {
         let NewHistoryEvent {
             occurred_at,
@@ -512,18 +456,6 @@ impl GameTimeline for SqliteStore {
     }
 }
 
-struct RawMessageRow {
-    message_id: i64,
-    game_id: String,
-    seat: i64,
-    player_name: String,
-    text: String,
-    round: i64,
-    turn: i64,
-    phase: Option<String>,
-    created_at: String,
-}
-
 fn map_message_row(row: &Row<'_>) -> rusqlite::Result<RawMessageRow> {
     Ok(RawMessageRow {
         message_id: row.get(0)?,
@@ -538,21 +470,7 @@ fn map_message_row(row: &Row<'_>) -> rusqlite::Result<RawMessageRow> {
     })
 }
 
-fn raw_to_message(row: RawMessageRow) -> Result<GameMessage, CoreError> {
-    Ok(GameMessage {
-        message_id: MessageId::from_raw(to_u64(row.message_id, "message id")?),
-        game_id: GameId::from_str(&row.game_id).map_err(|error| storage_error("parse message game id", error))?,
-        seat: SeatId::from_index(to_usize(row.seat, "message seat")?),
-        player_name: row.player_name,
-        text: row.text,
-        round: u32::try_from(row.round).map_err(|error| storage_error("message round", error))?,
-        turn: u32::try_from(row.turn).map_err(|error| storage_error("message turn", error))?,
-        phase: row.phase,
-        created_at: parse_timestamp(&row.created_at, "message created_at")?,
-    })
-}
-
-impl MessageStore for SqliteStore {
+impl SqliteInner {
     fn append_message(&self, message: &GameMessage) -> Result<(), CoreError> {
         let conn = self.conn.lock();
         conn.execute(
@@ -623,14 +541,6 @@ impl MessageStore for SqliteStore {
     }
 }
 
-struct RawThoughtRow {
-    game_id: String,
-    seat: i64,
-    thought_id: i64,
-    text: String,
-    created_at: String,
-}
-
 fn map_thought_row(row: &Row<'_>) -> rusqlite::Result<RawThoughtRow> {
     Ok(RawThoughtRow {
         game_id: row.get(0)?,
@@ -641,17 +551,7 @@ fn map_thought_row(row: &Row<'_>) -> rusqlite::Result<RawThoughtRow> {
     })
 }
 
-fn raw_to_thought(row: RawThoughtRow) -> Result<Thought, CoreError> {
-    Ok(Thought {
-        thought_id: agent_knights_core::ThoughtId::from_raw(to_u64(row.thought_id, "thought id")?),
-        game_id: GameId::from_str(&row.game_id).map_err(|error| storage_error("parse thought game id", error))?,
-        seat: SeatId::from_index(to_usize(row.seat, "thought seat")?),
-        text: row.text,
-        created_at: parse_timestamp(&row.created_at, "thought created_at")?,
-    })
-}
-
-impl ThoughtStore for SqliteStore {
+impl SqliteInner {
     fn append_thought(&self, thought: &Thought) -> Result<(), CoreError> {
         let conn = self.conn.lock();
         conn.execute(
@@ -703,5 +603,99 @@ impl ThoughtStore for SqliteStore {
             None
         };
         Ok(ThoughtPage { thoughts, next })
+    }
+}
+
+#[async_trait]
+impl GameStore for SqliteStore {
+    async fn save_game(&self, record: &GameRecord) -> Result<(), CoreError> {
+        let record = record.clone();
+        self.run(move |inner| inner.save_game(&record)).await
+    }
+
+    async fn update_game_metadata(&self, metadata: &GameMetadata) -> Result<(), CoreError> {
+        let metadata = metadata.clone();
+        self.run(move |inner| inner.update_game_metadata(&metadata)).await
+    }
+
+    async fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError> {
+        let action = action.clone();
+        self.run(move |inner| inner.append_game_action(&action)).await
+    }
+
+    async fn game_actions(&self, game_id: GameId) -> Result<Vec<CommittedGameAction>, CoreError> {
+        self.run(move |inner| inner.game_actions(game_id)).await
+    }
+
+    async fn remove_game_action(&self, game_id: GameId, action_id: agent_knights_core::GameActionId) -> Result<(), CoreError> {
+        self.run(move |inner| inner.remove_game_action(game_id, action_id)).await
+    }
+
+    async fn game_record(&self, game_id: GameId) -> Result<Option<GameRecord>, CoreError> {
+        self.run(move |inner| inner.game_record(game_id)).await
+    }
+
+    async fn games_page(&self, page: ListGamesRequest) -> Result<GameListPage, CoreError> {
+        self.run(move |inner| inner.games_page(page)).await
+    }
+}
+
+#[async_trait]
+impl GameTimeline for SqliteStore {
+    async fn append(&self, game_id: GameId, event: NewHistoryEvent) -> Result<HistoryEvent, CoreError> {
+        self.run(move |inner| inner.append(game_id, event)).await
+    }
+
+    async fn history_page(
+        &self,
+        game_id: GameId,
+        page: &HistoryPageRequest,
+        role: ViewerRole,
+        viewer_seat: Option<SeatId>,
+    ) -> Result<HistoryPage, CoreError> {
+        let page = *page;
+        self.run(move |inner| inner.history_page(game_id, &page, role, viewer_seat))
+            .await
+    }
+
+    async fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
+        let page = *page;
+        self.run(move |inner| inner.thoughts_page(scope, &page)).await
+    }
+
+    async fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError> {
+        self.run(move |inner| inner.latest_thought_id(scope)).await
+    }
+
+    async fn remove_events_after(&self, game_id: GameId, cutoff: chrono::DateTime<Utc>) -> Result<usize, CoreError> {
+        self.run(move |inner| inner.remove_events_after(game_id, cutoff)).await
+    }
+}
+
+#[async_trait]
+impl MessageStore for SqliteStore {
+    async fn append_message(&self, message: &GameMessage) -> Result<(), CoreError> {
+        let message = message.clone();
+        self.run(move |inner| inner.append_message(&message)).await
+    }
+
+    async fn messages_for_game(&self, game_id: GameId) -> Result<Vec<GameMessage>, CoreError> {
+        self.run(move |inner| inner.messages_for_game(game_id)).await
+    }
+
+    async fn message_page(&self, game_id: GameId, page: MessagePageRequest) -> Result<MessagePage, CoreError> {
+        self.run(move |inner| inner.message_page(game_id, page)).await
+    }
+}
+
+#[async_trait]
+impl ThoughtStore for SqliteStore {
+    async fn append_thought(&self, thought: &Thought) -> Result<(), CoreError> {
+        let thought = thought.clone();
+        self.run(move |inner| inner.append_thought(&thought)).await
+    }
+
+    async fn thought_page(&self, scope: SeatScope, page: ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
+        self.run(move |inner| inner.thought_page(scope, page)).await
     }
 }

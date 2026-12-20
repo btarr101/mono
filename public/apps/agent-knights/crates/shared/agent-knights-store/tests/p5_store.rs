@@ -1,7 +1,7 @@
 use std::{
     path::{Path, PathBuf},
     str::FromStr,
-    sync::{Arc, Barrier},
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -12,7 +12,7 @@ use agent_knights_core::{
     MessageStore, NewHistoryEvent, PaginationError, SeatId, SeatMetadata, SeatScope, Thought, ThoughtId, ThoughtPageRequest,
     ThoughtRecorded, ThoughtStore, ViewerRole,
 };
-use agent_knights_store::{MemoryStore, SqliteStore};
+use agent_knights_store::{MemoryStore, PostgresStore, SqliteStore};
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::Connection;
 
@@ -117,7 +117,7 @@ fn sample_thought(game_id: GameId, seat: usize, thought_id: u64, text: &str, at:
     }
 }
 
-fn run_game_store_contract(store: &dyn GameStore) {
+async fn run_game_store_contract(store: &dyn GameStore) {
     let first = game_id(1);
     let second = game_id(2);
     let third = game_id(3);
@@ -146,13 +146,13 @@ fn run_game_store_contract(store: &dyn GameStore) {
     );
 
     for record in [&record_one, &record_two, &record_three] {
-        store.save_game(record).unwrap();
+        store.save_game(record).await.unwrap();
     }
 
-    assert_eq!(store.game_record(first).unwrap(), Some(record_one.clone()));
-    assert_eq!(store.game_record(game_id(99)).unwrap(), None);
+    assert_eq!(store.game_record(first).await.unwrap(), Some(record_one.clone()));
+    assert_eq!(store.game_record(game_id(99)).await.unwrap(), None);
 
-    let page = store.games_page(ListGamesRequest::new(0, 2).unwrap()).unwrap();
+    let page = store.games_page(ListGamesRequest::new(0, 2).unwrap()).await.unwrap();
     assert_eq!(page.total, 3);
     assert_eq!(page.next_offset, Some(2));
     assert_eq!(
@@ -160,7 +160,7 @@ fn run_game_store_contract(store: &dyn GameStore) {
         vec![second, third]
     );
 
-    let last = store.games_page(ListGamesRequest::new(2, 2).unwrap()).unwrap();
+    let last = store.games_page(ListGamesRequest::new(2, 2).unwrap()).await.unwrap();
     assert_eq!(last.total, 3);
     assert_eq!(last.next_offset, None);
     assert_eq!(
@@ -169,7 +169,7 @@ fn run_game_store_contract(store: &dyn GameStore) {
     );
 
     assert_eq!(
-        store.games_page(ListGamesRequest { offset: 0, limit: 0 }).unwrap_err(),
+        store.games_page(ListGamesRequest { offset: 0, limit: 0 }).await.unwrap_err(),
         CoreError::InvalidPagination(PaginationError::ZeroLimit)
     );
 
@@ -184,6 +184,7 @@ fn run_game_store_contract(store: &dyn GameStore) {
             simulator_revision: Some(agent_knights_core::SimulatorRevision::LegacyV1),
             priority_prompt_policy: Some(agent_knights_core::PriorityPromptPolicy::Legacy),
         })
+        .await
         .unwrap();
     store
         .append_game_action(&CommittedGameAction {
@@ -199,29 +200,30 @@ fn run_game_store_contract(store: &dyn GameStore) {
             simulator_revision: None,
             priority_prompt_policy: None,
         })
+        .await
         .unwrap();
 
-    let actions = store.game_actions(first).unwrap();
+    let actions = store.game_actions(first).await.unwrap();
     assert_eq!(actions.len(), 2);
     assert_eq!(actions[0].seat, SeatId::from_index(0));
     assert_eq!(actions[0].payload, GameActionPayload::Priority { action_index: 2 });
     assert_eq!(actions[1].seat, SeatId::from_index(1));
-    assert!(store.game_actions(second).unwrap().is_empty());
+    assert!(store.game_actions(second).await.unwrap().is_empty());
 
     let mut updated_metadata = record_one.metadata.clone();
     updated_metadata.status = GameStatus::Finished;
-    store.update_game_metadata(&updated_metadata).unwrap();
-    let updated_record = store.game_record(first).unwrap().unwrap();
+    store.update_game_metadata(&updated_metadata).await.unwrap();
+    let updated_record = store.game_record(first).await.unwrap().unwrap();
     assert_eq!(updated_record.metadata, updated_metadata);
     assert_eq!(updated_record.setup, record_one.setup);
 
     let mut updated = updated_record;
     updated.metadata.error = Some("saved again".to_owned());
-    store.save_game(&updated).unwrap();
-    assert_eq!(store.game_record(first).unwrap(), Some(updated));
+    store.save_game(&updated).await.unwrap();
+    assert_eq!(store.game_record(first).await.unwrap(), Some(updated));
 }
 
-fn run_timeline_contract(timeline: &dyn GameTimeline) {
+async fn run_timeline_contract(timeline: &dyn GameTimeline) {
     let game_a = game_id(101);
     let game_b = game_id(102);
     let seat_one = SeatId::from_index(0);
@@ -240,7 +242,7 @@ fn run_timeline_contract(timeline: &dyn GameTimeline) {
         (EventVisibility::FullOnly, game_payload("full only event")),
     ] {
         let event = NewHistoryEvent::new(now, visibility.clone(), payload.clone());
-        let stored = timeline.append(game_a, event).unwrap();
+        let stored = timeline.append(game_a, event).await.unwrap();
         assert_eq!(stored.seq.raw(), expected.len() as u64 + 1);
         assert_eq!(stored.occurred_at, now);
         assert_eq!(stored.visibility, visibility);
@@ -255,6 +257,7 @@ fn run_timeline_contract(timeline: &dyn GameTimeline) {
     ] {
         let stored = timeline
             .append(game_a, NewHistoryEvent::at_seat(now, seat, payload.clone()))
+            .await
             .unwrap();
         assert_eq!(stored.seq.raw(), expected.len() as u64 + 1);
         assert_eq!(stored.visibility, EventVisibility::Seat(seat));
@@ -264,16 +267,21 @@ fn run_timeline_contract(timeline: &dyn GameTimeline) {
 
     let game_b_event = timeline
         .append(game_b, NewHistoryEvent::public(now, game_payload("other game")))
+        .await
         .unwrap();
     assert_eq!(game_b_event.seq.raw(), 1);
 
     let request = HistoryPageRequest { offset: 0, limit: 10 };
-    let public = timeline.history_page(game_a, &request, ViewerRole::Public, None).unwrap();
+    let public = timeline
+        .history_page(game_a, &request, ViewerRole::Public, None)
+        .await
+        .unwrap();
     assert_eq!(public.total, 1);
     assert_eq!(public.events[0].seq.raw(), 1);
 
     let seat_one_page = timeline
         .history_page(game_a, &request, ViewerRole::Seat, Some(seat_one))
+        .await
         .unwrap();
     assert_eq!(seat_one_page.total, 4);
     assert_eq!(
@@ -284,6 +292,7 @@ fn run_timeline_contract(timeline: &dyn GameTimeline) {
 
     let seat_two_page = timeline
         .history_page(game_a, &request, ViewerRole::Seat, Some(seat_two))
+        .await
         .unwrap();
     assert_eq!(seat_two_page.total, 3);
     assert_eq!(
@@ -292,7 +301,7 @@ fn run_timeline_contract(timeline: &dyn GameTimeline) {
     );
 
     for role in [ViewerRole::Spectator, ViewerRole::Admin] {
-        let full = timeline.history_page(game_a, &request, role, None).unwrap();
+        let full = timeline.history_page(game_a, &request, role, None).await.unwrap();
         assert_eq!(full.total, 7);
         assert_eq!(
             full.events.iter().map(|event| event.seq.raw()).collect::<Vec<_>>(),
@@ -308,6 +317,7 @@ fn run_timeline_contract(timeline: &dyn GameTimeline) {
             ViewerRole::Seat,
             Some(seat_one),
         )
+        .await
         .unwrap();
     assert_eq!(page.total, 4);
     assert_eq!(
@@ -318,6 +328,7 @@ fn run_timeline_contract(timeline: &dyn GameTimeline) {
 
     let last = timeline
         .history_page(game_a, &HistoryPageRequest { offset: 5, limit: 2 }, ViewerRole::Admin, None)
+        .await
         .unwrap();
     assert_eq!(last.total, 7);
     assert_eq!(
@@ -329,6 +340,7 @@ fn run_timeline_contract(timeline: &dyn GameTimeline) {
     let scope_one = SeatScope::new(game_a, seat_one);
     let first_thought = timeline
         .thoughts_page(scope_one, &ThoughtPageRequest::first(1).unwrap())
+        .await
         .unwrap();
     assert_eq!(first_thought.thoughts.len(), 1);
     assert_eq!(first_thought.thoughts[0].text, "thought one");
@@ -336,6 +348,7 @@ fn run_timeline_contract(timeline: &dyn GameTimeline) {
 
     let rest = timeline
         .thoughts_page(scope_one, &ThoughtPageRequest::new(first_thought.next, 5).unwrap())
+        .await
         .unwrap();
     assert_eq!(rest.thoughts.len(), 1);
     assert_eq!(rest.thoughts[0].text, "thought two");
@@ -344,28 +357,40 @@ fn run_timeline_contract(timeline: &dyn GameTimeline) {
     let scope_two = SeatScope::new(game_a, seat_two);
     let seat_two_thoughts = timeline
         .thoughts_page(scope_two, &ThoughtPageRequest::first(5).unwrap())
+        .await
         .unwrap();
     assert_eq!(seat_two_thoughts.thoughts.len(), 1);
     assert_eq!(seat_two_thoughts.thoughts[0].text, "thought three");
-    assert_eq!(timeline.latest_thought_id(scope_one).unwrap(), Some(ThoughtId::from_raw(12)));
-    assert_eq!(timeline.latest_thought_id(scope_two).unwrap(), Some(ThoughtId::from_raw(13)));
-    assert_eq!(timeline.latest_thought_id(SeatScope::new(game_b, seat_one)).unwrap(), None);
+    assert_eq!(
+        timeline.latest_thought_id(scope_one).await.unwrap(),
+        Some(ThoughtId::from_raw(12))
+    );
+    assert_eq!(
+        timeline.latest_thought_id(scope_two).await.unwrap(),
+        Some(ThoughtId::from_raw(13))
+    );
+    assert_eq!(
+        timeline.latest_thought_id(SeatScope::new(game_b, seat_one)).await.unwrap(),
+        None
+    );
 
     assert_eq!(
         timeline
             .thoughts_page(scope_one, &ThoughtPageRequest { after: None, limit: 0 })
+            .await
             .unwrap_err(),
         CoreError::InvalidPagination(PaginationError::ZeroLimit)
     );
     assert_eq!(
         timeline
             .history_page(game_a, &HistoryPageRequest { offset: 0, limit: 0 }, ViewerRole::Public, None,)
+            .await
             .unwrap_err(),
         CoreError::InvalidPagination(PaginationError::ZeroLimit)
     );
 }
 
-fn run_message_store_contract(store: &dyn MessageStore) {
+async fn run_message_store_contract(store: &dyn MessageStore) {
     let game = game_id(201);
     let other_game = game_id(202);
     let now = timestamp(1_700_002_000, 42);
@@ -373,44 +398,48 @@ fn run_message_store_contract(store: &dyn MessageStore) {
         .map(|index| sample_message(game, index, (index % 2) as usize, now + Duration::seconds(index as i64)))
         .collect();
     for message in &messages {
-        store.append_message(message).unwrap();
+        store.append_message(message).await.unwrap();
     }
-    store.append_message(&sample_message(other_game, 1, 0, now)).unwrap();
+    store.append_message(&sample_message(other_game, 1, 0, now)).await.unwrap();
 
-    assert_eq!(store.messages_for_game(game).unwrap(), messages);
-    assert_eq!(store.messages_for_game(other_game).unwrap().len(), 1);
+    assert_eq!(store.messages_for_game(game).await.unwrap(), messages);
+    assert_eq!(store.messages_for_game(other_game).await.unwrap().len(), 1);
 
-    let first = store.message_page(game, MessagePageRequest::first(2).unwrap()).unwrap();
+    let first = store.message_page(game, MessagePageRequest::first(2).unwrap()).await.unwrap();
     assert_eq!(first.messages, messages[..2]);
     assert_eq!(first.next.map(|id| id.raw()), Some(2));
     assert_eq!(first.round, None);
 
     let second = store
         .message_page(game, MessagePageRequest::new(first.next, 2).unwrap())
+        .await
         .unwrap();
     assert_eq!(second.messages, messages[2..]);
     assert_eq!(second.next, None);
 
     let after_last = store
         .message_page(game, MessagePageRequest::new(Some(MessageId::from_raw(4)), 2).unwrap())
+        .await
         .unwrap();
     assert!(after_last.messages.is_empty());
     assert_eq!(after_last.next, None);
 
     let other = store
         .message_page(other_game, MessagePageRequest::first(10).unwrap())
+        .await
         .unwrap();
     assert_eq!(other.messages.len(), 1);
 
     assert_eq!(
         store
             .message_page(game, MessagePageRequest { after: None, limit: 0 })
+            .await
             .unwrap_err(),
         CoreError::InvalidPagination(PaginationError::ZeroLimit)
     );
 }
 
-fn run_thought_store_contract(store: &dyn ThoughtStore) {
+async fn run_thought_store_contract(store: &dyn ThoughtStore) {
     let game = game_id(301);
     let other_game = game_id(302);
     let now = timestamp(1_700_003_000, 99);
@@ -419,16 +448,20 @@ fn run_thought_store_contract(store: &dyn ThoughtStore) {
     let other_seat = sample_thought(game, 1, 1, "other seat", now);
     let other_game_thought = sample_thought(other_game, 0, 1, "other game", now);
     for thought in [&first, &second, &other_seat, &other_game_thought] {
-        store.append_thought(thought).unwrap();
+        store.append_thought(thought).await.unwrap();
     }
 
     let scope = SeatScope::new(game, SeatId::from_index(0));
-    let first_page = store.thought_page(scope, ThoughtPageRequest::first(1).unwrap()).unwrap();
+    let first_page = store
+        .thought_page(scope, ThoughtPageRequest::first(1).unwrap())
+        .await
+        .unwrap();
     assert_eq!(first_page.thoughts, vec![first.clone()]);
     assert_eq!(first_page.next.map(|id| id.raw()), Some(1));
 
     let second_page = store
         .thought_page(scope, ThoughtPageRequest::new(first_page.next, 5).unwrap())
+        .await
         .unwrap();
     assert_eq!(second_page.thoughts, vec![second]);
     assert_eq!(second_page.next, None);
@@ -436,47 +469,57 @@ fn run_thought_store_contract(store: &dyn ThoughtStore) {
     let other_scope = SeatScope::new(game, SeatId::from_index(1));
     let other_page = store
         .thought_page(other_scope, ThoughtPageRequest::first(5).unwrap())
+        .await
         .unwrap();
     assert_eq!(other_page.thoughts, vec![other_seat]);
 
     let other_game_scope = SeatScope::new(other_game, SeatId::from_index(0));
     let other_game_page = store
         .thought_page(other_game_scope, ThoughtPageRequest::first(5).unwrap())
+        .await
         .unwrap();
     assert_eq!(other_game_page.thoughts, vec![other_game_thought]);
 
     assert_eq!(
         store
             .thought_page(scope, ThoughtPageRequest { after: None, limit: 0 })
+            .await
             .unwrap_err(),
         CoreError::InvalidPagination(PaginationError::ZeroLimit)
     );
 }
 
-fn run_all_contracts(store: &MemoryStore) {
-    run_game_store_contract(store);
-    run_timeline_contract(store);
-    run_message_store_contract(store);
-    run_thought_store_contract(store);
+async fn run_all_contracts(store: &MemoryStore) {
+    run_game_store_contract(store).await;
+    run_timeline_contract(store).await;
+    run_message_store_contract(store).await;
+    run_thought_store_contract(store).await;
 }
 
-fn run_all_sqlite_contracts(store: &SqliteStore) {
-    run_game_store_contract(store);
-    run_timeline_contract(store);
-    run_message_store_contract(store);
-    run_thought_store_contract(store);
+async fn run_all_sqlite_contracts(store: &SqliteStore) {
+    run_game_store_contract(store).await;
+    run_timeline_contract(store).await;
+    run_message_store_contract(store).await;
+    run_thought_store_contract(store).await;
 }
 
-#[test]
-fn memory_store_passes_contracts() {
+async fn run_all_postgres_contracts(store: &PostgresStore) {
+    run_game_store_contract(store).await;
+    run_timeline_contract(store).await;
+    run_message_store_contract(store).await;
+    run_thought_store_contract(store).await;
+}
+
+#[tokio::test]
+async fn memory_store_passes_contracts() {
     let store = MemoryStore::new();
-    run_all_contracts(&store);
+    run_all_contracts(&store).await;
 }
 
-#[test]
-fn sqlite_in_memory_store_passes_contracts() {
+#[tokio::test]
+async fn sqlite_in_memory_store_passes_contracts() {
     let store = SqliteStore::open_in_memory().unwrap();
-    run_all_sqlite_contracts(&store);
+    run_all_sqlite_contracts(&store).await;
 }
 
 fn temp_db_path(tag: &str) -> PathBuf {
@@ -492,8 +535,8 @@ fn cleanup_db(path: &Path) {
     }
 }
 
-#[test]
-fn sqlite_file_persists_across_reopen_and_migrates_once() {
+#[tokio::test]
+async fn sqlite_file_persists_across_reopen_and_migrates_once() {
     let path = temp_db_path("persist");
     let game = game_id(401);
     let seat = SeatId::from_index(0);
@@ -510,24 +553,27 @@ fn sqlite_file_persists_across_reopen_and_migrates_once() {
 
     let expected_event = {
         let store = SqliteStore::open(&path).unwrap();
-        store.save_game(&record).unwrap();
-        store.append_message(&message).unwrap();
-        store.append_thought(&thought).unwrap();
+        store.save_game(&record).await.unwrap();
+        store.append_message(&message).await.unwrap();
+        store.append_thought(&thought).await.unwrap();
         store
             .append(game, NewHistoryEvent::public(now, event.payload.clone()))
+            .await
             .unwrap()
     };
     assert_eq!(expected_event, event);
 
     let reopened = SqliteStore::open(&path).unwrap();
-    assert_eq!(reopened.game_record(game).unwrap(), Some(record));
+    assert_eq!(reopened.game_record(game).await.unwrap(), Some(record));
     let history = reopened
         .history_page(game, &HistoryPageRequest { offset: 0, limit: 10 }, ViewerRole::Public, None)
+        .await
         .unwrap();
     assert_eq!(history.events, vec![event]);
     assert_eq!(
         reopened
             .message_page(game, MessagePageRequest::first(10).unwrap())
+            .await
             .unwrap()
             .messages,
         vec![message]
@@ -535,6 +581,7 @@ fn sqlite_file_persists_across_reopen_and_migrates_once() {
     assert_eq!(
         reopened
             .thought_page(SeatScope::new(game, seat), ThoughtPageRequest::first(10).unwrap())
+            .await
             .unwrap()
             .thoughts,
         vec![thought]
@@ -548,65 +595,71 @@ fn sqlite_file_persists_across_reopen_and_migrates_once() {
     cleanup_db(&path);
 }
 
-#[test]
-fn sqlite_store_failures_are_typed_and_do_not_corrupt_other_tables() {
+#[tokio::test]
+async fn sqlite_store_failures_are_typed_and_do_not_corrupt_other_tables() {
     let path = temp_db_path("failure");
     let game = game_id(501);
     let now = timestamp(1_700_005_000, 5);
     let record = sample_record(game, now, "failure", GameStatus::Running, None);
     let store = SqliteStore::open(&path).unwrap();
-    store.save_game(&record).unwrap();
+    store.save_game(&record).await.unwrap();
 
     let raw = Connection::open(&path).unwrap();
     raw.execute("DROP TABLE messages", []).unwrap();
     drop(raw);
 
-    match store.append_message(&sample_message(game, 1, 0, now)) {
+    match store.append_message(&sample_message(game, 1, 0, now)).await {
         Err(CoreError::Storage(message)) => assert!(message.contains("append message"), "unexpected message: {message}"),
         Ok(()) => panic!("expected a storage error"),
         Err(other) => panic!("expected a storage error, got {other:?}"),
     }
 
-    assert_eq!(store.game_record(game).unwrap(), Some(record));
+    assert_eq!(store.game_record(game).await.unwrap(), Some(record));
     store
         .append(game, NewHistoryEvent::public(now, game_payload("still works")))
+        .await
         .unwrap();
 
     drop(store);
     cleanup_db(&path);
 }
 
-fn concurrent_append_sequences(timeline: Arc<dyn GameTimeline>, game: GameId) -> Vec<u64> {
+async fn concurrent_append_sequences(timeline: Arc<dyn GameTimeline>, game: GameId) -> Vec<u64> {
     let thread_count = 16;
-    let barrier = Arc::new(Barrier::new(thread_count));
+    let barrier = Arc::new(tokio::sync::Barrier::new(thread_count));
     let handles: Vec<_> = (0..thread_count)
         .map(|index| {
             let timeline = timeline.clone();
             let barrier = barrier.clone();
-            std::thread::spawn(move || {
-                barrier.wait();
+            tokio::spawn(async move {
+                barrier.wait().await;
                 timeline
                     .append(
                         game,
                         NewHistoryEvent::public(Utc::now(), game_payload(&format!("event {index}"))),
                     )
+                    .await
                     .unwrap()
                     .seq
                     .raw()
             })
         })
         .collect();
-    handles.into_iter().map(|handle| handle.join().unwrap()).collect()
+    let mut seqs = Vec::with_capacity(handles.len());
+    for handle in handles {
+        seqs.push(handle.await.unwrap());
+    }
+    seqs
 }
 
-#[test]
-fn concurrent_timeline_appends_assign_unique_monotonic_sequences() {
+#[tokio::test]
+async fn concurrent_timeline_appends_assign_unique_monotonic_sequences() {
     let expected: Vec<u64> = (1..=16).collect();
 
     let memory = Arc::new(MemoryStore::new());
     let memory_game = game_id(601);
     let memory_timeline: Arc<dyn GameTimeline> = memory.clone();
-    let mut memory_seqs = concurrent_append_sequences(memory_timeline, memory_game);
+    let mut memory_seqs = concurrent_append_sequences(memory_timeline, memory_game).await;
     memory_seqs.sort_unstable();
     assert_eq!(memory_seqs, expected);
     let memory_history = memory
@@ -616,13 +669,14 @@ fn concurrent_timeline_appends_assign_unique_monotonic_sequences() {
             ViewerRole::Public,
             None,
         )
+        .await
         .unwrap();
     assert_eq!(memory_history.total, 16);
 
     let sqlite = Arc::new(SqliteStore::open_in_memory().unwrap());
     let sqlite_game = game_id(602);
     let sqlite_timeline: Arc<dyn GameTimeline> = sqlite.clone();
-    let mut sqlite_seqs = concurrent_append_sequences(sqlite_timeline, sqlite_game);
+    let mut sqlite_seqs = concurrent_append_sequences(sqlite_timeline, sqlite_game).await;
     sqlite_seqs.sort_unstable();
     assert_eq!(sqlite_seqs, expected);
     let sqlite_history = sqlite
@@ -632,6 +686,77 @@ fn concurrent_timeline_appends_assign_unique_monotonic_sequences() {
             ViewerRole::Public,
             None,
         )
+        .await
         .unwrap();
     assert_eq!(sqlite_history.total, 16);
+}
+
+fn postgres_test_url() -> Option<String> {
+    std::env::var("AGENT_KNIGHTS_TEST_DATABASE_URL")
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+}
+
+#[tokio::test]
+async fn postgres_store_passes_contracts_when_configured() {
+    let Some(url) = postgres_test_url() else {
+        eprintln!("skipping Postgres contract test; set AGENT_KNIGHTS_TEST_DATABASE_URL to run it");
+        return;
+    };
+    let store = PostgresStore::connect(&url).await.unwrap();
+    let admin = sqlx::PgPool::connect(&url).await.unwrap();
+    sqlx::raw_sql("TRUNCATE games, game_actions, timeline_events, messages, thoughts")
+        .execute(&admin)
+        .await
+        .unwrap();
+    drop(admin);
+    run_all_postgres_contracts(&store).await;
+}
+
+#[tokio::test]
+async fn postgres_store_migrations_are_idempotent_and_data_persists_across_reconnect() {
+    let Some(url) = postgres_test_url() else {
+        eprintln!("skipping Postgres reconnect test; set AGENT_KNIGHTS_TEST_DATABASE_URL to run it");
+        return;
+    };
+    let game = game_id(9_901);
+    let now = timestamp(1_700_009_000, 42);
+    let record = sample_record(game, now, "postgres persisted", GameStatus::Running, None);
+    {
+        let store = PostgresStore::connect(&url).await.unwrap();
+        store.save_game(&record).await.unwrap();
+        store
+            .append(game, NewHistoryEvent::public(now, game_payload("postgres event")))
+            .await
+            .unwrap();
+    }
+    let reopened = PostgresStore::connect(&url).await.unwrap();
+    assert_eq!(reopened.game_record(game).await.unwrap(), Some(record));
+    let history = reopened
+        .history_page(game, &HistoryPageRequest { offset: 0, limit: 10 }, ViewerRole::Public, None)
+        .await
+        .unwrap();
+    assert!(history.events.iter().any(|event| event.seq.raw() >= 1));
+}
+
+#[tokio::test]
+async fn postgres_concurrent_timeline_appends_assign_unique_monotonic_sequences() {
+    let Some(url) = postgres_test_url() else {
+        eprintln!("skipping Postgres concurrency test; set AGENT_KNIGHTS_TEST_DATABASE_URL to run it");
+        return;
+    };
+    let store = PostgresStore::connect(&url).await.unwrap();
+    let game = game_id(9_902);
+    let admin = sqlx::PgPool::connect(&url).await.unwrap();
+    sqlx::query("DELETE FROM timeline_events WHERE game_id = $1")
+        .bind(game.to_string())
+        .execute(&admin)
+        .await
+        .unwrap();
+    drop(admin);
+    let store = Arc::new(store);
+    let timeline: Arc<dyn GameTimeline> = store.clone();
+    let mut seqs = concurrent_append_sequences(timeline, game).await;
+    seqs.sort_unstable();
+    assert_eq!(seqs, (1..=16).collect::<Vec<_>>());
 }

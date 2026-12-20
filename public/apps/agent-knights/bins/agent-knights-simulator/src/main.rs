@@ -38,6 +38,8 @@ struct Args {
     token_ttl_seconds: i64,
     #[arg(long, env = "AGENT_KNIGHTS_STORE_PATH")]
     store_path: Option<PathBuf>,
+    #[arg(long, env = "AGENT_KNIGHTS_DATABASE_URL")]
+    database_url: Option<String>,
     #[arg(long, env = "AGENT_KNIGHTS_CARDS_PATH", default_value = "data/cards.json")]
     cards_path: PathBuf,
     #[arg(long, env = "AGENT_KNIGHTS_DEFAULT_MAX_TURNS", default_value_t = DEFAULT_MAX_TURNS)]
@@ -75,8 +77,11 @@ fn simulator_config(args: &Args) -> Result<SimulatorConfig> {
             Duration::seconds(args.token_ttl_seconds),
         ),
         None => {
-            if args.store_path.is_some() {
-                anyhow::bail!("AGENT_KNIGHTS_SIGNING_SECRET is required when AGENT_KNIGHTS_STORE_PATH is set");
+            if args.database_url.is_some() || args.store_path.is_some() {
+                anyhow::bail!(
+                    "AGENT_KNIGHTS_SIGNING_SECRET is required when persistent storage is configured \
+                     (AGENT_KNIGHTS_DATABASE_URL or AGENT_KNIGHTS_STORE_PATH)"
+                );
             }
             eprintln!("warning: AGENT_KNIGHTS_SIGNING_SECRET is unset; using an ephemeral signing secret");
             TokenConfig::ephemeral()
@@ -84,9 +89,10 @@ fn simulator_config(args: &Args) -> Result<SimulatorConfig> {
                 .with_ttl(Duration::seconds(args.token_ttl_seconds))
         }
     };
-    let store = match &args.store_path {
-        Some(path) => StoreConfig::Sqlite(path.clone()),
-        None => StoreConfig::Memory,
+    let store = match (&args.database_url, &args.store_path) {
+        (Some(database_url), _) => StoreConfig::Postgres(database_url.clone()),
+        (None, Some(path)) => StoreConfig::Sqlite(path.clone()),
+        (None, None) => StoreConfig::Memory,
     };
     let message_timeout =
         Duration::milliseconds(i64::try_from(args.message_timeout_ms).context("AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS is too large")?);
@@ -106,7 +112,7 @@ async fn main() -> Result<()> {
     match args.mode {
         RunMode::Server => {
             let config = simulator_config(&args)?;
-            let simulator = Simulator::from_config(config).context("start simulator")?;
+            let simulator = Simulator::from_config(config).await.context("start simulator")?;
             let server = AgentKnightsMcpServer::new(simulator.game_service().clone(), simulator.thought_service().clone());
             let service = server.serve(rmcp::transport::stdio()).await.context("serve MCP over stdio")?;
             let wait_result = service.waiting().await;
@@ -116,7 +122,7 @@ async fn main() -> Result<()> {
         }
         RunMode::Web => {
             let config = simulator_config(&args)?;
-            let simulator = Simulator::from_config(config).context("start simulator")?;
+            let simulator = Simulator::from_config(config).await.context("start simulator")?;
             let games = simulator.game_service().clone();
             let thoughts = simulator.thought_service().clone();
             let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());
@@ -135,7 +141,7 @@ async fn main() -> Result<()> {
         }
         RunMode::All => {
             let config = simulator_config(&args)?;
-            let simulator = Simulator::from_config(config).context("start simulator")?;
+            let simulator = Simulator::from_config(config).await.context("start simulator")?;
             let games = simulator.game_service().clone();
             let thoughts = simulator.thought_service().clone();
             let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());
