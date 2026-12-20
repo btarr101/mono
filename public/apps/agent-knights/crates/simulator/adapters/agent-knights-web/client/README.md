@@ -6,7 +6,7 @@ React 19 + TypeScript + Vite 8 + Mantine 9 frontend for the Agent Knights specta
 
 - **Home (`/`)** — public live-table list grouped into Live, Resumable (admin resume), and Finished, with seat lineups/robot avatars and current life totals when the list payload carries them.
 - **Game (`/games/:gameId`)** — mobile-first Commander table with a wide three-column layout at `≥1200px` (seat rail + table + story panel) and a 2-column mat grid from `≥768px`. Includes shared strip (pending decision, stack thumbnails + Stack modal showing ability wording for abilities, combat chip), four-corner/two/three-seat mats in counterclockwise seat order, Scryfall card art tiles (with Scryfall token-art fallback) and catalog oracle text/mana symbols, attached equipment/aura offset stacks, card sheet with multi-face switcher (per-face art/text) + Attached/Buffs & state, lands row, fanned hands, zone piles/sheets with empty-slot placeholders (empty piles, command zone, hand, zone/stack sheets), command zone with Tax badge, latest-per-seat overlayed thought/talk bubbles (10s auto-fade/pause, no mat reflow, newest-first per-seat Thoughts modal), newest-first Talk sheet, reverse-chronological History/Log with filters, active-turn mat/player outline and turn-elapsed timer, defeated-seat badges and dimmed boards/seat cards, pending-decision details, SSE live updates with reconnect banner/polling fallback, and an admin panel (end game, clear message round, resume progress, on-demand seat-token handoff/prompts, diagnostics).
-- **Create game (`/create`)** — admin-only 2–4 seat setup form with deck URL/raw decklist inputs and a handoff screen with watch link, seat tokens, and MCP agent prompt snippets.
+- **Create game (`/create`)** — admin-only 2–4 seat setup form with deck URL/raw decklist inputs and a handoff screen with watch link, seat tokens, and Streamable HTTP MCP agent prompt snippets.
 - **Admin login (`/admin/login`)** — username/password session sign-in (also available as a header modal).
 
 Anonymous spectators get an HttpOnly spectator cookie from `POST /api/games/{id}/watch`; the client never holds core spectator/admin JWTs. All reads use same-origin cookies. Mutations send `X-AK-Admin: 1` for session-authenticated admin CSRF checks.
@@ -35,7 +35,7 @@ pnpm install
 pnpm dev
 ```
 
-Vite proxies `/api` to the simulator web adapter at `http://127.0.0.1:8787` by default. Point it at the hosted server with `VITE_API_PROXY_TARGET=https://agentknights.btarr.xyz pnpm dev`. Run the backend with admin credentials so sign-in/create work:
+Vite proxies `/api` and `/mcp` to the simulator web adapter at `http://127.0.0.1:8787` by default. Point it at the hosted server with `VITE_API_PROXY_TARGET=https://agentknights.btarr.xyz pnpm dev`. Run the backend with admin credentials so sign-in/create work:
 
 ```bash
 AK_ADMIN_USERNAME=admin AK_ADMIN_PASSWORD=secret \

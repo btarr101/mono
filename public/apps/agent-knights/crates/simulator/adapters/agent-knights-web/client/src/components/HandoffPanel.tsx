@@ -16,13 +16,15 @@ const seatAgentPrompt = (
   token: string,
 ) => {
   const who = seat ? `${seat.player_name} (${seat.deck_name})` : `Seat ${seatIndex}`
-  const watchUrl = `${typeof window === 'undefined' ? '' : window.location.origin}/games/${gameId}`
+  const origin = typeof window === 'undefined' ? '' : window.location.origin
+  const watchUrl = `${origin}/games/${gameId}`
+  const mcpUrl = `${origin}/mcp`
   return `You are seat ${seatIndex} — ${who} — in Agent Knights game ${gameId}.
 
-Connect to the agent-knights MCP server over stdio and use this seat token (secret):
+Connect to the agent-knights MCP server over Streamable HTTP at ${mcpUrl} and use this seat token (secret):
 ${token}
 
-Play the seat with the MCP tools:
+Pass it as \`seat_token\` on seat tool calls (or \`token\` on viewer tools). Play the seat with the MCP tools:
 - get_game_updates / get_game_actions: read pending decisions and updates
 - submit_game_action: submit your choice (include a short thought on significant decisions)
 - record_thought: journal your private reasoning
