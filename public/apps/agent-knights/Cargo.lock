@@ -79,6 +79,7 @@ dependencies = [
  "agent-knights-mtg",
  "agent-knights-thoughts",
  "chrono",
+ "http",
  "rmcp",
  "schemars",
  "serde",

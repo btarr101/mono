@@ -90,6 +90,36 @@ async fn rpc_payload(response: Response) -> Value {
     }
 }
 
+async fn assert_admin_denied(response: Response) {
+    let payload = rpc_payload(response).await;
+    let text = payload.to_string();
+    assert!(
+        text.contains("admin API key"),
+        "expected admin API key rejection, got: {text}"
+    );
+}
+
+async fn post_mcp_call(client: &Client, url: &str, session_id: &str, body: &Value, auth: Option<&str>) -> Response {
+    let mut request = client
+        .post(url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .header("Mcp-Session-Id", session_id);
+    if let Some(auth) = auth {
+        request = request.header("Authorization", auth);
+    }
+    request.json(body).send().await.unwrap()
+}
+
+fn tool_call_body(name: &str, arguments: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "tools/call",
+        "params": {"name": name, "arguments": arguments}
+    })
+}
+
 struct HttpMcp {
     client: Client,
     url: String,
@@ -179,51 +209,100 @@ impl HttpMcp {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn mcp_endpoint_requires_bearer_api_key() {
+async fn admin_mcp_tools_require_bearer_api_key() {
     let server = WebServer::start().await;
     let url = format!("{}/mcp", server.base);
     let client = Client::new();
-    let body = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2025-06-18",
-            "capabilities": {},
-            "clientInfo": {"name": "auth-test", "version": "0.1.0"}
-        }
-    });
-    let missing = client
+    let initialize = client
         .post(&url)
         .header("Content-Type", "application/json")
         .header("Accept", "application/json, text/event-stream")
-        .json(&body)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "auth-test", "version": "0.1.0"}
+            }
+        }))
         .send()
         .await
         .unwrap();
-    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+    assert!(initialize.status().is_success());
+    let session_id = initialize
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|value| value.to_str().ok())
+        .expect("initialize must return a session id")
+        .to_owned();
+    let _ = rpc_payload(initialize).await;
+    let initialized = client
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .header("Mcp-Session-Id", &session_id)
+        .body(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(initialized.status(), StatusCode::ACCEPTED);
 
-    let wrong = client
-        .post(&url)
-        .header("Authorization", "Bearer wrong-key")
-        .header("Content-Type", "application/json")
-        .header("Accept", "application/json, text/event-stream")
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+    // Non-admin tools do not need the bearer key.
+    let public = post_mcp_call(&client, &url, &session_id, &tool_call_body("list_games", json!({})), None).await;
+    assert!(public.status().is_success());
+    let _ = rpc_payload(public).await;
 
-    let ok = client
-        .post(&url)
-        .header("Authorization", format!("Bearer {MCP_API_KEY}"))
-        .header("Content-Type", "application/json")
-        .header("Accept", "application/json, text/event-stream")
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    assert!(ok.status().is_success());
+    // Admin tools require the bearer key.
+    let missing = post_mcp_call(
+        &client,
+        &url,
+        &session_id,
+        &tool_call_body("create_game", json!({"decks": [DECK, DECK]})),
+        None,
+    )
+    .await;
+    assert_admin_denied(missing).await;
+    let resume_missing = post_mcp_call(
+        &client,
+        &url,
+        &session_id,
+        &tool_call_body("resume_game", json!({"game_id": "00000000-0000-0000-0000-000000000000"})),
+        None,
+    )
+    .await;
+    assert_admin_denied(resume_missing).await;
+    let wrong = post_mcp_call(
+        &client,
+        &url,
+        &session_id,
+        &tool_call_body("create_game", json!({"decks": [DECK, DECK]})),
+        Some("Bearer wrong-key"),
+    )
+    .await;
+    assert_admin_denied(wrong).await;
+
+    let auth = format!("Bearer {MCP_API_KEY}");
+    let authorized = post_mcp_call(
+        &client,
+        &url,
+        &session_id,
+        &tool_call_body(
+            "create_game",
+            json!({
+                "decks": [DECK, DECK],
+                "player_names": ["Alice", "Bob"],
+                "table_talk": "off",
+                "max_turns": 2
+            }),
+        ),
+        Some(&auth),
+    )
+    .await;
+    assert!(authorized.status().is_success());
+    let created = rpc_payload(authorized).await;
+    assert!(created.get("error").is_none(), "create_game failed: {created}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

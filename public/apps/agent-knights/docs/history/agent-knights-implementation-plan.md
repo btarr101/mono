@@ -503,7 +503,7 @@ P9 deployment follow-up (landed on the P10 branch):
 
 P9.6 MCP HTTP auth gate (landed on the p9.6/auth branch):
 
-- `web`/`all` modes require `AGENT_KNIGHTS_MCP_API_KEY` (`--mcp-api-key`) and wrap the Streamable HTTP `/mcp` route in bearer-token middleware (constant-time comparison, 401 on missing/invalid token). Local stdio MCP remains unauthenticated; per-tool game tokens are unchanged. Deployment threads `AGENT_KNIGHTS_MCP_API_KEY` through the prod environment secret, Ansible `.env`, and the service `.env`.
+- `web`/`all` modes require `AGENT_KNIGHTS_MCP_API_KEY` (`--mcp-api-key`). Admin MCP tools (`create_game`, `resume_game`, `get_resume_status`) take an `AdminAuthContext` extractor that reads the Streamable HTTP request's `Authorization: Bearer <key>` (constant-time compare) and rejects missing/invalid keys; non-admin tools and local stdio callers are unaffected. The admin check lives in the MCP adapter tool handlers rather than transport/CLI string matching, so new admin tools opt in explicitly via the same extractor. Deployment threads `AGENT_KNIGHTS_MCP_API_KEY` through the prod environment secret, Ansible `.env`, and the service `.env`.
 
 P9.5 hosted Postgres store (landed on the p9.5 branch):
 

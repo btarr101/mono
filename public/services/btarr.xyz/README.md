@@ -43,10 +43,11 @@ Nginx uses the wildcard `*.btarr.xyz` Let's Encrypt certificate. The
   and `/opt/agent_knights/.env`. `web` mode serves the embedded React UI,
   HTTP/SSE API, and MCP Streamable HTTP endpoint at `/mcp` without requiring an
   MCP stdio client; `all` mode would exit under systemd because stdin is
-  `/dev/null`. Off-box seat agents connect to
-  `https://agentknights.btarr.xyz/mcp` with
-  `Authorization: Bearer <AGENT_KNIGHTS_MCP_API_KEY>`; `/mcp` rejects missing or
-  invalid bearer tokens.
+  `/dev/null`. Off-box agents connect to
+  `https://agentknights.btarr.xyz/mcp`. Admin MCP tools (`create_game`,
+  `resume_game`, `get_resume_status`) require
+  `Authorization: Bearer <AGENT_KNIGHTS_MCP_API_KEY>`; seat/public tools use the
+  normal per-game tokens without the shared bearer header.
 - State is split between Postgres and `/opt/agent_knights/data/`:
     - Postgres database `agent_knights` (role `agent_knights` on `127.0.0.1:5432`) — persisted games, action logs, histories, thoughts, messages; selected via `DATABASE_URL`
     - `cards.json` — Scryfall oracle catalog (~203 MB); synced daily by cron and
