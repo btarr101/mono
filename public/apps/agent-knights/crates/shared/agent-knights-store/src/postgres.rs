@@ -7,8 +7,11 @@ use agent_knights_core::{
     ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtStore, TimelineSeq, ViewerRole, pagination::next_offset,
 };
 use chrono::Utc;
-use parking_lot::Mutex;
-use postgres::{Client, NoTls, Row};
+use postgres::{Client, Config, NoTls, Row};
+use r2d2_postgres::{
+    PostgresConnectionManager,
+    r2d2::{Pool, PooledConnection},
+};
 
 use crate::{
     common::{
@@ -26,16 +29,40 @@ const MIGRATION_0003: &str = include_str!("../migrations/postgres/0003_action_si
 
 /// Arbitrary stable key (`"akni"` in ASCII) for the schema migration advisory lock.
 const MIGRATION_LOCK_KEY: i64 = 0x616b_6e69;
+/// Default number of pooled Postgres connections for the simulator process.
+const DEFAULT_MAX_CONNECTIONS: u32 = 8;
+
+type PostgresPool = Pool<PostgresConnectionManager<NoTls>>;
 
 pub struct PostgresStore {
-    conn: Mutex<Client>,
+    pool: PostgresPool,
 }
 
 impl PostgresStore {
     pub fn connect(database_url: &str) -> Result<Self, CoreError> {
-        let mut conn = Client::connect(database_url, NoTls).map_err(|error| storage_error("connect postgres store", error))?;
-        apply_postgres_migrations(&mut conn)?;
-        Ok(Self { conn: Mutex::new(conn) })
+        Self::connect_with_max_connections(database_url, DEFAULT_MAX_CONNECTIONS)
+    }
+
+    pub fn connect_with_max_connections(database_url: &str, max_connections: u32) -> Result<Self, CoreError> {
+        let config: Config = database_url
+            .parse()
+            .map_err(|error| storage_error("parse postgres database url", error))?;
+        let manager = PostgresConnectionManager::new(config, NoTls);
+        let pool = Pool::builder()
+            .max_size(max_connections)
+            .build(manager)
+            .map_err(|error| storage_error("build postgres connection pool", error))?;
+        {
+            let mut conn = pool.get().map_err(|error| storage_error("get postgres connection", error))?;
+            apply_postgres_migrations(&mut conn)?;
+        }
+        Ok(Self { pool })
+    }
+
+    fn connection(&self) -> Result<PooledConnection<PostgresConnectionManager<NoTls>>, CoreError> {
+        self.pool
+            .get()
+            .map_err(|error| storage_error("checkout postgres connection", error))
     }
 }
 
@@ -140,7 +167,7 @@ impl GameStore for PostgresStore {
             .map_err(|error| storage_error("serialize game metadata", error))?;
         let setup_json = serde_json::to_string(&GameSetupDto::from(&record.setup))
             .map_err(|error| storage_error("serialize game setup", error))?;
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         conn.execute(
             "INSERT INTO games (game_id, created_at, metadata_json, setup_json) VALUES ($1, $2, $3, $4)
              ON CONFLICT(game_id) DO UPDATE SET
@@ -161,7 +188,7 @@ impl GameStore for PostgresStore {
     fn update_game_metadata(&self, metadata: &GameMetadata) -> Result<(), CoreError> {
         let metadata_json = serde_json::to_string(&GameMetadataDto::from(metadata))
             .map_err(|error| storage_error("serialize game metadata", error))?;
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         let changed = conn
             .execute(
                 "UPDATE games SET metadata_json = $1 WHERE game_id = $2",
@@ -177,7 +204,7 @@ impl GameStore for PostgresStore {
     fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError> {
         let payload_json = serde_json::to_string(&GameActionPayloadDto::from(&action.payload))
             .map_err(|error| storage_error("serialize game action payload", error))?;
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         conn.execute(
             "INSERT INTO game_actions (game_id, action_id, seat, payload_json, committed_at, simulator_revision, priority_prompt_policy)
              VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -196,7 +223,7 @@ impl GameStore for PostgresStore {
     }
 
     fn game_actions(&self, game_id: GameId) -> Result<Vec<CommittedGameAction>, CoreError> {
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         let rows = conn
             .query(
                 "SELECT game_id, action_id, seat, payload_json, committed_at, simulator_revision, priority_prompt_policy
@@ -247,7 +274,7 @@ impl GameStore for PostgresStore {
     }
 
     fn remove_game_action(&self, game_id: GameId, action_id: agent_knights_core::GameActionId) -> Result<(), CoreError> {
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         conn.execute(
             "DELETE FROM game_actions WHERE game_id = $1 AND action_id = $2",
             &[&game_id.to_string(), &action_id.to_string()],
@@ -257,7 +284,7 @@ impl GameStore for PostgresStore {
     }
 
     fn game_record(&self, game_id: GameId) -> Result<Option<GameRecord>, CoreError> {
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         let row = conn
             .query_opt(
                 "SELECT metadata_json, setup_json FROM games WHERE game_id = $1",
@@ -281,7 +308,7 @@ impl GameStore for PostgresStore {
 
     fn games_page(&self, page: ListGamesRequest) -> Result<GameListPage, CoreError> {
         let page = ListGamesRequest::new(page.offset, page.limit)?;
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         let total: i64 = conn
             .query_one("SELECT COUNT(*) FROM games", &[])
             .map_err(|error| storage_error("count games", error))?
@@ -333,7 +360,7 @@ impl GameTimeline for PostgresStore {
             ),
         };
 
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         let mut tx = conn
             .transaction()
             .map_err(|error| storage_error("begin timeline append", error))?;
@@ -384,7 +411,7 @@ impl GameTimeline for PostgresStore {
         let page = HistoryPageRequest::new(page.offset, page.limit)?;
         let (visibility_filter, seat_filter) = visibility_clause(role, viewer_seat)?;
         let game_id_text = game_id.to_string();
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         let count_sql = format!("SELECT COUNT(*) FROM timeline_events WHERE game_id = $1{visibility_filter}");
         let total: i64 = match seat_filter {
             Some(seat) => conn.query_one(&count_sql, &[&game_id_text, &seat]),
@@ -428,7 +455,7 @@ impl GameTimeline for PostgresStore {
     }
 
     fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError> {
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         let max_id: Option<i64> = conn
             .query_one(
                 "SELECT MAX(thought_id)::bigint FROM timeline_events
@@ -451,7 +478,7 @@ impl GameTimeline for PostgresStore {
         let limit = to_usize_i64(page.limit, "thought page limit")?
             .checked_add(1)
             .ok_or_else(|| storage_error("thought page", "limit overflow"))?;
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         let rows = conn
             .query(
                 "SELECT payload_json FROM timeline_events
@@ -481,7 +508,7 @@ impl GameTimeline for PostgresStore {
     }
 
     fn remove_events_after(&self, game_id: GameId, cutoff: chrono::DateTime<Utc>) -> Result<usize, CoreError> {
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         let cutoff = format_timestamp(cutoff);
         let game_id_text = game_id.to_string();
         let events = conn
@@ -502,7 +529,7 @@ impl GameTimeline for PostgresStore {
 
 impl MessageStore for PostgresStore {
     fn append_message(&self, message: &GameMessage) -> Result<(), CoreError> {
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         conn.execute(
             "INSERT INTO messages (game_id, message_id, seat, player_name, text, round, turn, phase, created_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
@@ -523,7 +550,7 @@ impl MessageStore for PostgresStore {
     }
 
     fn messages_for_game(&self, game_id: GameId) -> Result<Vec<GameMessage>, CoreError> {
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         let rows = conn
             .query(
                 "SELECT message_id, game_id, seat, player_name, text, round, turn, phase, created_at
@@ -540,7 +567,7 @@ impl MessageStore for PostgresStore {
         let limit = to_usize_i64(page.limit, "message page limit")?
             .checked_add(1)
             .ok_or_else(|| storage_error("message page", "limit overflow"))?;
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         let rows = conn
             .query(
                 "SELECT message_id, game_id, seat, player_name, text, round, turn, phase, created_at
@@ -571,7 +598,7 @@ impl MessageStore for PostgresStore {
 
 impl ThoughtStore for PostgresStore {
     fn append_thought(&self, thought: &Thought) -> Result<(), CoreError> {
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         conn.execute(
             "INSERT INTO thoughts (game_id, seat, thought_id, text, created_at) VALUES ($1, $2, $3, $4, $5)",
             &[
@@ -592,7 +619,7 @@ impl ThoughtStore for PostgresStore {
         let limit = to_usize_i64(page.limit, "thought page limit")?
             .checked_add(1)
             .ok_or_else(|| storage_error("thought page", "limit overflow"))?;
-        let mut conn = self.conn.lock();
+        let mut conn = self.connection()?;
         let rows = conn
             .query(
                 "SELECT game_id, seat, thought_id, text, created_at
