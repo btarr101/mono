@@ -11,7 +11,7 @@ Package name is `agent-knights-simulator-cli`; the executable target is `agent-k
 - `all`: runs **both** transports on one shared in-process `Simulator`: MCP over stdio plus the HTTP server (web adapter and MCP Streamable HTTP at `/mcp`) on `--web-addr`, all using the same `GameService`/`ThoughtService`, so games created from the browser are immediately playable by seat agents over MCP (and browser spectators see the same live Ironsmith state, thoughts, messages, and admin actions). Diagnostics go to stderr; HTTP errors from the web task end the process.
 - `sync-cards`: downloads Scryfall oracle cards to the configured cards path.
 
-MCP tool results are TOON-encoded (Token-Oriented Object Notation) by the adapter; the JSON-RPC envelope and tool arguments stay JSON. `create_game` and ready resume responses include a short `ak1.` `seat_handle` per seat (accepted as `seat_token`; `game_id` is optional with a handle) alongside the full seat JWTs.
+MCP tool results are TOON-encoded (Token-Oriented Object Notation) by the adapter; the JSON-RPC envelope and tool arguments stay JSON. Ready creation (`get_create_status`) and resume responses include a short `ak1.` `seat_handle` per seat (accepted as `seat_token`; `game_id` is optional with a handle) alongside the full seat JWTs.
 
 ## Running MCP + browser together
 
@@ -43,7 +43,7 @@ Flags override environment variables (`.env` is also loaded when present):
 | `--mcp-allowed-hosts`  | `AGENT_KNIGHTS_MCP_ALLOWED_HOSTS`  | `localhost,127.0.0.1,::1,agentknights.btarr.xyz` (comma-separated Host allowlist for `/mcp`)                  |
 | `--mcp-api-key`        | `AGENT_KNIGHTS_MCP_API_KEY`        | unset → required for `web`/`all` modes; admin MCP tools require `Authorization: Bearer <key>`                 |
 
-Admin MCP tools (`create_game`, `resume_game`, `get_resume_status`) require `Authorization: Bearer <AGENT_KNIGHTS_MCP_API_KEY>` on Streamable HTTP requests; `web`/`all` modes refuse to start without the configured key. Non-admin tools do not require the shared key (they keep the existing per-game token rules), and local stdio transports treat admin calls as trusted local callers. Every seat-tool call passes `seat_token` (and `game_id`); viewer tool calls pass an optional `token` (or omit it for the public view).
+Admin MCP tools (`create_game`, `get_create_status`, `resume_game`, `get_resume_status`) require `Authorization: Bearer <AGENT_KNIGHTS_MCP_API_KEY>` on Streamable HTTP requests; `web`/`all` modes refuse to start without the configured key. Non-admin tools do not require the shared key (they keep the existing per-game token rules), and local stdio transports treat admin calls as trusted local callers. Every seat-tool call passes `seat_token` (and `game_id`); viewer tool calls pass an optional `token` (or omit it for the public view).
 
 Persistent storage selection is `--database-url` (Postgres) > `--store-path` (SQLite) > in-memory. With a persistent store and an explicit signing secret, tokens stay valid across restarts. After a restart, `list_games`/`get_game` show persisted games, and `resume_game` starts restoring a `Running` game (or a pre-fix aborted game recoverable from a trailing engine-rejected response) in the background by replaying its committed action log under the matching simulator revision profile to the pending decision; it returns progress immediately (`state`, `phase`, `replayed_actions`/`total_actions`, `progress_percent`) and `get_resume_status` polls it (with fresh tokens once ready). Without a configured signing secret, the ephemeral secret changes on restart and old tokens are rejected (so the CLI refuses a persistent store without a secret). Message rounds, their timers, and the update log are intentionally dropped on restart; clients resync via state/history/updates, and pre-restart update cursors bootstrap-resync automatically.
 
@@ -86,18 +86,18 @@ Persistent storage selection is `--database-url` (Postgres) > `--store-path` (SQ
 
     The `public/apps/agent-knights/data/` directory is gitignored; put your `cards.json` there (or symlink an existing catalog). A store path requires `AGENT_KNIGHTS_SIGNING_SECRET`; the checked-in local-dev value above is fine for local play (replace it with a real secret for any shared deployment). Use `all` (above) so the browser UI and the MCP agents share the same live games; switch back to `server` if you want MCP-only with no HTTP port.
 
-3. Allow-list the 15 `agent-knights` MCP tools in Zed's tool permissions so autonomous subagents can call `get_game_updates` / `submit_game_action` without per-call approval.
+3. Allow-list the 16 `agent-knights` MCP tools in Zed's tool permissions so autonomous subagents can call `get_game_updates` / `submit_game_action` without per-call approval.
 
 4. In a parent agent thread:
-    - Call `create_game` with 2–4 decks. Keep the returned `admin_token` and `spectator_token` in the parent; never put them in shared instructions or subagent prompts. `create_game` also accepts optional `greetings` (one opening message per seat), `silent_seats` (seat indices that auto-pass message priority and are never woken for it), and `table_talk` (`off | turn_start | round_boundary | significant_event`; defaults to `round_boundary`).
+    - Call `create_game` with 2–4 decks; it returns immediately with `game_id` and creation progress. Poll `get_create_status` with that `game_id` until `state` is `ready` for the metadata, `seat_tokens`, `seat_handles`, `spectator_token`, and `admin_token` (`creating` responses keep progress in `phase`/`progress_percent`; `failed` puts the error in `message`). Keep the `admin_token` and `spectator_token` in the parent; never put them in shared instructions or subagent prompts. `create_game` also accepts optional `greetings` (one opening message per seat), `silent_seats` (seat indices that auto-pass message priority and are never woken for it), and `table_talk` (`off | turn_start | round_boundary | significant_event`; defaults to `round_boundary`).
     - Spawn one subagent per seat. Each seat should get the `seat-agent` MCP prompt (listed in `prompts/list`) and its own `(game_id, seat_token)`. Because all agents share one stdio server, every seat-tool call passes `seat_token` explicitly and viewer tools pass `token` for seat-filtered state/history/messages.
     - The parent keeps the admin/spectator token for observer views; both see full state/history, while public calls and seat tokens stay filtered.
     - Keep `message_timeout_ms` short when table talk is enabled (default 10s per responder) so a quiet table does not stall conversation windows.
 
 5. Manual smoke checklist (run in Zed before a recorded session):
-    - `tools/list` exposes exactly the 15 v1 tools (including `resume_game` and `get_resume_status`); `prompts/list` includes `seat-agent`.
+    - `tools/list` exposes exactly the 16 v1 tools (including `get_create_status`, `resume_game`, and `get_resume_status`); `prompts/list` includes `seat-agent`.
     - `initialize` returns server instructions covering the update loop, round/turn, thoughts, mana auto-pay, and bound tokens.
-    - `create_game` returns 4 seat tokens, 4 short `seat_handles`, one spectator token, and one admin token.
+    - `create_game` returns a `game_id` immediately; polling `get_create_status` until `ready` returns 4 seat tokens, 4 short `seat_handles`, one spectator token, and one admin token.
     - Each subagent can only read its own seat state and submit its own pending actions; cross-seat/cross-game tokens fail.
     - A message round advances in seat order (skipping silent seats) and a non-responding seat auto-passes at its deadline; server-opened table-talk windows appear as `message_priority` updates and `message_pending` in `get_game_actions`.
     - Public history advances during a turn (live engine events), not only after turn completion.

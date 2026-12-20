@@ -1,10 +1,11 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { FormEvent } from 'react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { apiErrorMessage } from '../api/client'
-import { createGame } from '../api/games'
-import type { CreateGameResponse, TableTalkModeRequest } from '../api/types'
+import { createGame, fetchCreateStatus } from '../api/games'
+import type { CreatePhase, TableTalkModeRequest } from '../api/types'
 import { seatAvatar, seatNames } from '../brand'
 import { HandoffPanel } from '../components/HandoffPanel'
 import { useAuthMe } from '../hooks/useAuth'
@@ -22,8 +23,22 @@ const initialSeats = (): SeatDraft[] =>
     deckName: '',
   }))
 
+const createPhases: Array<{ phase: CreatePhase; label: string }> = [
+  { phase: 'resolving_decks', label: 'Resolving decks' },
+  { phase: 'loading_cards', label: 'Loading cards' },
+  { phase: 'validating_decks', label: 'Validating decks' },
+  { phase: 'starting_engine', label: 'Starting engine' },
+  { phase: 'ready', label: 'Ready' },
+]
+
+const phaseIndex = (phase: CreatePhase) => {
+  const index = createPhases.findIndex(candidate => candidate.phase === phase)
+  return index === -1 ? 0 : index
+}
+
 export const CreateGamePage = () => {
   const authQuery = useAuthMe()
+  const queryClient = useQueryClient()
   const isAdmin = authQuery.data?.admin ?? false
 
   const [seatCount, setSeatCount] = useState(4)
@@ -34,7 +49,16 @@ export const CreateGamePage = () => {
   const [baseSeed, setBaseSeed] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [created, setCreated] = useState<CreateGameResponse | null>(null)
+  const [creatingGameId, setCreatingGameId] = useState<string | null>(null)
+
+  const creationQuery = useQuery({
+    queryKey: ['creation', creatingGameId],
+    queryFn: () => fetchCreateStatus(creatingGameId ?? ''),
+    enabled: Boolean(creatingGameId),
+    retry: false,
+    refetchInterval: result => (result.state.data?.state === 'creating' ? 500 : false),
+  })
+  const creation = creationQuery.data ?? null
 
   const updateSeat = (index: number, patch: Partial<SeatDraft>) => {
     setSeats(previous =>
@@ -75,8 +99,9 @@ export const CreateGamePage = () => {
     const haveDeckNames = deckNames.every(name => name.length > 0)
 
     setSubmitting(true)
+    setError(null)
     try {
-      const response = await createGame({
+      const started = await createGame({
         decks: activeSeats.map(seat => seat.deckInput),
         player_names: activeSeats.map(seat => seat.playerName.trim()),
         deck_names: haveDeckNames ? deckNames : undefined,
@@ -85,7 +110,8 @@ export const CreateGamePage = () => {
         max_turns: maxTurnsNumber,
         base_seed: seedNumber,
       })
-      setCreated(response)
+      queryClient.setQueryData(['creation', started.game_id], started)
+      setCreatingGameId(started.game_id)
     } catch (caught) {
       setError(await apiErrorMessage(caught))
     } finally {
@@ -120,32 +146,89 @@ export const CreateGamePage = () => {
     )
   }
 
-  if (created) {
-    const watchUrl =
-      typeof window === 'undefined'
-        ? `/games/${created.game_id}`
-        : `${window.location.origin}/games/${created.game_id}`
+  if (creatingGameId) {
+    if (creation?.state === 'ready' && creation.metadata && creation.seat_tokens) {
+      const watchUrl =
+        typeof window === 'undefined'
+          ? `/games/${creation.game_id}`
+          : `${window.location.origin}/games/${creation.game_id}`
+      return (
+        <div className="create-wrap">
+          <div className="page-head">
+            <h1>Game created</h1>
+            <p>Hand the seat tokens to the agents, then open the public table.</p>
+          </div>
+          <div className="create-card handoff">
+            <HandoffPanel
+              showPrompts
+              gameId={creation.game_id}
+              seats={creation.metadata.seats}
+              seatTokens={creation.seat_tokens}
+              watchUrl={watchUrl}
+            />
+            <div className="admin-row" style={{ marginTop: 8 }}>
+              <Link className="btn primary" to={`/games/${creation.game_id}`}>
+                Open live table
+              </Link>
+              <button className="btn" type="button" onClick={() => setCreatingGameId(null)}>
+                Create another game
+              </button>
+              <Link className="btn" to="/">
+                Live tables
+              </Link>
+            </div>
+          </div>
+        </div>
+      )
+    }
+
+    const failed = creation?.state === 'failed'
+    const currentPhase = creation ? phaseIndex(creation.phase) : 0
     return (
       <div className="create-wrap">
         <div className="page-head">
-          <h1>Game created</h1>
-          <p>Hand the seat tokens to the agents, then open the public table.</p>
+          <h1>{failed ? 'Could not create game' : 'Creating game'}</h1>
+          <p>
+            {failed
+              ? 'Fix the deck inputs and try again.'
+              : 'Resolving decks and loading cards in the background. Progress updates automatically.'}
+          </p>
         </div>
-        <div className="create-card handoff">
-          <HandoffPanel
-            showPrompts
-            gameId={created.game_id}
-            seats={created.metadata.seats}
-            seatTokens={created.seat_tokens}
-            watchUrl={watchUrl}
-          />
-          <div className="admin-row" style={{ marginTop: 8 }}>
-            <Link className="btn primary" to={`/games/${created.game_id}`}>
-              Open live table
-            </Link>
-            <button className="btn" type="button" onClick={() => setCreated(null)}>
-              Create another game
-            </button>
+        <div className="create-card">
+          <p>
+            {failed
+              ? 'Creation failed.'
+              : `${createPhases[currentPhase]?.label ?? 'Starting'} — ${creation?.progress_percent ?? 0}%`}
+          </p>
+          <div className="progress">
+            <i style={{ width: `${creation?.progress_percent ?? 0}%` }} />
+          </div>
+          <div className="admin-row">
+            {createPhases.map((step, index) => (
+              <span
+                className="pill"
+                key={step.phase}
+                style={{ color: !failed && index === currentPhase ? 'var(--accent)' : undefined }}
+              >
+                {step.label}
+              </span>
+            ))}
+            {failed && (
+              <span className="pill" style={{ color: '#ff9a9d' }}>
+                Failed
+              </span>
+            )}
+          </div>
+          {creation?.message && <div className="create-error">{creation.message}</div>}
+          {creationQuery.error && (
+            <div className="create-error">Could not read creation progress.</div>
+          )}
+          <div className="admin-row" style={{ marginTop: 12 }}>
+            {failed && (
+              <button className="btn" type="button" onClick={() => setCreatingGameId(null)}>
+                Back to form
+              </button>
+            )}
             <Link className="btn" to="/">
               Live tables
             </Link>

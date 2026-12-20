@@ -1,7 +1,7 @@
 import { api } from './client'
 import type {
   CreateGameRequest,
-  CreateGameResponse,
+  CreateGameStatus,
   GameDetail,
   GameListPage,
   GameStateView,
@@ -33,7 +33,10 @@ export const fetchGameMessages = (gameId: string, after?: number, limit = 200) =
     .json<MessagePage>()
 
 export const createGame = (body: CreateGameRequest) =>
-  api.post('games', { json: body }).json<CreateGameResponse>()
+  api.post('games', { json: body }).json<CreateGameStatus>()
+
+export const fetchCreateStatus = (gameId: string) =>
+  api.get(`games/${gameId}/creation`).json<CreateGameStatus>()
 
 export const endGame = (gameId: string) =>
   api.post(`games/${gameId}/admin/end`).json<{ ok: boolean }>()

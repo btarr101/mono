@@ -136,6 +136,23 @@ impl McpClient {
         result
     }
 
+    pub fn create_game_wait(&mut self, arguments: Value) -> Value {
+        let started = self.call("create_game", arguments);
+        let game_id = started["game_id"].as_str().expect("create game_id").to_owned();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let status = self.call("get_create_status", json!({ "game_id": game_id }));
+            match status["state"].as_str().unwrap_or("") {
+                "ready" => return status,
+                "failed" => panic!("create failed: {status}"),
+                "creating" => {}
+                other => panic!("unexpected create state {other}: {status}"),
+            }
+            assert!(Instant::now() < deadline, "create timed out: {status}");
+            sleep(Duration::from_millis(10));
+        }
+    }
+
     pub fn call(&mut self, name: &str, arguments: Value) -> Value {
         let result = self.request("tools/call", Some(json!({"name": name, "arguments": arguments})));
         let content = &result["content"];

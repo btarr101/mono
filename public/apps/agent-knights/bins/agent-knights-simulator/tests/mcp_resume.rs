@@ -51,16 +51,13 @@ fn mcp_process_resumes_persisted_game_across_restart() {
     let mut client = McpClient::start_in(dir.clone());
     client.initialize();
 
-    let created = client.call(
-        "create_game",
-        json!({
-            "decks": [DECK, DECK],
-            "player_names": ["Alice", "Bob"],
-            "base_seed": 7,
-            "max_turns": 2,
-            "message_timeout_ms": 30000
-        }),
-    );
+    let created = client.create_game_wait(json!({
+        "decks": [DECK, DECK],
+        "player_names": ["Alice", "Bob"],
+        "base_seed": 7,
+        "max_turns": 2,
+        "message_timeout_ms": 30000
+    }));
     let game_id = created["game_id"].as_str().unwrap().to_owned();
     let tokens: Vec<String> = created["seat_tokens"]
         .as_array()

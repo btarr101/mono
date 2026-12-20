@@ -9,11 +9,14 @@ use agent_knights_core::{
     SeatToken, SimulatorRevision, SpectatorToken, TableTalkMode, Token, TokenClaims, TokenSigner,
     pagination::{MAX_PAGE_LIMIT, next_offset},
 };
-use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, EngineSetup, ReplayAction, prepare_engine_setup};
+use agent_knights_mtg::{
+    CardCatalog, DeckImporter, EngineDriver, EngineSetup, ReplayAction, prepare_engine_setup, prepare_engine_setup_with_progress,
+};
 use chrono::{Duration, Utc};
 use parking_lot::RwLock;
 
 use crate::{
+    create::{CreateJob, CreatePhase, CreateState, CreateStatus},
     error::{GameError, GameResult},
     game::{Game, ReplayProgressCallback},
     handle::GameHandle,
@@ -62,6 +65,7 @@ pub struct GameService {
 struct ServiceInner {
     config: GameServiceConfig,
     games: RwLock<HashMap<GameId, Arc<Game>>>,
+    creates: RwLock<HashMap<GameId, Arc<CreateJob>>>,
     resumes: RwLock<HashMap<GameId, Arc<ResumeJob>>>,
 }
 
@@ -71,12 +75,61 @@ impl GameService {
             inner: Arc::new(ServiceInner {
                 config,
                 games: RwLock::new(HashMap::new()),
+                creates: RwLock::new(HashMap::new()),
                 resumes: RwLock::new(HashMap::new()),
             }),
         }
     }
 
     pub async fn create_game(&self, setup: GameSetup) -> GameResult<CreatedGame> {
+        let game_id = GameId::new();
+        self.create_game_inner(game_id, setup, None).await
+    }
+
+    /// Start creating a game in the background and return its progress
+    /// immediately. Poll with `create_status`; once ready the snapshot carries
+    /// the created game metadata and fresh tokens.
+    pub async fn start_create_game(&self, setup: GameSetup) -> GameResult<CreateStatus> {
+        let game_id = GameId::new();
+        let job = Arc::new(CreateJob::new(game_id));
+        self.inner.creates.write().insert(game_id, job.clone());
+        let service = self.clone();
+        let job_task = job.clone();
+        tokio::spawn(async move {
+            match service.create_game_inner(game_id, setup, Some(&job_task)).await {
+                Ok(created) => job_task.mark_ready(created),
+                Err(error) => job_task.mark_failed(error.to_string()),
+            }
+        });
+        Ok(job.snapshot())
+    }
+
+    /// Report creation progress for an in-flight or finished creation job,
+    /// falling back to a live game if the job is no longer tracked.
+    pub async fn create_status(&self, game_id: GameId) -> GameResult<CreateStatus> {
+        if let Some(job) = self.inner.creates.read().get(&game_id).cloned() {
+            return Ok(job.snapshot());
+        }
+        let Some(created) = self.live_created_game(game_id).await? else {
+            return Err(CoreError::GameNotFound(game_id).into());
+        };
+        Ok(CreateStatus {
+            game_id,
+            state: CreateState::Ready,
+            phase: CreatePhase::Ready,
+            progress_percent: 100,
+            message: None,
+            updated_at: Utc::now(),
+            created: Some(created),
+        })
+    }
+
+    async fn create_game_inner(
+        &self,
+        game_id: GameId,
+        setup: GameSetup,
+        job: Option<&Arc<CreateJob>>,
+    ) -> GameResult<CreatedGame> {
         let mut setup = setup;
         if setup.priority_prompt_policy.is_none() {
             setup.priority_prompt_policy = Some(PriorityPromptPolicy::CURRENT);
@@ -84,14 +137,23 @@ impl GameService {
         if setup.simulator_revision.is_none() {
             setup.simulator_revision = Some(SimulatorRevision::CURRENT);
         }
-        let mut engine_setup = prepare_engine_setup(&self.inner.config.catalog, &self.inner.config.importer, &setup).await?;
+        let progress_job = job.cloned();
+        let mut engine_setup =
+            prepare_engine_setup_with_progress(&self.inner.config.catalog, &self.inner.config.importer, &setup, |progress| {
+                if let Some(job) = &progress_job {
+                    job.apply_setup_progress(progress);
+                }
+            })
+            .await?;
         engine_setup.max_turns = setup.max_turns.unwrap_or(self.inner.config.default_max_turns).max(1);
         let priority_prompt_policy = engine_setup.priority_prompt_policy;
         let seat_count = engine_setup.seats.len();
         let silent_seats = validate_silent_seats(&setup, seat_count)?;
         validate_greetings(&setup, seat_count)?;
+        if let Some(job) = job {
+            job.set_starting_engine();
+        }
 
-        let game_id = GameId::new();
         let now = Utc::now();
         let seats = engine_setup
             .seats
@@ -237,7 +299,7 @@ impl GameService {
             .ok_or_else(|| CoreError::GameNotFound(game_id).into())
     }
 
-    async fn live_resume_status(&self, game_id: GameId) -> GameResult<Option<ResumeStatus>> {
+    async fn live_created_game(&self, game_id: GameId) -> GameResult<Option<CreatedGame>> {
         let Some(game) = self.inner.games.read().get(&game_id).cloned() else {
             return Ok(None);
         };
@@ -257,13 +319,19 @@ impl GameService {
             })
             .collect::<Vec<_>>();
         let (seat_tokens, seat_handles, spectator_token, admin_token) = self.issue_tokens(game_id, &seats)?;
-        let created = CreatedGame {
+        Ok(Some(CreatedGame {
             game: GameHandle::new(game),
             metadata,
             seat_tokens,
             seat_handles,
             spectator_token,
             admin_token,
+        }))
+    }
+
+    async fn live_resume_status(&self, game_id: GameId) -> GameResult<Option<ResumeStatus>> {
+        let Some(created) = self.live_created_game(game_id).await? else {
+            return Ok(None);
         };
         let total_actions = self.persisted_action_count(game_id).await;
         Ok(Some(ResumeStatus {
