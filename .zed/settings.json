@@ -13,18 +13,6 @@
         "mode": "subtle"
     },
     "context_servers": {
-        "agent-knights-remote": {
-            "command": "npx",
-            "args": [
-                "-y",
-                "mcp-remote@0.19.0",
-                "https://agentknights.btarr.xyz/mcp",
-                "--header-command",
-                "bash .zed/agent-knights-mcp-header.sh",
-                "--no-oauth"
-            ],
-            "remote": true
-        },
         "agent-knights": {
             "command": "cargo",
             "args": [
