@@ -140,6 +140,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
                 message_timeout_ms: Some(1_000),
                 greetings: None,
                 silent_seats: None,
+                table_talk: None,
             }))
             .await,
     );
@@ -355,6 +356,39 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
     assert_eq!(messages["round"]["current_responder"], 1);
     assert_eq!(messages["next"], Value::Null);
 
+    let message_actions = parse(
+        server
+            .get_game_actions(Parameters(GetGameActionsRequest {
+                game_id: Some(game_id.clone()),
+                seat_token: Some(seat_one.clone()),
+            }))
+            .await,
+    );
+    assert_eq!(message_actions["state"], "message_pending");
+    assert_eq!(message_actions["round"]["current_responder"], 1);
+    assert!(message_actions["next_step"].is_string());
+    assert!(message_actions["submission_template"].is_object());
+
+    let message_updates = parse(
+        server
+            .get_game_updates(Parameters(GetGameUpdatesRequest {
+                game_id: Some(game_id.clone()),
+                seat_token: Some(seat_one.clone()),
+                cursor: None,
+                timeout_ms: Some(1_000),
+            }))
+            .await,
+    );
+    assert!(message_updates["seat_state"].is_object());
+    let message_priority = message_updates["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["kind"] == "message_priority")
+        .expect("responder should get a message_priority event");
+    assert!(message_priority["next_step"].is_string());
+    assert!(message_priority["submission_template"].is_object());
+
     let pass_one = parse(
         server
             .pass_game_message_priority(Parameters(PassGameMessagePriorityRequest {
@@ -380,13 +414,30 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
         "game_id": game_id,
         "seat_token": seat_zero,
         "action_id": action_id,
-        "action": { "action_index": 0 }
+        "action": { "action_index": 0 },
+        "thought": "ignored pass narration",
+        "message": "passing the turn"
     }));
     let submitted = parse(server.submit_game_action(Parameters(submit_request)).await);
     assert_eq!(submitted["outcome"]["action_id"], action_id.as_str());
     assert_eq!(submitted["outcome"]["seat"], 0);
     assert_eq!(submitted["view"]["view"], "seat");
+    assert_eq!(submitted["message"]["text"], "passing the turn");
     assert_eq!(wait_for_reply(&driver), vec![GameActionPayload::Priority { action_index: 0 }]);
+    let thoughts_after_pass = parse(
+        server
+            .get_thoughts(Parameters(GetThoughtsRequest {
+                seat_token: Some(seat_zero.clone()),
+                after: None,
+                limit: Some(10),
+            }))
+            .await,
+    );
+    assert_eq!(
+        thoughts_after_pass["thoughts"].as_array().unwrap().len(),
+        1,
+        "non-significant submissions must not be journaled"
+    );
 
     let invalid_token = expect_error(
         server
@@ -472,6 +523,7 @@ async fn significant_thoughts_bound_tokens_and_redaction() {
                 message_timeout_ms: Some(1_000),
                 greetings: None,
                 silent_seats: None,
+                table_talk: None,
                 deck_names: None,
             }))
             .await,
@@ -529,6 +581,7 @@ async fn significant_thoughts_bound_tokens_and_redaction() {
                 action_id: action_id.clone(),
                 action: request(json!({ "action_index": 1 })),
                 thought: None,
+                message: None,
             }))
             .await,
     );
@@ -565,6 +618,7 @@ async fn significant_thoughts_bound_tokens_and_redaction() {
                 action_id: action_id.clone(),
                 action: request(json!({ "action_index": 1 })),
                 thought: Some("Play the land to develop mana".to_owned()),
+                message: None,
             }))
             .await,
     );
@@ -620,9 +674,11 @@ fn request_schemas_and_action_payload_shapes() {
     assert!(schema["properties"]["decks"].is_object());
     assert!(schema["properties"]["greetings"].is_object());
     assert!(schema["properties"]["silent_seats"].is_object());
+    assert!(schema["properties"]["table_talk"].is_object());
     let schema = serde_json::to_value(schemars::schema_for!(SubmitGameActionRequest)).unwrap();
     assert!(schema["properties"]["action"].is_object());
     assert!(schema["properties"]["thought"].is_object());
+    assert!(schema["properties"]["message"].is_object());
 
     let shorthand: GameActionPayloadRequest = serde_json::from_value(json!({ "action_index": 2 })).unwrap();
     assert_eq!(shorthand.into_core(), GameActionPayload::Priority { action_index: 2 });

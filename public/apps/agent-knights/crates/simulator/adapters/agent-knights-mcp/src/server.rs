@@ -1,9 +1,9 @@
 use std::str::FromStr;
 
 use agent_knights_core::{
-    GameActionChoices, GameActionId, GameActionKind, GameActionPayload, GameActionsView, GameId, GameStateView,
-    HistoryPageRequest, ListGamesRequest as CoreListGamesRequest, MessageId, MessagePageRequest, MessageRoundView,
-    PendingGameAction, SeatToken, ThoughtId, ThoughtPageRequest, Token, UpdateBatch, UpdateCursor,
+    GameActionId, GameActionsView, GameId, GameStateView, HistoryPageRequest, ListGamesRequest as CoreListGamesRequest,
+    MessageId, MessagePageRequest, MessageRoundView, SeatToken, TableTalkMode, ThoughtId, ThoughtPageRequest, Token, UpdateBatch,
+    UpdateCursor,
     pagination::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT},
 };
 use agent_knights_game::{GameHandle, GameService, SeatHandle};
@@ -99,36 +99,6 @@ fn contains_jwt_like(text: &str) -> bool {
         }
     }
     false
-}
-
-fn submission_is_significant(pending: &PendingGameAction, payload: &GameActionPayload) -> bool {
-    match pending.kind() {
-        GameActionKind::ManaPayment => false,
-        GameActionKind::Priority => match payload {
-            GameActionPayload::Priority { action_index } => match &pending.choices {
-                GameActionChoices::Priority { actions } => actions
-                    .get(*action_index)
-                    .map(|action| action.kind != "pass_priority")
-                    .unwrap_or(true),
-                _ => true,
-            },
-            _ => true,
-        },
-        GameActionKind::Boolean
-        | GameActionKind::Number
-        | GameActionKind::Text
-        | GameActionKind::Objects
-        | GameActionKind::Options
-        | GameActionKind::Order
-        | GameActionKind::Attackers
-        | GameActionKind::Blockers
-        | GameActionKind::Distribution
-        | GameActionKind::Colors
-        | GameActionKind::Counters
-        | GameActionKind::Partition
-        | GameActionKind::Proliferate
-        | GameActionKind::Targets => true,
-    }
 }
 
 fn render_seat_prompt(args: &SeatAgentPromptArgs) -> String {
@@ -241,7 +211,7 @@ impl AgentKnightsMcpServer {
     }
 
     #[tool(
-        description = "Create a live Commander game from deck inputs and return game metadata plus one seat token per seat, a spectator token, and an admin token"
+        description = "Create a live Commander game from deck inputs and return game metadata plus one seat token per seat, a spectator token, and an admin token. Optional table_talk (off|turn_start|round_boundary|significant_event) controls server-opened message windows; defaults to round_boundary."
     )]
     pub async fn create_game(&self, Parameters(request): Parameters<CreateGameRequest>) -> Result<String, String> {
         let message_timeout = match request.message_timeout_ms {
@@ -249,6 +219,13 @@ impl AgentKnightsMcpServer {
                 i64::try_from(milliseconds).map_err(|error| format!("message_timeout_ms too large: {error}"))?,
             )),
             None => None,
+        };
+        let table_talk = match request.table_talk {
+            Some(TableTalkModeRequest::Off) => TableTalkMode::Off,
+            Some(TableTalkModeRequest::TurnStart) => TableTalkMode::TurnStart,
+            Some(TableTalkModeRequest::RoundBoundary) => TableTalkMode::RoundBoundary,
+            Some(TableTalkModeRequest::SignificantEvent) => TableTalkMode::SignificantEvent,
+            None => TableTalkMode::RoundBoundary,
         };
         let setup = agent_knights_core::GameSetup {
             decks: request.decks,
@@ -259,6 +236,7 @@ impl AgentKnightsMcpServer {
             message_timeout,
             greetings: request.greetings,
             silent_seats: request.silent_seats,
+            table_talk: Some(table_talk),
         };
         let created = self.games.create_game(setup).await.map_err(|error| error.to_string())?;
         to_toon(&CreatedGameResponse::from(&created))
@@ -371,8 +349,8 @@ impl AgentKnightsMcpServer {
         };
         let has_pending = batch.events.iter().any(|event| match event {
             agent_knights_core::UpdateEvent::GameActionPending(_) => true,
+            agent_knights_core::UpdateEvent::MessagePriority(_) => true,
             agent_knights_core::UpdateEvent::MessagePosted(_)
-            | agent_knights_core::UpdateEvent::MessagePriority(_)
             | agent_knights_core::UpdateEvent::MessagePriorityExpired { .. }
             | agent_knights_core::UpdateEvent::MessageRoundClosed { .. }
             | agent_knights_core::UpdateEvent::GameFinished { .. } => false,
@@ -395,24 +373,44 @@ impl AgentKnightsMcpServer {
         let payload = request.action.into_core();
         let pending = match seat.get_game_actions().map_err(|error| error.to_string())? {
             GameActionsView::Pending(action) => Some(action),
-            GameActionsView::Waiting | GameActionsView::Terminal { .. } => None,
+            GameActionsView::MessagePending(_) | GameActionsView::Waiting | GameActionsView::Terminal { .. } => None,
         };
         let thought = request
             .thought
             .map(|text| text.trim().to_owned())
             .filter(|text| !text.is_empty());
+        let message_text = request
+            .message
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty());
+        if let Some(text) = &message_text {
+            self.ensure_no_token_leak(text, &[token.as_str()])?;
+        }
         let matching_pending = pending.as_ref().filter(|action| action.action_id == action_id);
         if let Some(pending) = matching_pending {
-            let significant = submission_is_significant(pending, &payload);
+            let significant = pending.submission_is_significant(&payload);
             if significant && thought.is_none() {
                 return Err("thought is required for this significant game action".to_owned());
             }
-            if let Some(thought) = &thought {
-                self.ensure_no_token_leak(thought, &[token.as_str()])?;
-                let journal = self.thoughts.journal(&token).map_err(|error| error.to_string())?;
-                journal.record(thought.clone()).map_err(|error| error.to_string())?;
+            // Routine passes and mana steps stay out of the journal even when
+            // a chatty model narrates them.
+            if significant {
+                if let Some(thought) = &thought {
+                    self.ensure_no_token_leak(thought, &[token.as_str()])?;
+                    let journal = self.thoughts.journal(&token).map_err(|error| error.to_string())?;
+                    journal.record(thought.clone()).map_err(|error| error.to_string())?;
+                }
             }
         }
+        // Post table talk before handing the action to the engine so a fast
+        // game finish cannot race the message out.
+        let (message, message_error) = match message_text {
+            Some(text) if matching_pending.is_some() => match seat.send_message(text) {
+                Ok(message) => (Some(GameMessageDto::from(&message)), None),
+                Err(error) => (None, Some(error.to_string())),
+            },
+            _ => (None, None),
+        };
         let outcome = seat
             .submit_game_action(action_id, payload)
             .map_err(|error| error.to_string())?;
@@ -420,6 +418,8 @@ impl AgentKnightsMcpServer {
         to_toon(&SubmitGameActionResponse {
             outcome: SubmissionOutcomeDto::from(&outcome),
             view: GameStateViewDto::from(&view),
+            message,
+            message_error,
         })
     }
 }

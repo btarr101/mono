@@ -997,6 +997,11 @@ pub enum GameActionsViewDto {
     Pending {
         action: PendingGameActionDto,
     },
+    MessagePending {
+        round: MessageRoundViewDto,
+        next_step: String,
+        submission_template: serde_json::Value,
+    },
     Waiting,
     Terminal {
         outcome: Option<GameOutcomeDto>,
@@ -1004,11 +1009,27 @@ pub enum GameActionsViewDto {
     },
 }
 
+fn message_priority_next_step() -> String {
+    "Reply with send_game_message before expires_at, or call pass_game_message_priority to pass.".to_owned()
+}
+
+fn message_priority_template() -> serde_json::Value {
+    serde_json::json!({
+        "reply": {"tool": "send_game_message", "arguments": {"text": "<message to the table>"}},
+        "pass": {"tool": "pass_game_message_priority", "arguments": {}}
+    })
+}
+
 impl From<&GameActionsView> for GameActionsViewDto {
     fn from(view: &GameActionsView) -> Self {
         match view {
             GameActionsView::Pending(action) => GameActionsViewDto::Pending {
                 action: PendingGameActionDto::from(action),
+            },
+            GameActionsView::MessagePending(round) => GameActionsViewDto::MessagePending {
+                round: MessageRoundViewDto::from(round),
+                next_step: message_priority_next_step(),
+                submission_template: message_priority_template(),
             },
             GameActionsView::Waiting => GameActionsViewDto::Waiting,
             GameActionsView::Terminal { outcome, error } => GameActionsViewDto::Terminal {
@@ -1117,6 +1138,8 @@ impl From<&SubmissionOutcome> for SubmissionOutcomeDto {
 pub struct SubmitGameActionResponse {
     pub outcome: SubmissionOutcomeDto,
     pub view: GameStateViewDto,
+    pub message: Option<GameMessageDto>,
+    pub message_error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1344,6 +1367,8 @@ pub enum UpdateEventDto {
     },
     MessagePriority {
         round: MessageRoundViewDto,
+        next_step: String,
+        submission_template: serde_json::Value,
     },
     MessagePriorityExpired {
         round_id: String,
@@ -1371,6 +1396,8 @@ impl From<&UpdateEvent> for UpdateEventDto {
             },
             UpdateEvent::MessagePriority(round) => UpdateEventDto::MessagePriority {
                 round: MessageRoundViewDto::from(round),
+                next_step: message_priority_next_step(),
+                submission_template: message_priority_template(),
             },
             UpdateEvent::MessagePriorityExpired {
                 round_id,

@@ -216,6 +216,21 @@ pub fn choices_distribution(game: &GameState, ctx: &DistributeContext) -> GameAc
     }
 }
 
+/// Resolve a color choice only when the constraints leave exactly one answer.
+pub fn auto_color_choice(ctx: &ColorsContext) -> Option<Vec<Color>> {
+    if ctx.count == 0 {
+        return Some(Vec::new());
+    }
+    let available = ctx.available_colors.clone().unwrap_or_else(|| Color::ALL.to_vec());
+    if available.len() == 1 {
+        return Some(vec![available[0]; ctx.count as usize]);
+    }
+    if ctx.distinct_colors && available.len() == ctx.count as usize {
+        return Some(available);
+    }
+    None
+}
+
 pub fn choices_colors(game: &GameState, ctx: &ColorsContext) -> GameActionChoices {
     let available_colors = ctx
         .available_colors

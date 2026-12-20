@@ -107,10 +107,15 @@ async fn main() -> Result<()> {
             }
             if let Some(raw) = &args.token {
                 let token = Token::new(raw.clone());
-                simulator
+                let claims = simulator
                     .game_service()
                     .verify_token(&token)
                     .context("validate AGENT_KNIGHTS_TOKEN")?;
+                if claims.role == TokenRole::Seat {
+                    // A seat JWT passed as the generic token should bind seat
+                    // tools too, not just the viewer fallback.
+                    server = server.with_bound_seat_token(SeatToken::new(raw.clone()));
+                }
                 server = server.with_bound_token(token);
             }
             let service = server.serve(rmcp::transport::stdio()).await.context("serve MCP over stdio")?;

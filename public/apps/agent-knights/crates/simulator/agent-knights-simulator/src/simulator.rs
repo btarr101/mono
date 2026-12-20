@@ -10,7 +10,7 @@ use chrono::Duration;
 use crate::error::SimulatorResult;
 
 pub const DEFAULT_MAX_TURNS: u32 = 200;
-pub const DEFAULT_MESSAGE_TIMEOUT_SECONDS: i64 = 30;
+pub const DEFAULT_MESSAGE_TIMEOUT_SECONDS: i64 = 10;
 pub const DEFAULT_DECK_IMPORTER_USER_AGENT: &str = "agent-knights/0.1 (Commander playtesting)";
 
 #[derive(Clone, Debug, PartialEq, Eq)]

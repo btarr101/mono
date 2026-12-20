@@ -81,6 +81,7 @@ fn sample_record(
             message_timeout: Some(Duration::milliseconds(1500)),
             greetings: None,
             silent_seats: None,
+            table_talk: None,
         },
     }
 }

@@ -1,5 +1,6 @@
 use crate::{
     ids::{GameActionId, GameObjectId, SeatId},
+    messaging::MessageRoundView,
     metadata::GameOutcome,
     state::{AttackTargetView, TargetView},
 };
@@ -192,6 +193,38 @@ impl PendingGameAction {
     }
 
     pub fn kind(&self) -> GameActionKind { self.choices.kind() }
+
+    /// A submission needs a journal thought unless it is routine plumbing
+    /// (mana payment steps or passing priority).
+    pub fn submission_is_significant(&self, payload: &GameActionPayload) -> bool {
+        match self.kind() {
+            GameActionKind::ManaPayment => false,
+            GameActionKind::Priority => match payload {
+                GameActionPayload::Priority { action_index } => match &self.choices {
+                    GameActionChoices::Priority { actions } => actions
+                        .get(*action_index)
+                        .map(|action| action.kind != "pass_priority")
+                        .unwrap_or(true),
+                    _ => true,
+                },
+                _ => true,
+            },
+            GameActionKind::Boolean
+            | GameActionKind::Number
+            | GameActionKind::Text
+            | GameActionKind::Objects
+            | GameActionKind::Options
+            | GameActionKind::Order
+            | GameActionKind::Attackers
+            | GameActionKind::Blockers
+            | GameActionKind::Distribution
+            | GameActionKind::Colors
+            | GameActionKind::Counters
+            | GameActionKind::Partition
+            | GameActionKind::Proliferate
+            | GameActionKind::Targets => true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -378,6 +411,7 @@ impl GameActionPayload {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GameActionsView {
     Pending(PendingGameAction),
+    MessagePending(MessageRoundView),
     Waiting,
     Terminal {
         outcome: Option<GameOutcome>,

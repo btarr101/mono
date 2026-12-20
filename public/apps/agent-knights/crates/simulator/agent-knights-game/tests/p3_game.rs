@@ -66,6 +66,7 @@ async fn create_game(service: &GameService, message_timeout: Option<Duration>) -
             message_timeout,
             greetings: None,
             silent_seats: None,
+            table_talk: None,
         })
         .await
         .expect("create game")
@@ -698,6 +699,7 @@ async fn greetings_seed_the_board_and_silent_seats_are_skipped_in_message_rounds
             message_timeout: None,
             greetings: Some(vec!["hello from zero".to_owned(), String::new(), "hello from two".to_owned()]),
             silent_seats: Some(vec![1]),
+            table_talk: None,
         })
         .await
         .unwrap();
@@ -734,4 +736,160 @@ async fn greetings_seed_the_board_and_silent_seats_are_skipped_in_message_rounds
         page.round.expect("round still opens").current_responder,
         SeatId::from_index(2)
     );
+}
+
+#[tokio::test]
+async fn engine_events_append_public_history_mid_turn() {
+    let cast = RawGameEvent {
+        turn: 1,
+        kind: "SpellCast".to_owned(),
+        actor: Some(SeatId::from_index(0)),
+        object: Some("Sol Ring".to_owned()),
+        source: None,
+        summary: "SpellCast: Sol Ring".to_owned(),
+    };
+    let env = test_env(
+        vec![
+            FakeEngineStep::Events { events: vec![cast] },
+            FakeEngineStep::Decision {
+                action: priority_action(GameActionId::new(), SeatId::from_index(0)),
+                snapshot: Some(secret_snapshot()),
+            },
+        ],
+        Duration::seconds(30),
+    );
+    let service = service(env);
+    let created = create_game(&service, None).await;
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    wait_for_pending(&seat0).await;
+
+    let history = created
+        .game
+        .viewer(None)
+        .unwrap()
+        .history(HistoryPageRequest { offset: 0, limit: 10 })
+        .unwrap();
+    assert_eq!(history.total, 1);
+    assert!(format!("{:?}", history.events).contains("SpellCast: Sol Ring"));
+}
+
+#[tokio::test]
+async fn table_talk_round_boundary_opens_a_message_window_with_message_pending_state() {
+    let env = test_env(
+        vec![
+            FakeEngineStep::TurnCompleted {
+                turn: 1,
+                events: Vec::new(),
+            },
+            FakeEngineStep::TurnCompleted {
+                turn: 2,
+                events: Vec::new(),
+            },
+            FakeEngineStep::Decision {
+                action: priority_action(GameActionId::new(), SeatId::from_index(1)),
+                snapshot: Some(secret_snapshot()),
+            },
+        ],
+        Duration::seconds(30),
+    );
+    let service = service(env);
+    let created = service
+        .create_game(GameSetup {
+            decks: vec![DECK.to_owned(), DECK.to_owned()],
+            deck_names: None,
+            player_names: None,
+            base_seed: Some(7),
+            max_turns: Some(2),
+            message_timeout: None,
+            greetings: None,
+            silent_seats: None,
+            table_talk: Some(TableTalkMode::RoundBoundary),
+        })
+        .await
+        .unwrap();
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
+    wait_for_pending(&seat1).await;
+
+    let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
+    let round = page.round.expect("round boundary should open a message window");
+    assert_eq!(round.current_responder, SeatId::from_index(0));
+    assert_eq!(round.last_message_id, MessageId::from_raw(0));
+    assert!(matches!(
+        seat0.get_game_actions().unwrap(),
+        GameActionsView::MessagePending(_)
+    ));
+}
+
+#[tokio::test]
+async fn significant_event_table_talk_opens_after_a_significant_submission() {
+    let action = PendingGameAction::new(
+        GameActionId::new(),
+        SeatId::from_index(0),
+        GameActionChoices::Priority {
+            actions: vec![
+                PriorityActionView {
+                    index: 0,
+                    kind: "pass_priority".to_owned(),
+                    label: "Pass priority".to_owned(),
+                },
+                PriorityActionView {
+                    index: 1,
+                    kind: "play_land".to_owned(),
+                    label: "Play Plains".to_owned(),
+                },
+            ],
+        },
+    );
+    let env = test_env(
+        vec![
+            FakeEngineStep::Decision {
+                action: action.clone(),
+                snapshot: Some(secret_snapshot()),
+            },
+            FakeEngineStep::Decision {
+                action: priority_action(GameActionId::new(), SeatId::from_index(1)),
+                snapshot: Some(secret_snapshot()),
+            },
+        ],
+        Duration::seconds(30),
+    );
+    let service = service(env);
+    let created = service
+        .create_game(GameSetup {
+            decks: vec![DECK.to_owned(), DECK.to_owned()],
+            deck_names: None,
+            player_names: None,
+            base_seed: Some(7),
+            max_turns: Some(1),
+            message_timeout: None,
+            greetings: None,
+            silent_seats: None,
+            table_talk: Some(TableTalkMode::SignificantEvent),
+        })
+        .await
+        .unwrap();
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
+    wait_for_pending(&seat0).await;
+    seat0
+        .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 1 })
+        .unwrap();
+    wait_for_pending(&seat1).await;
+
+    let mut round = None;
+    for _ in 0..100 {
+        let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
+        if page.round.is_some() {
+            round = page.round;
+            break;
+        }
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    }
+    let round = round.expect("significant action should open a message window");
+    assert_eq!(round.current_responder, SeatId::from_index(0));
+    assert!(matches!(
+        seat0.get_game_actions().unwrap(),
+        GameActionsView::MessagePending(_)
+    ));
 }

@@ -5,7 +5,7 @@ use std::{
 
 use agent_knights_core::{
     AdminToken, CoreError, GameId, GameListPage, GameMetadata, GameRecord, GameSetup, GameStore, GameTimeline, ListGamesRequest,
-    MessageStore, SeatId, SeatMetadata, SeatScope, SeatToken, SpectatorToken, Token, TokenClaims, TokenSigner,
+    MessageStore, SeatId, SeatMetadata, SeatScope, SeatToken, SpectatorToken, TableTalkMode, Token, TokenClaims, TokenSigner,
     pagination::next_offset,
 };
 use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, prepare_engine_setup};
@@ -138,6 +138,7 @@ impl GameService {
 
         let seed = engine_setup.seed;
         let message_timeout = setup.message_timeout.unwrap_or(self.inner.config.default_message_timeout);
+        let table_talk = setup.table_talk.unwrap_or(TableTalkMode::Off);
         let game = Arc::new(Game::new(
             game_id,
             self.inner.config.token_signer.clone(),
@@ -148,6 +149,7 @@ impl GameService {
             seed,
             message_timeout,
             silent_seats,
+            table_talk,
         ));
         if let Some(greetings) = &setup.greetings {
             game.seed_greetings(greetings)?;

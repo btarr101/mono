@@ -1,5 +1,14 @@
 use chrono::Duration;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TableTalkMode {
+    #[default]
+    Off,
+    TurnStart,
+    RoundBoundary,
+    SignificantEvent,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameSetup {
     pub decks: Vec<String>,
@@ -13,4 +22,6 @@ pub struct GameSetup {
     /// Seats that should never be woken for message-priority turns; the server
     /// auto-passes them instead.
     pub silent_seats: Option<Vec<usize>>,
+    /// When the server opens message priority windows on its own.
+    pub table_talk: Option<TableTalkMode>,
 }

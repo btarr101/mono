@@ -31,7 +31,14 @@ fn default_reply(action: &PendingGameAction) -> GameActionPayload {
         GameActionChoices::Boolean { .. } => GameActionPayload::Boolean(false),
         GameActionChoices::Number { min, .. } => GameActionPayload::Number(*min),
         GameActionChoices::Text { initial_value, .. } => GameActionPayload::Text(initial_value.clone().unwrap_or_default()),
-        GameActionChoices::Objects { .. } => GameActionPayload::Objects(Vec::new()),
+        GameActionChoices::Objects { candidates, min, .. } => GameActionPayload::Objects(
+            candidates
+                .iter()
+                .filter(|candidate| candidate.legal)
+                .take(*min)
+                .map(|candidate| candidate.object_id)
+                .collect(),
+        ),
         GameActionChoices::Options { .. } => GameActionPayload::Options(Vec::new()),
         GameActionChoices::Order { items, .. } => GameActionPayload::Objects(items.iter().map(|item| item.object_id).collect()),
         GameActionChoices::Attackers { .. } => GameActionPayload::Attackers(Vec::new()),
@@ -85,6 +92,7 @@ async fn ironsmith_engine_emits_and_accepts_decisions() {
                     let payload = default_reply(&request.action);
                     let _ = request.responder.send(payload);
                 }
+                Some(EngineEvent::Events { .. }) => {}
                 Some(EngineEvent::TurnCompleted { .. }) => {}
                 Some(EngineEvent::Finished { .. }) => return true,
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
@@ -159,6 +167,7 @@ async fn ironsmith_engine_autopays_mana_and_skips_pass_only_priority() {
                         let _ = request.responder.send(default_reply(&request.action));
                     }
                 },
+                Some(EngineEvent::Events { .. }) => {}
                 Some(EngineEvent::TurnCompleted { .. }) => {}
                 Some(EngineEvent::Finished { .. }) => return true,
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
@@ -172,6 +181,79 @@ async fn ironsmith_engine_autopays_mana_and_skips_pass_only_priority() {
     assert!(finished, "engine did not finish before timeout");
     assert!(saw_priority, "engine should ask for at least one non-pass priority decision");
     assert!(cast_spell, "expected a cast_spell priority decision");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ironsmith_engine_emits_events_mid_turn_and_across_turns() {
+    let catalog = Arc::new(CardCatalog::new(fixture_path()));
+    let deck = validate_deck_text(&catalog, DECK, "Plains".to_owned(), None).unwrap();
+    let setup = EngineSetup {
+        seats: vec![
+            PreparedSeat {
+                seat: SeatId::from_index(0),
+                player_name: "Alice".to_owned(),
+                deck: deck.clone(),
+            },
+            PreparedSeat {
+                seat: SeatId::from_index(1),
+                player_name: "Bob".to_owned(),
+                deck,
+            },
+        ],
+        seed: 7,
+        max_turns: 2,
+    };
+    let driver = IronsmithEngine::new(catalog);
+    let mut session = driver.spawn(setup).unwrap();
+    let mut events_per_turn = [0usize; 3];
+    let mut completed_turns = 0usize;
+    let mut events_before_first_completion = false;
+
+    let finished = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match session.next_event().await {
+                Some(EngineEvent::Events { events }) => {
+                    if completed_turns == 0 && !events.is_empty() {
+                        events_before_first_completion = true;
+                    }
+                    for event in events {
+                        if let Some(slot) = events_per_turn.get_mut(event.turn as usize) {
+                            *slot += 1;
+                        }
+                    }
+                }
+                Some(EngineEvent::Decision(request)) => {
+                    let _ = request.responder.send(default_reply(&request.action));
+                }
+                Some(EngineEvent::TurnCompleted { turn, events }) => {
+                    completed_turns += 1;
+                    for event in events {
+                        assert_eq!(event.turn, turn);
+                        if let Some(slot) = events_per_turn.get_mut(turn as usize) {
+                            *slot += 1;
+                        }
+                    }
+                }
+                Some(EngineEvent::Finished { .. }) => return true,
+                Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
+                None => return false,
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+
+    assert!(finished, "engine did not finish before timeout");
+    assert!(
+        events_before_first_completion,
+        "events should be emitted while a turn is still running"
+    );
+    assert_eq!(completed_turns, 2);
+    assert!(events_per_turn[1] > 0, "turn 1 should record events");
+    assert!(
+        events_per_turn[2] > 0,
+        "turn 2 should record events after the per-turn cursor reset"
+    );
 }
 
 #[tokio::test]

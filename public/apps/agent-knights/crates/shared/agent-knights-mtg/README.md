@@ -25,14 +25,15 @@ P2 implemented: card catalog caching, Scryfall bulk sync, deck parsing/import/va
 
 - `IronsmithEngine` runs each game on a dedicated OS thread with `tokio::sync` channels; blocking `DecisionMaker` callbacks wait on oneshot replies without blocking the Tokio runtime.
 - Decisions surface as core `PendingGameAction` values with a snapshot and a `EngineDecisionResponder` for submitting a typed `GameActionPayload`.
-- The engine bridge auto-pays unambiguous mana plans (no seat prompt) and auto-passes pass-only priority windows; `ManaPaymentAction::Auto` is also accepted explicitly. Snapshots report `round` + `turn` (turn within rotation) derived from the engine's monotonic turn number.
+- The engine bridge auto-pays unambiguous mana plans (no seat prompt), auto-passes priority windows whose only options are pass/mana abilities, auto-submits empty attacker/blocker declarations, and auto-picks forced single-option color choices; `ManaPaymentAction::Auto` is also accepted explicitly. Snapshots report `round` + `turn` (turn within rotation) derived from the engine's monotonic turn number.
+- `EngineEvent::Events` streams new raw events as decisions are requested, so callers can update live public history before a turn completes. Event extraction tracks a per-turn cursor that resets whenever a new turn starts.
 - `FakeEngineDriver` scripts decisions/turn/finish events and records submitted replies for `agent-knights-game` tests.
 - Role filtering/redaction stays out of this crate; callers filter raw snapshots into public/seat/full views.
 
 ## Performance notes
 
 - `CardCatalog` is shared and caches compiled definitions across games; loading streams the card file once per `ensure_cards` call and does not hold locks while compiling.
-- Event extraction tracks a cursor instead of re-scanning the entire event history every turn.
+- Event extraction tracks a per-turn cursor instead of re-scanning the entire event history every turn; the cursor resets at turn start because Ironsmith swaps in a fresh turn history.
 - Engine state stays on the engine thread; only snapshots and decision payloads cross the channel boundary.
 
 ## Boundaries

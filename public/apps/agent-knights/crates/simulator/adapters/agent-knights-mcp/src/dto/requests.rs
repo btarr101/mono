@@ -23,6 +23,17 @@ pub struct CreateGameRequest {
     pub greetings: Option<Vec<String>>,
     /// Optional seat indices that should auto-pass message priority turns.
     pub silent_seats: Option<Vec<usize>>,
+    /// When the server opens message priority windows on its own. Defaults to `round_boundary`.
+    pub table_talk: Option<TableTalkModeRequest>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TableTalkModeRequest {
+    Off,
+    TurnStart,
+    RoundBoundary,
+    SignificantEvent,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -128,6 +139,8 @@ pub struct SubmitGameActionRequest {
     pub action: GameActionPayloadRequest,
     /// Required for significant submissions (anything except mana_payment and pass_priority); recorded in the seat journal.
     pub thought: Option<String>,
+    /// Optional public table message posted with the same call (keeps table talk cheap for big plays).
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

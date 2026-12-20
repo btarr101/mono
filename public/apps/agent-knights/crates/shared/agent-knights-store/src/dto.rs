@@ -3,7 +3,7 @@ use std::str::FromStr;
 use agent_knights_core::{
     AttackTargetInput, AttackerInput, BlockerInput, CoreError, CounterAllocationInput, DistributionInput, GameActionPayload,
     GameHistoryEvent, GameId, GameMetadata, GameObjectId, GameOutcome, GameSetup, GameStatus, HistoryPayload, ManaPaymentAction,
-    ManaPaymentInput, ProliferateInput, SeatId, SeatMetadata, TargetInput, ThoughtId, ThoughtRecorded,
+    ManaPaymentInput, ProliferateInput, SeatId, SeatMetadata, TableTalkMode, TargetInput, ThoughtId, ThoughtRecorded,
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -174,6 +174,39 @@ pub struct GameSetupDto {
     pub greetings: Option<Vec<String>>,
     #[serde(default)]
     pub silent_seats: Option<Vec<usize>>,
+    #[serde(default)]
+    pub table_talk: Option<TableTalkModeDto>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TableTalkModeDto {
+    Off,
+    TurnStart,
+    RoundBoundary,
+    SignificantEvent,
+}
+
+impl From<TableTalkMode> for TableTalkModeDto {
+    fn from(mode: TableTalkMode) -> Self {
+        match mode {
+            TableTalkMode::Off => TableTalkModeDto::Off,
+            TableTalkMode::TurnStart => TableTalkModeDto::TurnStart,
+            TableTalkMode::RoundBoundary => TableTalkModeDto::RoundBoundary,
+            TableTalkMode::SignificantEvent => TableTalkModeDto::SignificantEvent,
+        }
+    }
+}
+
+impl From<TableTalkModeDto> for TableTalkMode {
+    fn from(mode: TableTalkModeDto) -> Self {
+        match mode {
+            TableTalkModeDto::Off => TableTalkMode::Off,
+            TableTalkModeDto::TurnStart => TableTalkMode::TurnStart,
+            TableTalkModeDto::RoundBoundary => TableTalkMode::RoundBoundary,
+            TableTalkModeDto::SignificantEvent => TableTalkMode::SignificantEvent,
+        }
+    }
 }
 
 impl From<&GameSetup> for GameSetupDto {
@@ -187,6 +220,7 @@ impl From<&GameSetup> for GameSetupDto {
             message_timeout_ms: setup.message_timeout.map(|duration| duration.num_milliseconds()),
             greetings: setup.greetings.clone(),
             silent_seats: setup.silent_seats.clone(),
+            table_talk: setup.table_talk.map(TableTalkModeDto::from),
         }
     }
 }
@@ -202,6 +236,7 @@ impl From<GameSetupDto> for GameSetup {
             message_timeout: setup.message_timeout_ms.map(Duration::milliseconds),
             greetings: setup.greetings,
             silent_seats: setup.silent_seats,
+            table_talk: setup.table_talk.map(TableTalkMode::from),
         }
     }
 }
@@ -752,6 +787,7 @@ mod tests {
             message_timeout: Some(Duration::milliseconds(1500)),
             greetings: Some(vec!["hello".to_owned()]),
             silent_seats: Some(vec![0]),
+            table_talk: Some(TableTalkMode::RoundBoundary),
         };
         let setup_json = serde_json::to_string(&GameSetupDto::from(&setup)).unwrap();
         let setup_dto: GameSetupDto = serde_json::from_str(&setup_json).unwrap();

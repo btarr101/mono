@@ -1,8 +1,11 @@
 Submit the action payload matching the pending action's choices.kind and return the outcome plus updated seat view. Omit game_id/seat_token when the server is bound to your seat token; otherwise include them.
 
-`thought` is required for significant submissions (anything except mana_payment steps and pass_priority) and is recorded in your journal in the same call. It is optional for non-significant submissions.
+`thought` is required for significant submissions (anything except mana_payment steps and pass_priority) and is recorded in your journal in the same call. It is optional and ignored for non-significant submissions — do not narrate routine passes or mana taps.
+
+`message` is optional: supply a short public table message to post with the same call (a cheap way to comment on a big play). If the table is in a message window that is not yours, the action still succeeds and `message_error` explains why the message was not posted.
 
 Payload shapes (`action`):
+
 - priority: {"action_index": <index into choices.actions>} or {"kind":"priority","action_index":<index>}. Pick the action you want, including pass_priority.
 - mana_payment: {"kind":"mana_payment","action":"confirm"|"cancel"|"activate"|"auto","source":<object_id>,"ability_index":<index>}. Prefer "auto" when offered: it activates the remaining plan steps and confirms. Use source/ability_index with "activate" or inspect the view for real choices.
 - attackers: {"kind":"attackers","attackers":[{"creature":<object_id>,"target":{"kind":"player","seat":<n>}}]} — target may also be {"kind":"planeswalker","object_id":<id>} or {"kind":"battle","object_id":<id>}. Empty attackers list to attack with nothing.

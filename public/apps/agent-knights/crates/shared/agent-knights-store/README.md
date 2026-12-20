@@ -23,7 +23,7 @@ A single `SqliteStore` or `MemoryStore` can be shared as `Arc` and passed to `Ga
 - Live games remain in memory in `GameService`; persistence is write-through and does not imply resume/replay yet. Restarting the process drops live games and chat unless replay is added later.
 - Tables: `games` (setup + metadata), `game_actions` (committed action log), `timeline_events` (history/thought events with visibility and SQL-queryable thought keys), `messages`, and `thoughts`.
 - Timeline `seq` is assigned atomically per game inside an immediate transaction; concurrent appends get unique monotonic sequences.
-- Timestamps are stored as fixed-width UTC RFC3339 strings to preserve nanoseconds; JSON payload columns use private DTOs (`src/dto.rs`).
+- Timestamps are stored as fixed-width UTC RFC3339 strings to preserve nanoseconds; JSON payload columns use private DTOs (`src/dto.rs`), including the optional `table_talk` setup mode.
 - Store failures map to `CoreError::Storage` without mutating other tables.
 
 ## Migrations

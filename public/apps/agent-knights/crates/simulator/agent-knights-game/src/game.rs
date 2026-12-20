@@ -11,7 +11,7 @@ use agent_knights_core::{
     GameActionsView, GameHistoryEvent, GameId, GameMessage, GameMetadata, GameStateView, GameStatus, GameStore, GameTimeline,
     HistoryPage, HistoryPageRequest, HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId,
     MessageRoundView, MessageStore, NewHistoryEvent, PendingGameAction, SeatGameState, SeatId, SeatMetadata, SubmissionOutcome,
-    Token, TokenClaims, TokenRole, TokenSigner, UpdateBatch, UpdateCursor, UpdateEvent, ViewerRole, turn_position,
+    TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner, UpdateBatch, UpdateCursor, UpdateEvent, ViewerRole, turn_position,
 };
 use agent_knights_mtg::{
     EngineDecisionRequest, EngineDecisionResponder, EngineEvent, EngineOutcome, EngineSession, EngineSnapshot, RawGameEvent,
@@ -37,6 +37,7 @@ pub struct Game {
     engine_stop: Mutex<Option<Arc<AtomicBool>>>,
     message_timeout: Duration,
     silent_seats: BTreeSet<SeatId>,
+    table_talk: TableTalkMode,
 }
 
 struct GameInner {
@@ -47,6 +48,7 @@ struct GameInner {
     round: Option<ActiveMessageRound>,
     updates: UpdateLog,
     seed: u64,
+    open_table_talk_after_action: bool,
 }
 
 struct PendingActionState {
@@ -86,6 +88,7 @@ impl Game {
         seed: u64,
         message_timeout: Duration,
         silent_seats: BTreeSet<SeatId>,
+        table_talk: TableTalkMode,
     ) -> Self {
         let (update_notify, _) = watch::channel(UpdateCursor::from_raw(0));
         Self {
@@ -102,11 +105,13 @@ impl Game {
                 round: None,
                 updates: UpdateLog::new(),
                 seed,
+                open_table_talk_after_action: false,
             }),
             update_notify,
             engine_stop: Mutex::new(None),
             message_timeout,
             silent_seats,
+            table_talk,
         }
     }
 
@@ -270,7 +275,10 @@ impl Game {
         }
         let view = match inner.pending.as_ref() {
             Some(pending) if pending.action.seat == seat => GameActionsView::Pending(pending.action.clone()),
-            Some(_) | None => GameActionsView::Waiting,
+            Some(_) | None => match inner.round.as_ref() {
+                Some(round) if round.current_responder == seat => GameActionsView::MessagePending(round.view()),
+                Some(_) | None => GameActionsView::Waiting,
+            },
         };
         Ok(view)
     }
@@ -319,6 +327,9 @@ impl Game {
             };
             if let Some(store) = &self.game_store {
                 store.append_game_action(&committed).map_err(GameError::Core)?;
+            }
+            if pending.action.submission_is_significant(&payload) && self.table_talk == TableTalkMode::SignificantEvent {
+                inner.open_table_talk_after_action = true;
             }
 
             let pending = inner.pending.take().expect("pending checked above");
@@ -442,6 +453,54 @@ impl Game {
             self.schedule_message_timer(round_id, generation, responder, message_id, expires_at);
         }
         Ok(message)
+    }
+
+    /// Open a server-initiated table-talk window. Does nothing when a round is
+    /// already open or fewer than two active seats remain.
+    pub fn open_message_round(self: &Arc<Self>, preferred_first: Option<SeatId>) -> bool {
+        let now = Utc::now();
+        let cursor;
+        let timer;
+        {
+            let mut inner = self.state.lock();
+            if inner.metadata.status.is_terminal() || inner.round.is_some() {
+                return false;
+            }
+            if active_seat_count(&inner.metadata.seats, &self.silent_seats) < 2 {
+                return false;
+            }
+            let Some(first) = first_responder(&inner.metadata.seats, preferred_first, &self.silent_seats) else {
+                return false;
+            };
+            let round_id = MessageRoundId::new();
+            let last_message_id = inner
+                .messages
+                .last()
+                .map(|message| message.message_id)
+                .unwrap_or(MessageId::from_raw(0));
+            let expires_at = now + self.message_timeout;
+            let round = ActiveMessageRound {
+                round_id,
+                current_responder: first,
+                last_message_id,
+                expires_at,
+                consecutive_passes: 0,
+                generation: 1,
+                expired_seats: BTreeSet::new(),
+            };
+            let view = round.view();
+            inner.round = Some(round);
+            inner
+                .updates
+                .append(UpdateAudience::Seat(first), UpdateEvent::MessagePriority(view));
+            timer = (round_id, 1, first, last_message_id, expires_at);
+            cursor = inner.updates.latest();
+        }
+
+        self.update_notify.send_replace(cursor);
+        let (round_id, generation, responder, message_id, expires_at) = timer;
+        self.schedule_message_timer(round_id, generation, responder, message_id, expires_at);
+        true
     }
 
     pub fn pass_message_priority(self: &Arc<Self>, seat: SeatId) -> GameResult<Option<MessageRoundView>> {
@@ -661,24 +720,30 @@ impl Game {
         });
     }
 
-    async fn run_engine(&self, session: &mut EngineSession) {
+    async fn run_engine(self: &Arc<Self>, session: &mut EngineSession) {
         loop {
             let Some(event) = session.next_event().await else {
                 self.fail("engine session closed unexpectedly".to_owned());
                 return;
             };
             match event {
+                EngineEvent::Events { events } => {
+                    if let Err(error) = self.record_engine_events(events) {
+                        self.fail(error.to_string());
+                        return;
+                    }
+                }
                 EngineEvent::Decision(request) => {
                     if !self.accept_decision(request) {
                         return;
                     }
                 }
                 EngineEvent::TurnCompleted { turn, events } => {
-                    self.note_turn_completed(turn);
                     if let Err(error) = self.record_engine_events(events) {
                         self.fail(error.to_string());
                         return;
                     }
+                    self.note_turn_completed(turn);
                 }
                 EngineEvent::Finished {
                     outcome,
@@ -700,8 +765,8 @@ impl Game {
         }
     }
 
-    fn accept_decision(&self, request: EngineDecisionRequest) -> bool {
-        let cursor = {
+    fn accept_decision(self: &Arc<Self>, request: EngineDecisionRequest) -> bool {
+        let (cursor, open_table_talk_for) = {
             let mut inner = self.state.lock();
             if inner.metadata.status.is_terminal() {
                 return false;
@@ -713,27 +778,56 @@ impl Game {
             } = request;
             apply_snapshot_metadata(&mut inner.metadata, &snapshot);
             inner.metadata.pending_seat = Some(action.seat);
+            let open_table_talk_for = if std::mem::take(&mut inner.open_table_talk_after_action)
+                && self.table_talk == TableTalkMode::SignificantEvent
+            {
+                snapshot.active_seat.or(Some(action.seat))
+            } else {
+                None
+            };
             inner.snapshot = Some(snapshot);
             inner.updates.append(
                 UpdateAudience::Seat(action.seat),
                 UpdateEvent::GameActionPending(action.clone()),
             );
             inner.pending = Some(PendingActionState { action, responder });
-            inner.updates.latest()
+            (inner.updates.latest(), open_table_talk_for)
         };
         self.update_notify.send_replace(cursor);
+        if let Some(seat) = open_table_talk_for {
+            self.open_message_round(Some(seat));
+        }
         true
     }
 
-    fn note_turn_completed(&self, turn: u32) {
-        let mut inner = self.state.lock();
-        if inner.metadata.status.is_terminal() {
-            return;
+    fn note_turn_completed(self: &Arc<Self>, turn: u32) {
+        let open_for = {
+            let mut inner = self.state.lock();
+            if inner.metadata.status.is_terminal() {
+                return;
+            }
+            let seat_count = inner.metadata.seats.len();
+            let position = turn_position(turn, seat_count);
+            inner.metadata.round = position.round;
+            inner.metadata.turn = position.turn;
+            inner.metadata.updated_at = Utc::now();
+
+            if seat_count == 0 {
+                return;
+            }
+            let next_active = Some(SeatId::from_index(turn as usize % seat_count));
+            match self.table_talk {
+                TableTalkMode::Off | TableTalkMode::SignificantEvent => None,
+                TableTalkMode::TurnStart => next_active,
+                TableTalkMode::RoundBoundary => {
+                    let next = turn_position(turn + 1, seat_count);
+                    if next.turn == 1 && next.round > 1 { next_active } else { None }
+                }
+            }
+        };
+        if let Some(seat) = open_for {
+            self.open_message_round(Some(seat));
         }
-        let position = turn_position(turn, inner.metadata.seats.len());
-        inner.metadata.round = position.round;
-        inner.metadata.turn = position.turn;
-        inner.metadata.updated_at = Utc::now();
     }
 
     fn record_engine_events(&self, events: Vec<RawGameEvent>) -> GameResult<()> {
@@ -929,6 +1023,15 @@ fn next_responder(seats: &[SeatMetadata], after: SeatId, silent: &BTreeSet<SeatI
         .position(|entry| entry.seat == after)
         .unwrap_or(seats.len().saturating_sub(1));
     (1..=seats.len())
+        .map(|offset| seats[(start + offset) % seats.len()].seat)
+        .find(|seat| !silent.contains(seat))
+}
+
+fn first_responder(seats: &[SeatMetadata], preferred: Option<SeatId>, silent: &BTreeSet<SeatId>) -> Option<SeatId> {
+    let start = preferred
+        .and_then(|seat| seats.iter().position(|entry| entry.seat == seat))
+        .unwrap_or(0);
+    (0..seats.len())
         .map(|offset| seats[(start + offset) % seats.len()].seat)
         .find(|seat| !silent.contains(seat))
 }
