@@ -5,6 +5,7 @@ import type {
   PublicPlayerState,
   TargetView,
 } from '../api/types'
+import { ActionTimer } from './ActionTimer'
 import { GameSheet } from './GameSheet'
 import { ProseText } from './ProseText'
 
@@ -347,6 +348,11 @@ export const PendingModal = ({ action, players, objectNames, onClose }: PendingM
           <p>
             <ProseText players={players} text={action.prompt} />
           </p>
+        )}
+        {action.expires_at && (
+          <div className="pending-decision-timer">
+            <ActionTimer expiresAt={action.expires_at} />
+          </div>
         )}
       </div>
       <ChoicesView choices={action.choices} objectNames={objectNames} players={players} />

@@ -852,6 +852,17 @@ h2.section {
   margin-left: auto;
   color: var(--dim);
 }
+.pending > .action-timer {
+  flex: none;
+  margin-left: auto;
+}
+.pending > .action-timer + .chev {
+  margin-left: 0;
+}
+.pending .action-timer .bar {
+  width: 56px;
+  flex: none;
+}
 
 .zone {
   display: flex;
@@ -2008,12 +2019,41 @@ h2.section {
   overflow: hidden;
 }
 .round-card .bar i,
-.round .bar i {
+.round .bar i,
+.action-timer .bar i {
   display: block;
   height: 100%;
   border-radius: 3px;
   background: var(--seat-0);
   transition: width 0.9s linear;
+}
+.action-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.action-timer-label {
+  flex: none;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+.action-timer .bar {
+  flex: 1;
+  min-width: 48px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+  display: block;
+}
+.pending-decision-timer {
+  margin-top: 8px;
+}
+.pending-decision-timer .action-timer {
+  display: flex;
+  width: 100%;
 }
 
 .stack-list {
