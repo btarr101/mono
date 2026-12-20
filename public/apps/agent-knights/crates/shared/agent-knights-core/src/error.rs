@@ -1,4 +1,7 @@
-use crate::ids::{GameActionId, GameId, SeatId};
+use crate::{
+    actions::ActionRejection,
+    ids::{GameActionId, GameId, SeatId},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PaginationError {
@@ -32,6 +35,8 @@ pub enum CoreError {
     PendingPlayerMismatch { expected: SeatId, actual: SeatId },
     #[error("invalid game action: {reason}")]
     InvalidGameAction { reason: String },
+    #[error("game action rejected: {0}; the pending action remains open for a corrected submission")]
+    ActionRejected(ActionRejection),
     #[error("invalid game setup: {reason}")]
     InvalidGameSetup { reason: String },
     #[error("game is finished")]

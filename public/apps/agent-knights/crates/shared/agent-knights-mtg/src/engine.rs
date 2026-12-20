@@ -3,16 +3,18 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
+        mpsc as std_mpsc,
     },
     thread::{self, JoinHandle},
 };
 
 use agent_knights_core::{
-    AcceptedGameAction, GameActionChoices, GameActionId, GameActionPayload, GameOutcome, PassUntil, PendingGameAction,
-    PriorityActionView, PriorityPromptPolicy, SeatId,
+    AcceptedGameAction, ActionRejection, GameActionChoices, GameActionId, GameActionPayload, GameObjectId, GameOutcome,
+    InvalidAttackersReason, PassUntil, PendingGameAction, PriorityActionView, PriorityPromptPolicy, SeatId,
 };
 use ironsmith::{
-    CombatState, ExecutionProgress, GameResult, ObjectId, PlayerId, TriggerQueue, Zone,
+    CombatError, CombatState, ExecutionProgress, GameLoopError, GameResult, ObjectId, PlayerId, ResponseError, TriggerQueue,
+    Zone, apply_attacker_declarations, apply_blocker_declarations,
     color::Color as IronsmithColor,
     decision::LegalAction,
     decisions::{
@@ -29,7 +31,7 @@ use ironsmith::{
     mana_payment::ManaPaymentResponse,
     object::CounterType,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
 use crate::{
     catalog::CardCatalog,
@@ -54,13 +56,56 @@ pub struct EngineOutcome {
     pub error: Option<String>,
 }
 
+/// Result of engine-side validation for a submitted decision response.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DecisionVerdict {
+    Accepted,
+    Rejected(ActionRejection),
+}
+
+pub struct DecisionSubmission {
+    pub action: AcceptedGameAction,
+    pub verdict: std_mpsc::SyncSender<DecisionVerdict>,
+    pub ready: std_mpsc::Receiver<()>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmitDecisionError {
+    EngineClosed,
+}
+
+#[derive(Clone)]
 pub struct EngineDecisionResponder {
-    sender: oneshot::Sender<AcceptedGameAction>,
+    sender: mpsc::UnboundedSender<DecisionSubmission>,
 }
 
 impl EngineDecisionResponder {
-    pub fn send(self, action: AcceptedGameAction) -> Result<(), AcceptedGameAction> {
-        self.sender.send(action).map_err(|action| action)
+    /// Submit an action and block until the engine validates it.
+    pub fn send(&self, action: AcceptedGameAction) -> Result<DecisionVerdict, SubmitDecisionError> {
+        self.submit_with_commit(action, || {})
+    }
+
+    /// Submit an action, run `commit` only after the engine accepts it (while
+    /// the engine waits for the commit acknowledgment), and return the verdict.
+    pub fn submit_with_commit<F>(&self, action: AcceptedGameAction, commit: F) -> Result<DecisionVerdict, SubmitDecisionError>
+    where
+        F: FnOnce(),
+    {
+        let (verdict_tx, verdict_rx) = std_mpsc::sync_channel(0);
+        let (ready_tx, ready_rx) = std_mpsc::sync_channel(0);
+        self.sender
+            .send(DecisionSubmission {
+                action,
+                verdict: verdict_tx,
+                ready: ready_rx,
+            })
+            .map_err(|_| SubmitDecisionError::EngineClosed)?;
+        let verdict = verdict_rx.recv().map_err(|_| SubmitDecisionError::EngineClosed)?;
+        if matches!(verdict, DecisionVerdict::Accepted) {
+            commit();
+            let _ = ready_tx.send(());
+        }
+        Ok(verdict)
     }
 }
 
@@ -177,6 +222,11 @@ pub enum FakeEngineStep {
         action: PendingGameAction,
         snapshot: Option<EngineSnapshot>,
     },
+    DecisionRejectedOnce {
+        action: PendingGameAction,
+        snapshot: Option<EngineSnapshot>,
+        rejection: ActionRejection,
+    },
     TurnCompleted {
         turn: u32,
         events: Vec<RawGameEvent>,
@@ -250,13 +300,17 @@ fn run_fake_engine(
         if stop.load(Ordering::SeqCst) {
             return;
         }
+        let mut reject_once = match step {
+            FakeEngineStep::DecisionRejectedOnce { rejection, .. } => Some(rejection.clone()),
+            _ => None,
+        };
         match step.clone() {
             FakeEngineStep::Events { events } => {
                 if !replaying && tx.send(EngineEvent::Events { events }).is_err() {
                     return;
                 }
             }
-            FakeEngineStep::Decision { action, snapshot } => {
+            FakeEngineStep::Decision { action, snapshot } | FakeEngineStep::DecisionRejectedOnce { action, snapshot, .. } => {
                 if replaying {
                     if let Some(recorded) = replay.pop_front() {
                         let index = consumed;
@@ -294,22 +348,34 @@ fn run_fake_engine(
                     replaying = false;
                 }
 
-                let (reply_tx, reply_rx) = oneshot::channel();
+                let (submission_tx, mut submission_rx) = mpsc::unbounded_channel();
                 let event = EngineEvent::Decision(EngineDecisionRequest {
                     action,
                     snapshot: snapshot.unwrap_or_default(),
-                    responder: EngineDecisionResponder { sender: reply_tx },
+                    responder: EngineDecisionResponder { sender: submission_tx },
                 });
                 if tx.send(event).is_err() {
                     return;
                 }
-                match reply_rx.blocking_recv() {
-                    Ok(accepted) => {
-                        if let Ok(mut replies) = replies.lock() {
-                            replies.push(accepted.into_payload());
-                        }
+                loop {
+                    let Some(DecisionSubmission {
+                        action: accepted,
+                        verdict,
+                        ready,
+                    }) = submission_rx.blocking_recv()
+                    else {
+                        return;
+                    };
+                    if let Some(rejection) = reject_once.take() {
+                        let _ = verdict.send(DecisionVerdict::Rejected(rejection));
+                        continue;
                     }
-                    Err(_) => return,
+                    if let Ok(mut replies) = replies.lock() {
+                        replies.push(accepted.into_payload());
+                    }
+                    let _ = verdict.send(DecisionVerdict::Accepted);
+                    let _ = ready.recv();
+                    break;
                 }
             }
             FakeEngineStep::TurnCompleted { turn, events } => {
@@ -559,6 +625,103 @@ fn auto_pass_expired(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DecisionValidation {
+    None,
+    Attackers,
+    Blockers,
+}
+
+fn validate_reply(
+    game: &GameState,
+    player: PlayerId,
+    validation: DecisionValidation,
+    reply: &EngineReply,
+) -> Result<(), ActionRejection> {
+    match (validation, reply) {
+        (DecisionValidation::Attackers, EngineReply::Attackers(declarations)) => {
+            validate_attacker_declarations(game, declarations)
+        }
+        (DecisionValidation::Blockers, EngineReply::Blockers(declarations)) => {
+            validate_blocker_declarations(game, player, declarations)
+        }
+        (DecisionValidation::None, _) | (DecisionValidation::Attackers | DecisionValidation::Blockers, _) => Ok(()),
+    }
+}
+
+fn validate_attacker_declarations(game: &GameState, declarations: &[AttackerDeclaration]) -> Result<(), ActionRejection> {
+    let mut trial_game = game.clone();
+    let mut trial_combat = game.combat.clone().unwrap_or_default();
+    let mut trial_triggers = TriggerQueue::new();
+    let declarations: Vec<ironsmith::AttackerDeclaration> = declarations
+        .iter()
+        .map(|declaration| ironsmith::AttackerDeclaration {
+            creature: declaration.creature,
+            target: declaration.target.clone(),
+        })
+        .collect();
+    match apply_attacker_declarations(&mut trial_game, &mut trial_combat, &mut trial_triggers, &declarations) {
+        Ok(()) => Ok(()),
+        Err(error) => match rejection_from_game_loop(error, false) {
+            Some(rejection) => Err(rejection),
+            None => Ok(()),
+        },
+    }
+}
+
+fn validate_blocker_declarations(
+    game: &GameState,
+    player: PlayerId,
+    declarations: &[BlockerDeclaration],
+) -> Result<(), ActionRejection> {
+    let mut trial_game = game.clone();
+    let mut trial_combat = game.combat.clone().unwrap_or_default();
+    let mut trial_triggers = TriggerQueue::new();
+    let declarations: Vec<ironsmith::BlockerDeclaration> = declarations
+        .iter()
+        .map(|declaration| ironsmith::BlockerDeclaration {
+            blocker: declaration.blocker,
+            blocking: declaration.blocking,
+        })
+        .collect();
+    match apply_blocker_declarations(&mut trial_game, &mut trial_combat, &mut trial_triggers, &declarations, player) {
+        Ok(()) => Ok(()),
+        Err(error) => match rejection_from_game_loop(error, true) {
+            Some(rejection) => Err(rejection),
+            None => Ok(()),
+        },
+    }
+}
+
+fn rejection_from_game_loop(error: GameLoopError, blockers: bool) -> Option<ActionRejection> {
+    match error {
+        GameLoopError::ResponseError(response) => Some(match response {
+            ResponseError::InvalidAttackers(message) => ActionRejection::from_attackers_message(message),
+            ResponseError::InvalidBlockers(message) => ActionRejection::InvalidBlockers { message },
+            ResponseError::InvalidTargets(message) => ActionRejection::InvalidTargets { message },
+            ResponseError::IllegalChoice(message) => ActionRejection::IllegalChoice { message },
+            ResponseError::WrongResponseType => ActionRejection::WrongResponseType,
+            ResponseError::NoDecisionPending => ActionRejection::NoDecisionPending,
+        }),
+        GameLoopError::CombatError(combat) if blockers => Some(ActionRejection::InvalidBlockers {
+            message: combat.to_string(),
+        }),
+        GameLoopError::CombatError(combat) => Some(match combat {
+            CombatError::MustAttackNotDeclared(creature) => ActionRejection::InvalidAttackers {
+                reason: InvalidAttackersReason::MustAttackNotDeclared {
+                    creature: GameObjectId::from_raw(creature.0),
+                },
+            },
+            other => ActionRejection::InvalidAttackers {
+                reason: InvalidAttackersReason::Other {
+                    message: other.to_string(),
+                },
+            },
+        }),
+        _ => None,
+    }
+}
+
 fn trace_priority_prompt(seat: SeatId, game: &GameState, actions: &[PriorityActionView]) {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     if !*ENABLED.get_or_init(|| std::env::var_os("AGENT_KNIGHTS_TRACE_PRIORITY").is_some()) {
@@ -751,6 +914,17 @@ impl IronsmithDecisionBridge {
         choices: GameActionChoices,
         reply_context: ReplyContext<'_>,
     ) -> Option<EngineReply> {
+        self.ask_validated(game, player, choices, reply_context, DecisionValidation::None)
+    }
+
+    fn ask_validated(
+        &mut self,
+        game: &GameState,
+        player: PlayerId,
+        choices: GameActionChoices,
+        reply_context: ReplyContext<'_>,
+        validation: DecisionValidation,
+    ) -> Option<EngineReply> {
         if self.stop.load(Ordering::SeqCst) {
             return None;
         }
@@ -767,13 +941,22 @@ impl IronsmithDecisionBridge {
                     return None;
                 }
                 return match to_engine_reply(recorded.payload, reply_context) {
-                    Ok(reply) => {
-                        let _ = self.tx.send(EngineEvent::ReplayProgress {
-                            replayed: index + 1,
-                            total: self.replay_total,
-                        });
-                        Some(reply)
-                    }
+                    Ok(reply) => match validate_reply(game, player, validation, &reply) {
+                        Ok(()) => {
+                            let _ = self.tx.send(EngineEvent::ReplayProgress {
+                                replayed: index + 1,
+                                total: self.replay_total,
+                            });
+                            Some(reply)
+                        }
+                        Err(rejection) => {
+                            self.fail_replay(MtgError::ReplayDivergence {
+                                index,
+                                reason: rejection.to_string(),
+                            });
+                            None
+                        }
+                    },
                     Err(error) => {
                         self.fail_replay(MtgError::ReplayDivergence {
                             index,
@@ -796,28 +979,46 @@ impl IronsmithDecisionBridge {
 
         let action = PendingGameAction::new(GameActionId::new(), SeatId::from_index(player.index()), choices);
         let snapshot = snapshot(game);
-        let (reply_tx, reply_rx) = oneshot::channel();
+        let (submission_tx, mut submission_rx) = mpsc::unbounded_channel();
         let event = EngineEvent::Decision(EngineDecisionRequest {
             action,
             snapshot,
-            responder: EngineDecisionResponder { sender: reply_tx },
+            responder: EngineDecisionResponder { sender: submission_tx },
         });
         if self.tx.send(event).is_err() {
             self.stop.store(true, Ordering::SeqCst);
             return None;
         }
 
-        match reply_rx.blocking_recv() {
-            Ok(accepted) => match to_engine_reply(accepted.into_payload(), reply_context) {
-                Ok(reply) => Some(reply),
-                Err(_) => {
-                    self.stop.store(true, Ordering::SeqCst);
-                    None
-                }
-            },
-            Err(_) => {
+        loop {
+            if self.stop.load(Ordering::SeqCst) {
+                return None;
+            }
+            let Some(DecisionSubmission {
+                action: accepted,
+                verdict,
+                ready,
+            }) = submission_rx.blocking_recv()
+            else {
                 self.stop.store(true, Ordering::SeqCst);
-                None
+                return None;
+            };
+            let reply = match to_engine_reply(accepted.into_payload(), reply_context) {
+                Ok(reply) => reply,
+                Err(error) => {
+                    let _ = verdict.send(DecisionVerdict::Rejected(ActionRejection::other(error.to_string())));
+                    continue;
+                }
+            };
+            match validate_reply(game, player, validation, &reply) {
+                Ok(()) => {
+                    let _ = verdict.send(DecisionVerdict::Accepted);
+                    let _ = ready.recv();
+                    return Some(reply);
+                }
+                Err(rejection) => {
+                    let _ = verdict.send(DecisionVerdict::Rejected(rejection));
+                }
             }
         }
     }
@@ -910,7 +1111,13 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
             return attackers;
         }
         let choices = choices_attackers(game, ctx);
-        match self.ask(game, ctx.player, choices, ReplyContext::default()) {
+        match self.ask_validated(
+            game,
+            ctx.player,
+            choices,
+            ReplyContext::default(),
+            DecisionValidation::Attackers,
+        ) {
             Some(EngineReply::Attackers(attackers)) => attackers,
             _ => Vec::new(),
         }
@@ -921,7 +1128,13 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
             return blockers;
         }
         let choices = choices_blockers(game, ctx);
-        match self.ask(game, ctx.player, choices, ReplyContext::default()) {
+        match self.ask_validated(
+            game,
+            ctx.player,
+            choices,
+            ReplyContext::default(),
+            DecisionValidation::Blockers,
+        ) {
             Some(EngineReply::Blockers(blockers)) => blockers,
             _ => Vec::new(),
         }

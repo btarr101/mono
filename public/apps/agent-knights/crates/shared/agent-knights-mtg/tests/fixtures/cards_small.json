@@ -44,5 +44,21 @@
         "legalities": {
             "commander": "legal"
         }
+    },
+    {
+        "object": "card",
+        "id": "77777777-7777-7777-7777-777777777777",
+        "oracle_id": "88888888-8888-8888-8888-888888888888",
+        "name": "Solitary Warden",
+        "lang": "en",
+        "layout": "normal",
+        "mana_cost": "{W}",
+        "type_line": "Legendary Creature — Human Soldier",
+        "oracle_text": "This creature can't attack alone.",
+        "power": "2",
+        "toughness": "2",
+        "legalities": {
+            "commander": "legal"
+        }
     }
 ]

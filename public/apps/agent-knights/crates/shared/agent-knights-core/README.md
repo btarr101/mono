@@ -7,10 +7,10 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 ## Responsibilities
 
 - Typed identifiers (`GameId`, `SeatId`, `GameActionId`, `MessageId`, `MessageRoundId`, `ThoughtId`, `UpdateCursor`, `TimelineSeq`, `GameObjectId`)
-- `SeatScope`, typed `CoreError` / `PaginationError` errors, pagination requests/helpers
+- `SeatScope`, typed `CoreError` / `PaginationError` errors (including `CoreError::ActionRejected(ActionRejection)` for engine-rejected submissions), pagination requests/helpers
 - Stateless HS256 JWT tokens: claims/signer/verifier and redacted typed token wrappers (`Token`, `SeatToken`, `SpectatorToken`, `AdminToken`)
 - Public metadata and role-filtered state views (`Public` / `Seat` / `Full`), including `round` + `turn` (MTG rotation/position via `turn_position`)
-- Game action choices, typed submissions (including `ManaPaymentAction::Auto`, `PassUntil`, `GameActionChoices::is_mechanical_cost`, `PendingGameAction::submission_is_significant`, and `PendingGameAction::parse_submission` into a proof-carrying `AcceptedGameAction`), messaging/update events, and history types
+- Game action choices, typed submissions (including `ManaPaymentAction::Auto`, `PassUntil`, `GameActionChoices::is_mechanical_cost`, `PendingGameAction::submission_is_significant`, and `PendingGameAction::parse_submission` into a proof-carrying `AcceptedGameAction`), typed `ActionRejection` / `InvalidAttackersReason` values for rules-engine rejections that leave the pending action open, messaging/update events, and history types
 - `PriorityPromptPolicy` in `GameSetup` (persisted per game; legacy records default to `Legacy`) and `MessageRoundTrigger` (`manual | turn_start | round_boundary | significant_event`) on message round views
 - `GameActionsView::MessagePending` for seats holding message priority, and `TableTalkMode` (`Off | TurnStart | RoundBoundary | SignificantEvent`) in `GameSetup`
 - Append-only `GameTimeline` contract with an in-memory implementation, role-filtered history pagination, seat-scoped thought queries, and `latest_thought_id` for restart-safe thought numbering

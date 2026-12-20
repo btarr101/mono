@@ -46,7 +46,7 @@ Binds `--web-addr` / `AGENT_KNIGHTS_WEB_ADDR` (default `127.0.0.1:8787`). Use `-
 
 - Token lookup order: query `token`, `Authorization: Bearer`, then `ak_token` cookie. Invalid or expired tokens return `401`; tokens for another game or wrong role return `403`.
 - Admin routes require an admin JWT scoped to that game. Resume status/start only needs the stateless claim check so a persisted game can be resumed before it is live; state/history/messages/actions/events require a live game (`404` for persisted-but-not-resumed games).
-- Core errors map to `404` (not found), `409` (finished, stale action, message/action conflicts, invalid MTG state), `400` (invalid action/setup/pagination), `401`, `403`, and `500` (storage/engine).
+- Core errors map to `404` (not found), `409` (finished, stale action, message/action conflicts, invalid MTG state), `400` (invalid action/setup/pagination, including rules-rejected actions whose pending action stays open), `401`, `403`, and `500` (storage/engine).
 - Pagination clamps `limit` into `1..=MAX_PAGE_LIMIT` and defaults to `DEFAULT_PAGE_LIMIT`.
 - CORS allows any origin and the `Authorization`/`Content-Type` headers for `GET`/`POST`; clients should keep admin tokens out of URLs and logs (prefer the `Authorization` header for polling).
 

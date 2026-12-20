@@ -1,8 +1,8 @@
 use std::{path::PathBuf, sync::Arc, time::Duration as StdDuration};
 
 use agent_knights_core::{
-    GameActionChoices, GameActionId, GameActionPayload, GameOutcome, InMemoryGameTimeline, OptionView, PassUntil,
-    PendingGameAction, PriorityActionView, SeatId, TokenConfig, TokenSigner,
+    ActionRejection, GameActionChoices, GameActionId, GameActionPayload, GameOutcome, InMemoryGameTimeline,
+    InvalidAttackersReason, OptionView, PassUntil, PendingGameAction, PriorityActionView, SeatId, TokenConfig, TokenSigner,
 };
 use agent_knights_game::{GameService, GameServiceConfig};
 use agent_knights_mcp::{AgentKnightsMcpServer, dto::*};
@@ -883,6 +883,106 @@ async fn pass_until_and_mechanical_cost_thoughts() {
         tokio::time::sleep(StdDuration::from_millis(5)).await;
     }
     assert!(driver.replies().contains(&GameActionPayload::Options(vec![0])));
+}
+
+#[tokio::test]
+async fn rejected_action_returns_retry_choices_without_journaling_thought() {
+    let action = PendingGameAction::new(
+        GameActionId::new(),
+        SeatId::from_index(0),
+        priority_choices(&[("play_land", "Play land"), ("pass_priority", "Pass priority")]),
+    );
+    let (server, driver) = test_server_with_steps(vec![
+        FakeEngineStep::DecisionRejectedOnce {
+            action: action.clone(),
+            snapshot: None,
+            rejection: ActionRejection::InvalidAttackers {
+                reason: InvalidAttackersReason::AttackRequirementsUnderSatisfied,
+            },
+        },
+        FakeEngineStep::Finish {
+            outcome: EngineOutcome {
+                outcome: Some(GameOutcome::Winner {
+                    seat: SeatId::from_index(0),
+                    reason: "test".to_owned(),
+                }),
+                error: None,
+            },
+            snapshot: None,
+            events: Vec::new(),
+        },
+    ]);
+    let created = parse(
+        server
+            .create_game(Parameters(CreateGameRequest {
+                decks: vec![DECK.to_owned(), DECK.to_owned()],
+                deck_names: None,
+                player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
+                base_seed: Some(7),
+                max_turns: Some(2),
+                message_timeout_ms: Some(1_000),
+                greetings: None,
+                silent_seats: None,
+                table_talk: None,
+            }))
+            .await,
+    );
+    let game_id = created["game_id"].as_str().unwrap().to_owned();
+    let seat_zero = created["seat_tokens"][0].as_str().unwrap().to_owned();
+    let pending = wait_for_pending(&server, Some(game_id.clone()), Some(seat_zero.clone())).await;
+    let action_id = pending["action"]["action_id"].as_str().unwrap().to_owned();
+
+    let rejected = expect_error(
+        server
+            .submit_game_action(Parameters(SubmitGameActionRequest {
+                game_id: Some(game_id.clone()),
+                seat_token: Some(seat_zero.clone()),
+                action_id: action_id.clone(),
+                action: request(json!({ "action_index": 0 })),
+                thought: Some("rejected plan should not be journaled".to_owned()),
+            }))
+            .await,
+    );
+    assert!(rejected.contains("invalid attackers"), "{rejected}");
+    assert!(rejected.contains("pending action remains open"), "{rejected}");
+    assert!(rejected.contains(&action_id), "{rejected}");
+
+    let still_pending = wait_for_pending(&server, Some(game_id.clone()), Some(seat_zero.clone())).await;
+    assert_eq!(still_pending["action"]["action_id"], action_id.as_str());
+    let no_thoughts = parse(
+        server
+            .get_thoughts(Parameters(GetThoughtsRequest {
+                seat_token: Some(seat_zero.clone()),
+                after: None,
+                limit: Some(10),
+            }))
+            .await,
+    );
+    assert!(no_thoughts["thoughts"].as_array().unwrap().is_empty());
+
+    let submitted = parse(
+        server
+            .submit_game_action(Parameters(SubmitGameActionRequest {
+                game_id: Some(game_id.clone()),
+                seat_token: Some(seat_zero.clone()),
+                action_id: action_id.clone(),
+                action: request(json!({ "action_index": 0 })),
+                thought: Some("corrected action plan".to_owned()),
+            }))
+            .await,
+    );
+    assert_eq!(submitted["outcome"]["action_id"], action_id.as_str());
+    assert_eq!(wait_for_reply(&driver), vec![GameActionPayload::Priority { action_index: 0 }]);
+    let thoughts = parse(
+        server
+            .get_thoughts(Parameters(GetThoughtsRequest {
+                seat_token: Some(seat_zero),
+                after: None,
+                limit: Some(10),
+            }))
+            .await,
+    );
+    assert_eq!(thoughts["thoughts"].as_array().unwrap().len(), 1);
 }
 
 #[test]

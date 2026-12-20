@@ -5,12 +5,12 @@ use std::{
 };
 
 use agent_knights_core::{
-    GameActionChoices, GameActionId, GameActionPayload, ManaPaymentAction, ManaPaymentInput, PendingGameAction,
-    PriorityPromptPolicy, ProliferateInput, SeatId,
+    ActionRejection, AttackTargetInput, AttackTargetView, AttackerInput, GameActionChoices, GameActionId, GameActionPayload,
+    ManaPaymentAction, ManaPaymentInput, PendingGameAction, PriorityPromptPolicy, ProliferateInput, SeatId,
 };
 use agent_knights_mtg::{
-    CardCatalog, EngineDriver, EngineEvent, EngineOutcome, EngineSession, EngineSetup, FakeEngineDriver, FakeEngineStep,
-    IronsmithEngine, MtgError, PreparedSeat, RawGameEvent, ReplayAction, validate_deck_text,
+    CardCatalog, DecisionVerdict, EngineDriver, EngineEvent, EngineOutcome, EngineSession, EngineSetup, FakeEngineDriver,
+    FakeEngineStep, IronsmithEngine, MtgError, PreparedSeat, RawGameEvent, ReplayAction, validate_deck_text,
 };
 
 const DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
@@ -543,6 +543,137 @@ async fn fake_engine_replay_reports_divergence_and_unused_actions() {
             other => panic!("expected unused actions, got {}", event_name(&other)),
         }
     }
+}
+
+const ATTACK_REQUIREMENT_DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n1 Solitary Warden\n\nDeck\n98 Plains\n";
+
+fn priority_reply_for_construction(action: &PendingGameAction) -> GameActionPayload {
+    match &action.choices {
+        GameActionChoices::Priority { actions } => {
+            let wanted = [
+                "keep_opening_hand",
+                "begin_game",
+                "continue_pregame",
+                "play_land",
+                "cast_spell",
+                "pass_priority",
+            ];
+            let index = wanted
+                .iter()
+                .find_map(|kind| actions.iter().find(|action| action.kind == *kind))
+                .or_else(|| actions.first())
+                .map(|action| action.index)
+                .unwrap_or(0);
+            GameActionPayload::Priority { action_index: index }
+        }
+        _ => default_reply(action),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ironsmith_rejects_invalid_attacker_declaration_and_accepts_correction() {
+    let catalog = Arc::new(CardCatalog::new(fixture_path()));
+    let deck = validate_deck_text(&catalog, ATTACK_REQUIREMENT_DECK, "Wardens".to_owned(), None).unwrap();
+    let setup = EngineSetup {
+        seats: vec![
+            PreparedSeat {
+                seat: SeatId::from_index(0),
+                player_name: "Alice".to_owned(),
+                deck: deck.clone(),
+            },
+            PreparedSeat {
+                seat: SeatId::from_index(1),
+                player_name: "Bob".to_owned(),
+                deck,
+            },
+        ],
+        seed: 7,
+        max_turns: 5,
+        priority_prompt_policy: PriorityPromptPolicy::Legacy,
+    };
+    let driver = IronsmithEngine::new(catalog);
+    let mut session = driver.spawn(setup).unwrap();
+    let mut rejections = Vec::new();
+    let mut declaration_rejected = false;
+
+    let finished = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            match session.next_event().await {
+                Some(EngineEvent::Decision(request)) => match &request.action.choices {
+                    GameActionChoices::Attackers { options }
+                        if !declaration_rejected && options.iter().any(|option| option.creature.name == "Solitary Warden") =>
+                    {
+                        let warden = options
+                            .iter()
+                            .find(|option| option.creature.name == "Solitary Warden")
+                            .expect("guard checked for Solitary Warden");
+                        assert!(
+                            options.iter().any(|option| option.creature.name == "Isamaru, Hound of Konda"),
+                            "Isamaru should also be on the battlefield so Solitary Warden can attack in a group"
+                        );
+                        let target = match warden.valid_targets.first().expect("warden has a legal target") {
+                            AttackTargetView::Player { seat, .. } => AttackTargetInput::Player { seat: *seat },
+                            other => panic!("expected a player attack target, got {other:?}"),
+                        };
+                        let illegal = GameActionPayload::Attackers(vec![AttackerInput {
+                            creature: warden.creature.object_id,
+                            target,
+                        }]);
+                        let accepted = request
+                            .action
+                            .parse_submission(illegal)
+                            .expect("core preview accepts the lone declaration");
+                        match request.responder.send(accepted).unwrap() {
+                            DecisionVerdict::Rejected(rejection) => rejections.push(rejection),
+                            DecisionVerdict::Accepted => {
+                                panic!("engine must reject Solitary Warden attacking alone")
+                            }
+                        }
+
+                        let corrected = request
+                            .action
+                            .parse_submission(GameActionPayload::Attackers(Vec::new()))
+                            .expect("empty declaration is legal");
+                        assert_eq!(
+                            request.responder.send(corrected).unwrap(),
+                            DecisionVerdict::Accepted,
+                            "corrected declaration should be accepted"
+                        );
+                        declaration_rejected = true;
+                    }
+                    _ => {
+                        let payload = priority_reply_for_construction(&request.action);
+                        let accepted = request
+                            .action
+                            .parse_submission(payload)
+                            .expect("test reply should match offered choices");
+                        let verdict = request.responder.send(accepted).unwrap();
+                        assert_eq!(verdict, DecisionVerdict::Accepted, "valid action should be accepted");
+                    }
+                },
+                Some(EngineEvent::Events { .. } | EngineEvent::ReplayProgress { .. }) => {}
+                Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
+                Some(EngineEvent::TurnCompleted { .. }) => {}
+                Some(EngineEvent::Finished { .. }) => return true,
+                Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
+                None => return false,
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+
+    assert!(finished, "engine did not finish before timeout");
+    assert!(
+        declaration_rejected,
+        "test should have reached the declare attackers decision"
+    );
+    assert_eq!(rejections.len(), 1);
+    assert!(
+        matches!(rejections[0], ActionRejection::InvalidAttackers { .. }),
+        "expected a typed invalid-attackers rejection, got {:?}",
+        rejections[0]
+    );
 }
 
 fn event_name(event: &Option<EngineEvent>) -> &'static str {

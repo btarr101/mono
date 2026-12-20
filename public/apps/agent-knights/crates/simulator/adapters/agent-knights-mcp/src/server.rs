@@ -1,12 +1,12 @@
 use std::str::FromStr;
 
 use agent_knights_core::{
-    GameActionId, GameActionsView, GameId, GameMessage, GameStateView, HistoryPageRequest,
+    CoreError, GameActionId, GameActionsView, GameId, GameMessage, GameStateView, HistoryPageRequest,
     ListGamesRequest as CoreListGamesRequest, MessageId, MessagePageRequest, MessageRoundView, SeatToken, TableTalkMode,
     ThoughtId, ThoughtPageRequest, Token, UpdateBatch, UpdateCursor, UpdateEvent,
     pagination::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT},
 };
-use agent_knights_game::{GameHandle, GameService, SeatHandle};
+use agent_knights_game::{GameError, GameHandle, GameService, SeatHandle};
 use agent_knights_thoughts::ThoughtService;
 use chrono::Duration;
 use rmcp::{
@@ -401,7 +401,7 @@ impl AgentKnightsMcpServer {
             .thought
             .map(|text| text.trim().to_owned())
             .filter(|text| !text.is_empty());
-        if let Some(pending) = pending.as_ref().filter(|action| action.action_id == action_id) {
+        let journal_thought = if let Some(pending) = pending.as_ref().filter(|action| action.action_id == action_id) {
             pending.parse_submission(payload.clone()).map_err(|error| error.to_string())?;
             let significant = pending.submission_is_significant(&payload);
             if significant && thought.is_none() {
@@ -412,14 +412,34 @@ impl AgentKnightsMcpServer {
             if significant {
                 if let Some(thought) = &thought {
                     self.ensure_no_token_leak(thought, &[token.as_str()])?;
-                    let journal = self.thoughts.journal(&token).map_err(|error| error.to_string())?;
-                    journal.record(thought.clone()).map_err(|error| error.to_string())?;
+                    Some(thought.clone())
+                } else {
+                    None
                 }
+            } else {
+                None
             }
+        } else {
+            None
+        };
+        let outcome = match seat.submit_game_action(action_id, payload) {
+            Ok(outcome) => outcome,
+            Err(GameError::Core(CoreError::ActionRejected(rejection))) => {
+                let retry = match seat.get_game_actions() {
+                    Ok(GameActionsView::Pending(action)) => to_toon(&PendingGameActionDto::from(&action))
+                        .unwrap_or_else(|_| "call get_game_actions to see the unchanged pending action".to_owned()),
+                    _ => "call get_game_actions to see the unchanged pending action".to_owned(),
+                };
+                return Err(format!(
+                    "{rejection}; the pending action remains open. Submit a corrected action against: {retry}"
+                ));
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        if let Some(thought) = journal_thought {
+            let journal = self.thoughts.journal(&token).map_err(|error| error.to_string())?;
+            journal.record(thought).map_err(|error| error.to_string())?;
         }
-        let outcome = seat
-            .submit_game_action(action_id, payload)
-            .map_err(|error| error.to_string())?;
         let view = seat.state().map_err(|error| error.to_string())?;
         to_toon(&SubmitGameActionResponse {
             outcome: SubmissionOutcomeDto::from(&outcome),

@@ -14,8 +14,8 @@ use agent_knights_core::{
     TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner, UpdateBatch, UpdateCursor, UpdateEvent, ViewerRole, turn_position,
 };
 use agent_knights_mtg::{
-    EngineDecisionRequest, EngineDecisionResponder, EngineEvent, EngineOutcome, EngineSession, EngineSnapshot, MtgError,
-    RawGameEvent,
+    DecisionVerdict, EngineDecisionRequest, EngineDecisionResponder, EngineEvent, EngineOutcome, EngineSession, EngineSnapshot,
+    MtgError, RawGameEvent,
 };
 use chrono::{DateTime, Duration, Utc};
 use parking_lot::Mutex;
@@ -36,6 +36,7 @@ pub struct Game {
     game_store: Option<Arc<dyn GameStore>>,
     message_store: Option<Arc<dyn MessageStore>>,
     state: Mutex<GameInner>,
+    submit_lock: Mutex<()>,
     update_notify: watch::Sender<UpdateCursor>,
     resume_ready: watch::Sender<bool>,
     engine_stop: Mutex<Option<Arc<AtomicBool>>>,
@@ -118,6 +119,7 @@ impl Game {
                 open_table_talk_after_action: false,
                 replay_failure: None,
             }),
+            submit_lock: Mutex::new(()),
             update_notify,
             resume_ready,
             engine_stop: Mutex::new(None),
@@ -346,8 +348,9 @@ impl Game {
         action_id: GameActionId,
         payload: GameActionPayload,
     ) -> GameResult<SubmissionOutcome> {
-        let (responder, accepted, outcome, metadata) = {
-            let mut inner = self.state.lock();
+        let _submit_guard = self.submit_lock.lock();
+        let (responder, accepted, payload_for_commit) = {
+            let inner = self.state.lock();
             if inner.metadata.status.is_terminal() {
                 return Err(CoreError::GameFinished.into());
             }
@@ -363,38 +366,80 @@ impl Game {
                 .into());
             }
             let accepted = pending.action.parse_submission(payload)?;
-
-            let committed = CommittedGameAction {
-                game_id: self.id,
-                action_id,
-                seat,
-                payload: accepted.payload().clone(),
-                committed_at: Utc::now(),
-            };
-            if let Some(store) = &self.game_store {
-                store.append_game_action(&committed).map_err(GameError::Core)?;
-            }
-            if pending.action.submission_is_significant(accepted.payload()) && self.table_talk == TableTalkMode::SignificantEvent
-            {
-                inner.open_table_talk_after_action = true;
-            }
-
-            let pending = inner.pending.take().expect("pending checked above");
-            inner.metadata.pending_seat = None;
-            inner.metadata.updated_at = Utc::now();
-            (
-                pending.responder,
-                accepted,
-                SubmissionOutcome { action_id, seat },
-                inner.metadata.clone(),
-            )
+            let payload_for_commit = accepted.payload().clone();
+            (pending.responder.clone(), accepted, payload_for_commit)
         };
 
-        self.persist_metadata(&metadata);
-        responder
-            .send(accepted)
+        let mut commit_error = None;
+        let mut committed_metadata = None;
+        let verdict = responder
+            .submit_with_commit(accepted, || {
+                match self.commit_accepted_action(seat, action_id, &payload_for_commit) {
+                    Ok(metadata) => committed_metadata = Some(metadata),
+                    Err(error) => commit_error = Some(error),
+                }
+            })
             .map_err(|_| GameError::Engine("engine closed before receiving action".to_owned()))?;
-        Ok(outcome)
+
+        match verdict {
+            DecisionVerdict::Rejected(rejection) => Err(CoreError::ActionRejected(rejection).into()),
+            DecisionVerdict::Accepted => {
+                if let Some(error) = commit_error {
+                    let message = error.to_string();
+                    self.fail(message);
+                    if let Some(flag) = self.engine_stop.lock().clone() {
+                        flag.store(true, Ordering::SeqCst);
+                    }
+                    return Err(error);
+                }
+                if let Some(metadata) = committed_metadata {
+                    self.persist_metadata(&metadata);
+                }
+                Ok(SubmissionOutcome { action_id, seat })
+            }
+        }
+    }
+
+    fn commit_accepted_action(
+        &self,
+        seat: SeatId,
+        action_id: GameActionId,
+        payload: &GameActionPayload,
+    ) -> GameResult<GameMetadata> {
+        let mut inner = self.state.lock();
+        if inner.metadata.status.is_terminal() {
+            return Err(CoreError::GameFinished.into());
+        }
+        let pending = inner.pending.as_ref().ok_or(CoreError::NoPendingGameAction)?;
+        if pending.action.action_id != action_id {
+            return Err(CoreError::StaleGameAction(action_id).into());
+        }
+        if pending.action.seat != seat {
+            return Err(CoreError::PendingPlayerMismatch {
+                expected: pending.action.seat,
+                actual: seat,
+            }
+            .into());
+        }
+
+        let committed = CommittedGameAction {
+            game_id: self.id,
+            action_id,
+            seat,
+            payload: payload.clone(),
+            committed_at: Utc::now(),
+        };
+        if let Some(store) = &self.game_store {
+            store.append_game_action(&committed).map_err(GameError::Core)?;
+        }
+        if pending.action.submission_is_significant(payload) && self.table_talk == TableTalkMode::SignificantEvent {
+            inner.open_table_talk_after_action = true;
+        }
+
+        inner.pending.take();
+        inner.metadata.pending_seat = None;
+        inner.metadata.updated_at = Utc::now();
+        Ok(inner.metadata.clone())
     }
 
     pub fn send_message(self: &Arc<Self>, seat: SeatId, text: String) -> GameResult<GameMessage> {

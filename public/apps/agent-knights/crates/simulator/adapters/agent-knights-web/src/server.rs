@@ -101,9 +101,10 @@ impl From<CoreError> for ApiError {
             }
             CoreError::InvalidToken | CoreError::ExpiredToken => StatusCode::UNAUTHORIZED,
             CoreError::WrongTokenScope => StatusCode::FORBIDDEN,
-            CoreError::InvalidGameAction { .. } | CoreError::InvalidGameSetup { .. } | CoreError::InvalidPagination(_) => {
-                StatusCode::BAD_REQUEST
-            }
+            CoreError::InvalidGameAction { .. }
+            | CoreError::ActionRejected(_)
+            | CoreError::InvalidGameSetup { .. }
+            | CoreError::InvalidPagination(_) => StatusCode::BAD_REQUEST,
             CoreError::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Self::new(status, error.to_string())

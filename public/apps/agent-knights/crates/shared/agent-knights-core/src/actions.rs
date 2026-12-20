@@ -797,6 +797,65 @@ pub enum PassUntil {
     NextStackChange,
 }
 
+/// Structured rejection of a game action that reached the engine validation
+/// boundary. The pending action stays live so the seat can retry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActionRejection {
+    InvalidAttackers { reason: InvalidAttackersReason },
+    InvalidBlockers { message: String },
+    InvalidTargets { message: String },
+    IllegalChoice { message: String },
+    WrongResponseType,
+    NoDecisionPending,
+    Other { message: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InvalidAttackersReason {
+    AttackRequirementsUnderSatisfied,
+    MustAttackNotDeclared { creature: GameObjectId },
+    Other { message: String },
+}
+
+impl ActionRejection {
+    pub fn other(message: impl Into<String>) -> Self { ActionRejection::Other { message: message.into() } }
+
+    pub fn from_attackers_message(message: String) -> Self {
+        if message.contains("obeys fewer attack requirements") {
+            ActionRejection::InvalidAttackers {
+                reason: InvalidAttackersReason::AttackRequirementsUnderSatisfied,
+            }
+        } else {
+            ActionRejection::InvalidAttackers {
+                reason: InvalidAttackersReason::Other { message },
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for ActionRejection {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ActionRejection::InvalidAttackers { reason } => match reason {
+                InvalidAttackersReason::AttackRequirementsUnderSatisfied => write!(
+                    formatter,
+                    "invalid attackers: the declaration obeys fewer attack requirements than another legal declaration"
+                ),
+                InvalidAttackersReason::MustAttackNotDeclared { creature } => {
+                    write!(formatter, "invalid attackers: creature {creature} must attack")
+                }
+                InvalidAttackersReason::Other { message } => write!(formatter, "invalid attackers: {message}"),
+            },
+            ActionRejection::InvalidBlockers { message } => write!(formatter, "invalid blockers: {message}"),
+            ActionRejection::InvalidTargets { message } => write!(formatter, "invalid targets: {message}"),
+            ActionRejection::IllegalChoice { message } => write!(formatter, "illegal choice: {message}"),
+            ActionRejection::WrongResponseType => write!(formatter, "response type does not match the pending decision"),
+            ActionRejection::NoDecisionPending => write!(formatter, "no decision is pending"),
+            ActionRejection::Other { message } => write!(formatter, "{message}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GameActionPayload {
     Priority { action_index: usize },
