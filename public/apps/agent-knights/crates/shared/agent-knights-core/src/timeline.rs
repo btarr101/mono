@@ -3,6 +3,8 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
+use chrono::{DateTime, Utc};
+
 use crate::{
     error::{CoreError, PaginationError},
     history::{HistoryEvent, HistoryPage, HistoryPayload, NewHistoryEvent, Thought, ThoughtPage},
@@ -26,6 +28,10 @@ pub trait GameTimeline: Send + Sync {
     fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError>;
 
     fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError>;
+
+    /// Remove journal/history entries recorded after `cutoff`. Used only to
+    /// discard post-abort journal notes when recovering a legacy aborted game.
+    fn remove_events_after(&self, game_id: GameId, cutoff: DateTime<Utc>) -> Result<usize, CoreError>;
 }
 
 pub fn visible_history_events(events: &[HistoryEvent], role: ViewerRole, viewer_seat: Option<SeatId>) -> Vec<HistoryEvent> {
@@ -131,6 +137,16 @@ impl GameTimeline for InMemoryGameTimeline {
             None
         };
         Ok(ThoughtPage { thoughts, next })
+    }
+
+    fn remove_events_after(&self, game_id: GameId, cutoff: DateTime<Utc>) -> Result<usize, CoreError> {
+        let mut games = self.lock_games()?;
+        let Some(events) = games.get_mut(&game_id) else {
+            return Ok(0);
+        };
+        let before = events.len();
+        events.retain(|event| event.occurred_at <= cutoff);
+        Ok(before - events.len())
     }
 }
 

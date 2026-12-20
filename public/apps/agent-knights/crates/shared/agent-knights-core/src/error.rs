@@ -15,6 +15,8 @@ pub enum CoreError {
     GameNotFound(GameId),
     #[error("game {0} cannot be resumed")]
     GameNotResumable(GameId),
+    #[error("game cannot be replayed: {reason}")]
+    GameNotReplayable { reason: String },
     #[error("invalid token")]
     InvalidToken,
     #[error("token has expired")]

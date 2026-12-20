@@ -6,7 +6,7 @@ use std::{
 
 use agent_knights_core::{
     ActionRejection, AttackTargetInput, AttackTargetView, AttackerInput, GameActionChoices, GameActionId, GameActionPayload,
-    ManaPaymentAction, ManaPaymentInput, PendingGameAction, PriorityPromptPolicy, ProliferateInput, SeatId,
+    ManaPaymentAction, ManaPaymentInput, PendingGameAction, PriorityPromptPolicy, ProliferateInput, SeatId, SimulatorRevision,
 };
 use agent_knights_mtg::{
     CardCatalog, DecisionVerdict, EngineDriver, EngineEvent, EngineOutcome, EngineSession, EngineSetup, FakeEngineDriver,
@@ -406,6 +406,8 @@ async fn fake_engine_replay_suppresses_prefix_events_and_stops_at_pending_decisi
     let replay = vec![ReplayAction {
         seat: SeatId::from_index(0),
         payload: GameActionPayload::Boolean(true),
+        simulator_revision: SimulatorRevision::CURRENT,
+        priority_prompt_policy: PriorityPromptPolicy::Legacy,
     }];
     let mut session = driver.spawn_replay(setup, replay).unwrap();
 
@@ -491,6 +493,8 @@ async fn fake_engine_replay_reports_divergence_and_unused_actions() {
             vec![ReplayAction {
                 seat: SeatId::from_index(1),
                 payload: GameActionPayload::Boolean(true),
+                simulator_revision: SimulatorRevision::CURRENT,
+                priority_prompt_policy: PriorityPromptPolicy::Legacy,
             }],
         )
         .unwrap();
@@ -508,6 +512,8 @@ async fn fake_engine_replay_reports_divergence_and_unused_actions() {
             vec![ReplayAction {
                 seat: SeatId::from_index(0),
                 payload: GameActionPayload::Number(2),
+                simulator_revision: SimulatorRevision::CURRENT,
+                priority_prompt_policy: PriorityPromptPolicy::Legacy,
             }],
         )
         .unwrap();
@@ -526,10 +532,14 @@ async fn fake_engine_replay_reports_divergence_and_unused_actions() {
                 ReplayAction {
                     seat: SeatId::from_index(0),
                     payload: GameActionPayload::Boolean(true),
+                    simulator_revision: SimulatorRevision::CURRENT,
+                    priority_prompt_policy: PriorityPromptPolicy::Legacy,
                 },
                 ReplayAction {
                     seat: SeatId::from_index(0),
                     payload: GameActionPayload::Boolean(true),
+                    simulator_revision: SimulatorRevision::CURRENT,
+                    priority_prompt_policy: PriorityPromptPolicy::Legacy,
                 },
             ],
         )
@@ -712,6 +722,7 @@ fn plains_engine_setup(catalog: &CardCatalog) -> EngineSetup {
 
 async fn play_ironsmith_to_finish(
     session: &mut EngineSession,
+    priority_prompt_policy: PriorityPromptPolicy,
 ) -> (Vec<ReplayAction>, EngineOutcome, agent_knights_mtg::EngineSnapshot) {
     let mut recorded = Vec::new();
     loop {
@@ -722,6 +733,8 @@ async fn play_ironsmith_to_finish(
                 recorded.push(ReplayAction {
                     seat: request.action.seat,
                     payload: accepted.payload().clone(),
+                    simulator_revision: SimulatorRevision::CURRENT,
+                    priority_prompt_policy,
                 });
                 let _ = request.responder.send(accepted);
             }
@@ -742,7 +755,7 @@ async fn ironsmith_replay_reproduces_finished_game_and_rejects_unused_actions() 
 
     let (recorded, outcome, snapshot) = tokio::time::timeout(Duration::from_secs(20), async {
         let mut session = driver.spawn(setup.clone()).unwrap();
-        play_ironsmith_to_finish(&mut session).await
+        play_ironsmith_to_finish(&mut session, PriorityPromptPolicy::Legacy).await
     })
     .await
     .expect("live game timed out");
@@ -819,6 +832,8 @@ async fn ironsmith_replay_reproduces_pending_decision_and_detects_seat_divergenc
                     recorded.push(ReplayAction {
                         seat: request.action.seat,
                         payload: accepted.payload().clone(),
+                        simulator_revision: SimulatorRevision::CURRENT,
+                        priority_prompt_policy: PriorityPromptPolicy::Legacy,
                     });
                     let _ = request.responder.send(accepted);
                 }
@@ -864,6 +879,8 @@ async fn ironsmith_replay_reproduces_pending_decision_and_detects_seat_divergenc
             vec![ReplayAction {
                 seat: wrong_seat,
                 payload: recorded[0].payload.clone(),
+                simulator_revision: recorded[0].simulator_revision,
+                priority_prompt_policy: recorded[0].priority_prompt_policy,
             }],
         )
         .unwrap();
@@ -898,13 +915,13 @@ async fn ironsmith_skip_empty_stack_policy_replays_cleanly() {
 
     let (legacy_recorded, legacy_outcome, legacy_snapshot) = tokio::time::timeout(Duration::from_secs(20), async {
         let mut session = driver.spawn(legacy_setup).unwrap();
-        play_ironsmith_to_finish(&mut session).await
+        play_ironsmith_to_finish(&mut session, PriorityPromptPolicy::Legacy).await
     })
     .await
     .expect("legacy live game timed out");
     let (skip_recorded, skip_outcome, skip_snapshot) = tokio::time::timeout(Duration::from_secs(20), async {
         let mut session = driver.spawn(skip_setup.clone()).unwrap();
-        play_ironsmith_to_finish(&mut session).await
+        play_ironsmith_to_finish(&mut session, PriorityPromptPolicy::SkipEmptyStackPasses).await
     })
     .await
     .expect("skip-policy live game timed out");

@@ -10,8 +10,9 @@ use agent_knights_core::{
     CommittedGameAction, CoreError, EventVisibility, FullGameState, GameActionId, GameActionPayload, GameActionsView,
     GameHistoryEvent, GameId, GameMessage, GameMetadata, GameStateView, GameStatus, GameStore, GameTimeline, HistoryPage,
     HistoryPageRequest, HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundTrigger,
-    MessageRoundView, MessageStore, NewHistoryEvent, PendingGameAction, SeatGameState, SeatId, SeatMetadata, SubmissionOutcome,
-    TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner, UpdateBatch, UpdateCursor, UpdateEvent, ViewerRole, turn_position,
+    MessageRoundView, MessageStore, NewHistoryEvent, PendingGameAction, PriorityPromptPolicy, SeatGameState, SeatId,
+    SeatMetadata, SimulatorRevision, SubmissionOutcome, TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner, UpdateBatch,
+    UpdateCursor, UpdateEvent, ViewerRole, turn_position,
 };
 use agent_knights_mtg::{
     DecisionVerdict, EngineDecisionRequest, EngineDecisionResponder, EngineEvent, EngineOutcome, EngineSession, EngineSnapshot,
@@ -43,6 +44,8 @@ pub struct Game {
     message_timeout: Duration,
     silent_seats: BTreeSet<SeatId>,
     table_talk: TableTalkMode,
+    simulator_revision: SimulatorRevision,
+    priority_prompt_policy: PriorityPromptPolicy,
     replay_progress: Option<ReplayProgressCallback>,
 }
 
@@ -98,6 +101,8 @@ impl Game {
         message_timeout: Duration,
         silent_seats: BTreeSet<SeatId>,
         table_talk: TableTalkMode,
+        simulator_revision: SimulatorRevision,
+        priority_prompt_policy: PriorityPromptPolicy,
         replay_progress: Option<ReplayProgressCallback>,
     ) -> Self {
         let (update_notify, _) = watch::channel(UpdateCursor::from_raw(0));
@@ -126,6 +131,8 @@ impl Game {
             message_timeout,
             silent_seats,
             table_talk,
+            simulator_revision,
+            priority_prompt_policy,
             replay_progress,
         }
     }
@@ -428,6 +435,8 @@ impl Game {
             seat,
             payload: payload.clone(),
             committed_at: Utc::now(),
+            simulator_revision: Some(self.simulator_revision),
+            priority_prompt_policy: Some(self.priority_prompt_policy),
         };
         if let Some(store) = &self.game_store {
             store.append_game_action(&committed).map_err(GameError::Core)?;

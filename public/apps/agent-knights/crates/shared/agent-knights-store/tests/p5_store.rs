@@ -83,6 +83,8 @@ fn sample_record(
             silent_seats: None,
             table_talk: None,
             priority_prompt_policy: None,
+            simulator_revision: None,
+            simulator_revision_segments: None,
         },
     }
 }
@@ -179,6 +181,8 @@ fn run_game_store_contract(store: &dyn GameStore) {
             seat: SeatId::from_index(0),
             payload: GameActionPayload::Priority { action_index: 2 },
             committed_at: at,
+            simulator_revision: Some(agent_knights_core::SimulatorRevision::LegacyV1),
+            priority_prompt_policy: Some(agent_knights_core::PriorityPromptPolicy::Legacy),
         })
         .unwrap();
     store
@@ -192,6 +196,8 @@ fn run_game_store_contract(store: &dyn GameStore) {
                 ability_index: Some(1),
             }),
             committed_at: at,
+            simulator_revision: None,
+            priority_prompt_policy: None,
         })
         .unwrap();
 
@@ -536,7 +542,7 @@ fn sqlite_file_persists_across_reopen_and_migrates_once() {
 
     let raw = Connection::open(&path).unwrap();
     let version: u32 = raw.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     drop(raw);
     drop(reopened);
     cleanup_db(&path);

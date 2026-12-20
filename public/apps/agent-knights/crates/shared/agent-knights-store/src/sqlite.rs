@@ -3,8 +3,9 @@ use std::{path::Path, str::FromStr};
 use agent_knights_core::{
     CommittedGameAction, CoreError, EventVisibility, GameActionPayload, GameId, GameListPage, GameMessage, GameMetadata,
     GameRecord, GameStore, GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest,
-    MessageId, MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, SeatId, SeatScope, Thought, ThoughtId,
-    ThoughtPage, ThoughtPageRequest, ThoughtStore, TimelineSeq, ViewerRole, pagination::next_offset,
+    MessageId, MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope,
+    SimulatorRevision, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtStore, TimelineSeq, ViewerRole,
+    pagination::next_offset,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 use parking_lot::Mutex;
@@ -185,13 +186,15 @@ impl GameStore for SqliteStore {
             .map_err(|error| storage_error("serialize game action payload", error))?;
         let conn = self.conn.lock();
         conn.execute(
-            "INSERT INTO game_actions (game_id, action_id, seat, payload_json, committed_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO game_actions (game_id, action_id, seat, payload_json, committed_at, simulator_revision, priority_prompt_policy) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 action.game_id.to_string(),
                 action.action_id.to_string(),
                 to_usize_i64(action.seat.index(), "game action seat")?,
                 payload_json,
                 format_timestamp(action.committed_at),
+                action.simulator_revision.map(SimulatorRevision::label),
+                action.priority_prompt_policy.map(PriorityPromptPolicy::label),
             ],
         )
         .map_err(|error| storage_error("append game action", error))?;
@@ -202,7 +205,7 @@ impl GameStore for SqliteStore {
         let conn = self.conn.lock();
         let mut stmt = conn
             .prepare(
-                "SELECT game_id, action_id, seat, payload_json, committed_at
+                "SELECT game_id, action_id, seat, payload_json, committed_at, simulator_revision, priority_prompt_policy
                  FROM game_actions WHERE game_id = ?1 ORDER BY seq ASC",
             )
             .map_err(|error| storage_error("prepare game actions query", error))?;
@@ -214,15 +217,36 @@ impl GameStore for SqliteStore {
                     row.get::<_, i64>(2)?,
                     row.get::<_, String>(3)?,
                     row.get::<_, String>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
                 ))
             })
             .map_err(|error| storage_error("query game actions", error))?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|error| storage_error("read game action rows", error))?;
         let mut actions = Vec::with_capacity(rows.len());
-        for (raw_game_id, raw_action_id, raw_seat, payload_json, committed_at) in rows {
+        for (index, (raw_game_id, raw_action_id, raw_seat, payload_json, committed_at, raw_revision, raw_policy)) in
+            rows.into_iter().enumerate()
+        {
             let payload_dto: GameActionPayloadDto =
                 serde_json::from_str(&payload_json).map_err(|error| storage_error("deserialize game action payload", error))?;
+            let simulator_revision = raw_revision
+                .map(|label| {
+                    SimulatorRevision::parse(&label).ok_or_else(|| CoreError::GameNotReplayable {
+                        reason: format!(
+                            "action {index} requires unsupported simulator revision '{label}' (this build supports {})",
+                            SimulatorRevision::ALL.map(SimulatorRevision::label).join(", ")
+                        ),
+                    })
+                })
+                .transpose()?;
+            let priority_prompt_policy = raw_policy
+                .map(|label| {
+                    PriorityPromptPolicy::parse(&label).ok_or_else(|| CoreError::GameNotReplayable {
+                        reason: format!("action {index} has unsupported prompt policy '{label}'"),
+                    })
+                })
+                .transpose()?;
             actions.push(CommittedGameAction {
                 game_id: GameId::from_str(&raw_game_id).map_err(|error| storage_error("parse game action game id", error))?,
                 action_id: agent_knights_core::GameActionId::from_str(&raw_action_id)
@@ -230,9 +254,21 @@ impl GameStore for SqliteStore {
                 seat: SeatId::from_index(to_usize(raw_seat, "game action seat")?),
                 payload: GameActionPayload::try_from(payload_dto)?,
                 committed_at: parse_timestamp(&committed_at, "game action committed_at")?,
+                simulator_revision,
+                priority_prompt_policy,
             });
         }
         Ok(actions)
+    }
+
+    fn remove_game_action(&self, game_id: GameId, action_id: agent_knights_core::GameActionId) -> Result<(), CoreError> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "DELETE FROM game_actions WHERE game_id = ?1 AND action_id = ?2",
+            params![game_id.to_string(), action_id.to_string()],
+        )
+        .map_err(|error| storage_error("remove game action", error))?;
+        Ok(())
     }
 
     fn game_record(&self, game_id: GameId) -> Result<Option<GameRecord>, CoreError> {
@@ -455,6 +491,24 @@ impl GameTimeline for SqliteStore {
             None
         };
         Ok(ThoughtPage { thoughts, next })
+    }
+
+    fn remove_events_after(&self, game_id: GameId, cutoff: chrono::DateTime<Utc>) -> Result<usize, CoreError> {
+        let conn = self.conn.lock();
+        let cutoff = format_timestamp(cutoff);
+        let events = conn
+            .execute(
+                "DELETE FROM timeline_events WHERE game_id = ?1 AND occurred_at > ?2",
+                params![game_id.to_string(), cutoff],
+            )
+            .map_err(|error| storage_error("remove timeline events after cutoff", error))?;
+        let thoughts = conn
+            .execute(
+                "DELETE FROM thoughts WHERE game_id = ?1 AND created_at > ?2",
+                params![game_id.to_string(), cutoff],
+            )
+            .map_err(|error| storage_error("remove thoughts after cutoff", error))?;
+        Ok(events + thoughts)
     }
 }
 

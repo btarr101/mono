@@ -68,6 +68,8 @@ async fn create_game(service: &GameService, message_timeout: Option<Duration>) -
             silent_seats: None,
             table_talk: None,
             priority_prompt_policy: None,
+            simulator_revision: None,
+            simulator_revision_segments: None,
         })
         .await
         .expect("create game")
@@ -218,6 +220,14 @@ impl GameStore for RecordingGameStore {
             .into_iter()
             .filter(|action| action.game_id == game_id)
             .collect())
+    }
+
+    fn remove_game_action(&self, game_id: GameId, action_id: GameActionId) -> Result<(), CoreError> {
+        self.actions
+            .lock()
+            .expect("store lock")
+            .retain(|action| !(action.game_id == game_id && action.action_id == action_id));
+        Ok(())
     }
 
     fn game_record(&self, _game_id: GameId) -> Result<Option<GameRecord>, CoreError> { Ok(None) }
@@ -815,6 +825,8 @@ async fn greetings_seed_the_board_and_silent_seats_are_skipped_in_message_rounds
             silent_seats: Some(vec![1]),
             table_talk: None,
             priority_prompt_policy: None,
+            simulator_revision: None,
+            simulator_revision_segments: None,
         })
         .await
         .unwrap();
@@ -920,6 +932,8 @@ async fn table_talk_round_boundary_opens_a_message_window_with_message_pending_s
             silent_seats: None,
             table_talk: Some(TableTalkMode::RoundBoundary),
             priority_prompt_policy: None,
+            simulator_revision: None,
+            simulator_revision_segments: None,
         })
         .await
         .unwrap();
@@ -983,6 +997,8 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
             silent_seats: None,
             table_talk: Some(TableTalkMode::SignificantEvent),
             priority_prompt_policy: None,
+            simulator_revision: None,
+            simulator_revision_segments: None,
         })
         .await
         .unwrap();

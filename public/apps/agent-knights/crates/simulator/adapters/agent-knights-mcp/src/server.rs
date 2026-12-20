@@ -226,6 +226,8 @@ impl AgentKnightsMcpServer {
             silent_seats: request.silent_seats,
             table_talk: Some(table_talk),
             priority_prompt_policy: None,
+            simulator_revision: None,
+            simulator_revision_segments: None,
         };
         let created = self.games.create_game(setup).await.map_err(|error| error.to_string())?;
         to_toon(&CreatedGameResponse::from(&created))

@@ -50,6 +50,8 @@ fn setup() -> GameSetup {
         silent_seats: None,
         table_talk: None,
         priority_prompt_policy: None,
+        simulator_revision: None,
+        simulator_revision_segments: None,
     }
 }
 

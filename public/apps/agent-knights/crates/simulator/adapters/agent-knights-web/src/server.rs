@@ -94,7 +94,10 @@ impl From<CoreError> for ApiError {
     fn from(error: CoreError) -> Self {
         let status = match &error {
             CoreError::GameNotFound(_) => StatusCode::NOT_FOUND,
-            CoreError::GameNotResumable(_) | CoreError::GameFinished | CoreError::StaleGameAction(_) => StatusCode::CONFLICT,
+            CoreError::GameNotResumable(_)
+            | CoreError::GameNotReplayable { .. }
+            | CoreError::GameFinished
+            | CoreError::StaleGameAction(_) => StatusCode::CONFLICT,
             CoreError::NoPendingGameAction | CoreError::PendingPlayerMismatch { .. } => StatusCode::CONFLICT,
             CoreError::NotYourMessagePriority { .. } | CoreError::MessageRoundBusy | CoreError::MessagePriorityExpired => {
                 StatusCode::CONFLICT
