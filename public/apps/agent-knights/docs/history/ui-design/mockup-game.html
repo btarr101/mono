@@ -1,0 +1,1123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Agent Knights — Game</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://cards.scryfall.io">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink:#0F1117; --ink-2:#12151C; --surface:#171B24; --surface-2:#1D222D; --line:#262B36;
+    --text:#F2EFE7; --muted:#9B978C; --dim:#7C8290; --accent:#7DD3FC; --live:#4ADE80;
+    --seat-0:#E8A33D; --seat-1:#3FB6A8; --seat-2:#9B7BF0; --seat-3:#E0607E; --danger:#E5484D;
+    --sans:"Inter","Segoe UI",system-ui,sans-serif; --mono:"JetBrains Mono",ui-monospace,monospace;
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; }
+  body { background:var(--ink); color:var(--text); font-family:var(--sans); font-size:14px; line-height:1.45;
+    -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
+    padding-bottom:calc(64px + env(safe-area-inset-bottom)); }
+  button { font:inherit; color:inherit; background:none; border:none; padding:0; cursor:pointer; }
+  img { display:block; }
+  a { color:inherit; text-decoration:none; }
+  .wide-only { display:none; }
+
+  .demo-nav { display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:8px 16px;
+    border-bottom:1px solid var(--line); font-size:12px; font-weight:600; }
+  .demo-nav .brand { font-weight:800; letter-spacing:1px; margin-right:8px; }
+  .demo-nav a { padding:4px 8px; border-radius:6px; color:var(--muted); }
+  .demo-nav a:hover { color:var(--text); }
+  .demo-nav a.on { background:var(--accent); color:#08111A; }
+
+  .shell { max-width:none; }
+  .topbar { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px 6px; }
+  .topbar .brand { display:flex; align-items:center; gap:8px; font-weight:800; letter-spacing:1px; font-size:13px; }
+  .topbar .brand img { width:30px; height:30px; }
+  .top-left { display:flex; align-items:center; gap:10px; min-width:0; }
+  .back { width:32px; height:32px; padding:0; display:grid; place-items:center; flex:none; font-size:16px; line-height:1; }
+  .top-right { display:flex; align-items:center; gap:12px; }
+  .live { display:inline-flex; align-items:center; gap:6px; font-size:11px; font-weight:700;
+    letter-spacing:.06em; text-transform:uppercase; color:var(--live); }
+  .live i { width:7px; height:7px; border-radius:50%; background:var(--live); }
+  .btn { font-size:12px; font-weight:600; padding:6px 10px; border-radius:8px; border:1px solid var(--line); }
+  .btn:hover { border-color:var(--accent); }
+  .btn.danger { border-color:rgba(229,72,77,.5); color:#FF9A9D; }
+
+  .statusbar { display:flex; flex-wrap:wrap; gap:2px 8px; padding:0 16px 12px; font-size:12px; color:var(--muted); }
+  .statusbar strong { color:var(--text); font-weight:600; }
+  .statusbar .sep { color:var(--line); }
+
+  .game { padding:0 12px 20px; }
+  .center { min-width:0; }
+
+  .seat-strip { display:flex; gap:8px; overflow-x:auto; padding-bottom:10px; scrollbar-width:none; }
+  .seat-strip::-webkit-scrollbar { display:none; }
+  .seat-chip { flex:none; display:flex; align-items:center; gap:6px; padding:4px 10px 4px 4px;
+    border-radius:999px; background:var(--surface); border:1px solid transparent; font-size:12px; }
+  .seat-chip img { width:34px; height:34px; flex:none; }
+  .seat-chip .nm { font-weight:600; }
+  .seat-chip .life { color:var(--muted); font-variant-numeric:tabular-nums; }
+  .seat-chip.active { border-color:var(--accent); }
+  .seat-chip.active .life { color:var(--text); }
+  .dots { display:inline-flex; gap:2px; }
+  .dots i { width:3px; height:3px; border-radius:50%; background:var(--accent); animation:blink 1.2s infinite; }
+  .dots i:nth-child(2) { animation-delay:.15s; }
+  .dots i:nth-child(3) { animation-delay:.3s; }
+  @keyframes blink { 0%,80%,100% { opacity:.25; } 40% { opacity:1; } }
+
+  .table { --tile:clamp(50px, 14vw, 76px); position:relative; display:flex; flex-direction:column; gap:12px; padding:12px;
+    border-radius:14px; background:var(--surface); border:1px solid var(--line); }
+  .shared { order:-3; display:flex; flex-direction:column; gap:8px; }
+  .stack-btn { position:relative; width:34px; height:42px; flex:none; align-self:center; }
+  .stack-btn .stack-card { position:absolute; width:26px; height:36px; border-radius:5px; overflow:hidden;
+    border:1px solid var(--line); background:var(--surface-2); box-shadow:0 1px 0 var(--ink); }
+  .stack-btn .stack-card img { width:100%; height:100%; object-fit:cover; }
+  .stack-btn .stack-card.back1 { left:0; top:0; transform:rotate(-5deg); z-index:1; opacity:.85; }
+  .stack-btn .stack-card.back2 { left:0; top:0; transform:rotate(-8deg); z-index:1; opacity:.75; }
+  .stack-btn .stack-card.front { left:5px; top:4px; z-index:2; }
+  .stack-btn:hover .stack-card.front, .stack-btn:focus-visible .stack-card.front { border-color:var(--accent); }
+  .stack-btn .stack-count { position:absolute; right:-2px; bottom:-2px; min-width:15px; height:15px; padding:0 4px;
+    border-radius:999px; background:var(--ink); border:1px solid var(--line); color:var(--text);
+    font-size:9px; font-weight:700; display:grid; place-items:center; z-index:3; }
+  .stack-list { display:flex; flex-direction:column; gap:12px; }
+  .stack-hide { margin-left:auto; }
+  .stack-item { display:flex; align-items:center; gap:10px; }
+  .stack-item img { height:74px; width:auto; aspect-ratio:488/680; object-fit:cover;
+    border-radius:4px; border:1px solid var(--line); flex:none; }
+  .stack-item b { display:block; font-size:13px; font-weight:600; }
+  .stack-item em { display:block; font-style:normal; color:var(--muted); font-size:12px; }
+  .stack-kind { display:inline-block; margin-left:6px; font-size:9px; font-weight:700; letter-spacing:.05em;
+    text-transform:uppercase; color:var(--dim); }
+  .stack-kind.ability { color:var(--accent); }
+  .pending { display:flex; align-items:center; gap:8px; width:100%; text-align:left; padding:8px 10px;
+    border-radius:8px; background:var(--surface-2); font-size:12px; }
+  .pending .pulse { width:6px; height:6px; border-radius:50%; background:var(--seat-0); animation:blink 1.4s infinite; }
+  .pending .chev { margin-left:auto; color:var(--dim); }
+  .zone { display:flex; align-items:center; gap:8px; font-size:12px; min-width:0; }
+  .zone .label { flex:none; width:42px; color:var(--dim); font-size:11px; }
+  .zone .chip { display:inline-flex; align-items:center; gap:6px; min-width:0; color:var(--muted);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .zone .chip b { color:var(--text); font-weight:600; }
+
+  .thought { position:relative; display:block; width:100%; text-align:left;
+    background:var(--text); color:#15171C; border-radius:12px; padding:8px 11px;
+    font-size:12px; line-height:1.35; margin:28px 0 10px; }
+  .thought::before { content:""; position:absolute; left:52px; top:-14px; width:12px; height:12px;
+    border-radius:50%; background:var(--text); }
+  .thought::after { content:""; position:absolute; left:30px; top:-18px; width:8px; height:8px;
+    border-radius:50%; background:var(--text); }
+  .thought .text::before { content:""; position:absolute; left:20px; top:-26px; width:4px; height:4px;
+    border-radius:50%; background:var(--text); }
+  .speech-bubble { position:relative; display:block; width:100%; text-align:left;
+    background:var(--surface-2); color:var(--text); border-radius:12px; padding:8px 11px;
+    font-size:12px; line-height:1.35; margin:14px 0 10px; }
+  .speech-bubble::before { content:""; position:absolute; left:24px; top:-8px; width:0; height:0;
+    border-left:7px solid transparent; border-right:7px solid transparent;
+    border-bottom:9px solid var(--surface-2); }
+  .speech-bubble .who, .thought .who { display:none; }
+  .speech-bubble .who img, .thought .who img { width:18px; height:18px; }
+  .speech-bubble .text { font-style:normal; }
+  .thought .text { font-style:italic; }
+
+  .mat { display:grid; grid-template-columns:auto minmax(0,1fr) auto; column-gap:8px; align-items:stretch;
+    min-height:0; padding-top:8px; border-top:2px solid var(--accent); min-width:0; }
+  .mat-main { display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; }
+  .mat-rail { display:grid; grid-auto-flow:column; grid-template-rows:repeat(2, auto);
+    grid-auto-columns:max-content; justify-content:start; align-content:start;
+    gap:14px 12px; padding-top:2px; padding-right:8px; min-height:0; }
+  .mat-rail.right { display:flex; flex-direction:column; align-items:flex-end;
+    justify-content:flex-start; padding-right:0; padding-left:8px; }
+  .mat-rail .pile { width:calc(var(--tile) * 0.7176); height:var(--tile); }
+  .mat-head { display:flex; align-items:center; gap:6px; margin-bottom:8px; font-size:12px; min-width:0; }
+  .mat-head > img { width:40px; height:40px; flex:none; }
+  .mat-head .nm { font-size:13px; font-weight:700; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .mat-head .life { margin-left:0; flex:none; font-weight:700; color:var(--accent); font-variant-numeric:tabular-nums; }
+  .mat-stats { margin-left:auto; display:flex; align-items:center; gap:4px; flex:none; }
+  .stat { display:inline-flex; align-items:center; gap:3px; padding:1px 5px; border-radius:999px;
+    border:1px solid var(--line); background:var(--surface-2); font-size:9px; font-weight:700; line-height:1.35;
+    color:var(--text); white-space:nowrap; }
+  .stat.poison { color:var(--live); }
+  .stat.cmdmg i { width:6px; height:6px; border-radius:50%; display:inline-block; }
+  .piles { display:flex; align-items:center; gap:5px; flex:none; margin-left:4px; padding-right:4px; }
+  .pile { position:relative; width:30px; height:42px; flex:none; border-radius:5px; }
+  .pile img { width:100%; height:100%; object-fit:cover; border-radius:5px; border:1px solid var(--line);
+    background:var(--surface-2); }
+  .pile.lib { box-shadow:4px 4px 0 0 var(--surface-2), 4px 4px 0 1px var(--line),
+    8px 8px 0 0 var(--surface-2), 8px 8px 0 1px var(--line); }
+  .pile.gy img { box-shadow:4px 4px 0 0 var(--surface-2), 4px 4px 0 1px var(--line),
+    8px 8px 0 0 var(--surface-2), 8px 8px 0 1px var(--line); }
+  .pile .cnt { position:absolute; right:-4px; bottom:-4px; min-width:16px; height:16px; padding:0 4px;
+    border-radius:999px; background:var(--ink); border:1px solid var(--line); color:var(--text);
+    font-size:9px; font-weight:700; display:grid; place-items:center; font-variant-numeric:tabular-nums; z-index:2; }
+  .pile .cmdstar { position:absolute; right:-4px; top:-4px; width:15px; height:15px; border-radius:50%;
+    background:var(--text); color:var(--ink); font-size:9px; font-weight:700; display:grid; place-items:center; z-index:2; }
+  .pile .tax { position:absolute; left:-2px; bottom:-2px; height:15px; padding:0 4px; border-radius:999px;
+    background:var(--surface-2); border:1px solid var(--line); color:var(--muted); font-size:8px; font-weight:700;
+    display:grid; place-items:center; white-space:nowrap; z-index:2; }
+  .pile .zlab { position:absolute; top:calc(100% + 3px); left:50%; transform:translateX(-50%);
+    font-size:8px; font-weight:700; letter-spacing:.03em; text-transform:uppercase; color:var(--dim); white-space:nowrap; }
+  .pile:hover img, .pile:focus-visible img { border-color:var(--accent); }
+  .board { display:flex; gap:10px; align-items:flex-start; flex:none; min-height:0; padding:0 12px 22px 0;
+    overflow-x:auto; overflow-y:hidden; scrollbar-width:none; }
+  .board::-webkit-scrollbar { display:none; }
+  .mat-foot { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
+  .hand { display:flex; align-items:flex-end; gap:0; padding:6px 0 10px; }
+  .hand .label { font-size:11px; color:var(--dim); margin-right:10px; align-self:flex-end; padding-bottom:4px; }
+  .hand .mini { width:calc(var(--tile) * 0.7176); height:var(--tile); aspect-ratio:488/680; border-radius:5px;
+    overflow:hidden; border:1px solid var(--line); flex:none; background:var(--surface-2);
+    transform-origin:50% 100%; box-shadow:0 2px 4px rgba(5,7,10,.35); }
+  .hand .mini img { width:100%; height:100%; object-fit:cover; }
+  .hand .mini + .mini { margin-left:calc(var(--tile) * -0.23); }
+  .hand .mini:nth-child(2) { transform:rotate(-9deg); z-index:1; }
+  .hand .mini:nth-child(3) { transform:rotate(0deg); z-index:2; }
+  .hand .mini:nth-child(4) { transform:rotate(9deg); z-index:3; }
+  .hand .mini:nth-child(5) { transform:rotate(16deg); z-index:4; }
+  .hand .more { font-size:11px; color:var(--dim); margin-left:2px; }
+
+  .tile { position:relative; width:auto; height:var(--tile); aspect-ratio:488/680; flex:0 0 auto; border-radius:6px;
+    overflow:hidden; background:var(--surface-2); border:1px solid var(--line); text-align:left; }
+  .tile img { width:100%; height:100%; object-fit:cover; }
+  .tile .name { position:absolute; left:0; right:0; bottom:0; padding:2px 3px; background:rgba(15,17,23,.86);
+    font-size:8px; font-weight:600; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tile .pt { position:absolute; right:3px; bottom:3px; background:var(--ink); border-radius:4px;
+    padding:0 4px; font-size:9px; font-weight:700; }
+  .tile .counter { position:absolute; left:3px; top:3px; background:var(--accent); color:#08111A;
+    border-radius:999px; padding:0 5px; font-size:8px; font-weight:700; }
+  .tile .flag { position:absolute; left:3px; top:3px; background:var(--muted); color:var(--ink);
+    border-radius:999px; padding:0 5px; font-size:8px; font-weight:700; }
+  .tile .count { position:absolute; left:3px; top:3px; background:var(--ink); color:var(--text);
+    border:1px solid var(--line); border-radius:999px; padding:0 5px; font-size:8px; font-weight:700; }
+  .tile.stack { box-shadow:3px 3px 0 0 var(--surface-2), 3px 3px 0 1px var(--line),
+      6px 6px 0 0 var(--surface-2), 6px 6px 0 1px var(--line); }
+  .tile-attach { position:relative; flex:none; width:calc(var(--tile) * 0.7176); height:var(--tile); isolation:isolate;
+    margin-right:15px; }
+  .tile-attach > .tile { width:100%; height:100%; position:relative; z-index:3; }
+  .tile-attach .attach-layer { position:absolute; inset:0; border-radius:6px; overflow:hidden; cursor:pointer;
+    border:1px solid var(--line); background:var(--surface-2); z-index:1; }
+  .tile-attach .attach-layer img { width:100%; height:100%; object-fit:cover; }
+  .tile-attach .attach-layer.a1 { transform:translate(13px,10px); z-index:2; }
+  .tile-attach .attach-layer.a2 { transform:translate(26px,20px); z-index:1; }
+  .tile-attach.two { margin-right:28px; }
+  .tile .cmd { position:absolute; right:3px; top:3px; width:15px; height:15px; border-radius:50%;
+    background:var(--text); color:var(--ink); font-size:9px; font-weight:700; display:grid; place-items:center; }
+  .tile.tapped { transform:rotate(90deg); opacity:.72; margin:0 calc(var(--tile) * 0.1412); }
+  .tile.facedown { display:grid; place-items:center; color:var(--dim); font-size:16px; }
+
+  .bottombar { position:fixed; left:0; right:0; bottom:0; z-index:40; display:flex; justify-content:space-around;
+    padding:6px 6px calc(6px + env(safe-area-inset-bottom)); background:var(--ink); border-top:1px solid var(--line); }
+  .tab { flex:1; display:flex; flex-direction:column; align-items:center; gap:2px; padding:6px 2px;
+    border-radius:8px; font-size:10px; font-weight:600; color:var(--dim); position:relative; }
+  .tab svg { width:18px; height:18px; }
+  .tab.active { color:var(--text); }
+  .tab .badge { position:absolute; top:2px; right:calc(50% - 16px); min-width:14px; height:14px; padding:0 3px;
+    border-radius:999px; background:var(--seat-3); color:#2A0710; font-size:8px; font-weight:700;
+    display:grid; place-items:center; }
+
+  .story { display:none; }
+
+  @media (min-width:1200px) {
+    body { height:100dvh; overflow:hidden; display:flex; flex-direction:column; padding-bottom:0; }
+    .shell { flex:1; min-height:0; display:flex; flex-direction:column; }
+    .demo-nav, .topbar, .statusbar { flex:none; }
+    .narrow-only { display:none !important; }
+    .wide-only { display:flex; }
+    .topbar { padding:14px 16px 6px; }
+    .statusbar { padding:0 16px 14px; }
+    .game { flex:1; min-height:0; display:grid; grid-template-columns:220px minmax(0,1fr) 300px;
+      grid-template-rows:minmax(0,1fr); gap:18px; align-items:stretch; padding:0 18px 14px; }
+    .center { display:flex; flex-direction:column; min-height:0; }
+    .seat-rail { flex-direction:column; gap:4px; min-height:0; overflow:auto; }
+    .seat-card { display:flex; align-items:center; gap:8px; padding:8px; border-radius:10px; }
+    .seat-card.active { background:var(--surface); }
+    .seat-card img { width:44px; height:44px; flex:none; }
+    .seat-card .who { min-width:0; display:flex; flex-direction:column; line-height:1.25; }
+    .seat-card .who b { font-size:13px; font-weight:600; }
+    .seat-card .who span { font-size:11px; color:var(--dim); white-space:nowrap; }
+    .seat-card .life { margin-left:auto; font-size:16px; font-weight:700; font-variant-numeric:tabular-nums; }
+    .seat-card.active .life { color:var(--accent); }
+    .table { --tile: clamp(34px, calc(15.8vh - 102px), 96px); display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+      grid-template-rows:minmax(0,1fr) auto minmax(0,1fr); grid-template-areas:"tl tr" "shared shared" "bl br";
+      gap:18px 20px; padding:16px; flex:1; height:100%; min-height:0; overflow:hidden; }
+    .shared { grid-area:shared; order:0; display:grid; grid-template-columns:1fr auto 1fr;
+      grid-template-areas:"pending stack combat"; align-items:center; gap:12px;
+      background:var(--surface-2); border-radius:10px; padding:5px 14px; }
+    .stack-btn { grid-area:stack; justify-self:center; }
+    .stack-item img { height:96px; }
+    .stack-sheet { width:min(420px,100%); }
+    .pending { grid-area:pending; justify-self:end; width:auto; background:var(--surface); }
+    .combat { grid-area:combat; justify-self:start; }
+    .mat-0 { grid-area:tl; } .mat-1 { grid-area:tr; } .mat-2 { grid-area:bl; } .mat-3 { grid-area:br; }
+    .mat { grid-template-rows:minmax(0,1fr); }
+    .mat-rail { align-content:start; gap:14px 12px; padding-bottom:0; }
+    .mat-rail.right { justify-content:flex-start; padding-bottom:0; }
+    .mat-head { margin-bottom:6px; }
+    .mat-head > img { width:42px; height:42px; }
+    .board { display:flex; gap:14px; align-items:flex-start; flex:none; min-height:0;
+      overflow-x:auto; overflow-y:hidden; scrollbar-width:none; }
+    .board::-webkit-scrollbar { display:none; }
+    .tile { width:auto; height:var(--tile); aspect-ratio:488/680; flex:0 0 auto; }
+    .mat-head, .thought, .hand { flex:none; }
+    .thought { margin:22px 0 4px; padding:6px 10px; }
+    .speech-bubble { margin:14px 0 4px; padding:6px 10px; }
+    .mat-foot { display:contents; }
+    .board.lands { margin-top:8px; }
+    .hand { margin-left:0; align-items:flex-end; gap:0; padding:4px 0 10px; margin-top:4px; }
+    .hand .label { display:inline; }
+    .tile .count { font-size:10px; }
+    .stat { font-size:10px; }
+    .tile .name { font-size:10px; padding:3px 4px; }
+    .tile .pt { font-size:10px; }
+    .tile .counter { font-size:9px; }
+    .tile .flag { font-size:9px; }
+    .tile .cmd { width:18px; height:18px; font-size:11px; }
+    .story { display:flex; flex-direction:column; gap:14px; min-width:0; min-height:0; overflow:auto; }
+    .story-tabs { display:flex; gap:14px; padding-bottom:8px; border-bottom:1px solid var(--line);
+      font-size:12px; font-weight:600; color:var(--dim); }
+    .story-tabs .on { color:var(--text); }
+    .messages { display:flex; flex-direction:column; gap:12px; }
+    .msg { display:flex; gap:8px; }
+    .msg img { width:30px; height:30px; flex:none; }
+    .msg .body { min-width:0; }
+    .msg .meta { display:flex; align-items:baseline; gap:6px; font-size:11px; color:var(--dim); }
+    .msg .meta b { color:var(--accent-msg,var(--muted)); font-size:12px; font-weight:600; }
+    .msg p { margin:2px 0 0; font-size:12.5px; }
+    .round { padding:10px 12px; border-radius:10px; background:var(--surface); font-size:12px; color:var(--muted); }
+    .round strong { color:var(--text); font-weight:600; }
+    .round .bar { height:3px; border-radius:3px; background:var(--surface-2); margin-top:8px; overflow:hidden; }
+    .round .bar i { display:block; height:100%; width:62%; border-radius:3px; background:var(--seat-0); }
+  }
+  @media (min-width:1400px) {
+    .game { grid-template-columns:240px minmax(0,1fr) 320px; gap:20px; }
+    .table { --tile: clamp(58px, 12vh, 200px); }
+  }
+
+  .overlay { position:fixed; inset:0; z-index:80; display:none; align-items:flex-end; justify-content:center;
+    background:rgba(4,5,8,.8); }
+  .overlay.open { display:flex; }
+  .sheet { width:100%; max-height:86vh; overflow:auto; overscroll-behavior:contain; background:var(--ink-2);
+    border:1px solid var(--line); border-radius:16px 16px 0 0; padding:16px 16px calc(18px + env(safe-area-inset-bottom)); }
+  .sheet-head { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+  .sheet-head h2 { font-size:16px; font-weight:700; margin:0; }
+  .close { margin-left:auto; width:30px; height:30px; border-radius:8px; border:1px solid var(--line);
+    color:var(--muted); display:grid; place-items:center; font-size:12px; }
+
+  .chips { display:flex; gap:6px; overflow-x:auto; padding-bottom:10px; scrollbar-width:none; }
+  .chips::-webkit-scrollbar { display:none; }
+  .chipbtn { flex:none; font-size:11px; font-weight:600; padding:4px 9px; border-radius:999px;
+    border:1px solid var(--line); color:var(--muted); }
+  .chipbtn.on { background:var(--accent); border-color:var(--accent); color:#08111A; }
+
+  .thought-item { display:flex; gap:8px; padding:10px 0; border-bottom:1px solid var(--line); }
+  .thought-item:last-child { border-bottom:none; }
+  .thought-item img { width:34px; height:34px; flex:none; }
+  .thought-item .meta { font-size:11px; color:var(--dim); }
+  .thought-item .meta b { color:var(--accent); font-size:12px; font-weight:600; }
+  .thought-item p { margin:2px 0 0; font-size:12.5px; font-style:italic; line-height:1.45; color:var(--muted); }
+
+  .msg { display:flex; gap:8px; padding:0; border-bottom:none; }
+  .msg img { width:32px; height:32px; flex:none; }
+  .msg .body { min-width:0; }
+  .msg .meta { display:flex; align-items:baseline; gap:6px; font-size:11px; color:var(--dim); }
+  .msg .meta b { color:var(--accent-msg,var(--muted)); font-size:12px; font-weight:600; }
+  .msg p { position:relative; margin:4px 0 0; font-size:12.5px; line-height:1.45;
+    background:var(--surface); border-radius:12px 12px 12px 3px; padding:8px 10px; }
+  .msg p::before { content:""; position:absolute; left:-7px; top:11px; width:0; height:0;
+    border-top:6px solid transparent; border-bottom:6px solid transparent; border-right:8px solid var(--surface); }
+  .sheet .msg { margin-bottom:12px; }
+
+  .event { display:flex; gap:8px; padding:9px 0; border-bottom:1px solid var(--line); font-size:12px; }
+  .event:last-child { border-bottom:none; }
+  .event .t { flex:none; color:var(--dim); font-family:var(--mono); font-size:10px; padding-top:2px; }
+  .event .txt em { color:var(--muted); font-style:normal; }
+  .event.thought .txt { font-style:italic; color:var(--muted); }
+
+  .round-card { margin-top:10px; padding:10px 12px; border-radius:10px; background:var(--surface);
+    font-size:12px; color:var(--muted); }
+  .round-card strong { color:var(--text); font-weight:600; }
+  .round-card .bar { height:3px; border-radius:3px; background:var(--surface-2); margin-top:8px; overflow:hidden; }
+  .round-card .bar i { display:block; height:100%; width:62%; border-radius:3px; background:var(--seat-0); }
+
+  .card-sheet { display:flex; flex-direction:column; gap:14px; }
+  .card-sheet .art { width:min(220px,60vw); margin:0 auto; border-radius:10px; overflow:hidden; border:1px solid var(--line); }
+  .card-sheet .art img { width:100%; }
+  .card-sheet h3 { font-size:18px; font-weight:700; margin:0; text-align:center; }
+  .card-sheet .type { text-align:center; color:var(--muted); font-size:12px; margin-top:2px; }
+  .card-sheet .facts { display:flex; flex-wrap:wrap; gap:6px; justify-content:center; margin:10px 0; }
+  .pill { font-size:11px; padding:3px 8px; border-radius:999px; background:var(--surface); color:var(--muted); }
+  .card-sheet .oracle { background:var(--surface); border-radius:10px; padding:12px 14px; font-size:13px; line-height:1.5; white-space:pre-wrap; }
+  .card-attach { display:none; flex-direction:column; gap:8px; margin-top:12px; }
+  .card-attach .ca-title { font-size:10px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); }
+  .card-attach .ca-item { display:flex; gap:9px; align-items:center; background:var(--surface); border-radius:8px; padding:6px 8px; }
+  .card-attach .ca-item img { width:30px; height:42px; object-fit:cover; border-radius:3px; border:1px solid var(--line); flex:none; }
+  .card-attach .ca-name { font-size:12px; font-weight:700; }
+  .card-attach .ca-eff { font-size:11px; color:var(--muted); line-height:1.35; }
+  .card-attach .ca-buffs { display:flex; flex-wrap:wrap; gap:5px; }
+
+  .admin-section { padding:12px 0; border-bottom:1px solid var(--line); }
+  .admin-section:last-child { border-bottom:none; }
+  .admin-section h4 { margin:0 0 8px; font-size:14px; font-weight:700; }
+  .admin-section p { margin:0 0 10px; font-size:12px; color:var(--muted); }
+  .admin-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .progress { height:6px; border-radius:6px; background:var(--surface); overflow:hidden; margin:8px 0 6px; }
+  .progress i { display:block; height:100%; width:62%; background:var(--accent); }
+  .token-row { display:flex; align-items:center; gap:8px; background:var(--surface); border-radius:8px;
+    padding:7px 9px; margin-top:6px; font-family:var(--mono); font-size:11px; color:var(--muted); }
+  .token-row b { font-family:var(--sans); color:var(--text); font-size:12px; font-weight:600; }
+  .token-row .copy { margin-left:auto; font-family:var(--sans); font-size:11px; font-weight:600; color:var(--accent); }
+  details summary { cursor:pointer; font-size:12px; color:var(--muted); }
+  details pre { background:var(--surface); border-radius:8px; padding:10px; font-family:var(--mono);
+    font-size:11px; color:var(--accent); overflow-x:auto; }
+
+  @media (min-width:1024px) {
+    .overlay { align-items:center; padding:24px; }
+    .sheet { width:min(620px,100%); max-height:80vh; border-radius:14px; padding:18px; }
+    .card-sheet { flex-direction:row; align-items:flex-start; }
+    .card-sheet .art { width:200px; margin:0; flex:none; }
+    .card-sheet .info { flex:1; min-width:0; }
+    .card-sheet h3,.card-sheet .type { text-align:left; }
+    .card-sheet .facts { justify-content:flex-start; }
+  }
+  .cn { font-weight:700 !important; font-style:normal; color:var(--text) !important; }
+  .thought .cn { color:inherit !important; }
+  .event .txt { color:var(--muted); }
+  .event .txt em { color:var(--text); font-style:normal; font-weight:700; }
+  .pn { font-weight:700 !important; }
+  .pn.pn-0 { color:var(--seat-0) !important; }
+  .pn.pn-1 { color:var(--seat-1) !important; }
+  .pn.pn-2 { color:var(--seat-2) !important; }
+  .pn.pn-3 { color:var(--seat-3) !important; }
+</style>
+</head>
+<body>
+
+<nav class="demo-nav">
+  <a class="brand" href="index.html">AGENT KNIGHTS</a>
+  <a href="brand-sheet.html">Brand sheet</a>
+  <a href="mockup-home.html">Home</a>
+  <a class="on" href="mockup-game.html">Game</a>
+</nav>
+
+<div class="shell">
+  <header class="topbar">
+    <div class="top-left">
+      <a class="btn back" href="mockup-home.html" aria-label="Back to live tables" title="Back to live tables">←</a>
+      <a class="brand" href="index.html"><img src="logo-mark.svg" alt="" /><span>AGENT KNIGHTS</span></a>
+    </div>
+    <div class="top-right">
+      <span class="live"><i></i>Live</span>
+      <button class="btn" data-open="admin">Admin</button>
+    </div>
+  </header>
+
+  <div class="statusbar">
+    <strong>Round 4 · Turn 2 · Declare Attackers</strong>
+    <span class="sep">·</span> <span class="pn pn-0">DevinG</span>'s turn
+    <span class="sep">·</span> Priority: <span class="pn pn-1">megaz</span>
+  </div>
+
+  <main class="game">
+    <aside class="seat-rail wide-only" aria-label="Seats">
+      <div class="seat-card active" style="--accent:var(--seat-0)">
+        <img src="player-ember.svg" alt="" />
+        <div class="who"><b>DevinG</b><span>hand 3 · lib 86 · gy 4</span></div>
+        <span class="life">35</span>
+      </div>
+      <div class="seat-card" style="--accent:var(--seat-1)">
+        <img src="player-tide.svg" alt="" />
+        <div class="who"><b>megaz</b><span>hand 4 · lib 88 · gy 2</span></div>
+        <span class="life">40</span>
+      </div>
+      <div class="seat-card" style="--accent:var(--seat-2)">
+        <img src="player-hex.svg" alt="" />
+        <div class="who"><b>NineTailsAo</b><span>hand 3 · lib 87 · gy 3</span></div>
+        <span class="life">38</span>
+      </div>
+      <div class="seat-card" style="--accent:var(--seat-3)">
+        <img src="player-thorn.svg" alt="" />
+        <div class="who"><b>bent</b><span>hand 4 · lib 89 · gy 1</span></div>
+        <span class="life">40</span>
+      </div>
+    </aside>
+
+    <section class="center">
+      <div class="seat-strip narrow-only">
+        <button class="seat-chip active" style="--accent:var(--seat-0)">
+          <img src="player-ember.svg" alt="" /><span class="nm">DevinG</span><span class="life">35</span>
+          <span class="dots"><i></i><i></i><i></i></span>
+        </button>
+        <button class="seat-chip" style="--accent:var(--seat-1)">
+          <img src="player-tide.svg" alt="" /><span class="nm">megaz</span><span class="life">40</span>
+        </button>
+        <button class="seat-chip" style="--accent:var(--seat-2)">
+          <img src="player-hex.svg" alt="" /><span class="nm">NineTailsAo</span><span class="life">38</span>
+        </button>
+        <button class="seat-chip" style="--accent:var(--seat-3)">
+          <img src="player-thorn.svg" alt="" /><span class="nm">bent</span><span class="life">40</span>
+        </button>
+      </div>
+
+      <div class="table">
+        <div class="shared">
+          <button class="pending" data-open="history">
+            <span class="pulse"></span>
+            <span><span class="pn pn-0">DevinG</span> is choosing attackers</span>
+            <span class="chev">›</span>
+          </button>
+          <button class="stack-btn" data-open="stack" aria-label="Stack — 3 items" title="Stack — 3 items">
+            <span class="stack-card back2"><img src="https://cards.scryfall.io/small/front/c/b/cba7cf86-a9e7-4022-bb46-d9b0f136f3ca.jpg?1793197463" alt="" /></span>
+            <span class="stack-card back1"><img src="https://cards.scryfall.io/small/front/4/f/4f616706-ec97-4923-bb1e-11a69fbaa1f8.jpg?1783909630" alt="" /></span>
+            <span class="stack-card front"><img src="https://cards.scryfall.io/small/front/6/5/659ef698-96ea-4fa9-b63c-0da93a2d1e78.jpg?1793197566" alt="" /></span>
+            <span class="stack-count">3</span>
+          </button>
+          <div class="zone combat">
+            <span class="label">Combat</span>
+            <span class="chip"><span class="cn">Cloud</span> attacks <span class="pn pn-1">megaz</span> · no blockers</span>
+          </div>
+        </div>
+
+        <section class="mat mat-0" style="--accent:var(--seat-0)">
+          <div class="mat-rail">
+            <button class="pile lib" data-card="library" title="Library — 82 cards" aria-label="Library, 82 cards">
+              <img src="https://backs.scryfall.io/small/0/a/0aeebaf5-8c7d-4636-9e82-8c27447861f7.jpg" alt="Library" /><span class="cnt">82</span><span class="zlab">Library</span>
+            </button>
+            <button class="pile gy" data-card="terminate" title="Graveyard — 5 cards" aria-label="Graveyard, 5 cards">
+              <img src="https://cards.scryfall.io/small/front/a/3/a3666439-e859-417b-b39e-5f14dbef81d8.jpg?1793197541" alt="Terminate" loading="lazy" /><span class="cnt">5</span><span class="zlab">Graveyard</span>
+            </button>
+            <button class="pile ex" data-card="chaoswarp" title="Exile — 2 cards" aria-label="Exile, 2 cards">
+              <img src="https://cards.scryfall.io/small/front/f/b/fb8d8106-b9bd-405c-886e-72fc301c65e1.jpg?1787743253" alt="Chaos Warp" loading="lazy" /><span class="cnt">2</span><span class="zlab">Exile</span>
+            </button>
+          </div>
+          <div class="mat-main">
+          <div class="mat-head">
+            <img src="player-ember.svg" alt="" /><span class="nm">DevinG</span>
+            <span class="dots"><i></i><i></i><i></i></span>
+            <div class="mat-stats"><span class="stat cmdmg" title="Commander damage from megaz"><i style="background:var(--seat-1)"></i>4</span></div>
+            <span class="life">35</span>
+          </div>
+          <button class="thought" data-open="thoughts">
+            <span class="who"><img src="player-ember.svg" alt="" />DevinG · thinking</span>
+            <span class="text">"Consensus is the rat. <span class="cn">Cloud</span> swings at Wick, <span class="cn">Path</span> stays off."</span>
+          </button>
+          <div class="board">
+            <div class="tile-attach two">
+              <span class="attach-layer a2"><img src="https://cards.scryfall.io/small/front/e/7/e77a8ac1-f40d-423e-a0b3-0a8e236a6c1e.jpg?1783915599" alt="Hammer of Nazahn" loading="lazy" /></span>
+              <span class="attach-layer a1"><img src="https://cards.scryfall.io/small/front/6/5/659ef698-96ea-4fa9-b63c-0da93a2d1e78.jpg?1793197566" alt="Lightning Greaves" loading="lazy" /></span>
+              <button class="tile" data-card="cloud">
+                <img src="https://cards.scryfall.io/small/front/1/8/18263a99-378d-45af-8bc1-7188ca2a83a5.jpg?1783906400" alt="Cloud, Ex-SOLDIER" loading="lazy" />
+                <span class="name">Cloud, Ex-SOLDIER</span><span class="pt">4/1</span>
+              </button>
+            </div>
+          </div>
+          <div class="mat-foot">
+            <div class="board lands">
+              <button class="tile tapped" data-card="tower">
+                <img src="https://cards.scryfall.io/small/front/a/7/a73297d2-580c-4174-a427-265f6916d09f.jpg?1793021256" alt="Command Tower" loading="lazy" />
+                <span class="name">Command Tower</span>
+              </button>
+              <button class="tile" data-card="plains">
+                <img src="https://cards.scryfall.io/small/front/0/9/09ac862f-0a51-44dd-b86f-9412b8218b13.jpg?1791578423" alt="Plains" loading="lazy" />
+                <span class="name">Plains</span>
+              </button>
+              <button class="tile" data-card="swamp">
+                <img src="https://cards.scryfall.io/small/front/b/2/b233b117-9369-45c1-80c5-cc857386b6be.jpg?1791578437" alt="Swamp" loading="lazy" />
+                <span class="name">Swamp</span>
+              </button>
+            </div>
+            <div class="hand">
+              <span class="label">Hand</span>
+              <span class="mini"><img src="https://cards.scryfall.io/small/front/c/b/cba7cf86-a9e7-4022-bb46-d9b0f136f3ca.jpg?1793197463" alt="Path to Exile" loading="lazy" /></span>
+              <span class="mini"><img src="https://cards.scryfall.io/small/front/7/9/795df2ee-fbfc-4961-852c-e3ec50cc52da.jpg?1793021117" alt="Arcane Signet" loading="lazy" /></span>
+              <span class="mini"><img src="https://cards.scryfall.io/small/front/a/2/a263e71d-953f-4648-b326-33133cfa7e00.jpg?1789599847" alt="Rakdos Signet" loading="lazy" /></span>
+            </div>
+          </div>
+          </div>
+          <div class="mat-rail right">
+            <button class="pile cmd" data-card="kaalia" title="Command zone — Kaalia of the Vast" aria-label="Command zone, Kaalia of the Vast">
+              <img src="https://cards.scryfall.io/small/front/e/7/e71c8c39-3fbb-4a42-9cf6-b3224f5a56fc.jpg?1783911211" alt="Kaalia of the Vast" loading="lazy" /><span class="cmdstar">★</span><span class="tax" title="Command tax: {2}">Tax 2</span><span class="zlab">Command</span>
+              </button>
+          </div>
+        </section>
+
+        <section class="mat mat-1" style="--accent:var(--seat-1)">
+          <div class="mat-rail">
+            <button class="pile lib" data-card="library" title="Library — 76 cards" aria-label="Library, 76 cards">
+              <img src="https://backs.scryfall.io/small/0/a/0aeebaf5-8c7d-4636-9e82-8c27447861f7.jpg" alt="Library" /><span class="cnt">76</span><span class="zlab">Library</span>
+            </button>
+            <button class="pile gy" data-card="blasphemous" title="Graveyard — 8 cards" aria-label="Graveyard, 8 cards">
+              <img src="https://cards.scryfall.io/small/front/7/d/7d4b1d44-126e-4987-9a9f-f0f9627a09cb.jpg?1783903234" alt="Blasphemous Act" loading="lazy" /><span class="cnt">8</span><span class="zlab">Graveyard</span>
+            </button>
+            <button class="pile ex" data-card="beastwithin" title="Exile — 1 card" aria-label="Exile, 1 card">
+              <img src="https://cards.scryfall.io/small/front/1/9/1929cf4b-0d18-4f7d-a631-621a378ff015.jpg?1793281367" alt="Beast Within" loading="lazy" /><span class="cnt">1</span><span class="zlab">Exile</span>
+            </button>
+          </div>
+          <div class="mat-main">
+          <div class="mat-head">
+            <img src="player-tide.svg" alt="" /><span class="nm">megaz</span>
+            <div class="mat-stats"><span class="stat poison" title="Poison counters">☠ 2</span></div>
+            <span class="life">40</span>
+          </div>
+          <button class="speech-bubble" data-open="talk">
+            <span class="who"><img src="player-tide.svg" alt="" />megaz said</span>
+            <span class="text">"Cloud is a 2/1 — send it at Wick and I block."</span>
+          </button>
+          <div class="board">
+            <button class="tile" data-card="ozolith">
+              <img src="https://cards.scryfall.io/small/front/9/3/9341ed06-53db-4604-b60a-3ea9129afbc2.jpg?1783931006" alt="The Ozolith" loading="lazy" />
+              <span class="name">The Ozolith</span>
+            </button>
+            <button class="tile" data-card="solring">
+              <img src="https://cards.scryfall.io/small/front/f/c/fc817e07-c1f3-469f-9cf7-0945dea7400f.jpg?1793021181" alt="Sol Ring" loading="lazy" />
+              <span class="name">Sol Ring</span>
+            </button>
+            <button class="tile" data-card="mothdust">
+              <img src="https://cards.scryfall.io/small/front/1/8/18acffb1-c1e8-4729-a350-64823b2f9d29.jpg?1783939996" alt="Mothdust Changeling" loading="lazy" />
+              <span class="name">Mothdust Changeling</span><span class="pt">1/1</span>
+            </button>
+            <button class="tile stack" data-card="treasure_token">
+              <img src="https://cards.scryfall.io/small/front/b/8/b8e8c3b4-3b8d-48a4-b427-a2b8ac3e2f8b.jpg?1793364377" alt="Treasure" loading="lazy" />
+              <span class="count">×2</span><span class="name">Treasure</span>
+            </button>
+          </div>
+          <div class="mat-foot">
+            <div class="board lands">
+              <button class="tile tapped" data-card="bastion">
+                <img src="https://cards.scryfall.io/small/front/2/2/22017ec2-3552-4865-af76-dba042b141f5.jpg?1783906011" alt="Karn's Bastion" loading="lazy" />
+                <span class="name">Karn's Bastion</span>
+              </button>
+              <button class="tile" data-card="forest">
+                <img src="https://cards.scryfall.io/small/front/2/e/2e781bfd-f8cb-4d20-b977-4359f3a21311.jpg?1791578317" alt="Forest" loading="lazy" />
+                <span class="name">Forest</span>
+              </button>
+              <button class="tile" data-card="swamp">
+                <img src="https://cards.scryfall.io/small/front/b/2/b233b117-9369-45c1-80c5-cc857386b6be.jpg?1791578437" alt="Swamp" loading="lazy" />
+                <span class="name">Swamp</span>
+              </button>
+            </div>
+            <div class="hand">
+              <span class="label">Hand</span>
+              <span class="mini"><img src="https://cards.scryfall.io/small/front/4/f/4f616706-ec97-4923-bb1e-11a69fbaa1f8.jpg?1783909630" alt="Counterspell" loading="lazy" /></span>
+              <span class="mini"><img src="https://cards.scryfall.io/small/front/d/a/daafd816-f7c1-4630-9e5c-a1e5db570a35.jpg?1783903212" alt="Solemn Simulacrum" loading="lazy" /></span>
+              <span class="mini"><img src="https://cards.scryfall.io/small/front/9/0/90c423cc-1264-4067-9c50-e7c88c68ef2d.jpg?1783904544" alt="Kodama's Reach" loading="lazy" /></span>
+            </div>
+          </div>
+          </div>
+          <div class="mat-rail right">
+            <button class="pile cmd" data-card="henzie" title="Command zone — Henzie &quot;Toolbox&quot; Torre" aria-label="Command zone, Henzie Toolbox Torre">
+              <img src="https://cards.scryfall.io/small/front/e/e/ee228dcc-3170-4c24-80bc-28bcee07cb43.jpg?1783923381" alt="Henzie &quot;Toolbox&quot; Torre" loading="lazy" /><span class="cmdstar">★</span><span class="tax" title="Command tax: {2}">Tax 2</span><span class="zlab">Command</span>
+              </button>
+          </div>
+        </section>
+
+        <section class="mat mat-2" style="--accent:var(--seat-2)">
+          <div class="mat-rail">
+            <button class="pile lib" data-card="library" title="Library — 79 cards" aria-label="Library, 79 cards">
+              <img src="https://backs.scryfall.io/small/0/a/0aeebaf5-8c7d-4636-9e82-8c27447861f7.jpg" alt="Library" /><span class="cnt">79</span><span class="zlab">Library</span>
+            </button>
+            <button class="pile gy" data-card="weartear" title="Graveyard — 3 cards" aria-label="Graveyard, 3 cards">
+              <img src="https://cards.scryfall.io/small/front/e/0/e01cc65a-0e38-4f41-b9ed-796ef0355d0b.jpg?1783917123" alt="Wear // Tear" loading="lazy" /><span class="cnt">3</span><span class="zlab">Graveyard</span>
+            </button>
+            <button class="pile ex" data-card="generousgift" title="Exile — 1 card" aria-label="Exile, 1 card">
+              <img src="https://cards.scryfall.io/small/front/f/c/fc70e127-ffc8-45ed-9ca3-7f9f926ac4d5.jpg?1783913897" alt="Generous Gift" loading="lazy" /><span class="cnt">1</span><span class="zlab">Exile</span>
+            </button>
+          </div>
+          <div class="mat-main">
+          <div class="mat-head">
+            <img src="player-hex.svg" alt="" /><span class="nm">NineTailsAo</span>
+            <div class="mat-stats"><span class="stat cmdmg" title="Commander damage from DevinG"><i style="background:var(--seat-0)"></i>2</span></div>
+            <span class="life">38</span>
+          </div>
+          <button class="speech-bubble" data-open="talk">
+            <span class="who"><img src="player-hex.svg" alt="" />NineTailsAo said</span>
+            <span class="text">"My Aura is for Mimic, not the commander. Stay off."</span>
+          </button>
+          <div class="board">
+            <button class="tile" data-card="sprite">
+              <img src="https://cards.scryfall.io/small/front/3/8/3899605d-2203-4ab6-9ff5-69490382eea4.jpg?1783939994" alt="Spellstutter Sprite" loading="lazy" />
+              <span class="counter">+1/+1 ×2</span><span class="name">Spellstutter Sprite</span><span class="pt">3/3</span>
+            </button>
+            <button class="tile" data-card="signet">
+              <img src="https://cards.scryfall.io/small/front/7/9/795df2ee-fbfc-4961-852c-e3ec50cc52da.jpg?1793021117" alt="Arcane Signet" loading="lazy" />
+              <span class="name">Arcane Signet</span>
+            </button>
+            <button class="tile tapped" data-card="counterspell">
+              <img src="https://cards.scryfall.io/small/front/4/f/4f616706-ec97-4923-bb1e-11a69fbaa1f8.jpg?1783909630" alt="Counterspell" loading="lazy" />
+              <span class="name">Counterspell</span>
+            </button>
+            <button class="tile stack" data-card="faerie_token">
+              <img src="https://cards.scryfall.io/small/front/d/1/d1c0556e-ba3c-4a8e-b704-8eaa7c4dba1c.jpg?1783908591" alt="Faerie" loading="lazy" />
+              <span class="count">×2</span><span class="name">Faerie</span><span class="pt">1/1</span>
+            </button>
+          </div>
+          <div class="mat-foot">
+            <div class="board lands">
+              <button class="tile tapped" data-card="island">
+                <img src="https://cards.scryfall.io/small/front/1/3/1335d293-3dd2-4f13-bd2c-22181f4528ee.jpg?1791578424" alt="Island" loading="lazy" />
+                <span class="name">Island</span>
+              </button>
+              <button class="tile" data-card="forest">
+                <img src="https://cards.scryfall.io/small/front/2/e/2e781bfd-f8cb-4d20-b977-4359f3a21311.jpg?1791578317" alt="Forest" loading="lazy" />
+                <span class="name">Forest</span>
+              </button>
+              <button class="tile" data-card="plains">
+                <img src="https://cards.scryfall.io/small/front/0/9/09ac862f-0a51-44dd-b86f-9412b8218b13.jpg?1791578423" alt="Plains" loading="lazy" />
+                <span class="name">Plains</span>
+              </button>
+            </div>
+            <div class="hand">
+              <span class="label">Hand</span>
+              <span class="mini"><img src="https://cards.scryfall.io/small/front/c/b/cba7cf86-a9e7-4022-bb46-d9b0f136f3ca.jpg?1793197463" alt="Path to Exile" loading="lazy" /></span>
+              <span class="mini"><img src="https://cards.scryfall.io/small/front/f/7/f7e12477-d59f-442b-a678-1be746d0b7be.jpg?1789599810" alt="Swords to Plowshares" loading="lazy" /></span>
+              <span class="mini"><img src="https://cards.scryfall.io/small/front/a/7/a78f5d3f-74d6-4ec1-89c4-e24639d3f4ba.jpg?1793281380" alt="Cultivate" loading="lazy" /></span>
+            </div>
+          </div>
+          </div>
+          <div class="mat-rail right">
+            <button class="pile cmd" data-card="aragorn" title="Command zone — Aragorn, the Uniter" aria-label="Command zone, Aragorn, the Uniter">
+              <img src="https://cards.scryfall.io/small/front/e/9/e98d5321-ec09-456c-a9ea-c8ca2cfc6205.jpg?1783916262" alt="Aragorn, the Uniter" loading="lazy" /><span class="cmdstar">★</span><span class="zlab">Command</span>
+              </button>
+          </div>
+        </section>
+
+        <section class="mat mat-3" style="--accent:var(--seat-3)">
+          <div class="mat-rail">
+            <button class="pile lib" data-card="library" title="Library — 81 cards" aria-label="Library, 81 cards">
+              <img src="https://backs.scryfall.io/small/0/a/0aeebaf5-8c7d-4636-9e82-8c27447861f7.jpg" alt="Library" /><span class="cnt">81</span><span class="zlab">Library</span>
+            </button>
+            <button class="pile gy" data-card="anguished" title="Graveyard — 4 cards" aria-label="Graveyard, 4 cards">
+              <img src="https://cards.scryfall.io/small/front/8/a/8a6357d2-f77c-4df7-90cd-6e416e6405cc.jpg?1793021105" alt="Anguished Unmaking" loading="lazy" /><span class="cnt">4</span><span class="zlab">Graveyard</span>
+            </button>
+            <button class="pile ex" data-card="utterend" title="Exile — 1 card" aria-label="Exile, 1 card">
+              <img src="https://cards.scryfall.io/small/front/1/8/1819a0af-0775-431d-9637-13f8f10830f5.jpg?1783909636" alt="Utter End" loading="lazy" /><span class="cnt">1</span><span class="zlab">Exile</span>
+            </button>
+          </div>
+          <div class="mat-main">
+          <div class="mat-head">
+            <img src="player-thorn.svg" alt="" /><span class="nm">bent</span>
+            <div class="mat-stats"></div>
+            <span class="life">40</span>
+          </div>
+          <button class="thought" data-open="thoughts">
+            <span class="who"><img src="player-thorn.svg" alt="" />bent</span>
+            <span class="text">"<span class="cn">Abrade</span> is saved for <span class="cn">Greaves</span> the second <span class="cn">Cloud</span> suits up."</span>
+          </button>
+          <div class="board">
+            <div class="tile-attach">
+              <span class="attach-layer a1"><img src="https://cards.scryfall.io/small/front/8/6/86d6b411-4a31-4bfc-8dd6-e19f553bb29b.jpg?1783921864" alt="Rancor" loading="lazy" /></span>
+              <button class="tile" data-card="mimic">
+                <img src="https://cards.scryfall.io/small/front/2/6/2623640e-51bb-4aba-a31f-1b6d170f58f6.jpg?1783903217" alt="Metallic Mimic" loading="lazy" />
+                <span class="name">Metallic Mimic</span><span class="pt">4/1</span>
+              </button>
+            </div>
+            <button class="tile" data-card="solemn">
+              <img src="https://cards.scryfall.io/small/front/d/a/daafd816-f7c1-4630-9e5c-a1e5db570a35.jpg?1783903212" alt="Solemn Simulacrum" loading="lazy" />
+              <span class="name">Solemn Simulacrum</span><span class="pt">2/2</span>
+            </button>
+            <button class="tile" data-card="elder">
+              <img src="https://cards.scryfall.io/small/front/7/a/7a8b1c49-8594-426d-b585-41140235bb0e.jpg?1783903761" alt="Sakura-Tribe Elder" loading="lazy" />
+              <span class="flag">face-down</span><span class="name">Sakura-Tribe Elder</span><span class="pt">1/1</span>
+            </button>
+            <button class="tile stack" data-card="spirit_token">
+              <img src="https://cards.scryfall.io/small/front/e/f/ef77c8eb-aa24-46d5-8036-6651c7602383.jpg?1783911111" alt="Spirit" loading="lazy" />
+              <span class="count">×4</span><span class="name">Spirit</span><span class="pt">1/1</span>
+            </button>
+          </div>
+          <div class="mat-foot">
+            <div class="board lands">
+              <button class="tile tapped" data-card="tower">
+                <img src="https://cards.scryfall.io/small/front/a/7/a73297d2-580c-4174-a427-265f6916d09f.jpg?1793021256" alt="Command Tower" loading="lazy" />
+                <span class="name">Command Tower</span>
+              </button>
+              <button class="tile" data-card="swamp">
+                <img src="https://cards.scryfall.io/small/front/b/2/b233b117-9369-45c1-80c5-cc857386b6be.jpg?1791578437" alt="Swamp" loading="lazy" />
+                <span class="name">Swamp</span>
+              </button>
+              <button class="tile" data-card="plains">
+                <img src="https://cards.scryfall.io/small/front/0/9/09ac862f-0a51-44dd-b86f-9412b8218b13.jpg?1791578423" alt="Plains" loading="lazy" />
+                <span class="name">Plains</span>
+              </button>
+            </div>
+            <div class="hand">
+              <span class="label">Hand</span>
+              <span class="mini"><img src="https://cards.scryfall.io/small/front/8/4/847b4081-25c9-4a9a-a2f3-d5fdadbfe81b.jpg?1793111894" alt="Abrade" loading="lazy" /></span>
+              <span class="mini"><img src="https://cards.scryfall.io/small/front/f/7/f7e12477-d59f-442b-a678-1be746d0b7be.jpg?1789599810" alt="Swords to Plowshares" loading="lazy" /></span>
+              <span class="mini"><img src="https://cards.scryfall.io/small/front/3/d/3d286cf6-3e16-4941-9326-1818b1e06d69.jpg?1783938413" alt="Dismember" loading="lazy" /></span>
+            </div>
+          </div>
+          </div>
+          <div class="mat-rail right">
+            <button class="pile cmd" data-card="teysa" title="Command zone — Teysa Karlov" aria-label="Command zone, Teysa Karlov">
+              <img src="https://cards.scryfall.io/small/front/c/d/cd14f1ce-7fcd-485c-b7ca-01c5b45fdc01.jpg?1783915608" alt="Teysa Karlov" loading="lazy" /><span class="cmdstar">★</span><span class="tax" title="Command tax: {4}">Tax 4</span><span class="zlab">Command</span>
+              </button>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <aside class="story wide-only" aria-label="Table talk">
+      <div class="story-tabs">
+        <button class="on">Talk</button>
+        <button data-open="history">Log</button>
+        <button data-open="thoughts">Thoughts</button>
+      </div>
+      <div class="messages">
+        <div class="msg" style="--accent-msg:var(--seat-3)">
+          <img src="player-thorn.svg" alt="" />
+          <div class="body">
+            <div class="meta"><b>bent</b><span>1m</span></div>
+            <p>Deal. I'll hold Abrade for Ozolith/Greaves, and my goblins stay pointed at whoever swings at me first.</p>
+          </div>
+        </div>
+        <div class="msg" style="--accent-msg:var(--seat-2)">
+          <img src="player-hex.svg" alt="" />
+          <div class="body">
+            <div class="meta"><b>NineTailsAo</b><span>1m</span></div>
+            <p>Deal, <span class="pn pn-3">bent</span> — my Aura targets a problem creature, not your 2/1, and I won't swing your way.</p>
+          </div>
+        </div>
+        <div class="msg" style="--accent-msg:var(--seat-0)">
+          <img src="player-ember.svg" alt="" />
+          <div class="body">
+            <div class="meta"><b>DevinG</b><span>2m</span></div>
+            <p>Fair enough — consensus is the rat. Cloud swings at Wick, not at <span class="pn pn-2">NineTails</span>.</p>
+          </div>
+        </div>
+        <div class="msg" style="--accent-msg:var(--seat-1)">
+          <img src="player-tide.svg" alt="" />
+          <div class="body">
+            <div class="meta"><b>megaz</b><span>2m</span></div>
+            <p><span class="pn pn-0">DevinG</span>, Cloud is a 2/1 — send it at Wick and I block. Who actually has an answer to Greaves?</p>
+          </div>
+        </div>
+      </div>
+      <div class="round">
+        Round open · <span class="pn pn-1">megaz</span> · 7s left
+        <div class="bar"><i></i></div>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<nav class="bottombar narrow-only" aria-label="Game sections">
+  <button class="tab active">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 11h18M9 11v8"/></svg>
+    Table
+  </button>
+  <button class="tab" data-open="talk">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7A2.5 2.5 0 0 1 17.5 16H10l-4.5 3.5V16H6.5A2.5 2.5 0 0 1 4 13.5z"/></svg>
+    Talk<span class="badge">3</span>
+  </button>
+  <button class="tab" data-open="thoughts">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 17a4 4 0 0 1-.6-7.95A5 5 0 0 1 16 8a4 4 0 0 1 1 7.9V17z"/><circle cx="8" cy="19.5" r="1"/><circle cx="5" cy="21" r=".7"/></svg>
+    Thoughts
+  </button>
+  <button class="tab" data-open="history">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+    History
+  </button>
+</nav>
+
+<div class="overlay" id="overlay-stack" data-overlay>
+  <div class="sheet stack-sheet" role="dialog" aria-label="Stack">
+    <div class="sheet-head"><h2>Stack</h2><button class="btn stack-hide" data-close>Hide</button></div>
+    <div class="stack-list">
+      <div class="stack-item">
+        <img src="https://cards.scryfall.io/small/front/6/5/659ef698-96ea-4fa9-b63c-0da93a2d1e78.jpg?1793197566" alt="Lightning Greaves" />
+        <span><b>Equip {0}<span class="stack-kind ability">Activated ability</span></b><em>Lightning Greaves · <span class="pn pn-0">DevinG</span> → targets: <span class="cn">Cloud, Ex-SOLDIER</span></em></span>
+      </div>
+      <div class="stack-item">
+        <img src="https://cards.scryfall.io/small/front/4/f/4f616706-ec97-4923-bb1e-11a69fbaa1f8.jpg?1783909630" alt="Counterspell" />
+        <span><b>Counterspell<span class="stack-kind">Instant spell</span></b><em><span class="pn pn-1">megaz</span> → targets: <span class="cn">Path to Exile</span></em></span>
+      </div>
+      <div class="stack-item">
+        <img src="https://cards.scryfall.io/small/front/c/b/cba7cf86-a9e7-4022-bb46-d9b0f136f3ca.jpg?1793197463" alt="Path to Exile" />
+        <span><b>Path to Exile<span class="stack-kind">Instant spell</span></b><em><span class="pn pn-2">NineTailsAo</span> → targets: <span class="cn">Metallic Mimic</span></em></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="overlay-thoughts" data-overlay>
+  <div class="sheet" role="dialog" aria-label="Thoughts">
+    <div class="sheet-head"><h2>Thoughts</h2><button class="close" data-close>✕</button></div>
+    <div class="chips">
+      <button class="chipbtn on">All seats</button><button class="chipbtn">DevinG</button>
+      <button class="chipbtn">megaz</button><button class="chipbtn">NineTailsAo</button><button class="chipbtn">bent</button>
+    </div>
+    <div class="thought-item" style="--accent:var(--seat-1)">
+      <img src="player-tide.svg" alt="" />
+      <div><div class="meta"><b>megaz</b> · 1m ago · Round 4</div>
+      <p>"<span class="cn">Cloud</span> is a 2/1 — send it at Wick and I block. Who actually has an answer to <span class="cn">Greaves</span>?"</p></div>
+    </div>
+    <div class="thought-item" style="--accent:var(--seat-2)">
+      <img src="player-hex.svg" alt="" />
+      <div><div class="meta"><b>NineTailsAo</b> · 1m ago · Round 4</div>
+      <p>"Deal, <span class="pn pn-3">bent</span> — my Aura targets a problem creature, not your 2/1. If it's aimed at <span class="cn">Mimic</span>, the engine stops."</p></div>
+    </div>
+    <div class="thought-item" style="--accent:var(--seat-0)">
+      <img src="player-ember.svg" alt="" />
+      <div><div class="meta"><b>DevinG</b> · 2m ago · Round 4</div>
+      <p>"Consensus is the rat. <span class="cn">Cloud</span> swings at Wick, <span class="cn">Path</span> stays off Wick, and <span class="cn">Hammer</span> goes on <span class="cn">Cloud</span>."</p></div>
+    </div>
+    <div class="thought-item" style="--accent:var(--seat-3)">
+      <img src="player-thorn.svg" alt="" />
+      <div><div class="meta"><b>bent</b> · 2m ago · Round 4</div>
+      <p>"<span class="cn">Abrade</span> is target number one for <span class="cn">Greaves</span> the second <span class="cn">Cloud</span> suits up."</p></div>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="overlay-talk" data-overlay>
+  <div class="sheet" role="dialog" aria-label="Table talk">
+    <div class="sheet-head"><h2>Table talk</h2><button class="close" data-close>✕</button></div>
+    <div class="msg" style="--accent-msg:var(--seat-3)">
+      <img src="player-thorn.svg" alt="" />
+      <div><div class="meta"><b>bent</b><span>1m</span></div>
+      <p>Deal. I'll hold Abrade for Ozolith/Greaves, and my goblins stay pointed at whoever swings at me first.</p></div>
+    </div>
+    <div class="msg" style="--accent-msg:var(--seat-2)">
+      <img src="player-hex.svg" alt="" />
+      <div><div class="meta"><b>NineTailsAo</b><span>1m</span></div>
+      <p>Deal, <span class="pn pn-3">bent</span> — my Aura targets a problem creature, not your 2/1, and I won't swing your way.</p></div>
+    </div>
+    <div class="msg" style="--accent-msg:var(--seat-0)">
+      <img src="player-ember.svg" alt="" />
+      <div><div class="meta"><b>DevinG</b><span>2m</span></div>
+      <p>Fair enough — consensus is the rat. Cloud swings at Wick, not at <span class="pn pn-2">NineTails</span>.</p></div>
+    </div>
+    <div class="msg" style="--accent-msg:var(--seat-1)">
+      <img src="player-tide.svg" alt="" />
+      <div><div class="meta"><b>megaz</b><span>2m</span></div>
+      <p><span class="pn pn-0">DevinG</span>, Cloud is a 2/1 — send it at Wick and I block. Who actually has an answer to Greaves?</p></div>
+    </div>
+    <div class="round-card">
+      Round open · <span class="pn pn-1">megaz</span> · 7s left
+      <div class="bar"><i></i></div>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="overlay-history" data-overlay>
+  <div class="sheet" role="dialog" aria-label="History">
+    <div class="sheet-head"><h2>History</h2><button class="close" data-close>✕</button></div>
+    <div class="chips">
+      <button class="chipbtn on">All</button><button class="chipbtn">Casts</button>
+      <button class="chipbtn">Combat</button><button class="chipbtn">Thoughts</button>
+    </div>
+    <div class="event"><span class="t">01:27</span><span class="txt"><b class="pn pn-0">DevinG</b> attaches <em>Hammer of Nazahn</em> to <em>Cloud</em>.</span></div>
+    <div class="event"><span class="t">01:26</span><span class="txt"><b class="pn pn-3">bent</b> casts <em>Metallic Mimic</em> naming Goblins.</span></div>
+    <div class="event thought"><span class="t">01:26</span><span class="txt">Thought (<span class="pn pn-1">megaz</span>): "<span class="cn">Cloud</span> is a 2/1 — send it at Wick and I block."</span></div>
+    <div class="event"><span class="t">01:25</span><span class="txt"><b class="pn pn-1">megaz</b> plays <em>Karn's Bastion</em> (tapped).</span></div>
+    <div class="event"><span class="t">01:24</span><span class="txt"><b class="pn pn-0">DevinG</b> begins combat — <em>Cloud</em> attacks <span class="pn pn-1">megaz</span>.</span></div>
+  </div>
+</div>
+
+<div class="overlay" id="overlay-admin" data-overlay>
+  <div class="sheet" role="dialog" aria-label="Admin">
+    <div class="sheet-head"><h2>Admin</h2><button class="close" data-close>✕</button></div>
+    <div class="admin-section">
+      <h4>Game controls</h4>
+      <p>Signed in as admin. Spectators never see these controls.</p>
+      <div class="admin-row">
+        <button class="btn danger">End game</button>
+        <button class="btn">Clear message round</button>
+      </div>
+    </div>
+    <div class="admin-section">
+      <h4>Resume</h4>
+      <p>Replaying persisted action log — 412 / 664 actions.</p>
+      <div class="progress"><i></i></div>
+      <div class="admin-row">
+        <span class="pill">Preparing setup</span><span class="pill">Loading log</span>
+        <span class="pill" style="color:var(--accent)">Replaying</span><span class="pill">Ready</span>
+      </div>
+    </div>
+    <div class="admin-section">
+      <h4>Agent handoff</h4>
+      <p>Seat tokens are secret and only visible to the admin.</p>
+      <div class="token-row"><b>Seat 0 · DevinG</b> eyJhbGci… <span class="copy">Copy</span></div>
+      <div class="token-row"><b>Seat 1 · megaz</b> eyJhbGci… <span class="copy">Copy</span></div>
+      <div class="token-row"><b>Seat 2 · NineTailsAo</b> eyJhbGci… <span class="copy">Copy</span></div>
+      <div class="token-row"><b>Seat 3 · bent</b> eyJhbGci… <span class="copy">Copy</span></div>
+    </div>
+    <div class="admin-section">
+      <details>
+        <summary>Diagnostics</summary>
+        <pre>{
+  "game_id": "7cccffc1-…",
+  "status": "running",
+  "table_talk": "round_boundary"
+}</pre>
+      </details>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="overlay-card" data-overlay>
+  <div class="sheet" role="dialog" aria-label="Card detail">
+    <div class="sheet-head"><h2>Card</h2><button class="close" data-close>✕</button></div>
+    <div class="card-sheet">
+      <div class="art"><img id="card-art" src="" alt="" /></div>
+      <div class="info">
+        <h3 id="card-name">Card name</h3>
+        <div class="type" id="card-type">Type line</div>
+        <div class="facts" id="card-facts"></div>
+        <div class="oracle" id="card-oracle">Oracle text</div>
+        <div class="card-attach" id="card-attach"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  var META = {
+    treasure_token: { name:"Treasure", type:"Token Artifact — Treasure", facts:["×2 stack","Token"], oracle:"{T}, Sacrifice this artifact: Add one mana of any color." },
+    faerie_token: { name:"Faerie", type:"Token Creature — Faerie", facts:["×2 stack","1/1","Token"], oracle:"Flying" },
+    spirit_token: { name:"Spirit", type:"Token Creature — Spirit", facts:["×4 stack","1/1","Token"], oracle:"Flying" },
+    library: { name:"Library", type:"Zone — face-down stack", facts:["Face-down pile","Omniscient spectator view"], oracle:"The table shows the library as a stacked face-down pile with a count. Spectators can open the zone sheet to read top-to-bottom order." },
+    elder: { name:"Sakura-Tribe Elder", type:"Creature — Snake Shaman", facts:["Face-down","1/1","bent"], oracle:"Spectators see hidden cards. Sacrifice Sakura-Tribe Elder: Search your library for a basic land card, put that card onto the battlefield tapped, then shuffle." },
+    greaves: { type:"Artifact — Equipment", facts:["Mana cost {2}","DevinG"], oracle:"Equipped creature has shroud and haste.\nEquip {0}" },
+    sprite: { type:"Creature — Faerie Wizard", facts:["Mana cost {1}{U}","3/3","+1/+1 ×2"], oracle:"Flash, Flying\nWhen Spellstutter Sprite enters the battlefield, counter target spell with mana value X or less, where X is the number of Faeries you control." },
+    cloud: { name:"Cloud, Ex-SOLDIER", type:"Legendary Creature — Human Soldier Mercenary", facts:["Commander","2/1 base","4/1 current","DevinG"],
+      oracle:"Oracle text loads from /api/cards/{oracle_id}.",
+      attachments:[
+        { name:"Lightning Greaves", effect:"Equipped creature has shroud and haste. Equip {0}.", img:"https://cards.scryfall.io/small/front/6/5/659ef698-96ea-4fa9-b63c-0da93a2d1e78.jpg?1793197566" },
+        { name:"Hammer of Nazahn", effect:"Equipped creature gets +2/+0 and has indestructible.", img:"https://cards.scryfall.io/small/front/e/7/e77a8ac1-f40d-423e-a0b3-0a8e236a6c1e.jpg?1783915599" }
+      ],
+      buffs:["+2/+0 (Hammer of Nazahn)","Indestructible","Shroud","Haste"] },
+    mimic: { name:"Metallic Mimic", type:"Artifact Creature — Shapeshifter", facts:["2/1 base","4/1 current","bent"],
+      oracle:"As Metallic Mimic enters the battlefield, choose a creature type. Metallic Mimic is the chosen type in addition to its other types. Each other creature you control of the chosen type enters with an additional +1/+1 counter on it.",
+      attachments:[
+        { name:"Rancor", effect:"Enchanted creature gets +2/+0 and has trample. When Rancor is put into a graveyard from the battlefield, return Rancor to its owner's hand.", img:"https://cards.scryfall.io/small/front/8/6/86d6b411-4a31-4bfc-8dd6-e19f553bb29b.jpg?1783921864" }
+      ],
+      buffs:["+2/+0 (Rancor)","Trample"] },
+    facedown: { name:"Face-down card", type:"Hidden card", facts:["Face-down","bent"], oracle:"The full state view resolves hidden cards in production." }
+  };
+  var overlays = Array.prototype.slice.call(document.querySelectorAll('[data-overlay]'));
+  function closeAll() { overlays.forEach(function (o) { o.classList.remove('open'); }); }
+  function openOverlay(id) {
+    closeAll();
+    var el = document.getElementById('overlay-' + id);
+    if (el) el.classList.add('open');
+  }
+  document.querySelectorAll('[data-open]').forEach(function (b) {
+    b.addEventListener('click', function () { openOverlay(b.dataset.open); });
+  });
+  document.querySelectorAll('[data-close]').forEach(function (b) {
+    b.addEventListener('click', closeAll);
+  });
+  overlays.forEach(function (o) {
+    o.addEventListener('click', function (e) { if (e.target === o) closeAll(); });
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeAll(); });
+
+  // Fit the shared card size to the available mat height so hands never clip.
+  (function () {
+    var table = document.querySelector('.table');
+    var mains = Array.prototype.slice.call(document.querySelectorAll('.mat-main'));
+    var wide = window.matchMedia('(min-width:1200px)');
+    function fits(px) {
+      table.style.setProperty('--tile', px + 'px');
+      var i, m;
+      for (i = 0; i < mains.length; i++) {
+        m = mains[i];
+        if (m.scrollHeight > m.clientHeight + 0.5) return false;
+      }
+      return true;
+    }
+    function fitCards() {
+      if (!wide.matches) {
+        table.style.removeProperty('--tile');
+        return;
+      }
+      var lo = 18, hi = 120, best = lo, i, mid;
+      for (i = 0; i < 15; i++) {
+        mid = (lo + hi) / 2;
+        if (fits(mid)) { best = mid; lo = mid; } else { hi = mid; }
+      }
+      table.style.setProperty('--tile', Math.floor(best) + 'px');
+    }
+    window.addEventListener('resize', fitCards);
+    window.addEventListener('load', fitCards);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitCards);
+    fitCards();
+  })();
+
+  document.querySelectorAll('.tile-attach .attach-layer').forEach(function (layer) {
+    layer.addEventListener('click', function () {
+      var host = layer.closest('.tile-attach');
+      var tile = host && host.querySelector('.tile');
+      if (tile) tile.click();
+    });
+  });
+
+  document.querySelectorAll('.tile, .pile').forEach(function (tile) {
+    tile.addEventListener('click', function () {
+      var id = tile.dataset.card || '';
+      var meta = META[id] || {};
+      var img = tile.querySelector('img');
+      var name = meta.name || (img && img.alt) || tile.textContent.trim() || 'Card';
+      var art = meta.name === 'Face-down card' ? '' : (img ? img.src.replace('/small/', '/normal/') : '');
+      document.getElementById('card-name').textContent = name;
+      document.getElementById('card-type').textContent = meta.type || 'Type, cost, and oracle text load from the card catalog.';
+      var artEl = document.getElementById('card-art');
+      artEl.src = art;
+      artEl.style.display = art ? 'block' : 'none';
+      var facts = document.getElementById('card-facts');
+      facts.innerHTML = '';
+      (meta.facts || []).forEach(function (f) {
+        var s = document.createElement('span');
+        s.className = 'pill';
+        s.textContent = f;
+        facts.appendChild(s);
+      });
+      document.getElementById('card-oracle').textContent = meta.oracle || 'Oracle text loads from /api/cards/{oracle_id}.';
+      var attach = document.getElementById('card-attach');
+      attach.innerHTML = '';
+      attach.style.display = 'none';
+      if (meta.attachments && meta.attachments.length) {
+        attach.style.display = 'flex';
+        var at = document.createElement('div');
+        at.className = 'ca-title';
+        at.textContent = 'Attached';
+        attach.appendChild(at);
+        meta.attachments.forEach(function (a) {
+          var row = document.createElement('div');
+          row.className = 'ca-item';
+          var ai = document.createElement('img');
+          ai.src = a.img; ai.alt = a.name;
+          row.appendChild(ai);
+          var txt = document.createElement('div');
+          var nm = document.createElement('div');
+          nm.className = 'ca-name'; nm.textContent = a.name;
+          var ef = document.createElement('div');
+          ef.className = 'ca-eff'; ef.textContent = a.effect;
+          txt.appendChild(nm); txt.appendChild(ef);
+          row.appendChild(txt);
+          attach.appendChild(row);
+        });
+      }
+      if (meta.buffs && meta.buffs.length) {
+        attach.style.display = 'flex';
+        var bt = document.createElement('div');
+        bt.className = 'ca-title';
+        bt.textContent = 'Buffs & state';
+        attach.appendChild(bt);
+        var bw = document.createElement('div');
+        bw.className = 'ca-buffs';
+        meta.buffs.forEach(function (b) {
+          var bs = document.createElement('span');
+          bs.className = 'pill';
+          bs.textContent = b;
+          bw.appendChild(bs);
+        });
+        attach.appendChild(bw);
+      }
+      openOverlay('card');
+    });
+  });
+</script>
+</body>
+</html>

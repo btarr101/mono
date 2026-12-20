@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 244 340" role="img" aria-label="Face-down card">
+  <rect width="244" height="340" fill="#171B24"/>
+  <rect x="11" y="11" width="222" height="318" rx="9" fill="none" stroke="#2E3442" stroke-width="2"/>
+  <rect x="22" y="22" width="200" height="296" rx="6" fill="none" stroke="#262B36" stroke-width="1.5"/>
+  <circle cx="122" cy="170" r="34" fill="#141821" stroke="#2E3442" stroke-width="2"/>
+  <circle cx="122" cy="170" r="17" fill="none" stroke="#7DD3FC" stroke-width="3"/>
+  <circle cx="122" cy="170" r="4" fill="#7DD3FC"/>
+  <g fill="#3B4354">
+    <circle cx="122" cy="116" r="4"/>
+    <circle cx="176" cy="170" r="4"/>
+    <circle cx="122" cy="224" r="4"/>
+    <circle cx="68" cy="170" r="4"/>
+  </g>
+</svg>

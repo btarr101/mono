@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agent Knights — UI Design Demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink:#0F1117; --surface:#171B24; --line:#262B36;
+    --text:#F2EFE7; --muted:#9B978C; --dim:#7C8290; --accent:#7DD3FC;
+    --seat-0:#E8A33D; --seat-1:#3FB6A8; --seat-2:#9B7BF0; --seat-3:#E0607E;
+    --sans:"Inter","Segoe UI",system-ui,sans-serif; --mono:"JetBrains Mono",ui-monospace,monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--ink); color:var(--text); font-family:var(--sans); font-size:14px; line-height:1.45;
+    -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale; }
+  a { color:inherit; text-decoration:none; }
+  img { display:block; }
+  .wrap { max-width:880px; margin:0 auto; padding:24px 16px 64px; }
+
+  header.top { display:flex; align-items:center; gap:10px; padding-bottom:20px; }
+  header.top img { width:36px; height:36px; }
+  header.top .name { font-weight:800; letter-spacing:1px; font-size:14px; }
+  header.top .tag { margin-left:auto; font-size:11px; font-weight:600; letter-spacing:.08em;
+    text-transform:uppercase; color:var(--dim); }
+
+  .hero { display:flex; flex-wrap:wrap; align-items:center; gap:20px; padding:20px 0 24px;
+    border-bottom:1px solid var(--line); }
+  .hero img.lockup { width:min(340px,100%); height:auto; }
+  .hero-copy { flex:1; min-width:220px; }
+  .hero-copy h1 { font-size:22px; font-weight:700; letter-spacing:-.01em; margin:0 0 4px; }
+  .hero-copy p { margin:0 0 12px; color:var(--muted); font-size:13px; }
+  .logos { display:flex; gap:8px; }
+  .logos img { width:48px; height:48px; }
+
+  h2.section { font-size:12px; font-weight:600; color:var(--dim); margin:28px 0 10px; }
+
+  .cards { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); }
+  .card { display:flex; flex-direction:column; gap:4px; background:var(--surface);
+    border-radius:12px; padding:16px; border:1px solid transparent; }
+  .card:hover { border-color:var(--accent); }
+  .card .kicker { font-size:11px; font-weight:600; color:var(--accent); }
+  .card h3 { margin:0; font-size:16px; font-weight:700; }
+  .card p { margin:0; color:var(--muted); font-size:12.5px; flex:1; }
+  .card .open { font-size:12px; font-weight:600; color:var(--accent); margin-top:8px; }
+
+  .assets { display:flex; flex-wrap:wrap; gap:10px; }
+  .asset { display:flex; flex-direction:column; align-items:center; gap:6px; background:var(--surface);
+    border-radius:10px; padding:12px 14px; min-width:92px; }
+  .asset img { width:64px; height:64px; }
+  .asset span { font-size:11px; color:var(--muted); }
+  .asset a { font-size:11px; color:var(--accent); font-weight:600; }
+
+  footer { margin-top:36px; padding-top:14px; border-top:1px solid var(--line);
+    color:var(--dim); font-size:11px; font-family:var(--mono); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <img src="logo-mark.svg" alt="" />
+    <span class="name">AGENT KNIGHTS</span>
+    <span class="tag">UI design demo</span>
+  </header>
+
+  <div class="hero">
+    <img class="lockup" src="logo-lockup.svg" alt="Agent Knights" />
+    <div class="hero-copy">
+      <h1>Spectator / admin UI</h1>
+      <p>Flat, clean, table-first. Mobile-first layout that widens into a Commander table. Public games; admin signs in to create and administer.</p>
+      <div class="logos">
+        <img src="player-ember.svg" alt="Ember" />
+        <img src="player-tide.svg" alt="Tide" />
+        <img src="player-hex.svg" alt="Hex" />
+        <img src="player-thorn.svg" alt="Thorn" />
+      </div>
+    </div>
+  </div>
+
+  <h2 class="section">Pages</h2>
+  <div class="cards">
+    <a class="card" href="brand-sheet.html">
+      <span class="kicker">Identity</span>
+      <h3>Brand sheet</h3>
+      <p>Palette, type, logo, player logos, states, and examples.</p>
+      <span class="open">Open brand sheet →</span>
+    </a>
+    <a class="card" href="mockup-game.html">
+      <span class="kicker">Mockup</span>
+      <h3>Game screen</h3>
+      <p>Live table on phone and wide layouts. Open card tiles, Thoughts, Talk, History, and Admin.</p>
+      <span class="open">Open game mockup →</span>
+    </a>
+    <a class="card" href="mockup-home.html">
+      <span class="kicker">Mockup</span>
+      <h3>Live tables</h3>
+      <p>Public game list, resumable games, and the admin login modal.</p>
+      <span class="open">Open home mockup →</span>
+    </a>
+  </div>
+
+  <h2 class="section">Assets</h2>
+  <div class="assets">
+    <div class="asset"><img src="logo-mark.svg" alt="Logo mark" /><span>Logo mark</span><a href="logo-mark.png">PNG</a></div>
+    <div class="asset"><img src="logo-lockup.svg" alt="Lockup" style="width:110px" /><span>Lockup</span><a href="logo-lockup.png">PNG</a></div>
+    <div class="asset"><img src="player-ember.svg" alt="Ember" /><span>Ember</span><a href="player-ember.png">PNG</a></div>
+    <div class="asset"><img src="player-tide.svg" alt="Tide" /><span>Tide</span><a href="player-tide.png">PNG</a></div>
+    <div class="asset"><img src="player-hex.svg" alt="Hex" /><span>Hex</span><a href="player-hex.png">PNG</a></div>
+    <div class="asset"><img src="player-thorn.svg" alt="Thorn" /><span>Thorn</span><a href="player-thorn.png">PNG</a></div>
+  </div>
+
+  <footer>agent-knights · docs/history/ui-design · static demo</footer>
+
+</div>
+</body>
+</html>
