@@ -3,7 +3,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     fs::File,
     io::BufReader,
-    panic::{catch_unwind, AssertUnwindSafe},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{Mutex, RwLock, RwLockReadGuard},
 };
@@ -12,10 +12,10 @@ use ironsmith::{
     card::LinkedFaceLayout,
     cards::{CardDefinition, CardRegistry},
 };
-use ironsmith_card_source::{build_parse_input, face_metadata_lines, normalize_lookup_name, value_to_string, RegistryCardInput};
+use ironsmith_card_source::{RegistryCardInput, build_parse_input, face_metadata_lines, normalize_lookup_name, value_to_string};
 use serde::{
-    de::{SeqAccess, Visitor},
     Deserializer,
+    de::{SeqAccess, Visitor},
 };
 use serde_json::Value;
 

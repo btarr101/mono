@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use agent_knights_core::{CommanderDamageView, GameObjectId, GameObjectView, PublicPlayerState, SeatId, ZoneKind};
+use agent_knights_core::{CommanderDamageView, GameObjectId, GameObjectView, PublicPlayerState, SeatId, ZoneKind, turn_position};
 use ironsmith::{
     ObjectId, PlayerId,
     game_state::{GameState, Target},
@@ -10,6 +10,7 @@ use ironsmith::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EngineSnapshot {
+    pub round: u32,
     pub turn: u32,
     pub phase: String,
     pub step: Option<String>,
@@ -24,6 +25,7 @@ pub struct EngineSnapshot {
 impl Default for EngineSnapshot {
     fn default() -> Self {
         Self {
+            round: 0,
             turn: 0,
             phase: String::new(),
             step: None,
@@ -127,8 +129,10 @@ pub fn snapshot(game: &GameState) -> EngineSnapshot {
 
     let combat = combat_snapshot(game);
 
+    let position = turn_position(game.turn.turn_number, game.players.len());
     EngineSnapshot {
-        turn: game.turn.turn_number,
+        round: position.round,
+        turn: position.turn,
         phase: game.turn.phase.name().to_owned(),
         step: game.turn.step.map(|step| step.name().to_owned()),
         active_seat: Some(SeatId::from_index(game.turn.active_player.index())),

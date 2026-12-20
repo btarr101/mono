@@ -79,8 +79,8 @@ impl McpClient {
         stdin.flush().unwrap();
     }
 
-    pub fn initialize(&mut self) {
-        self.request(
+    pub fn initialize(&mut self) -> Value {
+        let result = self.request(
             "initialize",
             Some(json!({
                 "protocolVersion": "2025-06-18",
@@ -89,6 +89,7 @@ impl McpClient {
             })),
         );
         self.notify("notifications/initialized");
+        result
     }
 
     pub fn call(&mut self, name: &str, arguments: Value) -> Value {

@@ -25,6 +25,7 @@ P2 implemented: card catalog caching, Scryfall bulk sync, deck parsing/import/va
 
 - `IronsmithEngine` runs each game on a dedicated OS thread with `tokio::sync` channels; blocking `DecisionMaker` callbacks wait on oneshot replies without blocking the Tokio runtime.
 - Decisions surface as core `PendingGameAction` values with a snapshot and a `EngineDecisionResponder` for submitting a typed `GameActionPayload`.
+- The engine bridge auto-pays unambiguous mana plans (no seat prompt) and auto-passes pass-only priority windows; `ManaPaymentAction::Auto` is also accepted explicitly. Snapshots report `round` + `turn` (turn within rotation) derived from the engine's monotonic turn number.
 - `FakeEngineDriver` scripts decisions/turn/finish events and records submitted replies for `agent-knights-game` tests.
 - Role filtering/redaction stays out of this crate; callers filter raw snapshots into public/seat/full views.
 

@@ -30,9 +30,10 @@ use tokio::sync::{mpsc, oneshot};
 use crate::{
     catalog::CardCatalog,
     decision::{
-        EngineReply, ReplyContext, choices_attackers, choices_blockers, choices_boolean, choices_colors, choices_counters,
-        choices_distribution, choices_mana_payment, choices_number, choices_objects, choices_options, choices_order,
-        choices_partition, choices_priority, choices_proliferate, choices_targets, choices_text, to_engine_reply,
+        EngineReply, ReplyContext, auto_mana_payment_response, choices_attackers, choices_blockers, choices_boolean,
+        choices_colors, choices_counters, choices_distribution, choices_mana_payment, choices_number, choices_objects,
+        choices_options, choices_order, choices_partition, choices_priority, choices_proliferate, choices_targets, choices_text,
+        is_unambiguous_mana_plan, to_engine_reply,
     },
     deck::EngineSetup,
     error::{MtgError, MtgResult},
@@ -475,6 +476,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_mana_payment(&mut self, game: &GameState, ctx: &ManaPaymentContext) -> ManaPaymentResponse {
+        if is_unambiguous_mana_plan(&ctx.plan) {
+            return auto_mana_payment_response(&ctx.plan);
+        }
         let choices = choices_mana_payment(game, ctx);
         let reply_context = ReplyContext {
             mana_payment: Some(ctx),
@@ -556,6 +560,11 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
 
     fn decide_priority(&mut self, game: &GameState, ctx: &PriorityContext) -> LegalAction {
         let choices = choices_priority(game, ctx);
+        if let GameActionChoices::Priority { actions } = &choices {
+            if !actions.is_empty() && actions.iter().all(|action| action.kind == "pass_priority") {
+                return LegalAction::PassPriority;
+            }
+        }
         let reply_context = ReplyContext {
             priority: Some(ctx),
             ..ReplyContext::default()

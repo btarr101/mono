@@ -88,6 +88,7 @@ impl From<&SeatMetadata> for SeatMetadataDto {
 pub struct GameMetadataDto {
     pub game_id: String,
     pub status: GameStatusDto,
+    pub round: u32,
     pub turn: u32,
     pub phase: String,
     pub step: Option<String>,
@@ -106,6 +107,7 @@ impl From<&GameMetadata> for GameMetadataDto {
         Self {
             game_id: metadata.game_id.to_string(),
             status: GameStatusDto::from(metadata.status),
+            round: metadata.round,
             turn: metadata.turn,
             phase: metadata.phase.clone(),
             step: metadata.step.clone(),
@@ -368,6 +370,7 @@ impl From<&CombatView> for CombatViewDto {
 pub struct PublicGameStateDto {
     pub game_id: String,
     pub status: GameStatusDto,
+    pub round: u32,
     pub turn: u32,
     pub phase: String,
     pub step: Option<String>,
@@ -384,6 +387,7 @@ impl From<&PublicGameState> for PublicGameStateDto {
         Self {
             game_id: state.game_id.to_string(),
             status: GameStatusDto::from(state.status),
+            round: state.round,
             turn: state.turn,
             phase: state.phase.clone(),
             step: state.step.clone(),
@@ -888,15 +892,100 @@ pub struct PendingGameActionDto {
     pub action_id: String,
     pub seat: usize,
     pub prompt: Option<String>,
+    pub significant: bool,
+    pub submission_template: serde_json::Value,
+    pub next_step: String,
     pub choices: GameActionChoicesDto,
+}
+
+fn significant_hint(choices: &GameActionChoices) -> bool {
+    match choices {
+        GameActionChoices::ManaPayment { .. } => false,
+        GameActionChoices::Priority { actions } => !actions.iter().all(|action| action.kind == "pass_priority"),
+        GameActionChoices::Boolean { .. }
+        | GameActionChoices::Number { .. }
+        | GameActionChoices::Text { .. }
+        | GameActionChoices::Objects { .. }
+        | GameActionChoices::Options { .. }
+        | GameActionChoices::Order { .. }
+        | GameActionChoices::Attackers { .. }
+        | GameActionChoices::Blockers { .. }
+        | GameActionChoices::Distribution { .. }
+        | GameActionChoices::Colors { .. }
+        | GameActionChoices::Counters { .. }
+        | GameActionChoices::Partition { .. }
+        | GameActionChoices::Proliferate { .. }
+        | GameActionChoices::Targets { .. } => true,
+    }
+}
+
+fn submission_template(choices: &GameActionChoices) -> serde_json::Value {
+    match choices {
+        GameActionChoices::Priority { .. } => serde_json::json!({"action_index": "<index into choices.actions>"}),
+        GameActionChoices::Boolean { .. } => serde_json::json!({"kind":"boolean","value":"<true|false>"}),
+        GameActionChoices::Number { .. } => serde_json::json!({"kind":"number","value":"<u32 within min..max>"}),
+        GameActionChoices::Text { .. } => serde_json::json!({"kind":"text","text":"<string>"}),
+        GameActionChoices::Objects { .. } => serde_json::json!({"kind":"objects","object_ids":["<object_id from candidates>"]}),
+        GameActionChoices::Options { .. } => serde_json::json!({"kind":"options","indices":["<index from options>"]}),
+        GameActionChoices::Order { .. } => serde_json::json!({"kind":"order","object_ids":["<all item object_ids in order>"]}),
+        GameActionChoices::Attackers { .. } => serde_json::json!({
+            "kind":"attackers",
+            "attackers":[{"creature":"<object_id>","target":{"kind":"player","seat":"<seat>"}}]
+        }),
+        GameActionChoices::Blockers { .. } => serde_json::json!({
+            "kind":"blockers",
+            "blockers":[{"blocker":"<object_id>","attacker":"<object_id>"}]
+        }),
+        GameActionChoices::Distribution { .. } => serde_json::json!({
+            "kind":"distribution",
+            "distribution":[{"target":{"kind":"player","seat":"<seat>"},"amount":"<u32>"}]
+        }),
+        GameActionChoices::Colors { .. } => serde_json::json!({"kind":"colors","colors":["<color>"]}),
+        GameActionChoices::Counters { .. } => serde_json::json!({
+            "kind":"counters",
+            "counters":[{"index":"<counter index>","count":"<u32>"}]
+        }),
+        GameActionChoices::Partition { .. } => serde_json::json!({"kind":"partition","object_ids":["<object_id>"]}),
+        GameActionChoices::Proliferate { .. } => serde_json::json!({
+            "kind":"proliferate",
+            "permanents":["<object_id>"],
+            "players":["<seat>"]
+        }),
+        GameActionChoices::Targets { .. } => serde_json::json!({
+            "kind":"targets",
+            "targets":[{"kind":"player","seat":"<seat>"}]
+        }),
+        GameActionChoices::ManaPayment { .. } => serde_json::json!({
+            "kind":"mana_payment",
+            "action":"auto",
+            "source":null,
+            "ability_index":null
+        }),
+    }
+}
+
+fn next_step(choices: &GameActionChoices, significant: bool) -> String {
+    match choices {
+        GameActionChoices::ManaPayment { .. } => {
+            "Mana is auto-paid when unambiguous; if prompted this is a real choice. Submit action auto or confirm/cancel/activate.".to_owned()
+        }
+        _ if significant => {
+            "Choose the best option, then call submit_game_action with action_id, action, and a short thought.".to_owned()
+        }
+        _ => "Call submit_game_action with action_id and action; thought is optional here.".to_owned(),
+    }
 }
 
 impl From<&PendingGameAction> for PendingGameActionDto {
     fn from(action: &PendingGameAction) -> Self {
+        let significant = significant_hint(&action.choices);
         Self {
             action_id: action.action_id.to_string(),
             seat: seat_index(action.seat),
             prompt: action.prompt.clone(),
+            significant,
+            submission_template: submission_template(&action.choices),
+            next_step: next_step(&action.choices, significant),
             choices: GameActionChoicesDto::from(&action.choices),
         }
     }
@@ -1052,6 +1141,7 @@ impl From<&EventVisibility> for EventVisibilityDto {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HistoryPayloadDto {
     Game {
+        round: u32,
         turn: u32,
         phase: Option<String>,
         kind: String,
@@ -1072,6 +1162,7 @@ impl From<&HistoryPayload> for HistoryPayloadDto {
     fn from(payload: &HistoryPayload) -> Self {
         match payload {
             HistoryPayload::Game(event) => HistoryPayloadDto::Game {
+                round: event.round,
                 turn: event.turn,
                 phase: event.phase.clone(),
                 kind: event.kind.clone(),
@@ -1169,6 +1260,7 @@ pub struct GameMessageDto {
     pub seat: usize,
     pub player_name: String,
     pub text: String,
+    pub round: u32,
     pub turn: u32,
     pub phase: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -1182,6 +1274,7 @@ impl From<&GameMessage> for GameMessageDto {
             seat: seat_index(message.seat),
             player_name: message.player_name.clone(),
             text: message.text.clone(),
+            round: message.round,
             turn: message.turn,
             phase: message.phase.clone(),
             created_at: message.created_at,
@@ -1310,15 +1403,25 @@ pub struct UpdateBatchDto {
     pub events: Vec<UpdateEventDto>,
     pub metadata: GameMetadataDto,
     pub status: GameStatusDto,
+    pub outcome: Option<GameOutcomeDto>,
+    pub error: Option<String>,
+    pub seat_state: Option<SeatGameStateDto>,
 }
 
-impl From<&UpdateBatch> for UpdateBatchDto {
-    fn from(batch: &UpdateBatch) -> Self {
+impl UpdateBatchDto {
+    pub fn from_batch(batch: &UpdateBatch, seat_state: Option<&SeatGameState>) -> Self {
         Self {
             cursor: batch.cursor.raw(),
             events: batch.events.iter().map(UpdateEventDto::from).collect(),
+            outcome: batch.metadata.outcome.as_ref().map(GameOutcomeDto::from),
+            error: batch.metadata.error.clone(),
             metadata: GameMetadataDto::from(&batch.metadata),
             status: GameStatusDto::from(batch.status),
+            seat_state: seat_state.map(SeatGameStateDto::from),
         }
     }
+}
+
+impl From<&UpdateBatch> for UpdateBatchDto {
+    fn from(batch: &UpdateBatch) -> Self { Self::from_batch(batch, None) }
 }

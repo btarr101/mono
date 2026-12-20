@@ -9,8 +9,8 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 - Typed identifiers (`GameId`, `SeatId`, `GameActionId`, `MessageId`, `MessageRoundId`, `ThoughtId`, `UpdateCursor`, `TimelineSeq`, `GameObjectId`)
 - `SeatScope`, typed `CoreError` / `PaginationError` errors, pagination requests/helpers
 - Stateless HS256 JWT tokens: claims/signer/verifier and redacted typed token wrappers (`Token`, `SeatToken`, `SpectatorToken`, `AdminToken`)
-- Public metadata and role-filtered state views (`Public` / `Seat` / `Full`)
-- Game action choices, typed submissions, messaging/update events, and history types
+- Public metadata and role-filtered state views (`Public` / `Seat` / `Full`), including `round` + `turn` (MTG rotation/position via `turn_position`)
+- Game action choices, typed submissions (including `ManaPaymentAction::Auto`), messaging/update events, and history types
 - Append-only `GameTimeline` contract with an in-memory implementation, role-filtered history pagination, and seat-scoped thought queries
 - Storage traits (`GameStore`, `ThoughtStore`, `MessageStore`) implemented outside this crate
 
@@ -29,8 +29,8 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 | `scope`      | `SeatScope`                                                                            |
 | `roles`      | `TokenRole`, `ViewerRole`                                                              |
 | `pagination` | Page request types and `next_offset`                                                   |
-| `setup`      | `GameSetup`                                                                            |
-| `metadata`   | `GameStatus`, `GameOutcome`, `GameMetadata`, `GameListPage`                            |
+| `setup`      | `GameSetup` (including optional `greetings` and `silent_seats`)                        |
+| `metadata`   | `GameStatus`, `GameOutcome`, `GameMetadata`, `GameListPage`, `turn_position`           |
 | `state`      | Role-filtered game state view structures                                               |
 | `actions`    | Pending actions, choice shapes, typed payloads, `GameActionsView`, `SubmissionOutcome` |
 | `messaging`  | Messages, message rounds, update events/batches                                        |

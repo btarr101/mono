@@ -19,6 +19,10 @@ pub struct CreateGameRequest {
     pub max_turns: Option<u32>,
     /// Optional message priority round timeout in milliseconds.
     pub message_timeout_ms: Option<u64>,
+    /// Optional opening message per seat (index matches seat order).
+    pub greetings: Option<Vec<String>>,
+    /// Optional seat indices that should auto-pass message priority turns.
+    pub silent_seats: Option<Vec<usize>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -31,20 +35,23 @@ pub struct ListGamesRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameRequest {
-    pub game_id: String,
+    /// Required unless a token bound to the server can supply it.
+    pub game_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameStateRequest {
-    pub game_id: String,
-    /// Optional seat, spectator, or admin JWT. Omit for the public view.
+    /// Required unless a token (argument or bound) can supply it.
+    pub game_id: Option<String>,
+    /// Optional seat, spectator, or admin JWT. Omit for the public view unless a token is bound.
     pub token: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameHistoryRequest {
-    pub game_id: String,
-    /// Optional seat, spectator, or admin JWT. Omit for public history.
+    /// Required unless a token (argument or bound) can supply it.
+    pub game_id: Option<String>,
+    /// Optional seat, spectator, or admin JWT. Omit for public history unless a token is bound.
     pub token: Option<String>,
     /// Result offset. Defaults to 0.
     pub offset: Option<usize>,
@@ -54,8 +61,9 @@ pub struct GetGameHistoryRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameMessagesRequest {
-    pub game_id: String,
-    /// Optional seat, spectator, or admin JWT. Omit for the public board.
+    /// Required unless a token (argument or bound) can supply it.
+    pub game_id: Option<String>,
+    /// Optional seat, spectator, or admin JWT. Omit for the public board unless a token is bound.
     pub token: Option<String>,
     /// Optional message id cursor; only messages with a greater id are returned.
     pub after: Option<u64>,
@@ -65,19 +73,23 @@ pub struct GetGameMessagesRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameActionsRequest {
-    pub game_id: String,
-    pub seat_token: String,
+    /// Optional when the server is bound to a seat token or seat_token supplies it.
+    pub game_id: Option<String>,
+    /// Optional when the server is bound to AGENT_KNIGHTS_SEAT_TOKEN.
+    pub seat_token: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RecordThoughtRequest {
-    pub seat_token: String,
+    /// Optional when the server is bound to AGENT_KNIGHTS_SEAT_TOKEN.
+    pub seat_token: Option<String>,
     pub text: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetThoughtsRequest {
-    pub seat_token: String,
+    /// Optional when the server is bound to AGENT_KNIGHTS_SEAT_TOKEN.
+    pub seat_token: Option<String>,
     /// Optional thought id cursor; only thoughts with a greater id are returned.
     pub after: Option<u64>,
     /// Maximum thoughts per page (default 50, max 200).
@@ -86,21 +98,21 @@ pub struct GetThoughtsRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SendGameMessageRequest {
-    pub game_id: String,
-    pub seat_token: String,
+    pub game_id: Option<String>,
+    pub seat_token: Option<String>,
     pub text: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PassGameMessagePriorityRequest {
-    pub game_id: String,
-    pub seat_token: String,
+    pub game_id: Option<String>,
+    pub seat_token: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameUpdatesRequest {
-    pub game_id: String,
-    pub seat_token: String,
+    pub game_id: Option<String>,
+    pub seat_token: Option<String>,
     /// Optional update cursor from a previous batch; omit for the initial bootstrap.
     pub cursor: Option<u64>,
     /// Maximum time to wait for an update in milliseconds (default 30000).
@@ -109,11 +121,13 @@ pub struct GetGameUpdatesRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubmitGameActionRequest {
-    pub game_id: String,
-    pub seat_token: String,
+    pub game_id: Option<String>,
+    pub seat_token: Option<String>,
     pub action_id: String,
     /// Kind-appropriate action payload. Priority accepts `{ "action_index": n }` or `{ "kind": "priority", "action_index": n }`.
     pub action: GameActionPayloadRequest,
+    /// Required for significant submissions (anything except mana_payment and pass_priority); recorded in the seat journal.
+    pub thought: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -221,6 +235,7 @@ pub enum ManaPaymentActionRequest {
     Confirm,
     Cancel,
     Activate,
+    Auto,
 }
 
 impl GameActionPayloadRequest {
@@ -349,6 +364,7 @@ impl From<ManaPaymentActionRequest> for ManaPaymentAction {
             ManaPaymentActionRequest::Confirm => ManaPaymentAction::Confirm,
             ManaPaymentActionRequest::Cancel => ManaPaymentAction::Cancel,
             ManaPaymentActionRequest::Activate => ManaPaymentAction::Activate,
+            ManaPaymentActionRequest::Auto => ManaPaymentAction::Auto,
         }
     }
 }

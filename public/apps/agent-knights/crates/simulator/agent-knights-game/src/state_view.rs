@@ -62,6 +62,7 @@ pub fn empty_public_state(
     game_id: GameId,
     status: GameStatus,
     seats: &[agent_knights_core::SeatMetadata],
+    round: u32,
     turn: u32,
     phase: &str,
     step: Option<&str>,
@@ -86,6 +87,7 @@ pub fn empty_public_state(
     PublicGameState {
         game_id,
         status,
+        round,
         turn,
         phase: phase.to_owned(),
         step: step.map(str::to_owned),
@@ -174,6 +176,7 @@ fn build_public(
     PublicGameState {
         game_id,
         status,
+        round: snapshot.round,
         turn: snapshot.turn,
         phase: snapshot.phase.clone(),
         step: snapshot.step.clone(),
@@ -247,6 +250,7 @@ pub fn state_view_for_public(game_id: GameId, status: GameStatus, snapshot: Opti
         None => GameStateView::Public(PublicGameState {
             game_id,
             status,
+            round: 0,
             turn: 0,
             phase: String::new(),
             step: None,

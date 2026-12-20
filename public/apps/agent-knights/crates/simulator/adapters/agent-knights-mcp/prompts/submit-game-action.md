@@ -1,0 +1,23 @@
+Submit the action payload matching the pending action's choices.kind and return the outcome plus updated seat view. Omit game_id/seat_token when the server is bound to your seat token; otherwise include them.
+
+`thought` is required for significant submissions (anything except mana_payment steps and pass_priority) and is recorded in your journal in the same call. It is optional for non-significant submissions.
+
+Payload shapes (`action`):
+- priority: {"action_index": <index into choices.actions>} or {"kind":"priority","action_index":<index>}. Pick the action you want, including pass_priority.
+- mana_payment: {"kind":"mana_payment","action":"confirm"|"cancel"|"activate"|"auto","source":<object_id>,"ability_index":<index>}. Prefer "auto" when offered: it activates the remaining plan steps and confirms. Use source/ability_index with "activate" or inspect the view for real choices.
+- attackers: {"kind":"attackers","attackers":[{"creature":<object_id>,"target":{"kind":"player","seat":<n>}}]} — target may also be {"kind":"planeswalker","object_id":<id>} or {"kind":"battle","object_id":<id>}. Empty attackers list to attack with nothing.
+- blockers: {"kind":"blockers","blockers":[{"blocker":<object_id>,"attacker":<object_id>}]}. Empty list for no blocks.
+- targets: {"kind":"targets","targets":[{"kind":"player","seat":<n>} | {"kind":"object","object_id":<id>}]} — satisfy each requirement's min_targets/max_targets from its legal_targets (or legal_target_sets).
+- objects: {"kind":"objects","object_ids":[<id>...]} — choose from candidates, respecting min/max.
+- options: {"kind":"options","indices":[<index>...]} — choose from options, respecting min/max.
+- order: {"kind":"order","object_ids":[<id>...]} (all items, in order).
+- boolean: {"kind":"boolean","value": true|false}.
+- number: {"kind":"number","value":<u32>} (e.g. an X value; pick the value you want, within min/max).
+- text: {"kind":"text","text":"<string>"}.
+- colors: {"kind":"colors","colors":["<color>"...]} — count from choices.count, respecting same_color/distinct_colors and available_colors.
+- counters: {"kind":"counters","counters":[{"index":<n>,"count":<n>}...]} totaling at least min_total and at most max_total.
+- partition: {"kind":"partition","object_ids":[<id>...]} (see partition view).
+- proliferate: {"kind":"proliferate","permanents":[<id>...],"players":[<seat>...]}.
+- distribution: {"kind":"distribution","distribution":[{"target":{...},"amount":<u32>}...]}, total = choices.total, each at least min_per_target.
+
+Each pending action view includes a concrete submission_template for its current choices.kind. Use the ids/indices in the view.

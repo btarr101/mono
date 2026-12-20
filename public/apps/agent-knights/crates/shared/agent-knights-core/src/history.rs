@@ -64,6 +64,7 @@ impl EventVisibility {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameHistoryEvent {
+    pub round: u32,
     pub turn: u32,
     pub phase: Option<String>,
     pub kind: String,
@@ -129,6 +130,7 @@ mod tests {
 
     fn game_payload() -> HistoryPayload {
         HistoryPayload::Game(GameHistoryEvent {
+            round: 1,
             turn: 1,
             phase: None,
             kind: "note".to_owned(),

@@ -224,7 +224,8 @@ fn mcp_process_plays_a_short_game_and_enforces_token_scopes() {
                                     "game_id": game_id,
                                     "seat_token": token,
                                     "action_id": action_id,
-                                    "action": payload
+                                    "action": payload,
+                                    "thought": "smoke test action"
                                 }),
                             );
                             assert_eq!(submitted["outcome"]["action_id"], action_id.as_str());
@@ -257,7 +258,8 @@ fn mcp_process_plays_a_short_game_and_enforces_token_scopes() {
                             "game_id": game_id,
                             "seat_token": token,
                             "action_id": action_id,
-                            "action": payload
+                            "action": payload,
+                            "thought": "smoke test action"
                         }),
                     );
                     submissions += 1;

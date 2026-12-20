@@ -64,6 +64,8 @@ async fn create_game(service: &GameService, message_timeout: Option<Duration>) -
             base_seed: Some(7),
             max_turns: Some(1),
             message_timeout,
+            greetings: None,
+            silent_seats: None,
         })
         .await
         .expect("create game")
@@ -112,6 +114,7 @@ fn secret_snapshot() -> EngineSnapshot {
     let isamaru = object(11, "Isamaru, Hound of Konda", ZoneKind::Battlefield, seat0, seat0, false);
 
     EngineSnapshot {
+        round: 1,
         turn: 1,
         phase: "main1".to_owned(),
         step: None,
@@ -672,4 +675,63 @@ async fn game_listing_is_paginated_newest_first() {
     let rest = service.games(ListGamesRequest { offset: 2, limit: 2 }).unwrap();
     assert_eq!(rest.games.len(), 1);
     assert_eq!(rest.next_offset, None);
+}
+
+#[tokio::test]
+async fn greetings_seed_the_board_and_silent_seats_are_skipped_in_message_rounds() {
+    let action = priority_action(GameActionId::new(), SeatId::from_index(0));
+    let env = test_env(
+        vec![FakeEngineStep::Decision {
+            action,
+            snapshot: Some(secret_snapshot()),
+        }],
+        Duration::seconds(30),
+    );
+    let service = service(env);
+    let created = service
+        .create_game(GameSetup {
+            decks: vec![DECK.to_owned(), DECK.to_owned(), DECK.to_owned()],
+            deck_names: None,
+            player_names: None,
+            base_seed: Some(7),
+            max_turns: Some(1),
+            message_timeout: None,
+            greetings: Some(vec!["hello from zero".to_owned(), String::new(), "hello from two".to_owned()]),
+            silent_seats: Some(vec![1]),
+        })
+        .await
+        .unwrap();
+    let seats: Vec<SeatHandle> = created
+        .seat_tokens
+        .iter()
+        .map(|token| created.game.seat(token).unwrap())
+        .collect();
+
+    let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
+    assert_eq!(page.messages.len(), 2);
+    assert_eq!(page.messages[0].seat, SeatId::from_index(0));
+    assert_eq!(page.messages[0].text, "hello from zero");
+    assert_eq!(page.messages[1].seat, SeatId::from_index(2));
+    assert_eq!(page.messages[1].round, 0);
+    assert!(page.round.is_none());
+
+    seats[0].send_message("round start".to_owned()).unwrap();
+    let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
+    let round = page.round.expect("silent seat 1 should be skipped");
+    assert_eq!(round.current_responder, SeatId::from_index(2));
+
+    let advanced = seats[2].pass_message_priority().unwrap().expect("round advances to seat 0");
+    assert_eq!(advanced.current_responder, SeatId::from_index(0));
+    assert!(
+        seats[0].pass_message_priority().unwrap().is_none(),
+        "round closes after both active seats pass"
+    );
+
+    seats[1].send_message("silent but explicit".to_owned()).unwrap();
+    let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
+    assert_eq!(page.messages.len(), 4);
+    assert_eq!(
+        page.round.expect("round still opens").current_responder,
+        SeatId::from_index(2)
+    );
 }

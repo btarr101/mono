@@ -22,6 +22,7 @@ fn timestamp(seconds: i64, nanos: u32) -> DateTime<Utc> { DateTime::from_timesta
 
 fn game_payload(summary: &str) -> HistoryPayload {
     HistoryPayload::Game(GameHistoryEvent {
+        round: 1,
         turn: 3,
         phase: Some("main_1".to_owned()),
         kind: "cast".to_owned(),
@@ -53,6 +54,7 @@ fn sample_record(
         metadata: GameMetadata {
             game_id,
             status,
+            round: 2,
             turn: 7,
             phase: "main_1".to_owned(),
             step: Some("precombat_main".to_owned()),
@@ -77,6 +79,8 @@ fn sample_record(
             base_seed: Some(42),
             max_turns: Some(50),
             message_timeout: Some(Duration::milliseconds(1500)),
+            greetings: None,
+            silent_seats: None,
         },
     }
 }
@@ -88,6 +92,7 @@ fn sample_message(game_id: GameId, message_id: u64, seat: usize, at: DateTime<Ut
         seat: SeatId::from_index(seat),
         player_name: format!("player {seat}"),
         text: format!("message {message_id}"),
+        round: 1,
         turn: message_id as u32,
         phase: if message_id % 2 == 0 {
             None
@@ -509,7 +514,7 @@ fn sqlite_file_persists_across_reopen_and_migrates_once() {
 
     let raw = Connection::open(&path).unwrap();
     let version: u32 = raw.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
     drop(raw);
     drop(reopened);
     cleanup_db(&path);

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use agent_knights_core::TokenConfig;
+use agent_knights_core::{SeatToken, Token, TokenConfig, TokenRole};
 use agent_knights_mcp::AgentKnightsMcpServer;
 use agent_knights_mtg::sync_oracle_cards;
 use agent_knights_simulator::{
@@ -45,6 +45,12 @@ struct Args {
     message_timeout_ms: u64,
     #[arg(long, env = "AGENT_KNIGHTS_USER_AGENT", default_value = DEFAULT_DECK_IMPORTER_USER_AGENT)]
     user_agent: String,
+    /// Optional seat JWT bound to this MCP server process; seat tools omit seat_token/game_id.
+    #[arg(long, env = "AGENT_KNIGHTS_SEAT_TOKEN")]
+    seat_token: Option<String>,
+    /// Optional generic token (spectator/admin/seat) bound as the default viewer token.
+    #[arg(long, env = "AGENT_KNIGHTS_TOKEN")]
+    token: Option<String>,
 }
 
 fn simulator_config(args: &Args) -> Result<SimulatorConfig> {
@@ -84,7 +90,29 @@ async fn main() -> Result<()> {
         RunMode::Server => {
             let config = simulator_config(&args)?;
             let simulator = Simulator::from_config(config).context("start simulator")?;
-            let server = AgentKnightsMcpServer::new(simulator.game_service().clone(), simulator.thought_service().clone());
+            let mut server = AgentKnightsMcpServer::new(simulator.game_service().clone(), simulator.thought_service().clone());
+            if let Some(raw) = &args.seat_token {
+                let token = SeatToken::new(raw.clone());
+                let claims = simulator
+                    .game_service()
+                    .verify_token(token.as_token())
+                    .context("validate AGENT_KNIGHTS_SEAT_TOKEN")?;
+                match claims.role {
+                    TokenRole::Seat => {}
+                    TokenRole::Spectator | TokenRole::Admin => {
+                        anyhow::bail!("AGENT_KNIGHTS_SEAT_TOKEN must be a seat token")
+                    }
+                }
+                server = server.with_bound_seat_token(token);
+            }
+            if let Some(raw) = &args.token {
+                let token = Token::new(raw.clone());
+                simulator
+                    .game_service()
+                    .verify_token(&token)
+                    .context("validate AGENT_KNIGHTS_TOKEN")?;
+                server = server.with_bound_token(token);
+            }
             let service = server.serve(rmcp::transport::stdio()).await.context("serve MCP over stdio")?;
             let wait_result = service.waiting().await;
             simulator.shutdown();

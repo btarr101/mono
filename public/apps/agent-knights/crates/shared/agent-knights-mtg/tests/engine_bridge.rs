@@ -99,6 +99,81 @@ async fn ironsmith_engine_emits_and_accepts_decisions() {
     assert!(decisions > 0, "engine should ask for at least one decision");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ironsmith_engine_autopays_mana_and_skips_pass_only_priority() {
+    const SPELL_DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n1 Savannah Lions\n98 Plains\n";
+
+    let catalog = Arc::new(CardCatalog::new(fixture_path()));
+    let deck = validate_deck_text(&catalog, SPELL_DECK, "Spells".to_owned(), None).unwrap();
+    let setup = EngineSetup {
+        seats: vec![
+            PreparedSeat {
+                seat: SeatId::from_index(0),
+                player_name: "Alice".to_owned(),
+                deck: deck.clone(),
+            },
+            PreparedSeat {
+                seat: SeatId::from_index(1),
+                player_name: "Bob".to_owned(),
+                deck,
+            },
+        ],
+        seed: 7,
+        max_turns: 2,
+    };
+    let driver = IronsmithEngine::new(catalog);
+    let mut session = driver.spawn(setup).unwrap();
+    let mut cast_spell = false;
+    let mut saw_priority = false;
+
+    let finished = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match session.next_event().await {
+                Some(EngineEvent::Decision(request)) => match &request.action.choices {
+                    GameActionChoices::Priority { actions } => {
+                        saw_priority = true;
+                        let non_pass = actions.iter().any(|action| action.kind != "pass_priority");
+                        assert!(non_pass, "pass-only priority window should be auto-passed: {actions:?}");
+                        let index = [
+                            "keep_opening_hand",
+                            "begin_game",
+                            "continue_pregame",
+                            "play_land",
+                            "cast_spell",
+                        ]
+                        .iter()
+                        .find_map(|wanted| actions.iter().find(|action| action.kind == *wanted))
+                        .or_else(|| actions.iter().find(|action| action.kind == "pass_priority"))
+                        .or_else(|| actions.first())
+                        .map(|action| action.index)
+                        .unwrap_or(0);
+                        if actions.get(index).is_some_and(|action| action.kind == "cast_spell") {
+                            cast_spell = true;
+                        }
+                        let _ = request.responder.send(GameActionPayload::Priority { action_index: index });
+                    }
+                    GameActionChoices::ManaPayment { .. } => {
+                        panic!("unambiguous mana payment should be auto-paid, not surfaced to the seat");
+                    }
+                    _ => {
+                        let _ = request.responder.send(default_reply(&request.action));
+                    }
+                },
+                Some(EngineEvent::TurnCompleted { .. }) => {}
+                Some(EngineEvent::Finished { .. }) => return true,
+                Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
+                None => return false,
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+
+    assert!(finished, "engine did not finish before timeout");
+    assert!(saw_priority, "engine should ask for at least one non-pass priority decision");
+    assert!(cast_spell, "expected a cast_spell priority decision");
+}
+
 #[tokio::test]
 async fn fake_engine_driver_records_submitted_replies() {
     let action = PendingGameAction::new(

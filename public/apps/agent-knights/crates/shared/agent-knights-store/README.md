@@ -28,7 +28,7 @@ A single `SqliteStore` or `MemoryStore` can be shared as `Arc` and passed to `Ga
 
 ## Migrations
 
-`migrations/0001_init.sql` is embedded via `include_str!` and applied transactionally when `PRAGMA user_version` is below `schema.rs::SCHEMA_VERSION`. A database with a newer schema version fails with a typed storage error.
+`migrations/0001_init.sql` and `migrations/0002_message_round.sql` are embedded via `include_str!` and applied transactionally in order when `PRAGMA user_version` is below `schema.rs::SCHEMA_VERSION` (currently 2). Migration 0002 adds the `round` column to `messages`; older game metadata/history JSON defaults missing `round` to 0. A database with a newer schema version fails with a typed storage error.
 
 ## Modules
 

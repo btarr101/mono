@@ -322,6 +322,27 @@ pub fn choices_targets(game: &GameState, ctx: &TargetsContext) -> GameActionChoi
     }
 }
 
+pub fn auto_mana_payment_response(plan: &ironsmith::mana_payment::ManaPaymentPlan) -> ManaPaymentResponse {
+    if let Some(step) = plan.mana_ability_steps.first() {
+        return ManaPaymentResponse::Activate {
+            source: step.source,
+            ability_index: step.ability_index,
+        };
+    }
+    if plan.payable {
+        ManaPaymentResponse::Confirm {
+            plan_id: plan.id,
+            request_hash: plan.request_hash,
+        }
+    } else {
+        ManaPaymentResponse::Cancel
+    }
+}
+
+pub fn is_unambiguous_mana_plan(plan: &ironsmith::mana_payment::ManaPaymentPlan) -> bool {
+    plan.life_to_pay == 0 && plan.warnings.is_empty()
+}
+
 pub fn choices_mana_payment(game: &GameState, ctx: &ManaPaymentContext) -> GameActionChoices {
     GameActionChoices::ManaPayment {
         subject: ctx.subject.clone(),
@@ -453,6 +474,7 @@ pub fn to_engine_reply(payload: GameActionPayload, ctx: ReplyContext<'_>) -> Mtg
                         ));
                     }
                 },
+                ManaPaymentAction::Auto => auto_mana_payment_response(&mana.plan),
             };
             Ok(EngineReply::ManaPayment(response))
         }

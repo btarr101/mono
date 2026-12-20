@@ -6,7 +6,35 @@ use serde_json::json;
 #[test]
 fn mcp_stdio_server_lists_tools_answers_calls_and_exits_on_stdin_close() {
     let mut client = McpClient::start();
-    client.initialize();
+    let initialized = client.initialize();
+    let instructions = initialized["instructions"].as_str().unwrap_or("");
+    assert!(instructions.contains("Round N, Turn M"), "{initialized}");
+    assert!(instructions.contains("AGENT_KNIGHTS_SEAT_TOKEN"), "{initialized}");
+
+    let prompts = client.request("prompts/list", Some(json!({})));
+    assert!(
+        prompts["prompts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|prompt| prompt["name"] == "seat-agent")
+    );
+    let seat_prompt = client.request(
+        "prompts/get",
+        Some(json!({
+            "name": "seat-agent",
+            "arguments": {
+                "seat": "0",
+                "player_name": "Alex",
+                "color": "blue",
+                "deck_name": "Caelorna"
+            }
+        })),
+    );
+    let prompt_text = seat_prompt["messages"][0]["content"]["text"].as_str().unwrap();
+    assert!(prompt_text.contains("seat 0"), "{prompt_text}");
+    assert!(prompt_text.contains("Alex"), "{prompt_text}");
+    assert!(prompt_text.contains("blue deck Caelorna"), "{prompt_text}");
 
     let tools = client.request("tools/list", Some(json!({})));
     let mut tool_names: Vec<String> = tools["tools"]

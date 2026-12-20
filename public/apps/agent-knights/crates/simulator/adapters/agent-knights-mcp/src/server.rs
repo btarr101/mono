@@ -1,24 +1,45 @@
 use std::str::FromStr;
 
 use agent_knights_core::{
-    GameActionId, GameId, HistoryPageRequest, ListGamesRequest as CoreListGamesRequest, MessageId, MessagePageRequest,
-    MessageRoundView, SeatToken, ThoughtId, ThoughtPageRequest, Token, UpdateBatch, UpdateCursor,
+    GameActionChoices, GameActionId, GameActionKind, GameActionPayload, GameActionsView, GameId, GameStateView,
+    HistoryPageRequest, ListGamesRequest as CoreListGamesRequest, MessageId, MessagePageRequest, MessageRoundView,
+    PendingGameAction, SeatToken, ThoughtId, ThoughtPageRequest, Token, UpdateBatch, UpdateCursor,
     pagination::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT},
 };
-use agent_knights_game::{GameHandle, GameService};
+use agent_knights_game::{GameHandle, GameService, SeatHandle};
 use agent_knights_thoughts::ThoughtService;
 use chrono::Duration;
-use rmcp::{ServerHandler, handler::server::wrapper::Parameters, tool, tool_handler, tool_router};
-use serde::Serialize;
+use rmcp::{
+    ServerHandler,
+    handler::server::{router::prompt::PromptRouter, wrapper::Parameters},
+    model::{Implementation, PromptMessage, Role, ServerCapabilities, ServerConfig},
+    prompt, prompt_handler, prompt_router, tool, tool_handler, tool_router,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 use crate::dto::*;
 
 const DEFAULT_UPDATES_TIMEOUT_MS: u64 = 30_000;
+const SERVER_INSTRUCTIONS: &str = include_str!("../prompts/server-instructions.md");
+const SUBMIT_GAME_ACTION_DESCRIPTION: &str = include_str!("../prompts/submit-game-action.md");
+const SEAT_AGENT_PROMPT: &str = include_str!("../prompts/seat-agent-prompt.md");
 
 #[derive(Clone)]
 pub struct AgentKnightsMcpServer {
     games: GameService,
     thoughts: ThoughtService,
+    prompt_router: PromptRouter<Self>,
+    bound_seat_token: Option<SeatToken>,
+    bound_token: Option<Token>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct SeatAgentPromptArgs {
+    seat: Option<String>,
+    player_name: Option<String>,
+    color: Option<String>,
+    deck_name: Option<String>,
 }
 
 fn to_toon<T: Serialize>(value: &T) -> Result<String, String> {
@@ -45,9 +66,179 @@ fn empty_update_batch(game: &GameHandle, cursor: Option<UpdateCursor>) -> Result
     })
 }
 
+fn is_base64url(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+fn contains_jwt_like(text: &str) -> bool {
+    for (start, _) in text.match_indices("eyJ") {
+        let rest = &text[start..];
+        let Some(first_dot) = rest.find('.') else {
+            continue;
+        };
+        if first_dot < 8 || !is_base64url(&rest[..first_dot]) {
+            continue;
+        }
+        let after_first = &rest[first_dot + 1..];
+        let Some(second_dot) = after_first.find('.') else {
+            continue;
+        };
+        if second_dot < 8 || !is_base64url(&after_first[..second_dot]) {
+            continue;
+        }
+        let signature = &after_first[second_dot + 1..];
+        let signature_len = signature
+            .bytes()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'-' || *byte == b'_')
+            .count();
+        if signature_len >= 8 {
+            return true;
+        }
+    }
+    false
+}
+
+fn submission_is_significant(pending: &PendingGameAction, payload: &GameActionPayload) -> bool {
+    match pending.kind() {
+        GameActionKind::ManaPayment => false,
+        GameActionKind::Priority => match payload {
+            GameActionPayload::Priority { action_index } => match &pending.choices {
+                GameActionChoices::Priority { actions } => actions
+                    .get(*action_index)
+                    .map(|action| action.kind != "pass_priority")
+                    .unwrap_or(true),
+                _ => true,
+            },
+            _ => true,
+        },
+        GameActionKind::Boolean
+        | GameActionKind::Number
+        | GameActionKind::Text
+        | GameActionKind::Objects
+        | GameActionKind::Options
+        | GameActionKind::Order
+        | GameActionKind::Attackers
+        | GameActionKind::Blockers
+        | GameActionKind::Distribution
+        | GameActionKind::Colors
+        | GameActionKind::Counters
+        | GameActionKind::Partition
+        | GameActionKind::Proliferate
+        | GameActionKind::Targets => true,
+    }
+}
+
+fn render_seat_prompt(args: &SeatAgentPromptArgs) -> String {
+    SEAT_AGENT_PROMPT
+        .replace("{{SEAT}}", args.seat.as_deref().unwrap_or("{{SEAT}}"))
+        .replace("{{PLAYER_NAME}}", args.player_name.as_deref().unwrap_or("{{PLAYER_NAME}}"))
+        .replace("{{COLOR}}", args.color.as_deref().unwrap_or("{{COLOR}}"))
+        .replace("{{DECK_NAME}}", args.deck_name.as_deref().unwrap_or("{{DECK_NAME}}"))
+}
+
 #[tool_router]
 impl AgentKnightsMcpServer {
-    pub fn new(games: GameService, thoughts: ThoughtService) -> Self { Self { games, thoughts } }
+    pub fn new(games: GameService, thoughts: ThoughtService) -> Self {
+        Self {
+            games,
+            thoughts,
+            prompt_router: Self::prompt_router(),
+            bound_seat_token: None,
+            bound_token: None,
+        }
+    }
+
+    pub fn with_bound_seat_token(mut self, token: SeatToken) -> Self {
+        self.bound_seat_token = Some(token);
+        self
+    }
+
+    pub fn with_bound_token(mut self, token: Token) -> Self {
+        self.bound_token = Some(token);
+        self
+    }
+
+    fn resolve_seat_token(&self, explicit: Option<String>) -> Result<SeatToken, String> {
+        explicit
+            .map(SeatToken::new)
+            .or_else(|| self.bound_seat_token.clone())
+            .ok_or_else(|| "seat_token is required (or configure AGENT_KNIGHTS_SEAT_TOKEN)".to_owned())
+    }
+
+    fn resolve_seat(
+        &self,
+        game_id: Option<String>,
+        seat_token: Option<String>,
+    ) -> Result<(SeatToken, GameHandle, SeatHandle), String> {
+        let token = self.resolve_seat_token(seat_token)?;
+        let game_id = match game_id {
+            Some(raw) => parse_game_id(&raw)?,
+            None => {
+                self.games
+                    .verify_seat_scope(&token)
+                    .map_err(|error| error.to_string())?
+                    .game_id
+            }
+        };
+        let game = self.games.game(game_id).map_err(|error| error.to_string())?;
+        let seat = game.seat(&token).map_err(|error| error.to_string())?;
+        Ok((token, game, seat))
+    }
+
+    fn effective_viewer_token(&self, explicit: Option<String>) -> Option<Token> {
+        explicit
+            .map(Token::new)
+            .or_else(|| self.bound_token.clone())
+            .or_else(|| self.bound_seat_token.clone().map(Token::from))
+    }
+
+    fn resolve_viewer_game(&self, game_id: Option<String>, token: Option<String>) -> Result<(GameHandle, Option<Token>), String> {
+        let token = self.effective_viewer_token(token);
+        let game_id = match game_id {
+            Some(raw) => parse_game_id(&raw)?,
+            None => {
+                let token = token
+                    .as_ref()
+                    .ok_or_else(|| "game_id is required unless a token is supplied or bound".to_owned())?;
+                self.games.verify_token(token).map_err(|error| error.to_string())?.game_id
+            }
+        };
+        let game = self.games.game(game_id).map_err(|error| error.to_string())?;
+        Ok((game, token))
+    }
+
+    fn resolve_game_id(&self, game_id: Option<String>) -> Result<GameId, String> {
+        match game_id {
+            Some(raw) => parse_game_id(&raw),
+            None => match (&self.bound_token, &self.bound_seat_token) {
+                (Some(token), _) => Ok(self.games.verify_token(token).map_err(|error| error.to_string())?.game_id),
+                (None, Some(token)) => Ok(self
+                    .games
+                    .verify_seat_scope(token)
+                    .map_err(|error| error.to_string())?
+                    .game_id),
+                (None, None) => Err("game_id is required unless a token is bound to the server".to_owned()),
+            },
+        }
+    }
+
+    fn ensure_no_token_leak(&self, text: &str, extra_tokens: &[&str]) -> Result<(), String> {
+        let mut known_tokens: Vec<&str> = Vec::new();
+        if let Some(token) = &self.bound_token {
+            known_tokens.push(token.as_str());
+        }
+        if let Some(token) = &self.bound_seat_token {
+            known_tokens.push(token.as_str());
+        }
+        known_tokens.extend(extra_tokens.iter().copied());
+        if known_tokens.iter().any(|token| !token.is_empty() && text.contains(*token)) || contains_jwt_like(text) {
+            return Err("tokens may not appear in thoughts or messages".to_owned());
+        }
+        Ok(())
+    }
 
     #[tool(
         description = "Create a live Commander game from deck inputs and return game metadata plus one seat token per seat, a spectator token, and an admin token"
@@ -66,6 +257,8 @@ impl AgentKnightsMcpServer {
             base_seed: request.base_seed,
             max_turns: request.max_turns,
             message_timeout,
+            greetings: request.greetings,
+            silent_seats: request.silent_seats,
         };
         let created = self.games.create_game(setup).await.map_err(|error| error.to_string())?;
         to_toon(&CreatedGameResponse::from(&created))
@@ -79,31 +272,27 @@ impl AgentKnightsMcpServer {
         to_toon(&GameListPageDto::from(&page))
     }
 
-    #[tool(description = "Read a game's public metadata and status")]
+    #[tool(description = "Read a game's public metadata and status; game_id may be omitted when a token is bound")]
     pub async fn get_game(&self, Parameters(request): Parameters<GetGameRequest>) -> Result<String, String> {
-        let game_id = parse_game_id(&request.game_id)?;
+        let game_id = self.resolve_game_id(request.game_id)?;
         let game = self.games.game(game_id).map_err(|error| error.to_string())?;
         let metadata = game.metadata().map_err(|error| error.to_string())?;
         to_toon(&GameMetadataDto::from(&metadata))
     }
 
     #[tool(
-        description = "Read game state filtered by the supplied token: public without a token, seat-specific with a seat token, or full with spectator/admin tokens"
+        description = "Read game state filtered by the supplied or bound token: public without a token, seat-specific with a seat token, or full with spectator/admin tokens"
     )]
     pub async fn get_game_state(&self, Parameters(request): Parameters<GetGameStateRequest>) -> Result<String, String> {
-        let game_id = parse_game_id(&request.game_id)?;
-        let game = self.games.game(game_id).map_err(|error| error.to_string())?;
-        let token = request.token.map(Token::new);
+        let (game, token) = self.resolve_viewer_game(request.game_id, request.token)?;
         let viewer = game.viewer(token.as_ref()).map_err(|error| error.to_string())?;
         let state = viewer.state().map_err(|error| error.to_string())?;
         to_toon(&GameStateViewDto::from(&state))
     }
 
-    #[tool(description = "Read a page of game history filtered by the supplied token's role")]
+    #[tool(description = "Read a page of game history filtered by the supplied or bound token's role")]
     pub async fn get_game_history(&self, Parameters(request): Parameters<GetGameHistoryRequest>) -> Result<String, String> {
-        let game_id = parse_game_id(&request.game_id)?;
-        let game = self.games.game(game_id).map_err(|error| error.to_string())?;
-        let token = request.token.map(Token::new);
+        let (game, token) = self.resolve_viewer_game(request.game_id, request.token)?;
         let viewer = game.viewer(token.as_ref()).map_err(|error| error.to_string())?;
         let page =
             HistoryPageRequest::new(request.offset.unwrap_or(0), page_limit(request.limit)).map_err(|error| error.to_string())?;
@@ -113,9 +302,7 @@ impl AgentKnightsMcpServer {
 
     #[tool(description = "Read a page of the public game message board and any active message priority round")]
     pub async fn get_game_messages(&self, Parameters(request): Parameters<GetGameMessagesRequest>) -> Result<String, String> {
-        let game_id = parse_game_id(&request.game_id)?;
-        let game = self.games.game(game_id).map_err(|error| error.to_string())?;
-        let token = request.token.map(Token::new);
+        let (game, token) = self.resolve_viewer_game(request.game_id, request.token)?;
         let viewer = game.viewer(token.as_ref()).map_err(|error| error.to_string())?;
         let page = MessagePageRequest::new(request.after.map(MessageId::from_raw), page_limit(request.limit))
             .map_err(|error| error.to_string())?;
@@ -123,28 +310,27 @@ impl AgentKnightsMcpServer {
         to_toon(&MessagePageDto::from(&messages))
     }
 
-    #[tool(description = "Read this seat's pending game action, waiting state, or terminal result")]
+    #[tool(
+        description = "Read this seat's pending game action (with submission_template/next_step/significant), waiting state, or terminal result"
+    )]
     pub async fn get_game_actions(&self, Parameters(request): Parameters<GetGameActionsRequest>) -> Result<String, String> {
-        let game_id = parse_game_id(&request.game_id)?;
-        let game = self.games.game(game_id).map_err(|error| error.to_string())?;
-        let seat = game
-            .seat(&SeatToken::new(request.seat_token))
-            .map_err(|error| error.to_string())?;
+        let (_, _, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
         let actions = seat.get_game_actions().map_err(|error| error.to_string())?;
         to_toon(&GameActionsViewDto::from(&actions))
     }
 
-    #[tool(description = "Record a private thought in the seat token's journal")]
+    #[tool(description = "Record a private thought in the seat journal; tokens are rejected")]
     pub async fn record_thought(&self, Parameters(request): Parameters<RecordThoughtRequest>) -> Result<String, String> {
-        let token = SeatToken::new(request.seat_token);
+        let token = self.resolve_seat_token(request.seat_token)?;
+        self.ensure_no_token_leak(&request.text, &[token.as_str()])?;
         let journal = self.thoughts.journal(&token).map_err(|error| error.to_string())?;
         let thought = journal.record(request.text).map_err(|error| error.to_string())?;
         to_toon(&ThoughtDto::from(&thought))
     }
 
-    #[tool(description = "Read a page of the seat token's private thoughts")]
+    #[tool(description = "Read a page of the seat journal")]
     pub async fn get_thoughts(&self, Parameters(request): Parameters<GetThoughtsRequest>) -> Result<String, String> {
-        let token = SeatToken::new(request.seat_token);
+        let token = self.resolve_seat_token(request.seat_token)?;
         let journal = self.thoughts.journal(&token).map_err(|error| error.to_string())?;
         let page = ThoughtPageRequest::new(request.after.map(ThoughtId::from_raw), page_limit(request.limit))
             .map_err(|error| error.to_string())?;
@@ -152,13 +338,10 @@ impl AgentKnightsMcpServer {
         to_toon(&ThoughtPageDto::from(&thoughts))
     }
 
-    #[tool(description = "Post a message to the game's public message board when this seat may post")]
+    #[tool(description = "Post a message to the game's public message board when this seat may post; tokens are rejected")]
     pub async fn send_game_message(&self, Parameters(request): Parameters<SendGameMessageRequest>) -> Result<String, String> {
-        let game_id = parse_game_id(&request.game_id)?;
-        let game = self.games.game(game_id).map_err(|error| error.to_string())?;
-        let seat = game
-            .seat(&SeatToken::new(request.seat_token))
-            .map_err(|error| error.to_string())?;
+        let (token, _, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
+        self.ensure_no_token_leak(&request.text, &[token.as_str()])?;
         let message = seat.send_message(request.text).map_err(|error| error.to_string())?;
         to_toon(&GameMessageDto::from(&message))
     }
@@ -168,24 +351,16 @@ impl AgentKnightsMcpServer {
         &self,
         Parameters(request): Parameters<PassGameMessagePriorityRequest>,
     ) -> Result<String, String> {
-        let game_id = parse_game_id(&request.game_id)?;
-        let game = self.games.game(game_id).map_err(|error| error.to_string())?;
-        let seat = game
-            .seat(&SeatToken::new(request.seat_token))
-            .map_err(|error| error.to_string())?;
+        let (_, _, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
         let round: Option<MessageRoundView> = seat.pass_message_priority().map_err(|error| error.to_string())?;
         to_toon(&PassMessagePriorityResponse::from(round))
     }
 
     #[tool(
-        description = "Long-poll this seat's update stream, bounded by timeout_ms; a timeout returns an empty event list with the cursor unchanged"
+        description = "Long-poll this seat's update stream, bounded by timeout_ms; pending actions arrive in events with submission_template/next_step/significant and a seat_state snapshot. A timeout returns an empty event list with the cursor unchanged."
     )]
     pub async fn get_game_updates(&self, Parameters(request): Parameters<GetGameUpdatesRequest>) -> Result<String, String> {
-        let game_id = parse_game_id(&request.game_id)?;
-        let game = self.games.game(game_id).map_err(|error| error.to_string())?;
-        let seat = game
-            .seat(&SeatToken::new(request.seat_token))
-            .map_err(|error| error.to_string())?;
+        let (_, game, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
         let after = request.cursor.map(UpdateCursor::from_raw);
         let timeout = std::time::Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_UPDATES_TIMEOUT_MS));
         let mut stream = seat.subscribe_updates(after).map_err(|error| error.to_string())?;
@@ -194,18 +369,50 @@ impl AgentKnightsMcpServer {
             Ok(None) => empty_update_batch(&game, after)?,
             Err(_) => empty_update_batch(&game, after)?,
         };
-        to_toon(&UpdateBatchDto::from(&batch))
+        let has_pending = batch.events.iter().any(|event| match event {
+            agent_knights_core::UpdateEvent::GameActionPending(_) => true,
+            agent_knights_core::UpdateEvent::MessagePosted(_)
+            | agent_knights_core::UpdateEvent::MessagePriority(_)
+            | agent_knights_core::UpdateEvent::MessagePriorityExpired { .. }
+            | agent_knights_core::UpdateEvent::MessageRoundClosed { .. }
+            | agent_knights_core::UpdateEvent::GameFinished { .. } => false,
+        });
+        let seat_state = if has_pending {
+            match seat.state().map_err(|error| error.to_string())? {
+                GameStateView::Seat(state) => Some(state),
+                GameStateView::Public(_) | GameStateView::Full(_) => None,
+            }
+        } else {
+            None
+        };
+        to_toon(&UpdateBatchDto::from_batch(&batch, seat_state.as_ref()))
     }
 
-    #[tool(description = "Submit a game action for this seat's pending action_id and return the outcome plus updated seat view")]
+    #[tool(description = SUBMIT_GAME_ACTION_DESCRIPTION)]
     pub async fn submit_game_action(&self, Parameters(request): Parameters<SubmitGameActionRequest>) -> Result<String, String> {
-        let game_id = parse_game_id(&request.game_id)?;
+        let (token, _, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
         let action_id = parse_action_id(&request.action_id)?;
         let payload = request.action.into_core();
-        let game = self.games.game(game_id).map_err(|error| error.to_string())?;
-        let seat = game
-            .seat(&SeatToken::new(request.seat_token))
-            .map_err(|error| error.to_string())?;
+        let pending = match seat.get_game_actions().map_err(|error| error.to_string())? {
+            GameActionsView::Pending(action) => Some(action),
+            GameActionsView::Waiting | GameActionsView::Terminal { .. } => None,
+        };
+        let thought = request
+            .thought
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty());
+        let matching_pending = pending.as_ref().filter(|action| action.action_id == action_id);
+        if let Some(pending) = matching_pending {
+            let significant = submission_is_significant(pending, &payload);
+            if significant && thought.is_none() {
+                return Err("thought is required for this significant game action".to_owned());
+            }
+            if let Some(thought) = &thought {
+                self.ensure_no_token_leak(thought, &[token.as_str()])?;
+                let journal = self.thoughts.journal(&token).map_err(|error| error.to_string())?;
+                journal.record(thought.clone()).map_err(|error| error.to_string())?;
+            }
+        }
         let outcome = seat
             .submit_game_action(action_id, payload)
             .map_err(|error| error.to_string())?;
@@ -217,9 +424,23 @@ impl AgentKnightsMcpServer {
     }
 }
 
-#[tool_handler(
-    name = "agent-knights",
-    version = "0.1.0",
-    instructions = "Controller-driven Commander games: create games, inspect role-filtered state/history/messages, exchange table talk, record private thoughts, wait for seat updates, and submit game actions. Tool results are TOON-encoded (Token-Oriented Object Notation) rather than JSON."
-)]
-impl ServerHandler for AgentKnightsMcpServer {}
+#[prompt_router]
+impl AgentKnightsMcpServer {
+    #[prompt(
+        name = "seat-agent",
+        description = "Example per-seat agent prompt; the MCP server should be bound to the seat token via AGENT_KNIGHTS_SEAT_TOKEN"
+    )]
+    async fn seat_agent_prompt(&self, Parameters(args): Parameters<SeatAgentPromptArgs>) -> Vec<PromptMessage> {
+        vec![PromptMessage::new_text(Role::User, render_seat_prompt(&args))]
+    }
+}
+
+#[tool_handler]
+#[prompt_handler(router = self.prompt_router)]
+impl ServerHandler for AgentKnightsMcpServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_prompts().build())
+            .with_server_info(Implementation::new("agent-knights", "0.1.0"))
+            .with_instructions(SERVER_INSTRUCTIONS.to_string())
+    }
+}

@@ -323,6 +323,7 @@ pub enum ManaPaymentAction {
     Confirm,
     Cancel,
     Activate,
+    Auto,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

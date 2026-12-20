@@ -47,6 +47,7 @@ fn priority_action(seat: SeatId) -> PendingGameAction {
 
 fn snapshot_with_hands(seats: usize) -> EngineSnapshot {
     EngineSnapshot {
+        round: 1,
         turn: 1,
         phase: "main1".to_owned(),
         step: None,
@@ -217,6 +218,8 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
             base_seed: Some(7),
             max_turns: Some(3),
             message_timeout: None,
+            greetings: None,
+            silent_seats: None,
         })
         .await
         .unwrap();
@@ -407,6 +410,8 @@ async fn message_timeout_auto_passes_through_facade() {
             base_seed: Some(7),
             max_turns: Some(1),
             message_timeout: None,
+            greetings: None,
+            silent_seats: None,
         })
         .await
         .unwrap();
