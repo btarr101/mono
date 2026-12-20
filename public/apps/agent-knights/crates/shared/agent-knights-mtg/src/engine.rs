@@ -1,15 +1,15 @@
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
 };
 
 use agent_knights_core::{
-    AcceptedGameAction, GameActionChoices, GameActionId, GameActionPayload, GameOutcome, PendingGameAction, PriorityActionView,
-    PriorityPromptPolicy, SeatId,
+    AcceptedGameAction, GameActionChoices, GameActionId, GameActionPayload, GameOutcome, PassUntil, PendingGameAction,
+    PriorityActionView, PriorityPromptPolicy, SeatId,
 };
 use ironsmith::{
     CombatState, ExecutionProgress, GameResult, ObjectId, PlayerId, TriggerQueue, Zone,
@@ -25,7 +25,7 @@ use ironsmith::{
         spec::{AttackerDeclaration, BlockerDeclaration},
     },
     engine::prelude::{GameState, execute_turn_with},
-    game_state::{Phase, Target},
+    game_state::{Phase, Step, Target},
     mana_payment::ManaPaymentResponse,
     object::CounterType,
 };
@@ -34,10 +34,13 @@ use tokio::sync::{mpsc, oneshot};
 use crate::{
     catalog::CardCatalog,
     decision::{
-        EngineReply, ReplyContext, auto_color_choice, auto_mana_payment_response, choices_attackers, choices_blockers,
-        choices_boolean, choices_colors, choices_counters, choices_distribution, choices_mana_payment, choices_number,
-        choices_objects, choices_options, choices_order, choices_partition, choices_priority, choices_proliferate,
-        choices_targets, choices_text, is_unambiguous_mana_plan, to_engine_reply,
+        EngineReply, ReplyContext, auto_attackers_choice, auto_blockers_choice, auto_boolean_choice, auto_color_choice,
+        auto_counters_choice, auto_distribution_choice, auto_mana_payment_response, auto_number_choice, auto_objects_choice,
+        auto_options_choice, auto_order_choice, auto_partition_choice, auto_proliferate_choice, auto_targets_choice,
+        auto_text_choice, choices_attackers, choices_blockers, choices_boolean, choices_colors, choices_counters,
+        choices_distribution, choices_mana_payment, choices_number, choices_objects, choices_options, choices_order,
+        choices_partition, choices_priority, choices_proliferate, choices_targets, choices_text, is_unambiguous_mana_plan,
+        to_engine_reply,
     },
     deck::EngineSetup,
     error::{MtgError, MtgResult},
@@ -491,6 +494,7 @@ fn should_skip_non_active_priority(game: &GameState, player: PlayerId, actions: 
         game.stack.is_empty(),
         player == game.turn.active_player,
         game.turn.phase,
+        game.turn.step,
         has_pass,
         has_pregame,
     )
@@ -500,21 +504,105 @@ fn should_skip_non_active_flags(
     stack_empty: bool,
     player_is_active: bool,
     phase: Phase,
+    step: Option<Step>,
     has_pass: bool,
     has_pregame: bool,
 ) -> bool {
-    stack_empty && !player_is_active && !matches!(phase, Phase::Combat | Phase::Ending) && has_pass && !has_pregame
+    if !stack_empty || player_is_active || !has_pass || has_pregame {
+        return false;
+    }
+    match phase {
+        Phase::Beginning | Phase::FirstMain | Phase::NextMain => true,
+        // One response window in combat (blockers) and one last-chance window
+        // at end step; the other empty-stack sub-steps just burn round trips.
+        Phase::Combat => step != Some(Step::DeclareBlockers),
+        Phase::Ending => step != Some(Step::End),
+    }
 }
 
 fn priority_signature(game: &GameState, actions: &[PriorityActionView]) -> PrioritySignature {
     PrioritySignature {
         active_player: SeatId::from_index(game.turn.active_player.index()),
         turn_number: game.turn.turn_number,
-        phase: game.turn.phase,
+        stack_empty: game.stack.is_empty(),
         actions: actions
             .iter()
+            .filter(|action| action.kind != "pass_priority" && action.kind != "activate_mana_ability")
             .map(|action| (action.kind.clone(), action.label.clone()))
             .collect(),
+    }
+}
+
+fn stack_fingerprint(game: &GameState) -> Vec<(u64, Option<u64>)> {
+    game.stack
+        .iter()
+        .map(|entry| (entry.object_id.0, entry.ability_id.map(|id| id.0)))
+        .collect()
+}
+
+fn auto_pass_expired(
+    until: PassUntil,
+    saved_turn: u32,
+    saved_phase: Phase,
+    saved_stack: &[(u64, Option<u64>)],
+    turn: u32,
+    phase: Phase,
+    stack: &[(u64, Option<u64>)],
+) -> bool {
+    if turn != saved_turn || stack != saved_stack {
+        return true;
+    }
+    match until {
+        PassUntil::PhaseEnd => phase != saved_phase,
+        PassUntil::TurnEnd => saved_phase != Phase::Ending && phase == Phase::Ending,
+        PassUntil::NextStackChange => false,
+    }
+}
+
+fn trace_priority_prompt(seat: SeatId, game: &GameState, actions: &[PriorityActionView]) {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("AGENT_KNIGHTS_TRACE_PRIORITY").is_some()) {
+        return;
+    }
+    let kinds: Vec<&str> = actions.iter().map(|action| action.kind.as_str()).collect();
+    eprintln!(
+        "priority prompt: seat={} turn={} phase={} step={:?} stack={} actions={kinds:?}",
+        seat.index(),
+        game.turn.turn_number,
+        game.turn.phase,
+        game.turn.step,
+        game.stack.len()
+    );
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AutoPassState {
+    until: PassUntil,
+    turn_number: u32,
+    phase: Phase,
+    stack: Vec<(u64, Option<u64>)>,
+}
+
+impl AutoPassState {
+    fn capture(until: PassUntil, game: &GameState) -> Self {
+        Self {
+            until,
+            turn_number: game.turn.turn_number,
+            phase: game.turn.phase,
+            stack: stack_fingerprint(game),
+        }
+    }
+
+    fn is_expired(&self, game: &GameState) -> bool {
+        auto_pass_expired(
+            self.until,
+            self.turn_number,
+            self.phase,
+            &self.stack,
+            game.turn.turn_number,
+            game.turn.phase,
+            &stack_fingerprint(game),
+        )
     }
 }
 
@@ -594,7 +682,7 @@ fn map_game_result(result: GameResult) -> EngineOutcome {
 struct PrioritySignature {
     active_player: SeatId,
     turn_number: u32,
-    phase: Phase,
+    stack_empty: bool,
     actions: Vec<(String, String)>,
 }
 
@@ -608,6 +696,7 @@ struct IronsmithDecisionBridge {
     replaying: bool,
     priority_policy: PriorityPromptPolicy,
     last_priority_passes: HashMap<SeatId, PrioritySignature>,
+    auto_passes: HashMap<SeatId, AutoPassState>,
 }
 
 impl IronsmithDecisionBridge {
@@ -631,6 +720,7 @@ impl IronsmithDecisionBridge {
             replay_total,
             priority_policy,
             last_priority_passes: HashMap::new(),
+            auto_passes: HashMap::new(),
         }
     }
 
@@ -646,6 +736,8 @@ impl IronsmithDecisionBridge {
     fn start_turn(&mut self, turn: u32) {
         self.current_turn = turn;
         self.event_cursor = 0;
+        self.last_priority_passes.clear();
+        self.auto_passes.clear();
     }
 
     fn drain_events(&mut self, game: &GameState) -> Vec<RawGameEvent> {
@@ -733,6 +825,9 @@ impl IronsmithDecisionBridge {
 
 impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     fn decide_boolean(&mut self, game: &GameState, ctx: &BooleanContext) -> bool {
+        if let Some(value) = auto_boolean_choice(ctx) {
+            return value;
+        }
         let choices = choices_boolean(game, ctx);
         match self.ask(game, ctx.player, choices, ReplyContext::default()) {
             Some(EngineReply::Boolean(value)) => value,
@@ -741,6 +836,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_number(&mut self, game: &GameState, ctx: &NumberContext) -> u32 {
+        if let Some(value) = auto_number_choice(ctx) {
+            return value;
+        }
         let choices = choices_number(game, ctx);
         match self.ask(game, ctx.player, choices, ReplyContext::default()) {
             Some(EngineReply::Number(value)) => value,
@@ -749,6 +847,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_text(&mut self, game: &GameState, ctx: &TextInputContext) -> String {
+        if let Some(value) = auto_text_choice(ctx) {
+            return value;
+        }
         let choices = choices_text(game, ctx);
         match self.ask(game, ctx.player, choices, ReplyContext::default()) {
             Some(EngineReply::Text(value)) => value,
@@ -757,6 +858,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_objects(&mut self, game: &GameState, ctx: &SelectObjectsContext) -> Vec<ObjectId> {
+        if let Some(ids) = auto_objects_choice(ctx) {
+            return ids;
+        }
         let choices = choices_objects(game, ctx);
         match self.ask(game, ctx.player, choices, ReplyContext::default()) {
             Some(EngineReply::Objects(ids)) => ids,
@@ -765,6 +869,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_options(&mut self, game: &GameState, ctx: &SelectOptionsContext) -> Vec<usize> {
+        if let Some(options) = auto_options_choice(ctx) {
+            return options;
+        }
         let choices = choices_options(game, ctx);
         match self.ask(game, ctx.player, choices, ReplyContext::default()) {
             Some(EngineReply::Options(options)) => options,
@@ -788,6 +895,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_order(&mut self, game: &GameState, ctx: &OrderContext) -> Vec<ObjectId> {
+        if let Some(ids) = auto_order_choice(ctx) {
+            return ids;
+        }
         let choices = choices_order(game, ctx);
         match self.ask(game, ctx.player, choices, ReplyContext::default()) {
             Some(EngineReply::Objects(ids)) => ids,
@@ -796,8 +906,8 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_attackers(&mut self, game: &GameState, ctx: &AttackersContext) -> Vec<AttackerDeclaration> {
-        if ctx.attacker_options.is_empty() {
-            return Vec::new();
+        if let Some(attackers) = auto_attackers_choice(ctx) {
+            return attackers;
         }
         let choices = choices_attackers(game, ctx);
         match self.ask(game, ctx.player, choices, ReplyContext::default()) {
@@ -807,8 +917,8 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_blockers(&mut self, game: &GameState, ctx: &BlockersContext) -> Vec<BlockerDeclaration> {
-        if ctx.blocker_options.is_empty() || ctx.blocker_options.iter().all(|option| option.valid_blockers.is_empty()) {
-            return Vec::new();
+        if let Some(blockers) = auto_blockers_choice(ctx) {
+            return blockers;
         }
         let choices = choices_blockers(game, ctx);
         match self.ask(game, ctx.player, choices, ReplyContext::default()) {
@@ -818,6 +928,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_distribute(&mut self, game: &GameState, ctx: &DistributeContext) -> Vec<(Target, u32)> {
+        if let Some(distribution) = auto_distribution_choice(ctx) {
+            return distribution;
+        }
         let choices = choices_distribution(game, ctx);
         match self.ask(game, ctx.player, choices, ReplyContext::default()) {
             Some(EngineReply::Distribution(distribution)) => distribution,
@@ -837,6 +950,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_counters(&mut self, game: &GameState, ctx: &CountersContext) -> Vec<(CounterType, u32)> {
+        if let Some(counters) = auto_counters_choice(ctx) {
+            return counters;
+        }
         let choices = choices_counters(game, ctx);
         let reply_context = ReplyContext {
             counters: Some(ctx),
@@ -849,6 +965,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_partition(&mut self, game: &GameState, ctx: &PartitionContext) -> Vec<ObjectId> {
+        if let Some(ids) = auto_partition_choice(ctx) {
+            return ids;
+        }
         let choices = choices_partition(game, ctx);
         match self.ask(game, ctx.player, choices, ReplyContext::default()) {
             Some(EngineReply::Partition(ids)) => ids,
@@ -857,6 +976,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_proliferate(&mut self, game: &GameState, ctx: &ProliferateContext) -> ProliferateResponse {
+        if let Some(response) = auto_proliferate_choice(ctx) {
+            return response;
+        }
         let choices = choices_proliferate(game, ctx);
         match self.ask(game, ctx.player, choices, ReplyContext::default()) {
             Some(EngineReply::Proliferate(response)) => response,
@@ -866,9 +988,19 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
 
     fn decide_priority(&mut self, game: &GameState, ctx: &PriorityContext) -> LegalAction {
         let skip_empty_stack = self.priority_policy == PriorityPromptPolicy::SkipEmptyStackPasses;
+        let seat = SeatId::from_index(ctx.player.index());
+        if let Some(auto) = self.auto_passes.get(&seat) {
+            if auto.is_expired(game) {
+                self.auto_passes.remove(&seat);
+            } else {
+                return LegalAction::PassPriority;
+            }
+        }
+        if !game.stack.is_empty() {
+            self.last_priority_passes.remove(&seat);
+        }
         let filtered_ctx = skip_empty_stack.then(|| filter_proven_priority_context(game, ctx)).flatten();
         let ctx = filtered_ctx.as_ref().unwrap_or(ctx);
-        let seat = SeatId::from_index(ctx.player.index());
         let choices = choices_priority(game, ctx);
         let mut signature = None;
         if let GameActionChoices::Priority { actions } = &choices {
@@ -890,17 +1022,24 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
                 }
                 signature = Some(current);
             }
+            trace_priority_prompt(seat, game, actions);
         }
         let reply_context = ReplyContext {
             priority: Some(ctx),
             ..ReplyContext::default()
         };
+        let mut passed_until = false;
         let action = match self.ask(game, ctx.player, choices, reply_context) {
             Some(EngineReply::Priority(action)) => action,
+            Some(EngineReply::PassUntil(until)) => {
+                passed_until = true;
+                self.auto_passes.insert(seat, AutoPassState::capture(until, game));
+                LegalAction::PassPriority
+            }
             _ => LegalAction::PassPriority,
         };
-        match (&signature, matches!(action, LegalAction::PassPriority)) {
-            (Some(signature), true) => {
+        match (&signature, matches!(action, LegalAction::PassPriority), passed_until) {
+            (Some(signature), true, false) => {
                 self.last_priority_passes.insert(seat, signature.clone());
             }
             _ => {
@@ -911,6 +1050,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_targets(&mut self, game: &GameState, ctx: &TargetsContext) -> Vec<Target> {
+        if let Some(targets) = auto_targets_choice(ctx) {
+            return targets;
+        }
         let choices = choices_targets(game, ctx);
         match self.ask(game, ctx.player, choices, ReplyContext::default()) {
             Some(EngineReply::Targets(targets)) => targets,
@@ -924,15 +1066,146 @@ mod tests {
     use super::*;
 
     #[test]
-    fn non_active_empty_stack_priority_is_skipped_outside_combat_and_ending() {
-        assert!(should_skip_non_active_flags(true, false, Phase::FirstMain, true, false));
-        assert!(should_skip_non_active_flags(true, false, Phase::NextMain, true, false));
-        assert!(should_skip_non_active_flags(true, false, Phase::Beginning, true, false));
-        assert!(!should_skip_non_active_flags(false, false, Phase::FirstMain, true, false));
-        assert!(!should_skip_non_active_flags(true, true, Phase::FirstMain, true, false));
-        assert!(!should_skip_non_active_flags(true, false, Phase::Combat, true, false));
-        assert!(!should_skip_non_active_flags(true, false, Phase::Ending, true, false));
-        assert!(!should_skip_non_active_flags(true, false, Phase::FirstMain, false, false));
-        assert!(!should_skip_non_active_flags(true, false, Phase::Beginning, true, true));
+    fn non_active_empty_stack_priority_is_skipped_except_key_windows() {
+        assert!(should_skip_non_active_flags(true, false, Phase::FirstMain, None, true, false));
+        assert!(should_skip_non_active_flags(true, false, Phase::NextMain, None, true, false));
+        assert!(should_skip_non_active_flags(true, false, Phase::Beginning, None, true, false));
+        assert!(!should_skip_non_active_flags(
+            false,
+            false,
+            Phase::FirstMain,
+            None,
+            true,
+            false
+        ));
+        assert!(!should_skip_non_active_flags(true, true, Phase::FirstMain, None, true, false));
+        assert!(should_skip_non_active_flags(
+            true,
+            false,
+            Phase::Combat,
+            Some(Step::BeginCombat),
+            true,
+            false
+        ));
+        assert!(!should_skip_non_active_flags(
+            true,
+            false,
+            Phase::Combat,
+            Some(Step::DeclareBlockers),
+            true,
+            false
+        ));
+        assert!(should_skip_non_active_flags(
+            true,
+            false,
+            Phase::Ending,
+            Some(Step::Cleanup),
+            true,
+            false
+        ));
+        assert!(!should_skip_non_active_flags(
+            true,
+            false,
+            Phase::Ending,
+            Some(Step::End),
+            true,
+            false
+        ));
+        assert!(!should_skip_non_active_flags(
+            true,
+            false,
+            Phase::FirstMain,
+            None,
+            false,
+            false
+        ));
+        assert!(!should_skip_non_active_flags(true, false, Phase::Beginning, None, true, true));
+    }
+
+    #[test]
+    fn auto_pass_expires_on_window_or_stack_changes() {
+        let empty: Vec<(u64, Option<u64>)> = Vec::new();
+        let stack = vec![(1u64, None)];
+        assert!(!auto_pass_expired(
+            PassUntil::PhaseEnd,
+            1,
+            Phase::Combat,
+            &empty,
+            1,
+            Phase::Combat,
+            &empty
+        ));
+        assert!(auto_pass_expired(
+            PassUntil::PhaseEnd,
+            1,
+            Phase::Combat,
+            &empty,
+            1,
+            Phase::NextMain,
+            &empty
+        ));
+        assert!(auto_pass_expired(
+            PassUntil::PhaseEnd,
+            1,
+            Phase::Combat,
+            &empty,
+            2,
+            Phase::Combat,
+            &empty
+        ));
+        assert!(auto_pass_expired(
+            PassUntil::PhaseEnd,
+            1,
+            Phase::Combat,
+            &empty,
+            1,
+            Phase::Combat,
+            &stack
+        ));
+        assert!(!auto_pass_expired(
+            PassUntil::TurnEnd,
+            1,
+            Phase::FirstMain,
+            &empty,
+            1,
+            Phase::Combat,
+            &empty
+        ));
+        assert!(auto_pass_expired(
+            PassUntil::TurnEnd,
+            1,
+            Phase::FirstMain,
+            &empty,
+            1,
+            Phase::Ending,
+            &empty
+        ));
+        assert!(!auto_pass_expired(
+            PassUntil::TurnEnd,
+            1,
+            Phase::Ending,
+            &empty,
+            1,
+            Phase::Ending,
+            &empty
+        ));
+        assert!(auto_pass_expired(
+            PassUntil::NextStackChange,
+            1,
+            Phase::FirstMain,
+            &empty,
+            1,
+            Phase::Ending,
+            &stack
+        ));
+        assert!(!auto_pass_expired(
+            PassUntil::NextStackChange,
+            1,
+            Phase::FirstMain,
+            &empty,
+            1,
+            Phase::Ending,
+            &empty
+        ));
     }
 }

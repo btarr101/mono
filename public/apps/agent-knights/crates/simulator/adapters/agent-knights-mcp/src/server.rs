@@ -401,22 +401,14 @@ impl AgentKnightsMcpServer {
             .thought
             .map(|text| text.trim().to_owned())
             .filter(|text| !text.is_empty());
-        let message_text = request
-            .message
-            .map(|text| text.trim().to_owned())
-            .filter(|text| !text.is_empty());
-        if let Some(text) = &message_text {
-            self.ensure_no_token_leak(text, &[token.as_str()])?;
-        }
-        let matching_pending = pending.as_ref().filter(|action| action.action_id == action_id);
-        if let Some(pending) = matching_pending {
+        if let Some(pending) = pending.as_ref().filter(|action| action.action_id == action_id) {
             pending.parse_submission(payload.clone()).map_err(|error| error.to_string())?;
             let significant = pending.submission_is_significant(&payload);
             if significant && thought.is_none() {
                 return Err("thought is required for this significant game action".to_owned());
             }
-            // Routine passes and mana steps stay out of the journal even when
-            // a chatty model narrates them.
+            // Routine passes, mana steps, and mechanical cost steps stay out of
+            // the journal even when a chatty model narrates them.
             if significant {
                 if let Some(thought) = &thought {
                     self.ensure_no_token_leak(thought, &[token.as_str()])?;
@@ -425,15 +417,6 @@ impl AgentKnightsMcpServer {
                 }
             }
         }
-        // Post table talk before handing the action to the engine so a fast
-        // game finish cannot race the message out.
-        let (message, message_error) = match message_text {
-            Some(text) if matching_pending.is_some() => match seat.send_message(text) {
-                Ok(message) => (Some(GameMessageDto::from(&message)), None),
-                Err(error) => (None, Some(error.to_string())),
-            },
-            _ => (None, None),
-        };
         let outcome = seat
             .submit_game_action(action_id, payload)
             .map_err(|error| error.to_string())?;
@@ -441,8 +424,6 @@ impl AgentKnightsMcpServer {
         to_toon(&SubmitGameActionResponse {
             outcome: SubmissionOutcomeDto::from(&outcome),
             view: GameStateViewDto::from(&view),
-            message,
-            message_error,
         })
     }
 }

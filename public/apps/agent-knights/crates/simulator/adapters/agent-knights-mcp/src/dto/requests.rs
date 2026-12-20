@@ -1,6 +1,6 @@
 use agent_knights_core::{
     AttackTargetInput, AttackerInput, BlockerInput, CounterAllocationInput, DistributionInput, GameActionPayload, GameObjectId,
-    ManaPaymentAction, ManaPaymentInput, ProliferateInput, SeatId, TargetInput,
+    ManaPaymentAction, ManaPaymentInput, PassUntil, ProliferateInput, SeatId, TargetInput,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -145,10 +145,8 @@ pub struct SubmitGameActionRequest {
     pub action_id: String,
     /// Kind-appropriate action payload. Priority accepts `{ "action_index": n }` or `{ "kind": "priority", "action_index": n }`.
     pub action: GameActionPayloadRequest,
-    /// Required for significant submissions (anything except mana_payment and pass_priority); recorded in the seat journal.
+    /// Required for significant submissions (anything except mana_payment, pass_priority, and mechanical cost steps); recorded in the seat journal.
     pub thought: Option<String>,
-    /// Optional public table message posted with the same call (keeps table talk cheap for big plays).
-    pub message: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -163,6 +161,9 @@ pub enum GameActionPayloadRequest {
 pub enum GameActionPayloadTaggedRequest {
     Priority {
         action_index: usize,
+    },
+    PassUntil {
+        until: PassUntilRequest,
     },
     Boolean {
         value: bool,
@@ -252,6 +253,24 @@ pub struct CounterAllocationRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+pub enum PassUntilRequest {
+    PhaseEnd,
+    TurnEnd,
+    NextStackChange,
+}
+
+impl From<PassUntilRequest> for PassUntil {
+    fn from(until: PassUntilRequest) -> Self {
+        match until {
+            PassUntilRequest::PhaseEnd => PassUntil::PhaseEnd,
+            PassUntilRequest::TurnEnd => PassUntil::TurnEnd,
+            PassUntilRequest::NextStackChange => PassUntil::NextStackChange,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum ManaPaymentActionRequest {
     Confirm,
     Cancel,
@@ -269,6 +288,7 @@ impl GameActionPayloadRequest {
         };
         match tagged {
             GameActionPayloadTaggedRequest::Priority { action_index } => GameActionPayload::Priority { action_index },
+            GameActionPayloadTaggedRequest::PassUntil { until } => GameActionPayload::PassUntil(until.into()),
             GameActionPayloadTaggedRequest::Boolean { value } => GameActionPayload::Boolean(value),
             GameActionPayloadTaggedRequest::Number { value } => GameActionPayload::Number(value),
             GameActionPayloadTaggedRequest::Text { text } => GameActionPayload::Text(text),

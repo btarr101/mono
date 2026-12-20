@@ -1,8 +1,8 @@
 use std::{path::PathBuf, sync::Arc, time::Duration as StdDuration};
 
 use agent_knights_core::{
-    GameActionChoices, GameActionId, GameActionPayload, GameOutcome, InMemoryGameTimeline, PendingGameAction, PriorityActionView,
-    SeatId, TokenConfig, TokenSigner,
+    GameActionChoices, GameActionId, GameActionPayload, GameOutcome, InMemoryGameTimeline, OptionView, PassUntil,
+    PendingGameAction, PriorityActionView, SeatId, TokenConfig, TokenSigner,
 };
 use agent_knights_game::{GameService, GameServiceConfig};
 use agent_knights_mcp::{AgentKnightsMcpServer, dto::*};
@@ -119,6 +119,30 @@ async fn wait_for_pending(server: &AgentKnightsMcpServer, game_id: Option<String
                 .await,
         );
         if actions["state"] == "pending" || std::time::Instant::now() > deadline {
+            return actions;
+        }
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    }
+}
+
+async fn wait_for_pending_except(
+    server: &AgentKnightsMcpServer,
+    game_id: Option<String>,
+    seat_token: Option<String>,
+    previous_id: &str,
+) -> Value {
+    let deadline = std::time::Instant::now() + StdDuration::from_secs(1);
+    loop {
+        let actions = parse(
+            server
+                .get_game_actions(Parameters(GetGameActionsRequest {
+                    game_id: game_id.clone(),
+                    seat_token: seat_token.clone(),
+                }))
+                .await,
+        );
+        let action_id = actions["action"]["action_id"].as_str().unwrap_or_default();
+        if (actions["state"] == "pending" && action_id != previous_id) || std::time::Instant::now() > deadline {
             return actions;
         }
         tokio::time::sleep(StdDuration::from_millis(5)).await;
@@ -432,14 +456,13 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
         "seat_token": seat_zero,
         "action_id": action_id,
         "action": { "action_index": 0 },
-        "thought": "ignored pass narration",
-        "message": "passing the turn"
+        "thought": "ignored pass narration"
     }));
     let submitted = parse(server.submit_game_action(Parameters(submit_request)).await);
     assert_eq!(submitted["outcome"]["action_id"], action_id.as_str());
     assert_eq!(submitted["outcome"]["seat"], 0);
     assert_eq!(submitted["view"]["view"], "seat");
-    assert_eq!(submitted["message"]["text"], "passing the turn");
+    assert!(submitted["message"].is_null());
     assert_eq!(wait_for_reply(&driver), vec![GameActionPayload::Priority { action_index: 0 }]);
     let thoughts_after_pass = parse(
         server
@@ -571,8 +594,10 @@ async fn significant_thoughts_and_redaction() {
 
     let actions = wait_for_pending(&server, Some(game_id.clone()), Some(seat_zero.clone())).await;
     assert_eq!(actions["action"]["significant"], true);
-    assert!(actions["action"]["submission_template"]["message"].is_string());
-    assert!(actions["action"]["next_step"].as_str().unwrap().contains("message"));
+    assert!(actions["action"]["submission_template"]["message"].is_null());
+    let next_step = actions["action"]["next_step"].as_str().unwrap();
+    assert!(next_step.contains("pass_until"), "{next_step}");
+    assert!(!next_step.contains("message"), "{next_step}");
     let action_id = actions["action"]["action_id"].as_str().unwrap().to_owned();
 
     let invalid_submit = expect_error(
@@ -583,7 +608,6 @@ async fn significant_thoughts_and_redaction() {
                 action_id: action_id.clone(),
                 action: request(json!({ "action_index": 99 })),
                 thought: Some("should not be journaled".to_owned()),
-                message: Some("should not be posted".to_owned()),
             }))
             .await,
     );
@@ -652,7 +676,6 @@ async fn significant_thoughts_and_redaction() {
                 action_id: action_id.clone(),
                 action: request(json!({ "action_index": 1 })),
                 thought: None,
-                message: None,
             }))
             .await,
     );
@@ -689,7 +712,6 @@ async fn significant_thoughts_and_redaction() {
                 action_id: action_id.clone(),
                 action: request(json!({ "action_index": 1 })),
                 thought: Some("Play the land to develop mana".to_owned()),
-                message: None,
             }))
             .await,
     );
@@ -739,6 +761,130 @@ async fn significant_thoughts_and_redaction() {
     );
 }
 
+#[tokio::test]
+async fn pass_until_and_mechanical_cost_thoughts() {
+    let hybrid = PendingGameAction::new(
+        GameActionId::new(),
+        SeatId::from_index(0),
+        GameActionChoices::Options {
+            description: "Choose how to pay pip 1 of The Great Goblin".to_owned(),
+            source: None,
+            options: vec![
+                OptionView {
+                    index: 0,
+                    description: "{B}".to_owned(),
+                    legal: true,
+                    point_cost: 1,
+                    repeatable: false,
+                    max_count: None,
+                },
+                OptionView {
+                    index: 1,
+                    description: "{R}".to_owned(),
+                    legal: true,
+                    point_cost: 1,
+                    repeatable: false,
+                    max_count: None,
+                },
+            ],
+            min: 1,
+            max: 1,
+        },
+    );
+    let (server, driver) = test_server_with_steps(vec![
+        FakeEngineStep::Decision {
+            action: PendingGameAction::new(
+                GameActionId::new(),
+                SeatId::from_index(0),
+                priority_choices(&[("pass_priority", "Pass priority"), ("play_land", "Play Plains")]),
+            ),
+            snapshot: None,
+        },
+        FakeEngineStep::Decision {
+            action: hybrid,
+            snapshot: None,
+        },
+        FakeEngineStep::Finish {
+            outcome: EngineOutcome {
+                outcome: None,
+                error: Some("test finish".to_owned()),
+            },
+            snapshot: None,
+            events: Vec::new(),
+        },
+    ]);
+
+    let created = parse(
+        server
+            .create_game(Parameters(CreateGameRequest {
+                decks: vec![DECK.to_owned(), DECK.to_owned()],
+                deck_names: None,
+                player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
+                base_seed: Some(9),
+                max_turns: Some(2),
+                message_timeout_ms: Some(1_000),
+                greetings: None,
+                silent_seats: None,
+                table_talk: None,
+            }))
+            .await,
+    );
+    let game_id = created["game_id"].as_str().unwrap().to_owned();
+    let seat_zero = created["seat_tokens"][0].as_str().unwrap().to_owned();
+
+    let first = wait_for_pending(&server, Some(game_id.clone()), Some(seat_zero.clone())).await;
+    let first_id = first["action"]["action_id"].as_str().unwrap().to_owned();
+    let submitted = parse(
+        server
+            .submit_game_action(Parameters(SubmitGameActionRequest {
+                game_id: Some(game_id.clone()),
+                seat_token: Some(seat_zero.clone()),
+                action_id: first_id.clone(),
+                action: request(json!({ "kind": "pass_until", "until": "turn_end" })),
+                thought: None,
+            }))
+            .await,
+    );
+    assert_eq!(submitted["outcome"]["action_id"], first_id.as_str());
+    let replies = wait_for_reply(&driver);
+    assert!(
+        replies.contains(&GameActionPayload::PassUntil(PassUntil::TurnEnd)),
+        "{replies:?}"
+    );
+
+    let second = wait_for_pending_except(&server, Some(game_id.clone()), Some(seat_zero.clone()), &first_id).await;
+    assert_eq!(second["state"], "pending");
+    assert_eq!(second["action"]["significant"], false);
+    let second_id = second["action"]["action_id"].as_str().unwrap().to_owned();
+    let submitted = parse(
+        server
+            .submit_game_action(Parameters(SubmitGameActionRequest {
+                game_id: Some(game_id.clone()),
+                seat_token: Some(seat_zero.clone()),
+                action_id: second_id.clone(),
+                action: request(json!({ "kind": "options", "indices": [0] })),
+                thought: Some("pay black pip".to_owned()),
+            }))
+            .await,
+    );
+    assert_eq!(submitted["outcome"]["action_id"], second_id.as_str());
+    let thoughts = parse(
+        server
+            .get_thoughts(Parameters(GetThoughtsRequest {
+                seat_token: Some(seat_zero.clone()),
+                after: None,
+                limit: Some(10),
+            }))
+            .await,
+    );
+    assert!(thoughts["thoughts"].as_array().unwrap().is_empty(), "{thoughts}");
+    let deadline = std::time::Instant::now() + StdDuration::from_secs(1);
+    while driver.replies().len() < 2 && std::time::Instant::now() < deadline {
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    }
+    assert!(driver.replies().contains(&GameActionPayload::Options(vec![0])));
+}
+
 #[test]
 fn request_schemas_and_action_payload_shapes() {
     let schema = serde_json::to_value(schemars::schema_for!(CreateGameRequest)).unwrap();
@@ -749,10 +895,14 @@ fn request_schemas_and_action_payload_shapes() {
     let schema = serde_json::to_value(schemars::schema_for!(SubmitGameActionRequest)).unwrap();
     assert!(schema["properties"]["action"].is_object());
     assert!(schema["properties"]["thought"].is_object());
-    assert!(schema["properties"]["message"].is_object());
+    assert!(schema["properties"].get("message").is_none());
 
     let shorthand: GameActionPayloadRequest = serde_json::from_value(json!({ "action_index": 2 })).unwrap();
     assert_eq!(shorthand.into_core(), GameActionPayload::Priority { action_index: 2 });
+
+    let pass_until: GameActionPayloadRequest =
+        serde_json::from_value(json!({ "kind": "pass_until", "until": "turn_end" })).unwrap();
+    assert_eq!(pass_until.into_core(), GameActionPayload::PassUntil(PassUntil::TurnEnd));
 
     let tagged: GameActionPayloadRequest = serde_json::from_value(json!({ "kind": "objects", "object_ids": [4, 5] })).unwrap();
     assert_eq!(

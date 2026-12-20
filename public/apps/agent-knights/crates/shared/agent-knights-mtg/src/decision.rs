@@ -1,8 +1,9 @@
 use agent_knights_core::{
     AttackTargetInput, AttackTargetView, AttackerInput, AttackerOptionView, BlockerInput, BlockerOptionView,
     CounterAllocationInput, CounterOptionView, DistributeTargetView, DistributionInput, GameActionChoices, GameActionPayload,
-    GameObjectId, ManaActivationView, ManaPaymentAction, ManaPaymentInput, ObjectOptionView, OptionView, PlayerOptionView,
-    PriorityActionView, ProliferateInput, SeatId, SelectableObjectView, TargetInput, TargetRequirementView, TargetView,
+    GameObjectId, ManaActivationView, ManaPaymentAction, ManaPaymentInput, ObjectOptionView, OptionView, PassUntil,
+    PlayerOptionView, PriorityActionView, ProliferateInput, SeatId, SelectableObjectView, TargetInput, TargetRequirementView,
+    TargetView,
 };
 use ironsmith::{
     ObjectId, PlayerId,
@@ -28,6 +29,7 @@ use crate::error::{MtgError, MtgResult};
 #[derive(Clone, Debug)]
 pub enum EngineReply {
     Priority(LegalAction),
+    PassUntil(PassUntil),
     Boolean(bool),
     Number(u32),
     Text(String),
@@ -49,6 +51,180 @@ pub struct ReplyContext<'a> {
     pub priority: Option<&'a PriorityContext>,
     pub counters: Option<&'a CountersContext>,
     pub mana_payment: Option<&'a ManaPaymentContext>,
+}
+
+/// Resolve a boolean only when declining is the sole legal answer.
+pub fn auto_boolean_choice(ctx: &BooleanContext) -> Option<bool> { (!ctx.can_accept).then_some(false) }
+
+/// Resolve a number only when the range collapses to one value.
+pub fn auto_number_choice(ctx: &NumberContext) -> Option<u32> { (ctx.min == ctx.max).then_some(ctx.min) }
+
+/// Resolve a known-name text choice only when one allowed name survives exclusions.
+pub fn auto_text_choice(ctx: &TextInputContext) -> Option<String> {
+    if !ctx.require_known_value {
+        return None;
+    }
+    let names = ctx.allowed_names.as_ref()?;
+    let mut candidates = names
+        .iter()
+        .filter(|name| !ctx.excluded_names.iter().any(|excluded| excluded.eq_ignore_ascii_case(name)));
+    let first = candidates.next()?;
+    candidates.next().is_none().then(|| first.clone())
+}
+
+/// Resolve an object selection only when the bounds leave exactly one answer.
+pub fn auto_objects_choice(ctx: &SelectObjectsContext) -> Option<Vec<ObjectId>> {
+    if ctx.require_explicit_choice || ctx.private_gate.is_some() || ctx.automatic_public_reveal {
+        return None;
+    }
+    if ctx.min == 0 && ctx.max == Some(0) {
+        return Some(Vec::new());
+    }
+    if ctx.allow_partial_completion || !ctx.alternatives.is_empty() {
+        return None;
+    }
+    let legal: Vec<ObjectId> = ctx
+        .candidates
+        .iter()
+        .filter(|candidate| candidate.legal)
+        .map(|candidate| candidate.id)
+        .collect();
+    if ctx.min == 1 && legal.len() == 1 && ctx.max.map_or(true, |max| max >= 1) {
+        return Some(legal);
+    }
+    if let Some(max) = ctx.max {
+        if ctx.min == max && ctx.min == legal.len() {
+            return Some(legal);
+        }
+    }
+    None
+}
+
+/// Resolve an option selection only when the bounds leave exactly one answer.
+pub fn auto_options_choice(ctx: &SelectOptionsContext) -> Option<Vec<usize>> {
+    if ctx.min == 0 && ctx.max == 0 {
+        return Some(Vec::new());
+    }
+    let legal: Vec<&ironsmith::decisions::context::SelectableOption> = ctx.options.iter().filter(|option| option.legal).collect();
+    if legal.is_empty() {
+        return (ctx.min == 0).then(Vec::new);
+    }
+    if ctx.min == 0 || legal.len() != 1 {
+        return None;
+    }
+    let option = legal[0];
+    let repeat_cap = if option.repeatable {
+        let count_cap = option.max_count.map_or(usize::MAX, |max| max as usize);
+        ctx.max.min(count_cap)
+    } else {
+        ctx.max.min(1)
+    };
+    if ctx.min <= repeat_cap && ctx.min == repeat_cap {
+        return Some(vec![option.index; ctx.min]);
+    }
+    None
+}
+
+pub fn auto_order_choice(ctx: &OrderContext) -> Option<Vec<ObjectId>> {
+    (ctx.items.len() <= 1).then(|| ctx.items.iter().map(|(id, _)| *id).collect())
+}
+
+pub fn auto_attackers_choice(ctx: &AttackersContext) -> Option<Vec<AttackerDeclaration>> {
+    let none_legal = ctx.attacker_options.is_empty() || ctx.attacker_options.iter().all(|option| option.valid_targets.is_empty());
+    none_legal.then(Vec::new)
+}
+
+pub fn auto_blockers_choice(ctx: &BlockersContext) -> Option<Vec<BlockerDeclaration>> {
+    let none_legal = ctx.blocker_options.is_empty() || ctx.blocker_options.iter().all(|option| option.valid_blockers.is_empty());
+    none_legal.then(Vec::new)
+}
+
+pub fn auto_distribution_choice(ctx: &DistributeContext) -> Option<Vec<(Target, u32)>> {
+    if ctx.total == 0 {
+        return Some(Vec::new());
+    }
+    if ctx.targets.len() == 1 {
+        let target = &ctx.targets[0];
+        if ctx.total >= ctx.min_per_target {
+            return Some(vec![(target.target, ctx.total)]);
+        }
+        return None;
+    }
+    let target_count = u32::try_from(ctx.targets.len()).ok()?;
+    if target_count > 0 && ctx.total == ctx.min_per_target.saturating_mul(target_count) {
+        return Some(ctx.targets.iter().map(|target| (target.target, ctx.min_per_target)).collect());
+    }
+    None
+}
+
+pub fn auto_counters_choice(ctx: &CountersContext) -> Option<Vec<(CounterType, u32)>> {
+    let available: Vec<(CounterType, u32)> = ctx
+        .available_counters
+        .iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(counter, count)| (*counter, *count))
+        .collect();
+    if available.is_empty() {
+        return (ctx.min_total == 0).then(Vec::new);
+    }
+    if ctx.min_total != ctx.max_total {
+        return None;
+    }
+    let total: u64 = available.iter().map(|(_, count)| u64::from(*count)).sum();
+    if ctx.min_total == total {
+        return Some(available);
+    }
+    if available.len() == 1 {
+        let (counter, _) = available[0];
+        return u32::try_from(ctx.min_total).ok().map(|count| vec![(counter, count)]);
+    }
+    None
+}
+
+pub fn auto_partition_choice(ctx: &PartitionContext) -> Option<Vec<ObjectId>> { ctx.cards.is_empty().then(Vec::new) }
+
+pub fn auto_proliferate_choice(ctx: &ProliferateContext) -> Option<ProliferateResponse> {
+    (ctx.eligible_permanents.is_empty() && ctx.eligible_players.is_empty()).then(ProliferateResponse::default)
+}
+
+/// Resolve a target selection only when every requirement has one forced answer.
+pub fn auto_targets_choice(ctx: &TargetsContext) -> Option<Vec<Target>> {
+    let mut selected = Vec::new();
+    for requirement in &ctx.requirements {
+        if !requirement.legal_target_sets.is_empty() {
+            if requirement.legal_target_sets.len() != 1 {
+                return None;
+            }
+            let set = &requirement.legal_target_sets[0];
+            let allowed = set.len() >= requirement.min_targets && requirement.max_targets.map_or(true, |max| set.len() <= max);
+            if !allowed {
+                return None;
+            }
+            selected.extend(set.iter().copied());
+            continue;
+        }
+
+        let candidates = &requirement.legal_targets;
+        if candidates.is_empty() {
+            if requirement.min_targets == 0 {
+                continue;
+            }
+            return None;
+        }
+        if requirement.min_targets == 0 {
+            return None;
+        }
+        let all_required =
+            requirement.min_targets == candidates.len() && requirement.max_targets.map_or(true, |max| max >= candidates.len());
+        let single_required =
+            requirement.min_targets == 1 && candidates.len() == 1 && requirement.max_targets.map_or(true, |max| max >= 1);
+        if all_required || single_required {
+            selected.extend(candidates.iter().copied());
+            continue;
+        }
+        return None;
+    }
+    Some(selected)
 }
 
 pub fn choices_priority(game: &GameState, ctx: &PriorityContext) -> GameActionChoices {
@@ -394,6 +570,12 @@ pub fn to_engine_reply(payload: GameActionPayload, ctx: ReplyContext<'_>) -> Mtg
                 .ok_or_else(|| MtgError::InvalidAction(format!("priority action index {action_index} is out of range")))?;
             Ok(EngineReply::Priority(action))
         }
+        GameActionPayload::PassUntil(until) => {
+            if ctx.priority.is_none() {
+                return Err(MtgError::InvalidAction("pass_until requires a priority context".to_owned()));
+            }
+            Ok(EngineReply::PassUntil(until))
+        }
         GameActionPayload::Boolean(value) => Ok(EngineReply::Boolean(value)),
         GameActionPayload::Number(value) => Ok(EngineReply::Number(value)),
         GameActionPayload::Text(value) => Ok(EngineReply::Text(value)),
@@ -580,7 +762,7 @@ fn player_name(game: &GameState, player: PlayerId) -> String {
 #[cfg(test)]
 mod tests {
     use agent_knights_core::ProliferateInput as CoreProliferateInput;
-    use ironsmith::decisions::context::{SelectableObject, SelectableOption};
+    use ironsmith::decisions::context::{DistributeTarget, SelectableObject, SelectableOption, TargetRequirementContext};
 
     use super::*;
 
@@ -839,6 +1021,19 @@ mod tests {
             other => panic!("unexpected reply: {other:?}"),
         }
 
+        let reply = to_engine_reply(
+            GameActionPayload::PassUntil(PassUntil::TurnEnd),
+            ReplyContext {
+                priority: Some(&priority),
+                ..ReplyContext::default()
+            },
+        )
+        .unwrap();
+        match reply {
+            EngineReply::PassUntil(PassUntil::TurnEnd) => {}
+            other => panic!("unexpected reply: {other:?}"),
+        }
+
         let reply = to_engine_reply(GameActionPayload::Options(vec![2, 3]), ReplyContext::default()).unwrap();
         match reply {
             EngineReply::Options(options) => assert_eq!(options, vec![2, 3]),
@@ -847,7 +1042,162 @@ mod tests {
     }
 
     #[test]
+    fn auto_resolves_single_answer_decisions() {
+        let player = PlayerId::from_index(0);
+
+        let mut boolean = BooleanContext::new(player, None, "Pay ward?");
+        assert!(auto_boolean_choice(&boolean).is_none());
+        boolean.can_accept = false;
+        assert_eq!(auto_boolean_choice(&boolean), Some(false));
+
+        assert_eq!(
+            auto_number_choice(&NumberContext::new(player, None, 2, 2, "Choose a number")),
+            Some(2)
+        );
+        assert!(auto_number_choice(&NumberContext::new(player, None, 1, 2, "Choose X")).is_none());
+
+        let mut text = TextInputContext::new(player, None, "Name a card");
+        text.require_known_value = true;
+        text.allowed_names = Some(vec!["Sol Ring".to_owned(), "Forest".to_owned()]);
+        assert!(auto_text_choice(&text).is_none());
+        text.allowed_names = Some(vec!["Sol Ring".to_owned()]);
+        assert_eq!(auto_text_choice(&text), Some("Sol Ring".to_owned()));
+        text.excluded_names = vec!["Sol Ring".to_owned()];
+        assert!(auto_text_choice(&text).is_none());
+
+        let single_object = SelectObjectsContext::new(
+            player,
+            None,
+            "Discard",
+            vec![SelectableObject::new(ObjectId::from_raw(7), "Forest")],
+            1,
+            Some(1),
+        );
+        assert_eq!(auto_objects_choice(&single_object), Some(vec![ObjectId::from_raw(7)]));
+        let optional_object = SelectObjectsContext::new(
+            player,
+            None,
+            "Discard",
+            vec![SelectableObject::new(ObjectId::from_raw(7), "Forest")],
+            0,
+            Some(1),
+        );
+        assert!(auto_objects_choice(&optional_object).is_none());
+
+        let single_option = SelectOptionsContext::new(
+            player,
+            None,
+            "Choose a mode",
+            vec![SelectableOption::new(1, "Mode one")],
+            1,
+            1,
+        );
+        assert_eq!(auto_options_choice(&single_option), Some(vec![1]));
+        let optional_option = SelectOptionsContext::new(
+            player,
+            None,
+            "Choose a mode",
+            vec![SelectableOption::new(1, "Mode one")],
+            0,
+            1,
+        );
+        assert!(auto_options_choice(&optional_option).is_none());
+
+        let no_items = OrderContext::new(player, None, "Order", Vec::new());
+        assert_eq!(auto_order_choice(&no_items), Some(Vec::new()));
+        let two_items = OrderContext::new(
+            player,
+            None,
+            "Order",
+            vec![
+                (ObjectId::from_raw(1), "A".to_owned()),
+                (ObjectId::from_raw(2), "B".to_owned()),
+            ],
+        );
+        assert!(auto_order_choice(&two_items).is_none());
+
+        let single_target = TargetsContext::new(
+            player,
+            ObjectId::from_raw(1),
+            "Target",
+            vec![TargetRequirementContext::single(
+                "Pick a player",
+                vec![Target::Player(PlayerId::from_index(1))],
+            )],
+        );
+        assert_eq!(
+            auto_targets_choice(&single_target),
+            Some(vec![Target::Player(PlayerId::from_index(1))])
+        );
+
+        let one_target = DistributeContext::new(
+            player,
+            None,
+            "Distribute",
+            3,
+            vec![DistributeTarget {
+                target: Target::Player(PlayerId::from_index(1)),
+                name: "Bob".to_owned(),
+            }],
+            1,
+        );
+        assert_eq!(
+            auto_distribution_choice(&one_target),
+            Some(vec![(Target::Player(PlayerId::from_index(1)), 3)])
+        );
+        let two_targets_min = DistributeContext::new(
+            player,
+            None,
+            "Distribute",
+            2,
+            vec![
+                DistributeTarget {
+                    target: Target::Player(PlayerId::from_index(1)),
+                    name: "Bob".to_owned(),
+                },
+                DistributeTarget {
+                    target: Target::Player(PlayerId::from_index(0)),
+                    name: "Alice".to_owned(),
+                },
+            ],
+            1,
+        );
+        assert_eq!(
+            auto_distribution_choice(&two_targets_min).map(|entries| entries.len()),
+            Some(2)
+        );
+
+        let empty_counters = CountersContext::new(player, None, Target::Player(player), "Alice", 0, 5, Vec::new());
+        assert_eq!(auto_counters_choice(&empty_counters), Some(Vec::new()));
+        let forced_counters = CountersContext::new(
+            player,
+            None,
+            Target::Player(player),
+            "Alice",
+            2,
+            2,
+            vec![(CounterType::PlusOnePlusOne, 2)],
+        );
+        assert_eq!(
+            auto_counters_choice(&forced_counters),
+            Some(vec![(CounterType::PlusOnePlusOne, 2)])
+        );
+
+        let empty_partition = PartitionContext::scry(player, None, Vec::new());
+        assert_eq!(auto_partition_choice(&empty_partition), Some(Vec::new()));
+        let one_card_partition = PartitionContext::scry(player, None, vec![(ObjectId::from_raw(1), "Forest".to_owned())]);
+        assert!(auto_partition_choice(&one_card_partition).is_none());
+
+        let empty_proliferate = ProliferateContext::new(player, None, Vec::new(), Vec::new());
+        assert!(auto_proliferate_choice(&empty_proliferate).is_some());
+        let one_proliferate =
+            ProliferateContext::new(player, None, vec![(ObjectId::from_raw(1), "Forest".to_owned())], Vec::new());
+        assert!(auto_proliferate_choice(&one_proliferate).is_none());
+    }
+
+    #[test]
     fn rejects_wrong_context_and_invalid_values() {
+        assert!(to_engine_reply(GameActionPayload::PassUntil(PassUntil::TurnEnd), ReplyContext::default()).is_err());
         assert!(to_engine_reply(GameActionPayload::Priority { action_index: 0 }, ReplyContext::default()).is_err());
         assert!(to_engine_reply(GameActionPayload::Colors(vec!["Purple".to_owned()]), ReplyContext::default()).is_err());
         assert!(

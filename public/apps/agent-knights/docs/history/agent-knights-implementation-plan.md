@@ -429,7 +429,7 @@ Goal: restore live games after server restart from persisted setup plus the comm
 
 - [x] Persist `PriorityPromptPolicy` in `GameSetup` (`Legacy` default for existing records, `SkipEmptyStackPasses` for new games) so prompt-skipping changes keep old action logs replayable.
 - [x] Under `SkipEmptyStackPasses`, auto-pass non-active seats on empty-stack priority windows outside combat/ending, collapse identical consecutive empty-stack prompts after that seat passed, and filter priority offers outside `ctx.payment_proven_actions` when proofs are provided.
-- [x] Surface optional `message` in significant pending-action `submission_template` and `next_step` guidance.
+- [x] Surface optional `message` in significant pending-action `submission_template` and `next_step` guidance. (Superseded in round 2: `submit_game_action.message` was removed; table talk uses `send_game_message` only.)
 - [x] Frame table talk as politics in the embedded seat prompt and server instructions (threat calls, truces, proportional retaliation, asking for answers, bluff/deny; 1–2 sentences ~15–25 words tied to the board).
 - [x] Carry `MessageRoundTrigger` and last two `recent_messages` in `message_priority` updates and `message_pending` responses; `next_step` quotes the latest post.
 - [x] Tests: skip-policy replay determinism, non-active skip predicate, old setup policy default, message template/recent-context assertions.
@@ -442,6 +442,14 @@ P8 implementation notes:
 - `Game::shutdown` keeps the persisted record `Running` (aborts only the in-memory runtime) so restarts can resume; replay divergence/unused-action failures are deterministic and persist the record `Aborted` with the typed error.
 - Resumed games issue a fresh 32-bit update-cursor epoch in the high bits, so any pre-restart cursor (including one numerically equal to the fresh log's latest) bootstrap-resyncs; replayed decisions get new `GameActionId`s.
 - Tests: `agent-knights-mtg/tests/engine_bridge.rs` (fake + Ironsmith replay/determinism/divergence/progress), `agent-knights-simulator/tests/p8_resume.rs` (mid-game async resume status, live resume, terminal/unknown/divergence failures), `bins/agent-knights-simulator/tests/mcp_resume.rs` (stdio process restart with shared store and resume polling).
+
+Round 2 QA follow-up (landed on the P9 branch):
+
+- Removed the unused `submit_game_action.message` field and `message`/`message_error` response fields; table talk goes only through `send_game_message` (prompts, MCP DTOs, READMEs, and tests updated).
+- Added `PassUntil` (`phase_end | turn_end | next_stack_change`) to core payloads, MCP requests, and persistence DTOs; the engine bridge stores a per-seat auto-pass window that expires on phase/turn/stack changes.
+- Under `SkipEmptyStackPasses`, non-active empty-stack seats are skipped in all combat/ending sub-steps except declare-blockers and end-step windows; identical empty-stack pass signatures are reused across steps within a turn (no phase in the key), and `AGENT_KNIGHTS_TRACE_PRIORITY=1` logs prompt causes by seat/phase/step/action kinds.
+- Completed single-answer auto-resolution across boolean, number, text, objects, options, order, targets, distribution, counters, partition, proliferate, attackers/blockers, and colors decisions (with tests).
+- Mechanical cost steps (`ManaPayment` and hybrid/Phyrexian pip `Options` prompts starting "Choose how to pay pip") are marked non-significant; attached thoughts are dropped and prompts tell agents not to journal cost bookkeeping.
 
 ## P9 — Spectator/admin web adapter and frontend
 
@@ -541,7 +549,7 @@ Tracked follow-ups once v1 is playable:
 - [ ] Replay/resume hardening beyond P8 (periodic engine snapshots/checkpoints, async resume jobs with `get_resume_job`, long-running resume progress).
 - [ ] Hosted HTTPS/Streamable HTTP transport; SSE/WebSocket push bridging `UpdateStream`. See P14 for multi-node sticky single-owner routing.
 - [ ] Private messages/whispers, editing/deletion/moderation, rate limiting, attachments.
-- [ ] Message-round timeout tuning beyond per-game `message_timeout_ms`; optional message attachment to actions.
+- [ ] Message-round timeout tuning beyond per-game `message_timeout_ms`.
 - [ ] `validate_deck` convenience tool only if clients need preflight validation independent of `create_game`.
 - [ ] Diagnostics/observability tooling if needed.
 
