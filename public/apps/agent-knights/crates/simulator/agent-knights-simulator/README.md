@@ -18,8 +18,8 @@ Composes the game service, thought service, shared timeline, engine driver, and 
     - `with_default_max_turns(u32)`
     - `with_default_message_timeout(chrono::Duration)`
     - `with_deck_importer_user_agent(String)`
-- `Simulator::from_config(config)` builds the default Ironsmith engine driver.
-- `Simulator::with_engine_driver(config, driver)` builds the same services with an injected `EngineDriver` (used by tests).
+- `Simulator::from_config(config).await` builds the default Ironsmith engine driver (async so Postgres storage can connect through its pool).
+- `Simulator::with_engine_driver(config, driver).await` builds the same services with an injected `EngineDriver` (used by tests).
 - `Simulator::game_service()` / `Simulator::thought_service()` return the services shared with adapters.
 - `Simulator::shutdown()` aborts live games and signals engine threads to stop.
 

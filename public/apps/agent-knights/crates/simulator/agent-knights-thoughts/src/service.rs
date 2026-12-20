@@ -5,7 +5,7 @@ use agent_knights_core::{
     ThoughtPageRequest, ThoughtRecorded, ThoughtStore, TokenSigner,
 };
 use chrono::Utc;
-use parking_lot::Mutex;
+use tokio::sync::Mutex;
 
 #[derive(Clone)]
 pub struct ThoughtServiceConfig {
@@ -52,8 +52,8 @@ pub struct ThoughtJournal {
 impl ThoughtJournal {
     pub fn scope(&self) -> SeatScope { self.scope }
 
-    pub fn record(&self, text: String) -> Result<Thought, CoreError> {
-        let mut next_ids = self.service.inner.next_thought_ids.lock();
+    pub async fn record(&self, text: String) -> Result<Thought, CoreError> {
+        let mut next_ids = self.service.inner.next_thought_ids.lock().await;
         let next_id = match next_ids.get(&self.scope).copied() {
             Some(last) => last + 1,
             None => {
@@ -61,7 +61,8 @@ impl ThoughtJournal {
                     .inner
                     .config
                     .timeline
-                    .latest_thought_id(self.scope)?
+                    .latest_thought_id(self.scope)
+                    .await?
                     .map(|id| id.raw())
                     .unwrap_or(0)
                     + 1
@@ -77,7 +78,7 @@ impl ThoughtJournal {
         };
 
         if let Some(store) = &self.service.inner.config.thought_store {
-            store.append_thought(&thought)?;
+            store.append_thought(&thought).await?;
         }
 
         let recorded = ThoughtRecorded {
@@ -86,17 +87,22 @@ impl ThoughtJournal {
             text: thought.text.clone(),
             created_at: thought.created_at,
         };
-        self.service.inner.config.timeline.append(
-            self.scope.game_id,
-            NewHistoryEvent::at_seat(thought.created_at, self.scope.seat, HistoryPayload::ThoughtRecorded(recorded)),
-        )?;
+        self.service
+            .inner
+            .config
+            .timeline
+            .append(
+                self.scope.game_id,
+                NewHistoryEvent::at_seat(thought.created_at, self.scope.seat, HistoryPayload::ThoughtRecorded(recorded)),
+            )
+            .await?;
 
         next_ids.insert(self.scope, next_id);
         Ok(thought)
     }
 
-    pub fn entries(&self, page: ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
+    pub async fn entries(&self, page: ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
         let page = ThoughtPageRequest::new(page.after, page.limit)?;
-        self.service.inner.config.timeline.thoughts_page(self.scope, &page)
+        self.service.inner.config.timeline.thoughts_page(self.scope, &page).await
     }
 }

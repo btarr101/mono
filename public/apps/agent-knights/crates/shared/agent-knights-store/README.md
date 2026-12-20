@@ -15,7 +15,7 @@ Implements the core `GameStore`, `GameTimeline`, `MessageStore`, and `ThoughtSto
 - `MemoryStore::new()` — in-memory implementations of all store/timeline traits; timeline delegates to core `InMemoryGameTimeline`.
 - `SqliteStore::open(path)` — opens/creates a SQLite database, sets a busy timeout, and applies migrations (`PRAGMA user_version`).
 - `SqliteStore::open_in_memory()` — ephemeral SQLite database for tests.
-- `PostgresStore::connect(database_url)` — connects to an existing Postgres server through an `r2d2` connection pool (8 connections by default; `connect_with_max_connections` overrides the size) and applies migrations (`schema_migrations`).
+- `PostgresStore::connect(database_url)` — connects to an existing Postgres server through an async `sqlx::PgPool` (8 connections by default; `connect_with_max_connections` overrides the size) and applies migrations (`schema_migrations`).
 
 A single `SqliteStore`, `PostgresStore`, or `MemoryStore` can be shared as `Arc` and passed to `GameService` and `ThoughtService` as their timeline/store handles.
 
@@ -28,7 +28,7 @@ A single `SqliteStore`, `PostgresStore`, or `MemoryStore` can be shared as `Arc`
 - Timeline `seq` is assigned atomically per game inside an immediate transaction; concurrent appends get unique monotonic sequences.
 - Timestamps are stored as fixed-width UTC RFC3339 strings to preserve nanoseconds; JSON payload columns use private DTOs (`src/dto.rs`), including the optional `table_talk` setup mode.
 - Store failures map to `CoreError::Storage` without mutating other tables.
-- Postgres stores the same tables and payload DTOs as SQLite (timestamps remain fixed-width UTC RFC3339 text so ordering is identical). Timeline `seq` is assigned per game under `pg_advisory_xact_lock(hashtext(game_id))` so concurrent appends across connections stay unique and monotonic. Each operation checks out a pooled synchronous `postgres` connection (`r2d2_postgres`) and returns it on completion, so concurrent web/MCP/game callers do not serialize on one client while matching the synchronous core traits.
+- All store and timeline traits are async (`async_trait`). Postgres stores the same tables and payload DTOs as SQLite (timestamps remain fixed-width UTC RFC3339 text so ordering is identical). Timeline `seq` is assigned per game under `pg_advisory_xact_lock(hashtext(game_id))` so concurrent appends across pooled connections stay unique and monotonic. SQLite keeps `rusqlite` but offloads each operation to `tokio::task::spawn_blocking`, so file I/O never blocks an async worker thread.
 
 ## Migrations
 
@@ -38,15 +38,15 @@ Postgres migrations live in `migrations/postgres/*.sql` with the same numbered v
 
 ## Modules
 
-| Module     | Contents                                                          |
-| ---------- | ----------------------------------------------------------------- |
-| `memory`   | `MemoryStore` implementing the store and timeline traits          |
-| `sqlite`   | `SqliteStore`, trait implementations, and SQLite row mapping      |
-| `postgres` | `PostgresStore`, trait implementations, and Postgres migrations   |
-| `common`   | Shared timestamp/ID helpers and raw-row to domain conversions     |
-| `schema`   | Schema version constant and transactional SQLite migration runner |
-| `dto`      | Private serde persistence DTOs and core conversions               |
-| `error`    | `CoreError::Storage` mapping helper                               |
+| Module     | Contents                                                                        |
+| ---------- | ------------------------------------------------------------------------------- |
+| `memory`   | `MemoryStore` implementing the store and timeline traits                        |
+| `sqlite`   | `SqliteStore`, trait implementations, and SQLite row mapping                    |
+| `postgres` | `PostgresStore` (sqlx `PgPool`), trait implementations, and Postgres migrations |
+| `common`   | Shared timestamp/ID helpers and raw-row to domain conversions                   |
+| `schema`   | Schema version constant and transactional SQLite migration runner               |
+| `dto`      | Private serde persistence DTOs and core conversions                             |
+| `error`    | `CoreError::Storage` mapping helper                                             |
 
 ## Testing
 

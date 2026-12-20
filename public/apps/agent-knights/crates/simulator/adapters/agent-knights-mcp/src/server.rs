@@ -267,14 +267,14 @@ impl AgentKnightsMcpServer {
     pub async fn list_games(&self, Parameters(request): Parameters<ListGamesRequest>) -> Result<String, String> {
         let page = CoreListGamesRequest::new(request.offset.unwrap_or(0), page_limit(request.limit))
             .map_err(|error| error.to_string())?;
-        let page = self.games.games(page).map_err(|error| error.to_string())?;
+        let page = self.games.games(page).await.map_err(|error| error.to_string())?;
         to_toon(&GameListPageDto::from(&page))
     }
 
     #[tool(description = "Read a game's public metadata and status")]
     pub async fn get_game(&self, Parameters(request): Parameters<GetGameRequest>) -> Result<String, String> {
         let game_id = self.resolve_game_id(request.game_id)?;
-        let metadata = self.games.game_metadata(game_id).map_err(|error| error.to_string())?;
+        let metadata = self.games.game_metadata(game_id).await.map_err(|error| error.to_string())?;
         to_toon(&GameMetadataDto::from(&metadata))
     }
 
@@ -292,7 +292,7 @@ impl AgentKnightsMcpServer {
     )]
     pub async fn get_resume_status(&self, Parameters(request): Parameters<ResumeGameRequest>) -> Result<String, String> {
         let game_id = parse_game_id(&request.game_id)?;
-        let status = self.games.resume_status(game_id).map_err(|error| error.to_string())?;
+        let status = self.games.resume_status(game_id).await.map_err(|error| error.to_string())?;
         to_toon(&ResumeStatusResponse::from(&status))
     }
 
@@ -312,7 +312,7 @@ impl AgentKnightsMcpServer {
         let viewer = game.viewer(token.as_ref()).map_err(|error| error.to_string())?;
         let page =
             HistoryPageRequest::new(request.offset.unwrap_or(0), page_limit(request.limit)).map_err(|error| error.to_string())?;
-        let history = viewer.history(page).map_err(|error| error.to_string())?;
+        let history = viewer.history(page).await.map_err(|error| error.to_string())?;
         to_toon(&HistoryPageDto::from(&history))
     }
 
@@ -344,7 +344,7 @@ impl AgentKnightsMcpServer {
         let token = self.resolve_seat_token(request.seat_token)?;
         self.ensure_no_token_leak(&request.text, &[token.as_str()])?;
         let journal = self.thoughts.journal(&token).map_err(|error| error.to_string())?;
-        let thought = journal.record(request.text).map_err(|error| error.to_string())?;
+        let thought = journal.record(request.text).await.map_err(|error| error.to_string())?;
         to_toon(&ThoughtDto::from(&thought))
     }
 
@@ -354,7 +354,7 @@ impl AgentKnightsMcpServer {
         let journal = self.thoughts.journal(&token).map_err(|error| error.to_string())?;
         let page = ThoughtPageRequest::new(request.after.map(ThoughtId::from_raw), page_limit(request.limit))
             .map_err(|error| error.to_string())?;
-        let thoughts = journal.entries(page).map_err(|error| error.to_string())?;
+        let thoughts = journal.entries(page).await.map_err(|error| error.to_string())?;
         to_toon(&ThoughtPageDto::from(&thoughts))
     }
 
@@ -362,7 +362,7 @@ impl AgentKnightsMcpServer {
     pub async fn send_game_message(&self, Parameters(request): Parameters<SendGameMessageRequest>) -> Result<String, String> {
         let (token, _, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
         self.ensure_no_token_leak(&request.text, &[token.as_str()])?;
-        let message = seat.send_message(request.text).map_err(|error| error.to_string())?;
+        let message = seat.send_message(request.text).await.map_err(|error| error.to_string())?;
         to_toon(&GameMessageDto::from(&message))
     }
 
@@ -372,7 +372,7 @@ impl AgentKnightsMcpServer {
         Parameters(request): Parameters<PassGameMessagePriorityRequest>,
     ) -> Result<String, String> {
         let (_, _, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
-        let round: Option<MessageRoundView> = seat.pass_message_priority().map_err(|error| error.to_string())?;
+        let round: Option<MessageRoundView> = seat.pass_message_priority().await.map_err(|error| error.to_string())?;
         to_toon(&PassMessagePriorityResponse::from(round))
     }
 
@@ -454,7 +454,7 @@ impl AgentKnightsMcpServer {
         } else {
             None
         };
-        let outcome = match seat.submit_game_action(action_id, payload) {
+        let outcome = match seat.submit_game_action(action_id, payload).await {
             Ok(outcome) => outcome,
             Err(GameError::Core(CoreError::ActionRejected(rejection))) => {
                 let retry = match seat.get_game_actions() {
@@ -470,7 +470,7 @@ impl AgentKnightsMcpServer {
         };
         if let Some(thought) = journal_thought {
             let journal = self.thoughts.journal(&token).map_err(|error| error.to_string())?;
-            journal.record(thought).map_err(|error| error.to_string())?;
+            journal.record(thought).await.map_err(|error| error.to_string())?;
         }
         let view = seat.state().map_err(|error| error.to_string())?;
         to_toon(&SubmitGameActionResponse {

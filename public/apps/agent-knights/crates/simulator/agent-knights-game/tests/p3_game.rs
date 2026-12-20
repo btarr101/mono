@@ -11,6 +11,7 @@ use agent_knights_mtg::{
     CardCatalog, DeckImporter, EngineDriver, EngineOutcome, EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep,
     RawGameEvent,
 };
+use async_trait::async_trait;
 use chrono::Duration;
 use tokio::time::timeout;
 
@@ -208,17 +209,18 @@ impl RecordingGameStore {
     fn actions(&self) -> Vec<CommittedGameAction> { self.actions.lock().expect("store lock").clone() }
 }
 
+#[async_trait]
 impl GameStore for RecordingGameStore {
-    fn save_game(&self, _record: &GameRecord) -> Result<(), CoreError> { Ok(()) }
+    async fn save_game(&self, _record: &GameRecord) -> Result<(), CoreError> { Ok(()) }
 
-    fn update_game_metadata(&self, _metadata: &GameMetadata) -> Result<(), CoreError> { Ok(()) }
+    async fn update_game_metadata(&self, _metadata: &GameMetadata) -> Result<(), CoreError> { Ok(()) }
 
-    fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError> {
+    async fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError> {
         self.actions.lock().expect("store lock").push(action.clone());
         Ok(())
     }
 
-    fn game_actions(&self, game_id: GameId) -> Result<Vec<CommittedGameAction>, CoreError> {
+    async fn game_actions(&self, game_id: GameId) -> Result<Vec<CommittedGameAction>, CoreError> {
         Ok(self
             .actions()
             .into_iter()
@@ -226,7 +228,7 @@ impl GameStore for RecordingGameStore {
             .collect())
     }
 
-    fn remove_game_action(&self, game_id: GameId, action_id: GameActionId) -> Result<(), CoreError> {
+    async fn remove_game_action(&self, game_id: GameId, action_id: GameActionId) -> Result<(), CoreError> {
         self.actions
             .lock()
             .expect("store lock")
@@ -234,9 +236,9 @@ impl GameStore for RecordingGameStore {
         Ok(())
     }
 
-    fn game_record(&self, _game_id: GameId) -> Result<Option<GameRecord>, CoreError> { Ok(None) }
+    async fn game_record(&self, _game_id: GameId) -> Result<Option<GameRecord>, CoreError> { Ok(None) }
 
-    fn games_page(&self, page: ListGamesRequest) -> Result<GameListPage, CoreError> {
+    async fn games_page(&self, page: ListGamesRequest) -> Result<GameListPage, CoreError> {
         Ok(GameListPage {
             games: Vec::new(),
             total: 0,
@@ -278,6 +280,7 @@ async fn engine_rejected_action_keeps_pending_and_can_be_corrected() {
 
     let rejected = seat0
         .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
         .unwrap_err();
     assert!(
         matches!(
@@ -300,6 +303,7 @@ async fn engine_rejected_action_keeps_pending_and_can_be_corrected() {
 
     let outcome = seat0
         .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
         .unwrap();
     assert_eq!(outcome.action_id, action.action_id);
     assert_eq!(outcome.seat, SeatId::from_index(0));
@@ -437,18 +441,21 @@ async fn pending_action_validation_and_submission() {
     assert!(matches!(
         seat1
             .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
+            .await
             .unwrap_err(),
         GameError::Core(CoreError::PendingPlayerMismatch { .. })
     ));
     assert!(matches!(
         seat0
             .submit_game_action(action.action_id, GameActionPayload::Boolean(true))
+            .await
             .unwrap_err(),
         GameError::Core(CoreError::InvalidGameAction { .. })
     ));
     assert!(matches!(
         seat0
             .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 5 })
+            .await
             .unwrap_err(),
         GameError::Core(CoreError::InvalidGameAction { .. })
     ));
@@ -460,18 +467,21 @@ async fn pending_action_validation_and_submission() {
     assert!(matches!(
         seat0
             .submit_game_action(GameActionId::new(), GameActionPayload::Priority { action_index: 0 })
+            .await
             .unwrap_err(),
         GameError::Core(CoreError::StaleGameAction(_))
     ));
 
     let outcome = seat0
         .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
         .unwrap();
     assert_eq!(outcome.action_id, action.action_id);
     assert_eq!(outcome.seat, SeatId::from_index(0));
     assert!(matches!(
         seat0
             .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
+            .await
             .unwrap_err(),
         GameError::Core(CoreError::NoPendingGameAction)
     ));
@@ -511,10 +521,10 @@ async fn message_round_rotation_and_finish_closure() {
     let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
     wait_for_pending(&seat0).await;
 
-    let message = seat0.send_message("I will attack you".to_owned()).unwrap();
+    let message = seat0.send_message("I will attack you".to_owned()).await.unwrap();
     assert_eq!(message.message_id, MessageId::from_raw(1));
     assert!(matches!(
-        seat0.send_message("again".to_owned()).unwrap_err(),
+        seat0.send_message("again".to_owned()).await.unwrap_err(),
         GameError::Core(CoreError::NotYourMessagePriority { .. })
     ));
 
@@ -527,18 +537,19 @@ async fn message_round_rotation_and_finish_closure() {
     assert_eq!(page.messages.len(), 1);
     assert_eq!(page.round.unwrap().current_responder, SeatId::from_index(1));
 
-    let round = seat1.pass_message_priority().unwrap().expect("round advances");
+    let round = seat1.pass_message_priority().await.unwrap().expect("round advances");
     assert_eq!(round.current_responder, SeatId::from_index(0));
-    let closed = seat0.pass_message_priority().unwrap();
+    let closed = seat0.pass_message_priority().await.unwrap();
     assert!(closed.is_none());
 
-    let message2 = seat1.send_message("New topic".to_owned()).unwrap();
+    let message2 = seat1.send_message("New topic".to_owned()).await.unwrap();
     assert_eq!(message2.message_id, MessageId::from_raw(2));
-    let pending_message = seat0.send_message("Response".to_owned()).unwrap();
+    let pending_message = seat0.send_message("Response".to_owned()).await.unwrap();
     assert_eq!(pending_message.message_id, MessageId::from_raw(3));
 
     seat0
         .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
         .unwrap();
     let mut stream = seat0.subscribe_updates(None).unwrap();
     for _ in 0..20 {
@@ -549,7 +560,7 @@ async fn message_round_rotation_and_finish_closure() {
         let _ = timeout(StdDuration::from_millis(50), stream.next()).await;
     }
     assert!(matches!(
-        seat1.send_message("too late".to_owned()).unwrap_err(),
+        seat1.send_message("too late".to_owned()).await.unwrap_err(),
         GameError::Core(CoreError::GameFinished)
     ));
 }
@@ -570,7 +581,7 @@ async fn message_timeout_auto_passes() {
     let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
     wait_for_pending(&seat0).await;
 
-    seat0.send_message("start".to_owned()).unwrap();
+    seat0.send_message("start".to_owned()).await.unwrap();
     tokio::task::yield_now().await;
     tokio::time::advance(StdDuration::from_secs(2)).await;
     for _ in 0..5 {
@@ -587,7 +598,7 @@ async fn message_timeout_auto_passes() {
     assert_eq!(round.current_responder, SeatId::from_index(0));
 
     assert!(matches!(
-        seat1.pass_message_priority().unwrap_err(),
+        seat1.pass_message_priority().await.unwrap_err(),
         GameError::Core(CoreError::MessagePriorityExpired)
     ));
 }
@@ -628,7 +639,7 @@ async fn update_stream_filtering_cursors_and_bootstrap() {
     let bootstrap1 = stream1.next().await.unwrap();
     assert!(bootstrap1.events.is_empty());
 
-    seat1.send_message("hi".to_owned()).unwrap();
+    seat1.send_message("hi".to_owned()).await.unwrap();
     let batch1 = next_non_empty(&mut stream1).await;
     assert!(
         batch1
@@ -673,7 +684,7 @@ async fn update_stream_filtering_cursors_and_bootstrap() {
 
     let mut resumed = seat0.subscribe_updates(Some(cursor_before)).unwrap();
     assert!(resumed.try_next().is_none());
-    seat0.send_message("reply".to_owned()).unwrap();
+    seat0.send_message("reply".to_owned()).await.unwrap();
     let resumed_batch = next_non_empty(&mut resumed).await;
     assert!(resumed_batch.cursor.raw() > cursor_before.raw());
     assert!(
@@ -729,6 +740,7 @@ async fn history_events_are_role_filtered_and_paginated() {
             .viewer(None)
             .unwrap()
             .history(HistoryPageRequest::default())
+            .await
             .unwrap();
         if public_page.total == 1 {
             break;
@@ -741,6 +753,7 @@ async fn history_events_are_role_filtered_and_paginated() {
         .viewer(None)
         .unwrap()
         .history(HistoryPageRequest { offset: 0, limit: 10 })
+        .await
         .unwrap();
     assert_eq!(public_page.total, 1);
     assert!(format!("{:?}", public_page.events).contains("Isamaru, Hound of Konda"));
@@ -751,6 +764,7 @@ async fn history_events_are_role_filtered_and_paginated() {
         .viewer(Some(created.seat_tokens[0].as_token()))
         .unwrap()
         .history(HistoryPageRequest { offset: 0, limit: 10 })
+        .await
         .unwrap();
     assert_eq!(seat0_page.total, 2);
     assert!(format!("{:?}", seat0_page.events).contains("Alice Secret"));
@@ -760,6 +774,7 @@ async fn history_events_are_role_filtered_and_paginated() {
         .viewer(Some(created.spectator_token.as_token()))
         .unwrap()
         .history(HistoryPageRequest { offset: 0, limit: 1 })
+        .await
         .unwrap();
     assert_eq!(spectator_page.total, 2);
     assert_eq!(spectator_page.events.len(), 1);
@@ -773,6 +788,7 @@ async fn history_events_are_role_filtered_and_paginated() {
                 ViewerRole::Public,
                 None
             )
+            .await
             .unwrap()
             .total,
         1
@@ -794,14 +810,14 @@ async fn game_listing_is_paginated_newest_first() {
     let second = create_game(&service, None).await;
     let third = create_game(&service, None).await;
 
-    let page = service.games(ListGamesRequest { offset: 0, limit: 2 }).unwrap();
+    let page = service.games(ListGamesRequest { offset: 0, limit: 2 }).await.unwrap();
     assert_eq!(page.total, 3);
     assert_eq!(page.games.len(), 2);
     assert_eq!(page.next_offset, Some(2));
     assert_ne!(first.game.game_id(), second.game.game_id());
     assert_ne!(second.game.game_id(), third.game.game_id());
 
-    let rest = service.games(ListGamesRequest { offset: 2, limit: 2 }).unwrap();
+    let rest = service.games(ListGamesRequest { offset: 2, limit: 2 }).await.unwrap();
     assert_eq!(rest.games.len(), 1);
     assert_eq!(rest.next_offset, None);
 }
@@ -848,19 +864,23 @@ async fn greetings_seed_the_board_and_silent_seats_are_skipped_in_message_rounds
     assert_eq!(page.messages[1].round, 0);
     assert!(page.round.is_none());
 
-    seats[0].send_message("round start".to_owned()).unwrap();
+    seats[0].send_message("round start".to_owned()).await.unwrap();
     let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
     let round = page.round.expect("silent seat 1 should be skipped");
     assert_eq!(round.current_responder, SeatId::from_index(2));
 
-    let advanced = seats[2].pass_message_priority().unwrap().expect("round advances to seat 0");
+    let advanced = seats[2]
+        .pass_message_priority()
+        .await
+        .unwrap()
+        .expect("round advances to seat 0");
     assert_eq!(advanced.current_responder, SeatId::from_index(0));
     assert!(
-        seats[0].pass_message_priority().unwrap().is_none(),
+        seats[0].pass_message_priority().await.unwrap().is_none(),
         "round closes after both active seats pass"
     );
 
-    seats[1].send_message("silent but explicit".to_owned()).unwrap();
+    seats[1].send_message("silent but explicit".to_owned()).await.unwrap();
     let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
     assert_eq!(page.messages.len(), 4);
     assert_eq!(
@@ -899,6 +919,7 @@ async fn engine_events_append_public_history_mid_turn() {
         .viewer(None)
         .unwrap()
         .history(HistoryPageRequest { offset: 0, limit: 10 })
+        .await
         .unwrap();
     assert_eq!(history.total, 1);
     assert!(format!("{:?}", history.events).contains("SpellCast: Sol Ring"));
@@ -1011,6 +1032,7 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
     wait_for_pending(&seat0).await;
     seat0
         .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 1 })
+        .await
         .unwrap();
     wait_for_pending(&seat1).await;
 

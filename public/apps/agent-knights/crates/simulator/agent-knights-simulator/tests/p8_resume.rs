@@ -232,7 +232,7 @@ async fn wait_for_resume(simulator: &Simulator, game_id: agent_knights_core::Gam
         }
         assert!(Instant::now() < deadline, "resume timed out: {status:?}");
         tokio::time::sleep(StdDuration::from_millis(5)).await;
-        status = simulator.game_service().resume_status(game_id).unwrap();
+        status = simulator.game_service().resume_status(game_id).await.unwrap();
     }
 }
 
@@ -247,7 +247,7 @@ async fn wait_for_resume_failure(simulator: &Simulator, game_id: agent_knights_c
         }
         assert!(Instant::now() < deadline, "resume timed out: {status:?}");
         tokio::time::sleep(StdDuration::from_millis(5)).await;
-        status = simulator.game_service().resume_status(game_id).unwrap();
+        status = simulator.game_service().resume_status(game_id).await.unwrap();
     }
 }
 
@@ -279,7 +279,7 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
     let path = temp_db_path("full");
     let driver = Arc::new(FakeEngineDriver::new(resumed_steps()));
 
-    let first = Simulator::with_engine_driver(config(&path), driver.clone()).unwrap();
+    let first = Simulator::with_engine_driver(config(&path), driver.clone()).await.unwrap();
     let created = first.game_service().create_game(setup()).await.unwrap();
     let game_id = created.metadata.game_id;
     let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
@@ -288,18 +288,20 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
     let pending0 = wait_for_pending(&seat0).await;
     seat0
         .submit_game_action(pending0.action_id, GameActionPayload::Boolean(true))
+        .await
         .unwrap();
     wait_for_pending(&seat1).await;
 
     let journal = first.thought_service().journal(&created.seat_tokens[0]).unwrap();
-    journal.record("first thought".to_owned()).unwrap();
-    seat0.send_message("hello table".to_owned()).unwrap();
+    journal.record("first thought".to_owned()).await.unwrap();
+    seat0.send_message("hello table".to_owned()).await.unwrap();
 
     let history_before = created
         .game
         .viewer(Some(created.spectator_token.as_token()))
         .unwrap()
         .history(Default::default())
+        .await
         .unwrap();
     assert_eq!(
         summaries(&history_before),
@@ -310,20 +312,20 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
     first.shutdown();
     drop(first);
 
-    let second = Simulator::with_engine_driver(config(&path), driver.clone()).unwrap();
+    let second = Simulator::with_engine_driver(config(&path), driver.clone()).await.unwrap();
     assert!(matches!(
         second.game_service().game(game_id),
         Err(GameError::Core(CoreError::GameNotFound(_)))
     ));
-    let persisted = second.game_service().game_metadata(game_id).unwrap();
+    let persisted = second.game_service().game_metadata(game_id).await.unwrap();
     assert_eq!(persisted.status, GameStatus::Running);
     assert_eq!(persisted.pending_seat, Some(SeatId::from_index(1)));
-    let listed = second.game_service().games(Default::default()).unwrap();
+    let listed = second.game_service().games(Default::default()).await.unwrap();
     assert_eq!(listed.total, 1);
     assert_eq!(listed.games[0].game_id, game_id);
 
     let resumed = wait_for_resume(&second, game_id).await;
-    let resume_status = second.game_service().resume_status(game_id).unwrap();
+    let resume_status = second.game_service().resume_status(game_id).await.unwrap();
     assert_eq!(resume_status.state, ResumeState::Ready);
     assert_eq!(resume_status.phase, ResumePhase::Ready);
     assert_eq!(resume_status.replayed_actions, 1);
@@ -349,10 +351,11 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
         .viewer(Some(created.spectator_token.as_token()))
         .unwrap()
         .history(Default::default())
+        .await
         .unwrap();
     assert_eq!(history_after.total, history_before.total, "resume must not duplicate history");
     assert_eq!(summaries(&history_after), summaries(&history_before));
-    let public_history = resumed.game.viewer(None).unwrap().history(Default::default()).unwrap();
+    let public_history = resumed.game.viewer(None).unwrap().history(Default::default()).await.unwrap();
     assert_eq!(
         summaries(&public_history),
         vec!["Cast: Sol Ring", "Cast: Arcane Signet"],
@@ -365,10 +368,10 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
     assert_eq!(messages.round, None, "in-flight message rounds are dropped on restart");
 
     let resumed_journal = second.thought_service().journal(&created.seat_tokens[0]).unwrap();
-    let entries = resumed_journal.entries(ThoughtPageRequest::first(10).unwrap()).unwrap();
+    let entries = resumed_journal.entries(ThoughtPageRequest::first(10).unwrap()).await.unwrap();
     assert_eq!(entries.thoughts.len(), 1);
     assert_eq!(entries.thoughts[0].text, "first thought");
-    let next_thought = resumed_journal.record("second thought".to_owned()).unwrap();
+    let next_thought = resumed_journal.record("second thought".to_owned()).await.unwrap();
     assert_eq!(next_thought.thought_id.raw(), 2, "thought ids continue after restart");
 
     let pending_actions = resumed_seat1.get_game_actions().unwrap();
@@ -378,7 +381,7 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
     let stale_id = GameActionId::new();
     assert!(matches!(
         resumed_seat1
-            .submit_game_action(stale_id, GameActionPayload::Priority { action_index: 0 }),
+            .submit_game_action(stale_id, GameActionPayload::Priority { action_index: 0 }).await,
         Err(GameError::Core(CoreError::StaleGameAction(id))) if id == stale_id
     ));
 
@@ -392,10 +395,12 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
 
     resumed_seat1
         .submit_game_action(replayed_pending.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
         .unwrap();
     let pending2 = wait_for_pending(&resumed_seat0).await;
     resumed_seat0
         .submit_game_action(pending2.action_id, GameActionPayload::Number(2))
+        .await
         .unwrap();
     wait_for_terminal(&resumed.game).await;
     let metadata = resumed.game.metadata().unwrap();
@@ -412,6 +417,7 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
         .viewer(Some(created.spectator_token.as_token()))
         .unwrap()
         .history(Default::default())
+        .await
         .unwrap();
     assert!(summaries(&final_history).contains(&"Cast: Final".to_owned()));
 
@@ -427,7 +433,7 @@ async fn resume_live_game_reissues_tokens_without_replaying() {
         action: boolean_action(SeatId::from_index(0)),
         snapshot: Some(snapshot_with_hands(2)),
     }]));
-    let simulator = Simulator::with_engine_driver(config(&path), driver).unwrap();
+    let simulator = Simulator::with_engine_driver(config(&path), driver).await.unwrap();
     let created = simulator.game_service().create_game(setup()).await.unwrap();
     let pending = wait_for_pending(&created.game.seat(&created.seat_tokens[0]).unwrap()).await;
 
@@ -471,7 +477,7 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
             events: Vec::new(),
         },
     ]));
-    let first = Simulator::with_engine_driver(config(&path), finished_driver).unwrap();
+    let first = Simulator::with_engine_driver(config(&path), finished_driver).await.unwrap();
     let finished = first.game_service().create_game(setup()).await.unwrap();
     let pending = wait_for_pending(&finished.game.seat(&finished.seat_tokens[0]).unwrap()).await;
     finished
@@ -479,6 +485,7 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
         .seat(&finished.seat_tokens[0])
         .unwrap()
         .submit_game_action(pending.action_id, GameActionPayload::Boolean(true))
+        .await
         .unwrap();
     wait_for_terminal(&finished.game).await;
     first.shutdown();
@@ -488,13 +495,14 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
         config(&path),
         Arc::new(FakeEngineDriver::new(Vec::new())) as Arc<dyn agent_knights_mtg::EngineDriver>,
     )
+    .await
     .unwrap();
     let finished_id = finished.metadata.game_id;
     assert!(matches!(
         second.game_service().resume_game(finished_id).await,
         Err(GameError::Core(CoreError::GameNotResumable(id))) if id == finished_id
     ));
-    let metadata: GameMetadata = second.game_service().game_metadata(finished_id).unwrap();
+    let metadata: GameMetadata = second.game_service().game_metadata(finished_id).await.unwrap();
     assert_eq!(metadata.status, GameStatus::Finished);
     let unknown = agent_knights_core::GameId::new();
     assert!(matches!(
@@ -522,7 +530,7 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
             events: Vec::new(),
         },
     ]));
-    let third = Simulator::with_engine_driver(config(&path), divergent_driver).unwrap();
+    let third = Simulator::with_engine_driver(config(&path), divergent_driver).await.unwrap();
     let broken = third.game_service().create_game(setup()).await.unwrap();
     let pending = wait_for_pending(&broken.game.seat(&broken.seat_tokens[0]).unwrap()).await;
     broken
@@ -530,6 +538,7 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
         .seat(&broken.seat_tokens[0])
         .unwrap()
         .submit_game_action(pending.action_id, GameActionPayload::Boolean(true))
+        .await
         .unwrap();
     let _ = wait_for_pending(&broken.game.seat(&broken.seat_tokens[1]).unwrap()).await;
     let broken_id = broken.metadata.game_id;
@@ -550,20 +559,20 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
             events: Vec::new(),
         },
     ]));
-    let fourth = Simulator::with_engine_driver(config(&path), changed_driver).unwrap();
+    let fourth = Simulator::with_engine_driver(config(&path), changed_driver).await.unwrap();
     let failure = wait_for_resume_failure(&fourth, broken_id).await;
     assert!(
         failure.contains("replay divergence"),
         "expected replay divergence, got {failure}"
     );
-    let failed_status = fourth.game_service().resume_status(broken_id).unwrap();
+    let failed_status = fourth.game_service().resume_status(broken_id).await.unwrap();
     assert_eq!(failed_status.state, ResumeState::Failed);
     assert_eq!(failed_status.phase, ResumePhase::Failed);
     assert!(matches!(
         fourth.game_service().game(broken_id),
         Err(GameError::Core(CoreError::GameNotFound(_)))
     ));
-    let persisted = fourth.game_service().game_metadata(broken_id).unwrap();
+    let persisted = fourth.game_service().game_metadata(broken_id).await.unwrap();
     assert_eq!(persisted.status, GameStatus::Aborted);
     assert!(
         persisted
@@ -627,6 +636,7 @@ async fn resume_recovers_legacy_aborted_action_and_trims_post_abort_journal() {
             metadata: metadata.clone(),
             setup: setup(),
         })
+        .await
         .unwrap();
     store
         .append_game_action(&CommittedGameAction {
@@ -638,6 +648,7 @@ async fn resume_recovers_legacy_aborted_action_and_trims_post_abort_journal() {
             simulator_revision: None,
             priority_prompt_policy: None,
         })
+        .await
         .unwrap();
     let after_abort = abort_time + Duration::seconds(1);
     store
@@ -653,6 +664,7 @@ async fn resume_recovers_legacy_aborted_action_and_trims_post_abort_journal() {
                 }),
             ),
         )
+        .await
         .unwrap();
     store
         .append_thought(&Thought {
@@ -662,6 +674,7 @@ async fn resume_recovers_legacy_aborted_action_and_trims_post_abort_journal() {
             text: "post-abort note".to_owned(),
             created_at: after_abort,
         })
+        .await
         .unwrap();
     drop(store);
 
@@ -683,7 +696,7 @@ async fn resume_recovers_legacy_aborted_action_and_trims_post_abort_journal() {
             events: Vec::new(),
         },
     ]));
-    let simulator = Simulator::with_engine_driver(config(&path), driver).unwrap();
+    let simulator = Simulator::with_engine_driver(config(&path), driver).await.unwrap();
     let resumed = wait_for_resume(&simulator, game_id).await;
     assert_eq!(resumed.metadata.status, GameStatus::Running);
     assert_eq!(resumed.metadata.error, None);
@@ -692,18 +705,20 @@ async fn resume_recovers_legacy_aborted_action_and_trims_post_abort_journal() {
 
     let reopened = SqliteStore::open(&path).unwrap();
     assert!(
-        reopened.game_actions(game_id).unwrap().is_empty(),
+        reopened.game_actions(game_id).await.unwrap().is_empty(),
         "legacy recovery should remove the trailing rejected action"
     );
     let history = reopened
         .history_page(game_id, &HistoryPageRequest::default(), ViewerRole::Spectator, None)
+        .await
         .unwrap();
     assert_eq!(history.total, 0, "post-abort history/thought entries should be removed");
     let thoughts = reopened
         .thought_page(SeatScope::new(game_id, seat), ThoughtPageRequest::first(10).unwrap())
+        .await
         .unwrap();
     assert!(thoughts.thoughts.is_empty());
-    let persisted = reopened.game_record(game_id).unwrap().unwrap();
+    let persisted = reopened.game_record(game_id).await.unwrap().unwrap();
     assert_eq!(persisted.metadata.status, GameStatus::Running);
     assert_eq!(persisted.metadata.error, None);
     cleanup_db(&path);

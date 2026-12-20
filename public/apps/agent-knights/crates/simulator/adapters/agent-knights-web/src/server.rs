@@ -210,7 +210,7 @@ fn require_admin_session(state: &WebState, headers: &HeaderMap) -> Result<(), Ap
     require_admin_header(headers)
 }
 
-fn resolve_viewer_token(
+async fn resolve_viewer_token(
     state: &WebState,
     game_id: GameId,
     headers: &HeaderMap,
@@ -220,7 +220,7 @@ fn resolve_viewer_token(
         return Ok(Some(token));
     }
     if admin_session_valid(state, headers) {
-        let tokens = state.games.game_tokens(game_id)?;
+        let tokens = state.games.game_tokens(game_id).await?;
         return Ok(Some(Token::new(tokens.admin_token.as_str())));
     }
     if let Some(token) = cookie_token(headers) {
@@ -237,7 +237,7 @@ fn verify_admin_token(state: &WebState, game_id: GameId, token: &Token) -> Resul
     Ok(())
 }
 
-fn require_admin_token(
+async fn require_admin_token(
     state: &WebState,
     game_id: GameId,
     headers: &HeaderMap,
@@ -252,7 +252,7 @@ fn require_admin_token(
         if require_csrf {
             require_admin_header(headers)?;
         }
-        let tokens = state.games.game_tokens(game_id)?;
+        let tokens = state.games.game_tokens(game_id).await?;
         return Ok(Token::new(tokens.admin_token.as_str()));
     }
     if let Some(token) = cookie_token(headers) {
@@ -262,13 +262,13 @@ fn require_admin_token(
     Err(ApiError::new(StatusCode::UNAUTHORIZED, "admin token required"))
 }
 
-fn require_admin_handle(
+async fn require_admin_handle(
     state: &WebState,
     game_id: GameId,
     headers: &HeaderMap,
     query_token: Option<&str>,
 ) -> Result<AdminHandle, ApiError> {
-    let token = require_admin_token(state, game_id, headers, query_token, true)?;
+    let token = require_admin_token(state, game_id, headers, query_token, true).await?;
     let game = state.games.game(game_id)?;
     match game.viewer(Some(&token))? {
         Viewer::Admin(admin) => Ok(admin),
@@ -438,7 +438,7 @@ fn live_seat_lives(games: &GameService, game_id: GameId) -> Option<Vec<SeatLifeD
 
 async fn list_games(State(state): State<WebState>, Query(query): Query<PageQuery>) -> Result<Json<GameListPageDto>, ApiError> {
     let request = ListGamesRequest::new(query.offset.unwrap_or(0), page_limit(query.limit))?;
-    let page = state.games.games(request)?;
+    let page = state.games.games(request).await?;
     let games = page
         .games
         .iter()
@@ -492,8 +492,8 @@ async fn create_game(
 
 async fn watch_game(State(state): State<WebState>, Path(game_id): Path<String>) -> Result<Response, ApiError> {
     let game_id = parse_game_id(&game_id)?;
-    let _ = state.games.game_metadata(game_id)?;
-    let tokens = state.games.game_tokens(game_id)?;
+    let _ = state.games.game_metadata(game_id).await?;
+    let tokens = state.games.game_tokens(game_id).await?;
     let cookie = format!(
         "ak_token={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}",
         tokens.spectator_token.as_str(),
@@ -515,7 +515,7 @@ async fn get_card(State(state): State<WebState>, Path(name): Path<String>) -> Re
 
 async fn get_game(State(state): State<WebState>, Path(game_id): Path<String>) -> Result<Json<GameDetailDto>, ApiError> {
     let game_id = parse_game_id(&game_id)?;
-    let metadata = state.games.game_metadata(game_id)?;
+    let metadata = state.games.game_metadata(game_id).await?;
     let live = state.games.game(game_id).is_ok();
     Ok(Json(GameDetailDto {
         metadata: GameMetadataDto::from(&metadata),
@@ -531,7 +531,7 @@ async fn get_viewer(
     Query(query): Query<TokenQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let game_id = parse_game_id(&game_id)?;
-    let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref())?;
+    let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref()).await?;
     let game = state.games.game(game_id)?;
     let viewer = game.viewer(token.as_ref())?;
     let (role, seat) = match viewer {
@@ -550,7 +550,7 @@ async fn get_state(
     Query(query): Query<TokenQuery>,
 ) -> Result<Json<GameStateViewDto>, ApiError> {
     let game_id = parse_game_id(&game_id)?;
-    let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref())?;
+    let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref()).await?;
     let game = state.games.game(game_id)?;
     let viewer = game.viewer(token.as_ref())?;
     let state_view = viewer.state()?;
@@ -564,11 +564,11 @@ async fn get_history(
     Query(query): Query<HistoryQuery>,
 ) -> Result<Json<HistoryPageDto>, ApiError> {
     let game_id = parse_game_id(&game_id)?;
-    let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref())?;
+    let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref()).await?;
     let game = state.games.game(game_id)?;
     let viewer = game.viewer(token.as_ref())?;
     let page = HistoryPageRequest::new(query.offset.unwrap_or(0), page_limit(query.limit))?;
-    let history = viewer.history(page)?;
+    let history = viewer.history(page).await?;
     Ok(Json(HistoryPageDto::from(&history)))
 }
 
@@ -579,7 +579,7 @@ async fn get_messages(
     Query(query): Query<MessagesQuery>,
 ) -> Result<Json<MessagePageDto>, ApiError> {
     let game_id = parse_game_id(&game_id)?;
-    let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref())?;
+    let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref()).await?;
     let game = state.games.game(game_id)?;
     let viewer = game.viewer(token.as_ref())?;
     let page = MessagePageRequest::new(query.after.map(MessageId::from_raw), page_limit(query.limit))?;
@@ -594,7 +594,7 @@ async fn get_actions(
     Query(query): Query<TokenQuery>,
 ) -> Result<Json<GameActionsViewDto>, ApiError> {
     let game_id = parse_game_id(&game_id)?;
-    let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref())?;
+    let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref()).await?;
     let game = state.games.game(game_id)?;
     match game.viewer(token.as_ref())? {
         Viewer::Seat(handle) => {
@@ -648,7 +648,7 @@ async fn get_events(
     Query(query): Query<TokenQuery>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
     let game_id = parse_game_id(&game_id)?;
-    let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref())?;
+    let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref()).await?;
     let game = state.games.game(game_id)?;
     let viewer = game.viewer(token.as_ref())?;
     let _ = viewer.state()?;
@@ -671,8 +671,8 @@ async fn get_resume(
     Query(query): Query<TokenQuery>,
 ) -> Result<Json<ResumeStatusResponse>, ApiError> {
     let game_id = parse_game_id(&game_id)?;
-    let _ = require_admin_token(&state, game_id, &headers, query.token.as_deref(), false)?;
-    let status = state.games.resume_status(game_id)?;
+    let _ = require_admin_token(&state, game_id, &headers, query.token.as_deref(), false).await?;
+    let status = state.games.resume_status(game_id).await?;
     Ok(Json(ResumeStatusResponse::from(&status)))
 }
 
@@ -683,7 +683,7 @@ async fn post_resume(
     Query(query): Query<TokenQuery>,
 ) -> Result<Json<ResumeStatusResponse>, ApiError> {
     let game_id = parse_game_id(&game_id)?;
-    let _ = require_admin_token(&state, game_id, &headers, query.token.as_deref(), true)?;
+    let _ = require_admin_token(&state, game_id, &headers, query.token.as_deref(), true).await?;
     let status = state.games.resume_game(game_id).await?;
     Ok(Json(ResumeStatusResponse::from(&status)))
 }
@@ -695,8 +695,8 @@ async fn admin_end(
     Query(query): Query<TokenQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let game_id = parse_game_id(&game_id)?;
-    let admin = require_admin_handle(&state, game_id, &headers, query.token.as_deref())?;
-    admin.end_game()?;
+    let admin = require_admin_handle(&state, game_id, &headers, query.token.as_deref()).await?;
+    admin.end_game().await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -707,8 +707,8 @@ async fn admin_clear_round(
     Query(query): Query<TokenQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let game_id = parse_game_id(&game_id)?;
-    let admin = require_admin_handle(&state, game_id, &headers, query.token.as_deref())?;
-    let cleared = admin.clear_message_priority_round()?;
+    let admin = require_admin_handle(&state, game_id, &headers, query.token.as_deref()).await?;
+    let cleared = admin.clear_message_priority_round().await?;
     Ok(Json(json!({
         "ok": true,
         "cleared_round_id": cleared.map(|id| id.to_string()),
@@ -722,9 +722,9 @@ async fn admin_handoff(
     Query(query): Query<TokenQuery>,
 ) -> Result<Json<HandoffResponse>, ApiError> {
     let game_id = parse_game_id(&game_id)?;
-    let _ = require_admin_token(&state, game_id, &headers, query.token.as_deref(), false)?;
-    let _ = state.games.game_metadata(game_id)?;
-    let tokens = state.games.game_tokens(game_id)?;
+    let _ = require_admin_token(&state, game_id, &headers, query.token.as_deref(), false).await?;
+    let _ = state.games.game_metadata(game_id).await?;
+    let tokens = state.games.game_tokens(game_id).await?;
     Ok(Json(HandoffResponse {
         game_id: game_id.to_string(),
         seat_tokens: tokens.seat_tokens.iter().map(|token| token.as_str().to_owned()).collect(),
@@ -743,6 +743,6 @@ async fn get_thoughts(
     let seat_token = SeatToken::new(token.as_str());
     let journal = state.thoughts.journal(&seat_token)?;
     let page = ThoughtPageRequest::new(query.after.map(ThoughtId::from_raw), page_limit(query.limit))?;
-    let thoughts = journal.entries(page)?;
+    let thoughts = journal.entries(page).await?;
     Ok(Json(ThoughtPageDto::from(&thoughts)))
 }

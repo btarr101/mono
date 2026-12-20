@@ -112,7 +112,7 @@ async fn main() -> Result<()> {
     match args.mode {
         RunMode::Server => {
             let config = simulator_config(&args)?;
-            let simulator = Simulator::from_config(config).context("start simulator")?;
+            let simulator = Simulator::from_config(config).await.context("start simulator")?;
             let server = AgentKnightsMcpServer::new(simulator.game_service().clone(), simulator.thought_service().clone());
             let service = server.serve(rmcp::transport::stdio()).await.context("serve MCP over stdio")?;
             let wait_result = service.waiting().await;
@@ -122,7 +122,7 @@ async fn main() -> Result<()> {
         }
         RunMode::Web => {
             let config = simulator_config(&args)?;
-            let simulator = Simulator::from_config(config).context("start simulator")?;
+            let simulator = Simulator::from_config(config).await.context("start simulator")?;
             let games = simulator.game_service().clone();
             let thoughts = simulator.thought_service().clone();
             let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());
@@ -141,7 +141,7 @@ async fn main() -> Result<()> {
         }
         RunMode::All => {
             let config = simulator_config(&args)?;
-            let simulator = Simulator::from_config(config).context("start simulator")?;
+            let simulator = Simulator::from_config(config).await.context("start simulator")?;
             let games = simulator.game_service().clone();
             let thoughts = simulator.thought_service().clone();
             let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());

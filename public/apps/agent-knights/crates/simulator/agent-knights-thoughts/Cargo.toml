@@ -10,4 +10,7 @@ description = "Thought service and seat-scoped private thought journal"
 [dependencies]
 agent-knights-core = { path = "../../shared/agent-knights-core" }
 chrono.workspace = true
-parking_lot.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
