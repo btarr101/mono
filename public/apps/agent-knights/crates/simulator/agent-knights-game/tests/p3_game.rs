@@ -134,6 +134,7 @@ fn secret_snapshot() -> EngineSnapshot {
                 public: PublicPlayerState {
                     seat: seat0,
                     player_name: "Alice".to_owned(),
+                    eliminated: false,
                     life: 40,
                     hand_size: 1,
                     library_size: 1,
@@ -150,6 +151,7 @@ fn secret_snapshot() -> EngineSnapshot {
                 public: PublicPlayerState {
                     seat: seat1,
                     player_name: "Bob".to_owned(),
+                    eliminated: false,
                     life: 40,
                     hand_size: 1,
                     library_size: 1,

@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 
 import type { HistoryEvent, ThoughtRecord } from '../api/types'
 
-const BUBBLE_DURATION_MS = 9000
+const BUBBLE_DURATION_MS = 10_000
 
 export interface ThoughtBubble {
   thought: ThoughtRecord
@@ -68,6 +68,7 @@ class ThoughtBubbleStore {
     if (!enabled) {
       if (!this.enabled && Object.keys(this.snapshot).length === 0) return
       this.enabled = false
+      this.seen.clear()
       this.clearTimers()
       this.publish({})
       return
@@ -93,10 +94,6 @@ class ThoughtBubbleStore {
           visible: true,
           paused: false,
         }
-        this.scheduleHide(seat, thought.thought_id)
-        changed = true
-      } else if (!existing || !existing.visible) {
-        next[seat] = { thought, count: 1, visible: true, paused: false }
         this.scheduleHide(seat, thought.thought_id)
         changed = true
       }

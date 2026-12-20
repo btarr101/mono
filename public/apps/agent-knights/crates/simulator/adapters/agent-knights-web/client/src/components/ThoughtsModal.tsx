@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import type { HistoryEvent, PublicPlayerState, ThoughtRecord } from '../api/types'
 import { seatAvatar } from '../brand'
@@ -22,10 +22,9 @@ export const ThoughtsModal = ({
   initialSeat,
 }: ThoughtsModalProps) => {
   const [seatFilter, setSeatFilter] = useState<number | null>(initialSeat)
-  const endRef = useRef<HTMLDivElement>(null)
 
   const ordered = useMemo(
-    () => thoughts.slice().sort((left, right) => left.thought_id - right.thought_id),
+    () => thoughts.slice().sort((left, right) => right.thought_id - left.thought_id),
     [thoughts],
   )
   const filtered = ordered.filter(thought => seatFilter === null || thought.seat === seatFilter)
@@ -34,10 +33,6 @@ export const ThoughtsModal = ({
       ? null
       : (players.find(player => player.seat === seatFilter)?.player_name ?? `Seat ${seatFilter}`)
   const title = selectedName ? `${selectedName}'s thoughts` : 'Thoughts'
-
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ block: 'end' })
-  }, [seatFilter, filtered.length])
 
   return (
     <GameSheet opened title={title} onClose={onClose}>
@@ -81,7 +76,6 @@ export const ThoughtsModal = ({
           </div>
         )
       })}
-      <div ref={endRef} />
     </GameSheet>
   )
 }

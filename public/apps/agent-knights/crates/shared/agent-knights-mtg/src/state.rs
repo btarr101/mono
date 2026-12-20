@@ -1,14 +1,17 @@
 use std::collections::BTreeMap;
 
 use agent_knights_core::{
-    AttachmentTargetView, CommanderDamageView, GameObjectId, GameObjectView, PublicPlayerState, SeatId, ZoneKind, turn_position,
+    turn_position, AttachmentTargetView, CommanderDamageView, GameObjectId, GameObjectView, PublicPlayerState, SeatId, ZoneKind,
 };
 use ironsmith::{
-    ObjectId, PlayerId,
     game_state::{GameState, Target},
     mana::ManaSymbol,
     object::AttachmentTarget,
+    runtime_display,
+    snapshot::ObjectSnapshot,
+    triggers::{compute_trigger_identity, TriggerIdentity},
     zone::Zone,
+    Ability, AbilityKind, ObjectId, PlayerId, StackEntry,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +56,7 @@ pub struct EnginePlayer {
 pub struct EngineStackObject {
     pub object_id: GameObjectId,
     pub name: String,
+    pub ability_text: Option<String>,
     pub controller: SeatId,
     pub face_down: bool,
     pub is_ability: bool,
@@ -122,6 +126,7 @@ pub fn snapshot(game: &GameState) -> EngineSnapshot {
             EngineStackObject {
                 object_id: GameObjectId::from_raw(entry.object_id.0),
                 name,
+                ability_text: stack_ability_text(game, entry),
                 controller: SeatId::from_index(entry.controller.index()),
                 face_down,
                 is_ability: entry.is_ability,
@@ -145,6 +150,87 @@ pub fn snapshot(game: &GameState) -> EngineSnapshot {
         stack,
         combat,
     }
+}
+
+fn stack_ability_text(game: &GameState, entry: &StackEntry) -> Option<String> {
+    if !entry.is_ability {
+        return None;
+    }
+    let snapshot = entry.source_snapshot.as_ref();
+    let index = if let Some(index) = entry.ability_index {
+        Some(index)
+    } else {
+        entry
+            .trigger_identity
+            .and_then(|identity| trigger_ability_index(snapshot, game, entry.object_id, identity))
+    };
+
+    index
+        .and_then(|index| {
+            snapshot
+                .and_then(|snapshot| snapshot_ability_text(snapshot, index))
+                .or_else(|| object_ability_text(game, entry.object_id, index))
+        })
+        .or_else(|| {
+            let effects = entry.ability_effects.as_deref()?;
+            runtime_display::effect_sentences::effect_summary_text(game, entry.object_id, snapshot, entry.ability_index, effects)
+        })
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+}
+
+fn trigger_ability_index(
+    snapshot: Option<&ObjectSnapshot>,
+    game: &GameState,
+    object_id: ObjectId,
+    identity: TriggerIdentity,
+) -> Option<usize> {
+    snapshot
+        .and_then(|snapshot| {
+            snapshot
+                .abilities
+                .iter()
+                .position(|ability| triggered_identity(ability) == Some(identity))
+        })
+        .or_else(|| {
+            game.object(object_id).and_then(|object| {
+                object
+                    .abilities
+                    .iter()
+                    .position(|ability| triggered_identity(ability) == Some(identity))
+            })
+        })
+}
+
+fn triggered_identity(ability: &Ability) -> Option<TriggerIdentity> {
+    match &ability.kind {
+        AbilityKind::Static(_) | AbilityKind::Activated(_) => None,
+        AbilityKind::Triggered(triggered) => Some(compute_trigger_identity(triggered)),
+    }
+}
+
+fn snapshot_ability_text(snapshot: &ObjectSnapshot, index: usize) -> Option<String> {
+    let ability = snapshot.abilities.get(index)?;
+    Some(
+        runtime_display::aligned_ability_label(
+            &snapshot.ability_labels,
+            &snapshot.compiled_card_text,
+            snapshot.abilities.len(),
+            index,
+        )
+        .unwrap_or_else(|| runtime_display::ability_surface_text(ability)),
+    )
+}
+
+fn object_ability_text(game: &GameState, object_id: ObjectId, index: usize) -> Option<String> {
+    runtime_display::printed_ability_line_for_object(game, object_id, index).or_else(|| {
+        game.current_characteristics(object_id).and_then(|characteristics| {
+            characteristics
+                .abilities
+                .get(index)
+                .map(runtime_display::ability_surface_text)
+        })
+    })
 }
 
 fn public_player_state(game: &GameState, player: &ironsmith::player::Player) -> PublicPlayerState {
@@ -178,6 +264,7 @@ fn public_player_state(game: &GameState, player: &ironsmith::player::Player) -> 
     PublicPlayerState {
         seat,
         player_name: player.name.clone(),
+        eliminated: player.has_lost || player.has_left_game,
         life: player.life,
         hand_size: player.hand.len(),
         library_size: player.library.len(),
@@ -347,7 +434,11 @@ fn format_mana_pips(pips: &[Vec<ManaSymbol>]) -> String {
             parts.push(format!("({alts})"));
         }
     }
-    if parts.is_empty() { "0".to_owned() } else { parts.join("") }
+    if parts.is_empty() {
+        "0".to_owned()
+    } else {
+        parts.join("")
+    }
 }
 
 fn format_symbol(symbol: &ManaSymbol) -> String {
@@ -449,6 +540,43 @@ mod tests {
                 seat: SeatId::from_index(0)
             })
         );
+    }
+
+    #[test]
+    fn snapshot_marks_eliminated_players() {
+        let mut game = GameState::new(vec!["Alice".to_owned(), "Bob".to_owned()], 40);
+        game.mark_player_lost(PlayerId(1)).expect("mark Bob lost");
+
+        let snapshot = snapshot(&game);
+        assert!(!snapshot.players[0].public.eliminated);
+        assert!(snapshot.players[1].public.eliminated);
+    }
+
+    #[test]
+    fn snapshot_reports_ability_text_for_stack_abilities() {
+        let mut game = GameState::new(vec!["Alice".to_owned(), "Bob".to_owned()], 40);
+        let alice = PlayerId(0);
+        let source = game.create_object_from_definition(
+            &definition("Tap Creature", "Type: Creature\nPower/Toughness: 1/1\n{T}: You gain 1 life."),
+            alice,
+            Zone::Battlefield,
+        );
+        game.refresh_continuous_state().expect("refresh continuous state");
+        let source_snapshot = ObjectSnapshot::try_from_object_id(&game, source)
+            .expect("snapshot source")
+            .expect("source exists");
+        game.stack.push(
+            StackEntry::ability(source, alice, Vec::new())
+                .with_ability_index(0)
+                .with_source_info(source_snapshot.stable_id, source_snapshot.name.clone())
+                .with_source_snapshot(source_snapshot),
+        );
+
+        let snapshot = snapshot(&game);
+        let ability = snapshot.stack.first().expect("ability on stack");
+        let text = ability.ability_text.as_deref().expect("ability text");
+        assert!(ability.is_ability);
+        assert!(text.contains("You gain 1 life"), "unexpected ability text: {text}");
     }
 }
 

@@ -1,5 +1,6 @@
 import type { PublicPlayerState, StackObjectView, TargetView } from '../api/types'
 import { CardArt } from './CardArt'
+import { EmptyZone } from './EmptyZone'
 import { GameSheet } from './GameSheet'
 import { ProseText } from './ProseText'
 
@@ -29,7 +30,7 @@ export const StackModal = ({ onClose, stack, players }: StackModalProps) => {
       title="Stack"
       onClose={onClose}
     >
-      {ordered.length === 0 && <p className="muted-empty">The stack is empty.</p>}
+      {ordered.length === 0 && <EmptyZone text="The stack is empty." />}
       <div className="stack-list">
         {ordered.map((item, index) => {
           const controller =
@@ -48,6 +49,11 @@ export const StackModal = ({ onClose, stack, players }: StackModalProps) => {
                   </span>
                   {index === 0 && <span className="stack-kind ability">Top of stack</span>}
                 </b>
+                {item.ability_text && (
+                  <p className="stack-ability-text">
+                    <ProseText players={players} text={item.ability_text} />
+                  </p>
+                )}
                 <em>
                   <ProseText players={players} text={controller} />
                   {item.targets.length > 0 && (

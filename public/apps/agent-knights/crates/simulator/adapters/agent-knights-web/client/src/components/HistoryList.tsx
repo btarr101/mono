@@ -1,3 +1,4 @@
+import { Select } from '@mantine/core'
 import { useState } from 'react'
 
 import type { HistoryEvent, PublicPlayerState } from '../api/types'
@@ -58,58 +59,46 @@ export const HistoryList = ({
 
   const playerName = (seat: number) =>
     players.find(player => player.seat === seat)?.player_name ?? `Seat ${seat}`
+  const seatOptions = [
+    { value: 'all', label: 'All seats' },
+    ...players.map(player => ({ value: String(player.seat), label: player.player_name })),
+  ]
+  const kindOptions = [
+    { value: 'all', label: 'All events' },
+    ...(includeThoughts ? [{ value: 'thoughts', label: 'Thoughts' }] : []),
+    ...kinds.map(kind => ({ value: kind, label: kindLabel(kind) })),
+  ]
 
   return (
     <div className="history-list">
-      <div aria-label="Filter by seat" className="chips">
-        <button
-          className={`chipbtn ${seatFilter === null ? 'on' : ''}`}
-          type="button"
-          onClick={() => setSeatFilter(null)}
-        >
-          All seats
-        </button>
-        {players.map(player => (
-          <button
-            className={`chipbtn ${seatFilter === player.seat ? 'on' : ''}`}
-            key={player.seat}
-            type="button"
-            onClick={() => setSeatFilter(player.seat)}
-          >
-            {player.player_name}
-          </button>
-        ))}
-      </div>
-      <div aria-label="Filter by kind" className="chips">
-        <button
-          className={`chipbtn ${kindFilter === 'all' ? 'on' : ''}`}
-          type="button"
-          onClick={() => setKindFilter('all')}
-        >
-          All
-        </button>
-        {includeThoughts && (
-          <button
-            className={`chipbtn ${kindFilter === 'thoughts' ? 'on' : ''}`}
-            type="button"
-            onClick={() => setKindFilter('thoughts')}
-          >
-            Thoughts
-          </button>
-        )}
-        {kinds.map(kind => (
-          <button
-            className={`chipbtn ${kindFilter === kind ? 'on' : ''}`}
-            key={kind}
-            type="button"
-            onClick={() => setKindFilter(kind)}
-          >
-            {kindLabel(kind)}
-          </button>
-        ))}
+      <div className="log-filters">
+        <label className="log-filter">
+          <span>Seat</span>
+          <Select
+            allowDeselect={false}
+            aria-label="Filter by seat"
+            checkIconPosition="right"
+            data={seatOptions}
+            size="xs"
+            value={seatFilter === null ? 'all' : String(seatFilter)}
+            onChange={value => setSeatFilter(!value || value === 'all' ? null : Number(value))}
+          />
+        </label>
+        <label className="log-filter">
+          <span>Type</span>
+          <Select
+            allowDeselect={false}
+            aria-label="Filter by kind"
+            checkIconPosition="right"
+            data={kindOptions}
+            size="xs"
+            value={kindFilter}
+            onChange={value => setKindFilter(value ?? 'all')}
+          />
+        </label>
         {allowThoughtToggle && (
           <button
-            className={`chipbtn ${includeThoughts ? 'on' : ''}`}
+            className={`chipbtn filter-toggle ${includeThoughts ? 'on' : ''}`}
             type="button"
             onClick={() => {
               if (includeThoughts && kindFilter === 'thoughts') setKindFilter('all')

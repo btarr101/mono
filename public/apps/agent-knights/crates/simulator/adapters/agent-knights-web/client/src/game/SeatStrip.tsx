@@ -25,7 +25,7 @@ export const SeatStrip = ({
       return (
         <button
           aria-label={`${player.player_name}'s thoughts`}
-          className={`seat-chip ${player.seat === activeSeat ? 'active' : ''}`}
+          className={`seat-chip ${player.seat === activeSeat ? 'active' : ''}${player.eliminated ? ' eliminated' : ''}`}
           key={player.seat}
           title={`View ${player.player_name}'s thoughts`}
           type="button"
@@ -34,6 +34,7 @@ export const SeatStrip = ({
           <img alt="" src={seatAvatar(player.seat)} />
           <span className={`nm pn pn-${player.seat % 4}`}>{player.player_name}</span>
           <span className="life">{player.life}</span>
+          {player.eliminated && <span className="defeated-tag">Defeated</span>}
           {pendingSeat === player.seat && (
             <span aria-hidden className="dots">
               <i />

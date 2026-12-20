@@ -94,6 +94,7 @@ export type AttackTargetView =
 export interface StackObjectView {
   object_id: number
   name: string
+  ability_text: string | null
   controller: number
   is_ability: boolean
   targets: TargetView[]
@@ -107,6 +108,7 @@ export interface CommanderDamageView {
 export interface PublicPlayerState {
   seat: number
   player_name: string
+  eliminated: boolean
   life: number
   hand_size: number
   library_size: number

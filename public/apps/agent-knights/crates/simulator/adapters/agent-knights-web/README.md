@@ -121,14 +121,16 @@ Implemented screens and flows:
   lineups (with current life totals for live games), admin CTA, and admin login
   modal from the header.
 - `/games/:id` mobile-first Commander table: seat strip/chips, wide seat rail,
-  shared table strip (pending decision, stack thumbnail/stack modal, combat
-  chip), four-corner/two-seat mats, card art tiles with Scryfall images and
+  shared table strip (pending decision, stack thumbnail/stack modal with ability
+  wording for stack abilities, combat
+  chip), four-corner/two-seat mats in counterclockwise seat order, card art tiles with Scryfall images and
   catalog oracle text, attached equipment/aura stacks + Attached/Buffs & state
   in the card detail sheet, lands row, fanned hand row, library/graveyard/exile
-  piles, command zone with command-tax badge, zone sheets, card detail sheet, thought bubbles
-  (latest per seat, static three-dot trail, auto-fade/pause, per-seat Thoughts
-  modal), table-talk speech bubbles + Talk sheet, reverse-chronological
-  history/log with filters, read-only pending decision details, SSE live
+  piles, command zone with command-tax badge, zone sheets, card detail sheet,
+  overlayed thought/talk bubbles (latest per seat, 10s auto-fade/pause, no mat
+  reflow, per-seat Thoughts modal newest first), newest-first Talk sheet,
+  reverse-chronological history/log with filters, active-turn mat outline,
+  read-only pending decision details, SSE live
   updates with reconnect banner + polling fallback, and admin panel (end game,
   clear message round, resume progress, on-demand handoff tokens/prompts,
   diagnostics).

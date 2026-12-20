@@ -2,12 +2,14 @@ import type { CSSProperties } from 'react'
 
 import type { FullPlayerHiddenState, PublicPlayerState } from '../api/types'
 import { seatAvatar } from '../brand'
+import { TurnTimer } from './TurnTimer'
 
 interface SeatRailProps {
   players: PublicPlayerState[]
   hiddenBySeat: Map<number, FullPlayerHiddenState>
   activeSeat: number | null
   pendingSeat: number | null
+  turnStartedAt: number | null
   onOpenThoughts: (seat: number) => void
 }
 
@@ -16,6 +18,7 @@ export const SeatRail = ({
   hiddenBySeat,
   activeSeat,
   pendingSeat,
+  turnStartedAt,
   onOpenThoughts,
 }: SeatRailProps) => (
   <aside aria-label="Seats" className="seat-rail wide-only">
@@ -27,7 +30,7 @@ export const SeatRail = ({
       return (
         <button
           aria-label={`${player.player_name}'s thoughts`}
-          className={`seat-card ${player.seat === activeSeat ? 'active' : ''}`}
+          className={`seat-card ${player.seat === activeSeat ? 'active' : ''}${player.eliminated ? ' eliminated' : ''}`}
           key={player.seat}
           style={{ '--accent': `var(--seat-${player.seat % 4})` } as CSSProperties}
           title={`View ${player.player_name}'s thoughts`}
@@ -42,7 +45,13 @@ export const SeatRail = ({
               {pendingSeat === player.seat ? ' · thinking…' : ''}
             </span>
           </div>
-          <span className="life">{player.life}</span>
+          <div className="seat-meta">
+            {player.eliminated && <span className="defeated-tag">Defeated</span>}
+            <span className="life">{player.life}</span>
+            {player.seat === activeSeat && turnStartedAt !== null && (
+              <TurnTimer className="seat-turn-timer" startedAt={turnStartedAt} />
+            )}
+          </div>
         </button>
       )
     })}

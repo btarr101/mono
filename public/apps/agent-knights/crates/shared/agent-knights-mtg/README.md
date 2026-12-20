@@ -10,16 +10,16 @@ P2 implemented: card catalog caching, Scryfall bulk sync, deck parsing/import/va
 
 ## Modules
 
-| Module     | Contents                                                                                                            |
-| ---------- | ------------------------------------------------------------------------------------------------------------------- |
-| `catalog`  | Shared cached `CardCatalog`, lazy streaming card loading, on-demand compilation, alias lookup                       |
-| `sync`     | Scryfall bulk oracle-cards download and conversion to JSON array                                                    |
-| `deck`     | Decklist parsing, Commander validation, resolved decks, prepared `EngineSetup` (one batched catalog load per setup) |
-| `import`   | Deck input resolution for raw text, files, Moxfield, and Archidekt URLs                                             |
-| `decision` | Ironsmith decision contexts -> core `GameActionChoices`; core payloads -> typed `EngineReply`                       |
-| `state`    | Raw `EngineSnapshot` extraction (public + hidden zones), stack, combat, attachments, buffs, and command tax         |
-| `event`    | Incremental raw game-event extraction with a cursor (no duplicate replay)                                           |
-| `engine`   | `EngineDriver`, `EngineSession`, `EngineEvent`, `IronsmithEngine`, `FakeEngineDriver`                               |
+| Module     | Contents                                                                                                                                |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `catalog`  | Shared cached `CardCatalog`, lazy streaming card loading, on-demand compilation, alias lookup                                           |
+| `sync`     | Scryfall bulk oracle-cards download and conversion to JSON array                                                                        |
+| `deck`     | Decklist parsing, Commander validation, resolved decks, prepared `EngineSetup` (one batched catalog load per setup)                     |
+| `import`   | Deck input resolution for raw text, files, Moxfield, and Archidekt URLs                                                                 |
+| `decision` | Ironsmith decision contexts -> core `GameActionChoices`; core payloads -> typed `EngineReply`                                           |
+| `state`    | Raw `EngineSnapshot` extraction (public + hidden zones), stack (including ability wording), combat, attachments, buffs, and command tax |
+| `event`    | Incremental raw game-event extraction with a cursor (no duplicate replay)                                                               |
+| `engine`   | `EngineDriver`, `EngineSession`, `EngineEvent`, `IronsmithEngine`, `FakeEngineDriver`                                                   |
 
 ## Engine boundary
 
@@ -34,7 +34,7 @@ P2 implemented: card catalog caching, Scryfall bulk sync, deck parsing/import/va
 - Replay behavior profiles are selected from the next recorded action's revision: `LegacyV1` (pre-skip prompt everything), `SkipPolicyV1` (`49858c9` skip rules and signature, no single-answer auto-resolution), `AutoResolveV1` (`9ca11ce`+ single-answer auto-resolution, expanded skip rules, `pass_until`), `BoundedMenuV1` (`AutoResolveV1` plus Ironsmith bounded priority-menu analysis), and `QaFixesV1` (current: `BoundedMenuV1` plus the QA fixes above). The engine thread toggles Ironsmith's thread-local menu policy to match the active revision: `BoundedMenuV1` enables `set_priority_analysis_bounded(true)` with a 128-unit proof budget, while all older revisions stay on exact payment-proof menus so legacy action indexes replay unchanged. The policy is synced before the first decision and after each consumed replay action (and when replay hands off to live play).
 - `prepare_engine_setup` resolves all deck inputs and parses them before calling `CardCatalog::ensure_cards` once for every deck's cards, avoiding one full catalog scan per seat (the real catalog is ~200MB).
 - `ResolvedDeck::to_decklist()` emits canonical, deterministic decklist text so persisted setups re-import identically without network access.
-- Role filtering/redaction stays out of this crate; callers filter raw snapshots into public/seat/full views. Battlefield object snapshots expose Ironsmith attachment relations (`attached_to` / host `attachments`), concise `buffs` (non-counter P/T modifier plus newly granted short ability labels), and `command_tax` (`2 * commander_cast_count`) on command-zone commanders.
+- Role filtering/redaction stays out of this crate; callers filter raw snapshots into public/seat/full views. Battlefield object snapshots expose Ironsmith attachment relations (`attached_to` / host `attachments`), concise `buffs` (non-counter P/T modifier plus newly granted short ability labels), and `command_tax` (`2 * commander_cast_count`) on command-zone commanders. Stack ability entries carry `ability_text`: activated abilities resolve their printed line from the source snapshot or live characteristics, triggered abilities match the stack entry's trigger identity to the source ability, and unresolved abilities fall back to an effect summary; spells leave it `None`.
 
 ## Performance notes
 

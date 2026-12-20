@@ -18,9 +18,11 @@ export const MessageList = ({
     return <p className="muted-empty">{emptyText}</p>
   }
 
+  const ordered = messages.slice().sort((left, right) => right.message_id - left.message_id)
+
   return (
     <div aria-live="polite" aria-relevant="additions" className="messages">
-      {messages.map(message => (
+      {ordered.map(message => (
         <div className={`msg msg-seat-${message.seat % 4}`} key={message.message_id}>
           <img alt="" src={seatAvatar(message.seat)} />
           <div className="body">
