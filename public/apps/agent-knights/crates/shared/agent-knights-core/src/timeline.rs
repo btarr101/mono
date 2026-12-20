@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
 use crate::{
-    error::{CoreError, PaginationError},
+    error::CoreError,
     history::{HistoryEvent, HistoryPage, HistoryPayload, NewHistoryEvent, Thought, ThoughtPage},
     ids::{GameId, SeatId, ThoughtId, TimelineSeq},
     pagination::{HistoryPageRequest, ThoughtPageRequest, next_offset},
@@ -18,6 +18,16 @@ use crate::{
 #[async_trait]
 pub trait GameTimeline: Send + Sync {
     async fn append(&self, game_id: GameId, event: NewHistoryEvent) -> Result<HistoryEvent, CoreError>;
+
+    /// Append a batch of events in order. Stores should override this to
+    /// commit the batch in one transaction/lock.
+    async fn append_many(&self, game_id: GameId, events: Vec<NewHistoryEvent>) -> Result<Vec<HistoryEvent>, CoreError> {
+        let mut stored = Vec::with_capacity(events.len());
+        for event in events {
+            stored.push(self.append(game_id, event).await?);
+        }
+        Ok(stored)
+    }
 
     async fn history_page(
         &self,
@@ -48,14 +58,20 @@ pub fn visible_history_events(events: &[HistoryEvent], role: ViewerRole, viewer_
 }
 
 #[derive(Default)]
+struct GameHistoryLog {
+    events: Vec<HistoryEvent>,
+    last_seq: u64,
+}
+
+#[derive(Default)]
 pub struct InMemoryGameTimeline {
-    games: Mutex<HashMap<GameId, Vec<HistoryEvent>>>,
+    games: Mutex<HashMap<GameId, GameHistoryLog>>,
 }
 
 impl InMemoryGameTimeline {
     pub fn new() -> Self { Self::default() }
 
-    fn lock_games(&self) -> Result<MutexGuard<'_, HashMap<GameId, Vec<HistoryEvent>>>, CoreError> {
+    fn lock_games(&self) -> Result<MutexGuard<'_, HashMap<GameId, GameHistoryLog>>, CoreError> {
         self.games
             .lock()
             .map_err(|_| CoreError::Storage("timeline lock poisoned".to_owned()))
@@ -66,15 +82,41 @@ impl InMemoryGameTimeline {
 impl GameTimeline for InMemoryGameTimeline {
     async fn append(&self, game_id: GameId, event: NewHistoryEvent) -> Result<HistoryEvent, CoreError> {
         let mut games = self.lock_games()?;
-        let events = games.entry(game_id).or_default();
-        let seq = TimelineSeq::from_raw(events.len() as u64 + 1);
+        let log = games.entry(game_id).or_default();
+        let next_seq = log
+            .last_seq
+            .checked_add(1)
+            .ok_or_else(|| CoreError::Storage("timeline sequence overflow".to_owned()))?;
+        log.last_seq = next_seq;
         let stored = HistoryEvent {
-            seq,
+            seq: TimelineSeq::from_raw(next_seq),
             occurred_at: event.occurred_at,
             visibility: event.visibility,
             payload: event.payload,
         };
-        events.push(stored.clone());
+        log.events.push(stored.clone());
+        Ok(stored)
+    }
+
+    async fn append_many(&self, game_id: GameId, events: Vec<NewHistoryEvent>) -> Result<Vec<HistoryEvent>, CoreError> {
+        let mut games = self.lock_games()?;
+        let log = games.entry(game_id).or_default();
+        let mut stored = Vec::with_capacity(events.len());
+        for event in events {
+            let next_seq = log
+                .last_seq
+                .checked_add(1)
+                .ok_or_else(|| CoreError::Storage("timeline sequence overflow".to_owned()))?;
+            log.last_seq = next_seq;
+            let event = HistoryEvent {
+                seq: TimelineSeq::from_raw(next_seq),
+                occurred_at: event.occurred_at,
+                visibility: event.visibility,
+                payload: event.payload,
+            };
+            log.events.push(event.clone());
+            stored.push(event);
+        }
         Ok(stored)
     }
 
@@ -85,15 +127,20 @@ impl GameTimeline for InMemoryGameTimeline {
         role: ViewerRole,
         viewer_seat: Option<SeatId>,
     ) -> Result<HistoryPage, CoreError> {
-        if page.limit == 0 {
-            return Err(CoreError::InvalidPagination(PaginationError::ZeroLimit));
-        }
-
+        let page = HistoryPageRequest::new(page.offset, page.limit)?;
         let games = self.lock_games()?;
-        let events = games.get(&game_id).map(Vec::as_slice).unwrap_or(&[]);
-        let visible = visible_history_events(events, role, viewer_seat);
-        let total = visible.len();
-        let page_events = visible.into_iter().skip(page.offset).take(page.limit).collect();
+        let events = games.get(&game_id).map(|log| log.events.as_slice()).unwrap_or(&[]);
+        let total = events
+            .iter()
+            .filter(|event| event.visibility.is_visible_to(role, viewer_seat))
+            .count();
+        let page_events = events
+            .iter()
+            .filter(|event| event.visibility.is_visible_to(role, viewer_seat))
+            .skip(page.offset)
+            .take(page.limit)
+            .cloned()
+            .collect();
 
         Ok(HistoryPage {
             events: page_events,
@@ -104,7 +151,7 @@ impl GameTimeline for InMemoryGameTimeline {
 
     async fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError> {
         let games = self.lock_games()?;
-        let events = games.get(&scope.game_id).map(Vec::as_slice).unwrap_or(&[]);
+        let events = games.get(&scope.game_id).map(|log| log.events.as_slice()).unwrap_or(&[]);
         Ok(events
             .iter()
             .filter_map(|event| match &event.payload {
@@ -117,7 +164,7 @@ impl GameTimeline for InMemoryGameTimeline {
     async fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
         let page = ThoughtPageRequest::new(page.after, page.limit)?;
         let games = self.lock_games()?;
-        let events = games.get(&scope.game_id).map(Vec::as_slice).unwrap_or(&[]);
+        let events = games.get(&scope.game_id).map(|log| log.events.as_slice()).unwrap_or(&[]);
         let mut thoughts: Vec<Thought> = events
             .iter()
             .filter_map(|event| match &event.payload {
@@ -134,6 +181,7 @@ impl GameTimeline for InMemoryGameTimeline {
                 },
             })
             .filter(|thought| page.after.map_or(true, |after| thought.thought_id.raw() > after.raw()))
+            .take(page.limit + 1)
             .collect();
         let has_more = thoughts.len() > page.limit;
         thoughts.truncate(page.limit);
@@ -147,9 +195,10 @@ impl GameTimeline for InMemoryGameTimeline {
 
     async fn latest_thoughts(&self, scope: SeatScope, limit: usize) -> Result<Vec<Thought>, CoreError> {
         let games = self.lock_games()?;
-        let events = games.get(&scope.game_id).map(Vec::as_slice).unwrap_or(&[]);
+        let events = games.get(&scope.game_id).map(|log| log.events.as_slice()).unwrap_or(&[]);
         let mut thoughts: Vec<Thought> = events
             .iter()
+            .rev()
             .filter_map(|event| match &event.payload {
                 HistoryPayload::Game(_) => None,
                 HistoryPayload::ThoughtRecorded(recorded) if recorded.seat == scope.seat => Some(Thought {
@@ -161,21 +210,20 @@ impl GameTimeline for InMemoryGameTimeline {
                 }),
                 HistoryPayload::ThoughtRecorded(_) => None,
             })
+            .take(limit)
             .collect();
-        if thoughts.len() > limit {
-            thoughts.drain(0..thoughts.len() - limit);
-        }
+        thoughts.reverse();
         Ok(thoughts)
     }
 
     async fn remove_events_after(&self, game_id: GameId, cutoff: DateTime<Utc>) -> Result<usize, CoreError> {
         let mut games = self.lock_games()?;
-        let Some(events) = games.get_mut(&game_id) else {
+        let Some(log) = games.get_mut(&game_id) else {
             return Ok(0);
         };
-        let before = events.len();
-        events.retain(|event| event.occurred_at <= cutoff);
-        Ok(before - events.len())
+        let before = log.events.len();
+        log.events.retain(|event| event.occurred_at <= cutoff);
+        Ok(before - log.events.len())
     }
 }
 
@@ -185,6 +233,7 @@ mod tests {
 
     use super::*;
     use crate::{
+        error::PaginationError,
         history::{GameHistoryEvent, HistoryPayload, ThoughtRecorded},
         ids::ThoughtId,
         scope::SeatScope,
@@ -422,5 +471,47 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error, CoreError::InvalidPagination(PaginationError::ZeroLimit));
+    }
+
+    #[tokio::test]
+    async fn removing_events_does_not_reuse_timeline_sequences() {
+        let timeline = InMemoryGameTimeline::new();
+        let game_id = GameId::new();
+        let base = Utc::now();
+        for (offset, summary) in [(0, "one"), (1, "two"), (2, "three")] {
+            timeline
+                .append(
+                    game_id,
+                    NewHistoryEvent::public(base + chrono::Duration::seconds(offset), game_payload(summary)),
+                )
+                .await
+                .unwrap();
+        }
+
+        let removed = timeline
+            .remove_events_after(game_id, base + chrono::Duration::seconds(0))
+            .await
+            .unwrap();
+        assert_eq!(removed, 2);
+
+        let replayed = timeline
+            .append(game_id, NewHistoryEvent::public(base, game_payload("replacement")))
+            .await
+            .unwrap();
+        assert_eq!(replayed.seq, TimelineSeq::from_raw(4));
+
+        let page = timeline
+            .history_page(
+                game_id,
+                &HistoryPageRequest { offset: 0, limit: 10 },
+                ViewerRole::Public,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            page.events.iter().map(|event| event.seq.raw()).collect::<Vec<_>>(),
+            vec![1, 4]
+        );
     }
 }

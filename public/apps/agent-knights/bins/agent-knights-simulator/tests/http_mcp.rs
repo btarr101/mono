@@ -1,13 +1,15 @@
+mod common;
+
 use std::{
     path::PathBuf,
     process::{Child, Command, Stdio},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
+use common::{DECK, temp_dir, wait_for_health};
 use reqwest::{Client, Response, StatusCode};
 use serde_json::{Value, json};
 
-const DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
 const MCP_API_KEY: &str = "smoke-mcp-key";
 
 struct WebServer {
@@ -18,8 +20,7 @@ struct WebServer {
 
 impl WebServer {
     async fn start() -> Self {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let temp_dir = std::env::temp_dir().join(format!("agent-knights-http-mcp-test-{}-{nanos}", std::process::id()));
+        let temp_dir = temp_dir("agent-knights-http-mcp-test");
         std::fs::create_dir_all(&temp_dir).unwrap();
         let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = probe.local_addr().unwrap().to_string();
@@ -41,16 +42,7 @@ impl WebServer {
 
         let base = format!("http://{addr}");
         let client = Client::new();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            if let Ok(response) = client.get(format!("{base}/api/health")).send().await {
-                if response.status().is_success() {
-                    break;
-                }
-            }
-            assert!(Instant::now() < deadline, "web service never became healthy");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        wait_for_health(&client, &base).await;
 
         Self { child, temp_dir, base }
     }

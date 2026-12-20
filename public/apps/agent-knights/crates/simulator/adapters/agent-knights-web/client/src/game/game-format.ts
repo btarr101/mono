@@ -1,8 +1,10 @@
 import type {
+  AttackTargetView,
   GameObjectView,
   GameStatus,
   HistoryEvent,
   PublicGameState,
+  TargetView,
   ThoughtRecord,
 } from '../api/types'
 
@@ -94,10 +96,37 @@ export interface GroupedCard {
   cards: GameObjectView[]
 }
 
+const cardGroupKey = (card: GameObjectView) => {
+  const counters = Object.entries(card.counters)
+    .filter(([, count]) => count > 0)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([name, count]) => `${name}:${count}`)
+    .join(',')
+  const attachedTo =
+    card.attached_to === null
+      ? ''
+      : card.attached_to.kind === 'object'
+        ? `object:${card.attached_to.object_id}`
+        : `player:${card.attached_to.seat}`
+  return [
+    card.name,
+    card.controller,
+    card.tapped,
+    card.face_down,
+    card.is_commander,
+    card.power ?? '',
+    card.toughness ?? '',
+    counters,
+    card.buffs.join(','),
+    card.attachments.join(','),
+    attachedTo,
+  ].join('|')
+}
+
 export const groupCards = (cards: GameObjectView[]): GroupedCard[] => {
   const groups = new Map<string, GroupedCard>()
   for (const card of cards) {
-    const key = `${card.name}|${card.controller}|${card.tapped}|${card.face_down}|${card.is_commander}`
+    const key = cardGroupKey(card)
     const existing = groups.get(key)
     if (existing) {
       existing.count += 1
@@ -137,8 +166,9 @@ export const counterSummary = (counters: Record<string, number>) => {
 
 export const primaryCounterBadge = (counters: Record<string, number>) => {
   const entries = Object.entries(counters).filter(([, value]) => value > 0)
-  if (entries.length === 0) return null
-  const [name, value] = entries[0]!
+  const first = entries[0]
+  if (!first) return null
+  const [name, value] = first
   const key = name.toLowerCase()
   const label = key === '+1/+1' || key === '-1/-1' ? key : name
   return `${label} ×${value}`
@@ -154,34 +184,83 @@ export const prioritySeatName = (state: PublicGameState) => {
   return state.players.find(player => player.seat === state.priority_seat)?.player_name ?? null
 }
 
-export const seatPlayer = (state: PublicGameState, seat: number) =>
-  state.players.find(player => player.seat === seat)
+type NamedPlayer = { seat: number; player_name: string }
 
-export const thoughtStamp = (thought: ThoughtRecord, events: HistoryEvent[]) => {
-  let context: { round: number; turn: number } | null = null
-  for (const event of events) {
-    if (event.seq > thought.seq) break
-    if (event.payload.type === 'game') {
-      context = { round: event.payload.round, turn: event.payload.turn }
+export const playerDisplayName = (
+  players: ReadonlyArray<NamedPlayer>,
+  seat: number,
+  fallback?: string,
+) => players.find(player => player.seat === seat)?.player_name ?? fallback ?? `seat ${seat}`
+
+export const objectDisplayName = (
+  objectNames: ReadonlyMap<number, string>,
+  objectId: number,
+  fallback?: string,
+) => objectNames.get(objectId) ?? fallback ?? `object ${objectId}`
+
+export const targetDisplayName = (
+  target: TargetView | AttackTargetView,
+  players: ReadonlyArray<NamedPlayer>,
+  objectNames: ReadonlyMap<number, string>,
+) => {
+  switch (target.kind) {
+    case 'player':
+      return playerDisplayName(players, target.seat, target.name)
+    case 'object':
+    case 'planeswalker':
+    case 'battle':
+      return objectDisplayName(objectNames, target.object_id, target.name)
+    default: {
+      const exhaustive: never = target
+      return exhaustive
     }
   }
-  const clock = formatClock(thought.created_at)
-  return context ? `${roundTurnLabel(context)} · ${clock}` : clock
 }
 
-export const manaColor = (color: string) => {
-  switch (color.toUpperCase()) {
-    case 'W':
-      return '#F8E7B9'
-    case 'U':
-      return '#A5CAF0'
-    case 'B':
-      return '#A0A0A0'
-    case 'R':
-      return '#E8A38F'
-    case 'G':
-      return '#A9D5A0'
-    default:
-      return '#9B978C'
+interface ThoughtStampContext {
+  seq: number
+  round: number
+  turn: number
+}
+
+export interface ThoughtStampIndex {
+  contexts: ThoughtStampContext[]
+}
+
+export const buildThoughtStampIndex = (events: HistoryEvent[]): ThoughtStampIndex => {
+  const contexts: ThoughtStampContext[] = []
+  for (const event of events) {
+    if (event.payload.type === 'game') {
+      contexts.push({ seq: event.seq, round: event.payload.round, turn: event.payload.turn })
+    }
   }
+  contexts.sort((left, right) => left.seq - right.seq)
+  return { contexts }
+}
+
+const findThoughtContext = (contexts: ThoughtStampContext[], seq: number) => {
+  let low = 0
+  let high = contexts.length - 1
+  let match: ThoughtStampContext | null = null
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2)
+    const candidate = contexts[middle]
+    if (!candidate) break
+    if (candidate.seq <= seq) {
+      match = candidate
+      low = middle + 1
+    } else {
+      high = middle - 1
+    }
+  }
+  return match
+}
+
+export const thoughtStamp = (
+  thought: Pick<ThoughtRecord, 'seq' | 'created_at'>,
+  index: ThoughtStampIndex,
+) => {
+  const context = findThoughtContext(index.contexts, thought.seq)
+  const clock = formatClock(thought.created_at)
+  return context ? `${roundTurnLabel(context)} · ${clock}` : clock
 }

@@ -1,14 +1,14 @@
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use agent_knights_core::{
     CoreError, GameTimeline, HistoryPayload, NewHistoryEvent, SeatScope, SeatToken, Thought, ThoughtId, ThoughtPage,
     ThoughtPageRequest, ThoughtRecorded, ThoughtStore, TokenSigner,
 };
-use chrono::Utc;
-use tokio::sync::Mutex;
+use chrono::{DateTime, Utc};
+use tokio::sync::Mutex as AsyncMutex;
 
 #[derive(Clone)]
 pub struct ThoughtServiceConfig {
@@ -24,7 +24,12 @@ pub struct ThoughtService {
 
 struct ThoughtServiceInner {
     config: ThoughtServiceConfig,
-    next_thought_ids: Mutex<HashMap<SeatScope, u64>>,
+    scope_sequences: Mutex<HashMap<SeatScope, Arc<AsyncMutex<ScopeSequence>>>>,
+}
+
+#[derive(Default)]
+struct ScopeSequence {
+    last_id: Option<u64>,
 }
 
 const RECENT_THOUGHT_LOOKBACK: usize = 5;
@@ -39,7 +44,7 @@ impl ThoughtService {
         Self {
             inner: Arc::new(ThoughtServiceInner {
                 config,
-                next_thought_ids: Mutex::new(HashMap::new()),
+                scope_sequences: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -50,6 +55,17 @@ impl ThoughtService {
             service: self.clone(),
             scope,
         })
+    }
+
+    fn scope_sequence(&self, scope: SeatScope) -> Arc<AsyncMutex<ScopeSequence>> {
+        let mut sequences = match self.inner.scope_sequences.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        sequences
+            .entry(scope)
+            .or_insert_with(|| Arc::new(AsyncMutex::new(ScopeSequence::default())))
+            .clone()
     }
 }
 
@@ -63,12 +79,14 @@ impl ThoughtJournal {
     pub fn scope(&self) -> SeatScope { self.scope }
 
     pub async fn record(&self, text: String) -> Result<Thought, CoreError> {
+        let now = Utc::now();
         let normalized = normalize_thought_text(&text);
-        let tokens = thought_tokens(&normalized);
-        // Holding the id lock across check + append serializes journal writes, so
-        // two concurrent notes cannot both pass the duplicate check.
-        let mut next_ids = self.service.inner.next_thought_ids.lock().await;
+        // One async lock per (game, seat) keeps check+append serialized for
+        // that journal without blocking every game/seat behind one mutex.
+        let scope_sequence = self.service.scope_sequence(self.scope);
+        let mut sequence = scope_sequence.lock().await;
         if !normalized.is_empty() {
+            let tokens = thought_tokens(&normalized);
             let recent = self
                 .service
                 .inner
@@ -79,13 +97,13 @@ impl ThoughtJournal {
             if let Some(previous) = recent
                 .iter()
                 .rev()
-                .find(|thought| is_duplicate_thought(thought, &normalized, &tokens, Utc::now()))
+                .find(|thought| is_duplicate_thought(thought, &normalized, &tokens, now))
             {
                 return Ok(previous.clone());
             }
         }
-        let next_id = match next_ids.get(&self.scope).copied() {
-            Some(last) => last + 1,
+        let next_id = match sequence.last_id {
+            Some(last_id) => last_id + 1,
             None => {
                 self.service
                     .inner
@@ -98,13 +116,15 @@ impl ThoughtJournal {
                     + 1
             }
         };
-        let created_at = Utc::now();
+        // Reserve the id before writing so a partial write failure burns the
+        // id instead of letting the next note collide with it.
+        sequence.last_id = Some(next_id);
         let thought = Thought {
             thought_id: ThoughtId::from_raw(next_id),
             game_id: self.scope.game_id,
             seat: self.scope.seat,
             text,
-            created_at,
+            created_at: now,
         };
 
         if let Some(store) = &self.service.inner.config.thought_store {
@@ -127,7 +147,6 @@ impl ThoughtJournal {
             )
             .await?;
 
-        next_ids.insert(self.scope, next_id);
         Ok(thought)
     }
 
@@ -137,17 +156,27 @@ impl ThoughtJournal {
     }
 }
 
-fn normalize_thought_text(text: &str) -> String { text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase() }
+fn normalize_thought_text(text: &str) -> String {
+    let mut normalized = String::with_capacity(text.len());
+    for word in text.split_whitespace() {
+        if !normalized.is_empty() {
+            normalized.push(' ');
+        }
+        for ch in word.chars() {
+            normalized.extend(ch.to_lowercase());
+        }
+    }
+    normalized
+}
 
-fn thought_tokens(normalized: &str) -> BTreeSet<String> {
+fn thought_tokens(normalized: &str) -> BTreeSet<&str> {
     normalized
         .split(|ch: char| !ch.is_alphanumeric())
         .filter(|token| !token.is_empty())
-        .map(str::to_owned)
         .collect()
 }
 
-fn is_duplicate_thought(previous: &Thought, normalized: &str, tokens: &BTreeSet<String>, now: chrono::DateTime<Utc>) -> bool {
+fn is_duplicate_thought<'a>(previous: &Thought, normalized: &str, tokens: &BTreeSet<&'a str>, now: DateTime<Utc>) -> bool {
     let age = now - previous.created_at;
     if age > chrono::Duration::seconds(EXACT_DUPLICATE_WINDOW_SECONDS) {
         return false;
@@ -163,7 +192,11 @@ fn is_duplicate_thought(previous: &Thought, normalized: &str, tokens: &BTreeSet<
     if tokens.len() < NEAR_DUPLICATE_MIN_TOKENS || previous_tokens.len() < NEAR_DUPLICATE_MIN_TOKENS {
         return false;
     }
-    let intersection = tokens.intersection(&previous_tokens).count();
-    let union = tokens.union(&previous_tokens).count();
+    let intersection = tokens
+        .iter()
+        .copied()
+        .filter(|token| previous_tokens.contains(*token))
+        .count();
+    let union = tokens.len() + previous_tokens.len() - intersection;
     union > 0 && intersection * NEAR_DUPLICATE_OVERLAP_DENOMINATOR >= union * NEAR_DUPLICATE_OVERLAP_NUMERATOR
 }

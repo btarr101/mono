@@ -1,6 +1,6 @@
-use agent_knights_core::SeatId;
+use agent_knights_core::{EventVisibility, SeatId};
 use ironsmith::{
-    events::{LifeGainEvent, LifeLossEvent, LifePaidEvent},
+    events::{EventKind, LifeGainEvent, LifeLossEvent, LifePaidEvent},
     game_state::GameState,
 };
 
@@ -16,6 +16,101 @@ pub struct RawGameEvent {
     pub amount: Option<u32>,
     /// Affected player's life total after this event when derivable.
     pub life: Option<i32>,
+}
+
+impl RawGameEvent {
+    /// Default history visibility for an extracted event. Private draws are
+    /// visible only to the acting seat (or full viewers when the actor is lost).
+    pub fn default_visibility(&self) -> EventVisibility {
+        match self.kind.as_str() {
+            "Draw" | "CardsDrawn" => self.actor.map(EventVisibility::Seat).unwrap_or(EventVisibility::FullOnly),
+            _ => EventVisibility::Public,
+        }
+    }
+}
+
+/// Stable public label for an extracted event kind, independent of Rust's
+/// `Debug` representation.
+pub fn event_kind_label(kind: EventKind) -> &'static str {
+    match kind {
+        EventKind::Damage => "Damage",
+        EventKind::DamagePrevented => "DamagePrevented",
+        EventKind::ZoneChange => "ZoneChange",
+        EventKind::ObjectLeavesGame => "ObjectLeavesGame",
+        EventKind::Draw => "Draw",
+        EventKind::LifeGain => "LifeGain",
+        EventKind::LifeLoss => "LifeLoss",
+        EventKind::PlayerLosesGame => "PlayerLosesGame",
+        EventKind::PutCounters => "PutCounters",
+        EventKind::RemoveCounters => "RemoveCounters",
+        EventKind::BecomeTapped => "BecomeTapped",
+        EventKind::BecomeUntapped => "BecomeUntapped",
+        EventKind::PermanentsUntapStep => "PermanentsUntapStep",
+        EventKind::Destroy => "Destroy",
+        EventKind::Sacrifice => "Sacrifice",
+        EventKind::GiftGiven => "GiftGiven",
+        EventKind::CreateTokens => "CreateTokens",
+        EventKind::SearchLibrary => "SearchLibrary",
+        EventKind::ShuffleLibrary => "ShuffleLibrary",
+        EventKind::EnterBattlefield => "EnterBattlefield",
+        EventKind::MoveCounters => "MoveCounters",
+        EventKind::MarkersChanged => "MarkersChanged",
+        EventKind::Discard => "Discard",
+        EventKind::SpellCast => "SpellCast",
+        EventKind::SpellCopied => "SpellCopied",
+        EventKind::LandPlayed => "LandPlayed",
+        EventKind::AbilityActivated => "AbilityActivated",
+        EventKind::AbilityTriggered => "AbilityTriggered",
+        EventKind::ManaAdded => "ManaAdded",
+        EventKind::ManaSpent => "ManaSpent",
+        EventKind::BecomesTargeted => "BecomesTargeted",
+        EventKind::CreatureAttacked => "CreatureAttacked",
+        EventKind::CreatureAttackedAndUnblocked => "CreatureAttackedAndUnblocked",
+        EventKind::CreatureBlocked => "CreatureBlocked",
+        EventKind::CreatureBecameBlocked => "CreatureBecameBlocked",
+        EventKind::BeginningOfUpkeep => "BeginningOfUpkeep",
+        EventKind::BeginningOfDrawStep => "BeginningOfDrawStep",
+        EventKind::BeginningOfEndStep => "BeginningOfEndStep",
+        EventKind::BeginningOfCleanupStep => "BeginningOfCleanupStep",
+        EventKind::BeginningOfCombat => "BeginningOfCombat",
+        EventKind::EndOfCombat => "EndOfCombat",
+        EventKind::BeginningOfPrecombatMainPhase => "BeginningOfPrecombatMainPhase",
+        EventKind::BeginningOfPostcombatMainPhase => "BeginningOfPostcombatMainPhase",
+        EventKind::BecameMonstrous => "BecameMonstrous",
+        EventKind::Mutated => "Mutated",
+        EventKind::CardsDrawn => "CardsDrawn",
+        EventKind::CardDiscarded => "CardDiscarded",
+        EventKind::CounterPlaced => "CounterPlaced",
+        EventKind::PermanentTapped => "PermanentTapped",
+        EventKind::PermanentUntapped => "PermanentUntapped",
+        EventKind::KeywordAction => "KeywordAction",
+        EventKind::DieRolled => "DieRolled",
+        EventKind::CoinFlipped => "CoinFlipped",
+        EventKind::DayNightChanged => "DayNightChanged",
+        EventKind::PlayersFinishedVoting => "PlayersFinishedVoting",
+        EventKind::Transformed => "Transformed",
+        EventKind::Converted => "Converted",
+        EventKind::TurnedFaceUp => "TurnedFaceUp",
+        EventKind::ControlChanged => "ControlChanged",
+        EventKind::PermanentPhasedOut => "PermanentPhasedOut",
+        EventKind::ObjectBecameUnattached => "ObjectBecameUnattached",
+        EventKind::SpellCountered => "SpellCountered",
+        EventKind::CardRevealed => "CardRevealed",
+        EventKind::StateTrigger => "StateTrigger",
+        EventKind::ChapterAbilityResolved => "ChapterAbilityResolved",
+        EventKind::ObjectBecameAttached => "ObjectBecameAttached",
+        EventKind::PermanentPhasedIn => "PermanentPhasedIn",
+        EventKind::CardMilled => "CardMilled",
+        EventKind::PlayerAttackDeclaration => "PlayerAttackDeclaration",
+        EventKind::ManaLost => "ManaLost",
+        EventKind::LifePaid => "LifePaid",
+        EventKind::MonarchChanged => "MonarchChanged",
+        EventKind::BeginningOfDeclareAttackersStep => "BeginningOfDeclareAttackersStep",
+        EventKind::StackObjectAdded => "StackObjectAdded",
+        EventKind::DungeonRoomEntered => "DungeonRoomEntered",
+        EventKind::CharacteristicGained => "CharacteristicGained",
+        EventKind::SpellResolved => "SpellResolved",
+    }
 }
 
 struct ExtractedEvent {
@@ -50,7 +145,7 @@ pub fn extract_new_events(game: &GameState, cursor: &mut usize, turn: u32) -> Ve
                 .or_else(|| record.object_snapshot.as_ref().map(|snapshot| snapshot.controller))
                 .or_else(|| record.source_snapshot.as_ref().map(|snapshot| snapshot.controller))
                 .map(|player| SeatId::from_index(player.index()));
-            let kind = format!("{:?}", event.kind());
+            let kind = event_kind_label(event.kind()).to_owned();
             let mut summary = kind.clone();
             if let Some(object) = &object {
                 summary.push_str(": ");
@@ -155,6 +250,31 @@ mod tests {
         assert_eq!(events[1].kind, "LifeGain");
         assert_eq!(events[1].amount, Some(5));
         assert_eq!(events[1].life, Some(42));
+    }
+
+    #[test]
+    fn event_labels_and_default_visibility_are_stable() {
+        use agent_knights_core::EventVisibility;
+        assert_eq!(event_kind_label(EventKind::LifeLoss), "LifeLoss");
+        assert_eq!(event_kind_label(EventKind::CardsDrawn), "CardsDrawn");
+        let draw = RawGameEvent {
+            turn: 1,
+            kind: event_kind_label(EventKind::Draw).to_owned(),
+            actor: Some(SeatId::from_index(1)),
+            object: None,
+            source: None,
+            summary: "Draw".to_owned(),
+            amount: None,
+            life: None,
+        };
+        assert_eq!(draw.default_visibility(), EventVisibility::Seat(SeatId::from_index(1)));
+        let public = RawGameEvent {
+            kind: event_kind_label(EventKind::LifeLoss).to_owned(),
+            ..draw.clone()
+        };
+        assert_eq!(public.default_visibility(), EventVisibility::Public);
+        let anonymous_draw = RawGameEvent { actor: None, ..draw };
+        assert_eq!(anonymous_draw.default_visibility(), EventVisibility::FullOnly);
     }
 
     #[test]

@@ -7,6 +7,7 @@ mod common;
 mod dto;
 mod error;
 mod memory;
+mod migrations;
 mod postgres;
 mod schema;
 mod sqlite;

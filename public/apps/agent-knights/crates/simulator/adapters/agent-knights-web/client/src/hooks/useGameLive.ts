@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import { apiErrorMessage, apiUrl } from '../api/client'
 import { fetchGameMessages, fetchGameMetadata, fetchGameState } from '../api/games'
+import { isGameEventUpdate } from '../api/guards'
 import type { GameEventUpdate } from '../api/types'
 
 export type LiveConnection = 'connecting' | 'live' | 'reconnecting'
@@ -21,14 +22,6 @@ export const useGameLive = (gameId: string, enabled: boolean) => {
     error: null,
   })
   const [reloadToken, setReloadToken] = useState(0)
-  const mountedRef = useRef(true)
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
 
   const reconnect = useCallback(() => setReloadToken(value => value + 1), [])
 
@@ -39,9 +32,11 @@ export const useGameLive = (gameId: string, enabled: boolean) => {
     let pollTimer: number | null = null
     let polling = false
     let pollInFlight = false
+    let revision = 0
 
     const refresh = async () => {
       if (cancelled || pollInFlight) return
+      const requestRevision = revision
       pollInFlight = true
       try {
         const [metadata, gameState, messages] = await Promise.all([
@@ -49,7 +44,8 @@ export const useGameLive = (gameId: string, enabled: boolean) => {
           fetchGameState(gameId),
           fetchGameMessages(gameId),
         ])
-        if (cancelled) return
+        if (cancelled || revision !== requestRevision) return
+        revision += 1
         const snapshot: GameEventUpdate = { metadata, state: gameState, messages }
         setState(previous => ({
           snapshot,
@@ -62,14 +58,13 @@ export const useGameLive = (gameId: string, enabled: boolean) => {
           error: null,
         }))
       } catch (error) {
-        const message = await apiErrorMessage(error)
-        if (!cancelled) {
-          setState(previous => ({
-            ...previous,
-            connection: previous.snapshot ? 'reconnecting' : 'connecting',
-            error: message,
-          }))
-        }
+        if (cancelled || revision !== requestRevision) return
+        const message = apiErrorMessage(error)
+        setState(previous => ({
+          ...previous,
+          connection: previous.snapshot ? 'reconnecting' : 'connecting',
+          error: message,
+        }))
       } finally {
         pollInFlight = false
       }
@@ -102,13 +97,15 @@ export const useGameLive = (gameId: string, enabled: boolean) => {
     try {
       eventSource = new EventSource(apiUrl(`games/${gameId}/events`))
       eventSource.addEventListener('update', event => {
-        if (cancelled) return
+        if (cancelled || !(event instanceof MessageEvent)) return
         try {
-          const parsed = JSON.parse((event as MessageEvent).data) as GameEventUpdate
+          const parsed: unknown = JSON.parse(event.data)
+          if (!isGameEventUpdate(parsed)) return
+          revision += 1
           setState({ snapshot: parsed, connection: 'live', error: null })
           stopPolling()
         } catch {
-          // ignore malformed frames; polling stays available
+          // Malformed frames get dropped; polling still covers us.
         }
       })
       eventSource.onopen = () => {
@@ -129,7 +126,7 @@ export const useGameLive = (gameId: string, enabled: boolean) => {
       setState(previous => ({
         ...previous,
         connection: 'reconnecting',
-        error: error instanceof Error ? error.message : String(error),
+        error: apiErrorMessage(error),
       }))
       startPolling()
     }

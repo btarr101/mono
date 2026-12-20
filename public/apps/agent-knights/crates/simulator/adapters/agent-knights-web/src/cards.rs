@@ -1,13 +1,13 @@
 use std::{
     collections::HashMap,
-    fmt::{self, Formatter},
+    fmt::{self, Display, Formatter},
     fs::File,
     io::BufReader,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{SeqAccess, Visitor},
@@ -38,6 +38,15 @@ pub struct CardDetailsDto {
     pub card_faces: Vec<CardFaceDto>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardIndexError(String);
+
+impl Display for CardIndexError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result { formatter.write_str(&self.0) }
+}
+
+impl std::error::Error for CardIndexError {}
+
 #[derive(Clone)]
 pub struct CardIndex {
     inner: Arc<CardIndexInner>,
@@ -45,7 +54,13 @@ pub struct CardIndex {
 
 struct CardIndexInner {
     cards_json: PathBuf,
-    entries: Mutex<Option<Arc<HashMap<String, CardDetailsDto>>>>,
+    state: RwLock<CardIndexState>,
+    build_lock: Mutex<()>,
+}
+
+enum CardIndexState {
+    Unloaded,
+    Ready(Arc<HashMap<String, Arc<CardDetailsDto>>>),
 }
 
 impl CardIndex {
@@ -53,38 +68,55 @@ impl CardIndex {
         let index = Self {
             inner: Arc::new(CardIndexInner {
                 cards_json,
-                entries: Mutex::new(None),
+                state: RwLock::new(CardIndexState::Unloaded),
+                build_lock: Mutex::new(()),
             }),
         };
         let warm = index.clone();
         std::thread::spawn(move || {
-            warm.entries();
+            if let Err(error) = warm.entries() {
+                eprintln!(
+                    "warning: failed to read card catalog {}: {error}",
+                    warm.inner.cards_json.display()
+                );
+            }
         });
         index
     }
 
-    pub fn lookup(&self, name: &str) -> Option<CardDetailsDto> {
-        let entries = self.entries();
-        entries.get(&normalize_name(name)).cloned()
+    /// Returns a cheap shared handle to the card details; parse failures are
+    /// not cached forever, so a later lookup retries the file.
+    pub fn lookup(&self, name: &str) -> Result<Option<Arc<CardDetailsDto>>, CardIndexError> {
+        let entries = self.entries()?;
+        Ok(entries.get(&normalize_name(name)).cloned())
     }
 
-    fn entries(&self) -> Arc<HashMap<String, CardDetailsDto>> {
-        let mut guard = self.inner.entries.lock();
-        if let Some(entries) = guard.as_ref() {
-            return entries.clone();
+    fn entries(&self) -> Result<Arc<HashMap<String, Arc<CardDetailsDto>>>, CardIndexError> {
+        if let Some(entries) = self.ready_entries() {
+            return Ok(entries);
         }
-        let entries = match build_index(&self.inner.cards_json) {
-            Ok(entries) => Arc::new(entries),
-            Err(error) => {
-                eprintln!(
-                    "warning: failed to read card catalog {}: {error}",
-                    self.inner.cards_json.display()
-                );
-                Arc::new(HashMap::new())
+        // Parse/build outside both the state lock and the read path; concurrent
+        // callers wait for one builder instead of each parsing the file.
+        let _build_guard = self.inner.build_lock.lock();
+        if let Some(entries) = self.ready_entries() {
+            return Ok(entries);
+        }
+        match build_index(&self.inner.cards_json) {
+            Ok(entries) => {
+                let entries = Arc::new(entries);
+                *self.inner.state.write() = CardIndexState::Ready(entries.clone());
+                Ok(entries)
             }
-        };
-        *guard = Some(entries.clone());
-        entries
+            Err(error) => Err(error),
+        }
+    }
+
+    fn ready_entries(&self) -> Option<Arc<HashMap<String, Arc<CardDetailsDto>>>> {
+        let state = self.inner.state.read();
+        match &*state {
+            CardIndexState::Ready(entries) => Some(entries.clone()),
+            CardIndexState::Unloaded => None,
+        }
     }
 }
 
@@ -156,14 +188,14 @@ impl<'de> Visitor<'de> for RawCardArrayVisitor<'_> {
     }
 }
 
-fn build_index(path: &PathBuf) -> Result<HashMap<String, CardDetailsDto>, String> {
-    let file = File::open(path).map_err(|error| format!("open {}: {error}", path.display()))?;
-    let mut entries: HashMap<String, (u8, CardDetailsDto)> = HashMap::new();
+fn build_index(path: &Path) -> Result<HashMap<String, Arc<CardDetailsDto>>, CardIndexError> {
+    let file = File::open(path).map_err(|error| CardIndexError(format!("open {}: {error}", path.display())))?;
+    let mut entries: HashMap<String, (u8, Arc<CardDetailsDto>)> = HashMap::new();
     let mut visit = |card: &RawCard| {
         if card.layout.as_deref() == Some("art_series") {
             return;
         }
-        let Some(details) = card_details(card) else {
+        let Some(details) = card_details(card).map(Arc::new) else {
             return;
         };
         let score = (if card_has_game(card, "paper") { 2 } else { 0 }) + u8::from(has_image(card));
@@ -179,10 +211,10 @@ fn build_index(path: &PathBuf) -> Result<HashMap<String, CardDetailsDto>, String
     };
     let mut deserializer = serde_json::Deserializer::from_reader(BufReader::new(file));
     Deserializer::deserialize_seq(&mut deserializer, RawCardArrayVisitor(&mut visit))
-        .map_err(|error| format!("parse {}: {error}", path.display()))?;
+        .map_err(|error| CardIndexError(format!("parse {}: {error}", path.display())))?;
     deserializer
         .end()
-        .map_err(|error| format!("parse {}: {error}", path.display()))?;
+        .map_err(|error| CardIndexError(format!("parse {}: {error}", path.display())))?;
     Ok(entries.into_iter().map(|(key, (_, details))| (key, details)).collect())
 }
 
@@ -192,17 +224,16 @@ fn card_details(card: &RawCard) -> Option<CardDetailsDto> {
         return None;
     }
     let faces: Vec<CardFaceDto> = card.card_faces.iter().filter_map(face_details).collect();
-    let (image_uri_small, image_uri_normal) = raw_image_uris(card.image_uris.as_ref()).unwrap_or_else(|| {
-        faces
-            .first()
-            .map(|face| (face.image_uri_small.clone(), face.image_uri_normal.clone()))
-            .unwrap_or((None, None))
-    });
+    let (image_uri_small, image_uri_normal) = card_image_uris(card, &faces);
     let type_line = card
         .type_line
         .clone()
         .or_else(|| faces.first().and_then(|face| face.type_line.clone()))
         .unwrap_or_default();
+    let mana_cost = card
+        .mana_cost
+        .clone()
+        .or_else(|| faces.first().and_then(|face| face.mana_cost.clone()));
     let oracle_text = card.oracle_text.clone().or_else(|| {
         let joined = faces
             .iter()
@@ -214,7 +245,7 @@ fn card_details(card: &RawCard) -> Option<CardDetailsDto> {
     Some(CardDetailsDto {
         name: name.to_owned(),
         oracle_id: card.oracle_id.clone(),
-        mana_cost: card.mana_cost.clone(),
+        mana_cost,
         type_line,
         oracle_text,
         color_identity: card.color_identity.clone(),
@@ -228,7 +259,7 @@ fn card_details(card: &RawCard) -> Option<CardDetailsDto> {
 
 fn face_details(face: &RawCardFace) -> Option<CardFaceDto> {
     let name = face.name.clone()?;
-    let (image_uri_small, image_uri_normal) = raw_image_uris(face.image_uris.as_ref()).unwrap_or((None, None));
+    let (image_uri_small, image_uri_normal) = image_uris(face.image_uris.as_ref());
     Some(CardFaceDto {
         name,
         mana_cost: face.mana_cost.clone(),
@@ -239,19 +270,32 @@ fn face_details(face: &RawCardFace) -> Option<CardFaceDto> {
     })
 }
 
-fn raw_image_uris(uris: Option<&RawImageUris>) -> Option<(Option<String>, Option<String>)> {
-    let uris = uris?;
-    Some((uris.small.clone(), uris.normal.clone()))
+fn card_image_uris(card: &RawCard, faces: &[CardFaceDto]) -> (Option<String>, Option<String>) {
+    let own = image_uris(card.image_uris.as_ref());
+    if own.0.is_some() || own.1.is_some() {
+        return own;
+    }
+    faces
+        .first()
+        .map(|face| (face.image_uri_small.clone(), face.image_uri_normal.clone()))
+        .unwrap_or((None, None))
+}
+
+fn image_uris(uris: Option<&RawImageUris>) -> (Option<String>, Option<String>) {
+    let Some(uris) = uris else {
+        return (None, None);
+    };
+    (uris.small.clone(), uris.normal.clone())
 }
 
 fn has_image(card: &RawCard) -> bool {
-    card.image_uris
-        .as_ref()
-        .is_some_and(|uris| uris.small.is_some() || uris.normal.is_some())
-        || card
-            .card_faces
-            .iter()
-            .any(|face| face.image_uris.as_ref().is_some_and(|uris| uris.small.is_some()))
+    let own = |uris: &RawImageUris| uris.small.is_some() || uris.normal.is_some();
+    card.image_uris.as_ref().is_some_and(own)
+        || card.card_faces.iter().any(|face| {
+            face.image_uris
+                .as_ref()
+                .is_some_and(|uris| uris.small.is_some() || uris.normal.is_some())
+        })
 }
 
 fn card_has_game(card: &RawCard, game: &str) -> bool { card.games.iter().any(|value| value == game) }
@@ -269,4 +313,37 @@ fn lookup_keys(details: &CardDetailsDto) -> Vec<(String, u8)> {
     keys.into_iter().filter(|(key, _)| !key.is_empty()).collect()
 }
 
-fn normalize_name(name: &str) -> String { name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase() }
+fn normalize_name(name: &str) -> String {
+    let mut normalized = String::with_capacity(name.len());
+    for word in name.split_whitespace() {
+        if !normalized.is_empty() {
+            normalized.push(' ');
+        }
+        normalized.extend(word.chars().flat_map(char::to_lowercase));
+    }
+    normalized
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::*;
+
+    #[test]
+    fn failed_index_build_is_retryable_and_lookup_borrows_by_arc() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("agent-knights-cards-{}-{nanos}.json", std::process::id()));
+        let index = CardIndex::new(path.clone());
+        assert!(index.lookup("Lightning Bolt").is_err());
+        std::fs::write(
+            &path,
+            r#"[{"name":"Lightning Bolt","mana_cost":"{R}","type_line":"Instant","oracle_text":"Deal 3","games":["paper"],"image_uris":{"small":"s","normal":"n"}}]"#,
+        )
+        .unwrap();
+        let found = index.lookup("  lightning   bolt ").unwrap().expect("card found after retry");
+        assert_eq!(found.name, "Lightning Bolt");
+        assert_eq!(found.mana_cost.as_deref(), Some("{R}"));
+        let _ = std::fs::remove_file(path);
+    }
+}

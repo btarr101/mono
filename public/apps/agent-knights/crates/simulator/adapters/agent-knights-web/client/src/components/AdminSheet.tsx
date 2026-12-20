@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { apiErrorMessage } from '../api/client'
 import { clearMessageRound, endGame, fetchHandoff } from '../api/games'
 import type { GameMetadata, MessageRoundView } from '../api/types'
+import type { GameDiagnostics } from '../game/GameDiagnostics'
 import { useLogoutMutation } from '../hooks/useAuth'
 import type { LiveConnection } from '../hooks/useGameLive'
 import { GameSheet } from './GameSheet'
@@ -18,7 +19,7 @@ interface AdminSheetProps {
   connection: LiveConnection
   lastError: string | null
   username: string | null
-  diagnostics: unknown
+  diagnostics: GameDiagnostics
   onClose: () => void
   onResumed: () => void
 }
@@ -42,14 +43,20 @@ export const AdminSheet = ({
   const [showHandoff, setShowHandoff] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
 
+  const invalidateGame = () => {
+    void queryClient.invalidateQueries({ queryKey: ['game', gameId] })
+    void queryClient.invalidateQueries({ queryKey: ['games'] })
+    void queryClient.invalidateQueries({ queryKey: ['resume', gameId] })
+  }
+
   const endMutation = useMutation({
     mutationFn: () => endGame(gameId),
     onSuccess: () => {
       setConfirmingEnd(false)
       setActionError(null)
-      void queryClient.invalidateQueries()
+      invalidateGame()
     },
-    onError: async error => setActionError(await apiErrorMessage(error)),
+    onError: error => setActionError(apiErrorMessage(error)),
   })
 
   const clearMutation = useMutation({
@@ -57,9 +64,9 @@ export const AdminSheet = ({
     onSuccess: result => {
       setClearedRoundId(result.cleared_round_id)
       setActionError(null)
-      void queryClient.invalidateQueries()
+      invalidateGame()
     },
-    onError: async error => setActionError(await apiErrorMessage(error)),
+    onError: error => setActionError(apiErrorMessage(error)),
   })
 
   const handoffQuery = useQuery({
@@ -88,7 +95,7 @@ export const AdminSheet = ({
             Sign out
           </button>
         </div>
-        <p style={{ marginTop: 8 }}>Spectators never see these controls.</p>
+        <p className="admin-note">Spectators never see these controls.</p>
       </div>
 
       <div className="admin-section">
@@ -141,9 +148,9 @@ export const AdminSheet = ({
             </button>
           </div>
         )}
-        {clearedRoundId && <p style={{ marginTop: 8 }}>Cleared round {clearedRoundId}.</p>}
+        {clearedRoundId && <p className="admin-note">Cleared round {clearedRoundId}.</p>}
         {clearMutation.isSuccess && !clearedRoundId && (
-          <p style={{ marginTop: 8 }}>No open message round to clear.</p>
+          <p className="admin-note">No open message round to clear.</p>
         )}
         {actionError && <div className="auth-error">{actionError}</div>}
       </div>
@@ -167,15 +174,17 @@ export const AdminSheet = ({
         ) : handoffQuery.isPending ? (
           <p>Loading seat tokens…</p>
         ) : handoffQuery.isError ? (
-          <div className="auth-error">Could not load seat tokens.</div>
-        ) : (
+          <div className="auth-error">
+            Could not load seat tokens: {apiErrorMessage(handoffQuery.error)}
+          </div>
+        ) : handoffQuery.data ? (
           <HandoffPanel
             gameId={gameId}
             seats={metadata.seats}
             seatTokens={handoffQuery.data.seat_tokens}
             watchUrl={watchUrl}
           />
-        )}
+        ) : null}
       </div>
 
       <div className="admin-section">
@@ -185,7 +194,7 @@ export const AdminSheet = ({
         </details>
       </div>
 
-      <p className="sheet-sub" style={{ marginTop: 10 }}>
+      <p className="sheet-sub admin-footer">
         Live feed: {connection}
         {lastError ? ` · last error: ${lastError}` : ''}
       </p>

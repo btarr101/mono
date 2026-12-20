@@ -1,163 +1,27 @@
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::{Duration as StdDuration, Instant},
-};
+mod common;
+
+use std::{sync::Arc, time::Duration as StdDuration};
 
 use agent_knights_core::{
-    CoreError, GameActionChoices, GameActionId, GameActionPayload, GameStateView, GameStatus, HistoryPageRequest, HistoryPayload,
-    MessageId, PendingGameAction, PriorityActionView, SeatId, ThoughtPageRequest, TokenConfig, UpdateEvent,
+    CoreError, GameActionPayload, GameStateView, GameStatus, HistoryPageRequest, HistoryPayload, MessageId, SeatId,
+    ThoughtPageRequest,
 };
 use agent_knights_game::{GameError, SeatHandle};
-use agent_knights_mtg::{EngineOutcome, EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep, RawGameEvent};
+use agent_knights_mtg::{EngineOutcome, FakeEngineDriver, FakeEngineStep, RawGameEvent};
 use agent_knights_simulator::{Simulator, SimulatorConfig, StoreConfig};
 use chrono::Duration;
+use common::{
+    DECK, boolean_action, number_action, priority_action, simulator_config as base_simulator_config, snapshot_with_hands,
+    summaries as history_summaries, wait_for_pending, wait_for_terminal,
+};
 
-const DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
-
-fn fixture_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared/agent-knights-mtg/tests/fixtures/cards_small.json")
-}
-
-fn simulator_config() -> SimulatorConfig {
-    SimulatorConfig::new(fixture_path())
-        .with_token_config(TokenConfig::new(
-            "agent-knights",
-            b"test-secret".to_vec(),
-            Duration::seconds(3600),
-        ))
-        .with_store(StoreConfig::Memory)
-        .with_default_max_turns(5)
-        .with_default_message_timeout(Duration::seconds(30))
-}
-
-fn priority_action(seat: SeatId) -> PendingGameAction {
-    PendingGameAction::new(
-        GameActionId::new(),
-        seat,
-        GameActionChoices::Priority {
-            actions: vec![PriorityActionView {
-                index: 0,
-                kind: "pass_priority".to_owned(),
-                label: "Pass priority".to_owned(),
-            }],
-        },
-    )
-}
-
-fn snapshot_with_hands(seats: usize) -> EngineSnapshot {
-    EngineSnapshot {
-        round: 1,
-        turn: 1,
-        phase: "main1".to_owned(),
-        step: None,
-        active_seat: Some(SeatId::from_index(0)),
-        priority_seat: Some(SeatId::from_index(0)),
-        players: (0..seats)
-            .map(|index| {
-                let seat = SeatId::from_index(index);
-                EnginePlayer {
-                    public: agent_knights_core::PublicPlayerState {
-                        seat,
-                        player_name: format!("Player {}", index + 1),
-                        eliminated: false,
-                        life: 40,
-                        hand_size: 1,
-                        library_size: 1,
-                        graveyard: Vec::new(),
-                        exile: Vec::new(),
-                        command_zone: Vec::new(),
-                        poison_counters: 0,
-                        commander_damage: Vec::new(),
-                    },
-                    hand: vec![agent_knights_core::GameObjectView {
-                        object_id: agent_knights_core::GameObjectId::from_raw(index as u64 * 10 + 1),
-                        name: format!("Seat {index} Secret"),
-                        zone: agent_knights_core::ZoneKind::Hand,
-                        owner: seat,
-                        controller: seat,
-                        tapped: false,
-                        face_down: false,
-                        is_commander: false,
-                        mana_cost: None,
-                        type_line: "Creature".to_owned(),
-                        power: Some(2),
-                        toughness: Some(2),
-                        counters: Default::default(),
-                        attached_to: None,
-                        attachments: Vec::new(),
-                        buffs: Vec::new(),
-                        command_tax: 0,
-                    }],
-                    library: Vec::new(),
-                }
-            })
-            .collect(),
-        battlefield: Vec::new(),
-        stack: Vec::new(),
-        combat: None,
-    }
-}
-
-async fn wait_for_pending(seat: &SeatHandle) -> PendingGameAction {
-    let mut stream = seat.subscribe_updates(None).unwrap();
-    loop {
-        let batch = stream.next().await.expect("update stream closed");
-        for event in batch.events {
-            if let UpdateEvent::GameActionPending(action) = event {
-                return action;
-            }
-        }
-    }
-}
-
-async fn wait_for_terminal(game: &agent_knights_game::GameHandle) {
-    let deadline = Instant::now() + StdDuration::from_secs(2);
-    loop {
-        let metadata = game.metadata().unwrap();
-        if metadata.status.is_terminal() {
-            return;
-        }
-        assert!(Instant::now() < deadline, "game did not reach a terminal state");
-        tokio::time::sleep(StdDuration::from_millis(5)).await;
-    }
-}
-
-fn history_summaries(history: &agent_knights_core::HistoryPage) -> Vec<String> {
-    history
-        .events
-        .iter()
-        .filter_map(|event| match &event.payload {
-            HistoryPayload::Game(game) => Some(game.summary.clone()),
-            HistoryPayload::ThoughtRecorded(_) => None,
-        })
-        .collect()
-}
+fn simulator_config() -> SimulatorConfig { base_simulator_config(StoreConfig::Memory, "test-secret", Duration::seconds(30)) }
 
 #[tokio::test]
 async fn in_process_four_seat_flow_history_privacy_and_messages() {
     let snapshot = snapshot_with_hands(4);
-    let boolean_action = PendingGameAction::new(
-        GameActionId::new(),
-        SeatId::from_index(0),
-        GameActionChoices::Boolean {
-            description: "Accept?".to_owned(),
-            can_accept: true,
-            source: None,
-            source_name: None,
-        },
-    );
-    let number_action = PendingGameAction::new(
-        GameActionId::new(),
-        SeatId::from_index(2),
-        GameActionChoices::Number {
-            description: "Choose a number".to_owned(),
-            min: 1,
-            max: 3,
-            is_x_value: false,
-            source: None,
-        },
-    );
+    let boolean_action = boolean_action(SeatId::from_index(0));
+    let number_action = number_action(SeatId::from_index(2));
     let steps = vec![
         FakeEngineStep::Decision {
             action: boolean_action,
@@ -459,9 +323,16 @@ async fn message_timeout_auto_passes_through_facade() {
     wait_for_pending(&seat0).await;
 
     seat0.send_message("start".to_owned()).await.unwrap();
-    tokio::task::yield_now().await;
     tokio::time::advance(StdDuration::from_secs(2)).await;
-    for _ in 0..5 {
+    for _ in 0..10_000 {
+        let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
+        if page
+            .round
+            .as_ref()
+            .is_some_and(|round| round.current_responder == SeatId::from_index(0))
+        {
+            break;
+        }
         tokio::task::yield_now().await;
     }
 

@@ -1,9 +1,27 @@
+import { HTTPError } from 'ky'
+
 import { api } from './client'
 import type { CardDetails, CardFace } from './types'
 
 export const cardLookupName = (name: string) => {
   const [front] = name.split(' // ')
   return (front ?? name).trim()
+}
+
+export const cardFaceIndex = (faces: ReadonlyArray<{ name: string }>, name: string) => {
+  const exact = name.trim().toLowerCase()
+  const exactIndex = faces.findIndex(face => face.name.trim().toLowerCase() === exact)
+  if (exactIndex >= 0) return exactIndex
+  const front = cardLookupName(name).toLowerCase()
+  return faces.findIndex(face => face.name.trim().toLowerCase() === front)
+}
+
+export const matchCardFace = <T extends { name: string }>(
+  faces: ReadonlyArray<T>,
+  name: string,
+): T | undefined => {
+  const index = cardFaceIndex(faces, name)
+  return index >= 0 ? faces[index] : undefined
 }
 
 interface ScryfallImageUris {
@@ -32,8 +50,32 @@ interface ScryfallCard {
   card_faces?: ScryfallFace[]
 }
 
-interface ScryfallSearchResponse {
-  data?: ScryfallCard[]
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null
+
+const isScryfallCard = (value: unknown): value is ScryfallCard => {
+  if (!isRecord(value)) return false
+  const optionalString = (key: string) => value[key] === undefined || typeof value[key] === 'string'
+  return (
+    optionalString('name') &&
+    optionalString('oracle_id') &&
+    optionalString('mana_cost') &&
+    optionalString('type_line') &&
+    optionalString('oracle_text') &&
+    optionalString('power') &&
+    optionalString('toughness') &&
+    (value.color_identity === undefined ||
+      (Array.isArray(value.color_identity) &&
+        value.color_identity.every(color => typeof color === 'string'))) &&
+    (value.card_faces === undefined || Array.isArray(value.card_faces))
+  )
+}
+
+const parseScryfallCards = (value: unknown): ScryfallCard[] => {
+  if (!isRecord(value) || !Array.isArray(value.data)) {
+    throw new Error('Scryfall returned an unexpected card search response.')
+  }
+  return value.data.filter(isScryfallCard)
 }
 
 const toCardDetails = (card: ScryfallCard, fallbackName: string): CardDetails => {
@@ -70,10 +112,8 @@ const fetchTokenDetails = async (name: string): Promise<CardDetails> => {
   const query = encodeURIComponent(`is:token name:"${tokenName}"`)
   const response = await fetch(`https://api.scryfall.com/cards/search?q=${query}&unique=cards`)
   if (!response.ok) throw new Error(`Scryfall token lookup failed for ${name}`)
-  const data = (await response.json()) as ScryfallSearchResponse
-  const card = data.data?.find(
-    candidate => candidate.name?.toLowerCase() === tokenName.toLowerCase(),
-  )
+  const cards = parseScryfallCards(await response.json())
+  const card = cards.find(candidate => candidate.name?.toLowerCase() === tokenName.toLowerCase())
   if (!card) throw new Error(`Scryfall token not found for ${name}`)
   return toCardDetails(card, name)
 }
@@ -82,7 +122,8 @@ export const fetchCardDetails = async (name: string) => {
   try {
     return await api.get(`cards/${encodeURIComponent(cardLookupName(name))}`).json<CardDetails>()
   } catch (error) {
-    if (!/\btoken\b/i.test(name)) throw error
+    const notFound = error instanceof HTTPError && error.response.status === 404
+    if (!notFound || !/\btoken\b/i.test(name)) throw error
     return fetchTokenDetails(name)
   }
 }

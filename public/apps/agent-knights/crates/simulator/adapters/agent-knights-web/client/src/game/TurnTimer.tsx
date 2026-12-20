@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useNow } from '../hooks/useCountdown'
 
 const formatElapsed = (startedAt: number, now: number) => {
   const totalSeconds = Math.max(0, Math.floor((now - startedAt) / 1000))
@@ -18,14 +18,7 @@ interface TurnTimerProps {
 }
 
 export const TurnTimer = ({ startedAt, className, prefix = '' }: TurnTimerProps) => {
-  const [now, setNow] = useState(() => Date.now())
-
-  useEffect(() => {
-    if (startedAt === null) return
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [startedAt])
-
+  const now = useNow(1000, startedAt !== null)
   if (startedAt === null) return null
 
   const elapsed = formatElapsed(startedAt, now)

@@ -1,7 +1,5 @@
-use std::str::FromStr;
-
 use agent_knights_core::{
-    CommittedGameAction, CoreError, GameActionPayload, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameStore,
+    CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameSetup, GameStore,
     GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest, MessagePage,
     MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope, SimulatorRevision, Thought,
     ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtStore, TimelineSeq, ViewerRole, pagination::next_offset,
@@ -15,17 +13,14 @@ use sqlx::{
 
 use crate::{
     common::{
-        RawMessageRow, RawThoughtRow, RawTimelineRow, decode_thought_payload, format_timestamp, parse_timestamp,
-        raw_to_history_event, raw_to_message, raw_to_thought, to_i64, to_u64, to_usize, to_usize_i64, visibility_columns,
+        RawGameActionRow, RawMessageRow, RawThoughtRow, RawTimelineRow, VisibilityScope, decode_thought_payload,
+        format_timestamp, raw_to_game_action, raw_to_history_event, raw_to_message, raw_to_thought, to_i64, to_u64, to_usize,
+        to_usize_i64, visibility_columns, visibility_scope,
     },
     dto::{GameActionPayloadDto, GameMetadataDto, GameSetupDto, HistoryPayloadDto},
     error::storage_error,
-    schema::SCHEMA_VERSION,
+    migrations::{MIGRATIONS, SCHEMA_VERSION},
 };
-
-const MIGRATION_0001: &str = include_str!("../migrations/postgres/0001_init.sql");
-const MIGRATION_0002: &str = include_str!("../migrations/postgres/0002_message_round.sql");
-const MIGRATION_0003: &str = include_str!("../migrations/postgres/0003_action_simulator_revision.sql");
 
 /// Arbitrary stable key (`"akni"` in ASCII) for the schema migration advisory lock.
 const MIGRATION_LOCK_KEY: i64 = 0x616b_6e69;
@@ -95,18 +90,17 @@ async fn apply_postgres_migrations_locked(conn: &mut PgConnection) -> Result<(),
             format!("database version {version}, supported {SCHEMA_VERSION}"),
         ));
     }
-    let migrations: [(u32, &str); 3] = [(1, MIGRATION_0001), (2, MIGRATION_0002), (3, MIGRATION_0003)];
-    for (migration_version, sql) in migrations {
-        if version >= migration_version {
+    for migration in MIGRATIONS {
+        if version >= migration.version {
             continue;
         }
         let mut tx = conn.begin().await.map_err(|error| storage_error("begin migration", error))?;
-        sqlx::raw_sql(sql)
+        sqlx::raw_sql(migration.postgres)
             .execute(&mut *tx)
             .await
-            .map_err(|error| storage_error(&format!("apply migration {migration_version:04}"), error))?;
+            .map_err(|error| storage_error(&format!("apply migration {:04}", migration.version), error))?;
         sqlx::query("INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)")
-            .bind(i64::from(migration_version))
+            .bind(i64::from(migration.version))
             .bind(format_timestamp(Utc::now()))
             .execute(&mut *tx)
             .await
@@ -128,16 +122,13 @@ where
 }
 
 fn visibility_clause(role: ViewerRole, viewer_seat: Option<SeatId>) -> Result<(&'static str, Option<i64>), CoreError> {
-    Ok(match role {
-        ViewerRole::Public => (" AND visibility_type = 'public'", None),
-        ViewerRole::Seat => match viewer_seat {
-            Some(seat) => (
-                " AND (visibility_type = 'public' OR (visibility_type = 'seat' AND visibility_seat = $2))",
-                Some(to_usize_i64(seat.index(), "viewer seat")?),
-            ),
-            None => (" AND visibility_type = 'public'", None),
-        },
-        ViewerRole::Spectator | ViewerRole::Admin => ("", None),
+    Ok(match visibility_scope(role, viewer_seat) {
+        VisibilityScope::Public => (" AND visibility_type = 'public'", None),
+        VisibilityScope::Seat(seat) => (
+            " AND (visibility_type = 'public' OR (visibility_type = 'seat' AND visibility_seat = $2))",
+            Some(to_usize_i64(seat.index(), "viewer seat")?),
+        ),
+        VisibilityScope::Full => ("", None),
     })
 }
 
@@ -247,46 +238,23 @@ impl GameStore for PostgresStore {
         .fetch_all(&mut *conn)
         .await
         .map_err(|error| storage_error("query game actions", error))?;
-        let mut actions = Vec::with_capacity(rows.len());
-        for (index, row) in rows.iter().enumerate() {
-            let raw_game_id: String = col(row, 0, "game action game id")?;
-            let raw_action_id: String = col(row, 1, "game action id")?;
-            let raw_seat: i64 = col(row, 2, "game action seat")?;
-            let payload_json: String = col(row, 3, "game action payload")?;
-            let committed_at: String = col(row, 4, "game action committed_at")?;
-            let raw_revision: Option<String> = col(row, 5, "game action simulator_revision")?;
-            let raw_policy: Option<String> = col(row, 6, "game action priority_prompt_policy")?;
-            let payload_dto: GameActionPayloadDto =
-                serde_json::from_str(&payload_json).map_err(|error| storage_error("deserialize game action payload", error))?;
-            let simulator_revision = raw_revision
-                .map(|label| {
-                    SimulatorRevision::parse(&label).ok_or_else(|| CoreError::GameNotReplayable {
-                        reason: format!(
-                            "action {index} requires unsupported simulator revision '{label}' (this build supports {})",
-                            SimulatorRevision::ALL.map(SimulatorRevision::label).join(", ")
-                        ),
-                    })
-                })
-                .transpose()?;
-            let priority_prompt_policy = raw_policy
-                .map(|label| {
-                    PriorityPromptPolicy::parse(&label).ok_or_else(|| CoreError::GameNotReplayable {
-                        reason: format!("action {index} has unsupported prompt policy '{label}'"),
-                    })
-                })
-                .transpose()?;
-            actions.push(CommittedGameAction {
-                game_id: GameId::from_str(&raw_game_id).map_err(|error| storage_error("parse game action game id", error))?,
-                action_id: agent_knights_core::GameActionId::from_str(&raw_action_id)
-                    .map_err(|error| storage_error("parse game action id", error))?,
-                seat: SeatId::from_index(to_usize(raw_seat, "game action seat")?),
-                payload: GameActionPayload::try_from(payload_dto)?,
-                committed_at: parse_timestamp(&committed_at, "game action committed_at")?,
-                simulator_revision,
-                priority_prompt_policy,
-            });
-        }
-        Ok(actions)
+        rows.iter()
+            .enumerate()
+            .map(|(index, row)| {
+                raw_to_game_action(
+                    index,
+                    RawGameActionRow {
+                        game_id: col(row, 0, "game action game id")?,
+                        action_id: col(row, 1, "game action id")?,
+                        seat: col(row, 2, "game action seat")?,
+                        payload_json: col(row, 3, "game action payload")?,
+                        committed_at: col(row, 4, "game action committed_at")?,
+                        simulator_revision: col(row, 5, "game action simulator_revision")?,
+                        priority_prompt_policy: col(row, 6, "game action priority_prompt_policy")?,
+                    },
+                )
+            })
+            .collect()
     }
 
     async fn remove_game_action(&self, game_id: GameId, action_id: agent_knights_core::GameActionId) -> Result<(), CoreError> {
@@ -316,7 +284,7 @@ impl GameStore for PostgresStore {
                 serde_json::from_str(&setup_json).map_err(|error| storage_error("deserialize game setup", error))?;
             Ok(GameRecord {
                 metadata: GameMetadata::try_from(metadata_dto)?,
-                setup: setup_dto.into(),
+                setup: GameSetup::try_from(setup_dto)?,
             })
         })
         .transpose()
@@ -360,74 +328,14 @@ impl GameStore for PostgresStore {
 #[async_trait]
 impl GameTimeline for PostgresStore {
     async fn append(&self, game_id: GameId, event: NewHistoryEvent) -> Result<HistoryEvent, CoreError> {
-        let NewHistoryEvent {
-            occurred_at,
-            visibility,
-            payload,
-        } = event;
-        let (visibility_type, visibility_seat) = visibility_columns(&visibility)?;
-        let payload_dto = HistoryPayloadDto::from(&payload);
-        let payload_json =
-            serde_json::to_string(&payload_dto).map_err(|error| storage_error("serialize timeline payload", error))?;
-        let payload_type = match &payload {
-            HistoryPayload::Game(_) => "game",
-            HistoryPayload::ThoughtRecorded(_) => "thought",
-        };
-        let (thought_id, thought_seat) = match &payload {
-            HistoryPayload::Game(_) => (None, None),
-            HistoryPayload::ThoughtRecorded(recorded) => (
-                Some(to_i64(recorded.thought_id.raw(), "timeline thought id")?),
-                Some(to_usize_i64(recorded.seat.index(), "timeline thought seat")?),
-            ),
-        };
+        let mut stored = append_postgres_timeline_events(self, game_id, vec![event]).await?;
+        stored
+            .pop()
+            .ok_or_else(|| storage_error("append timeline event", "empty append result"))
+    }
 
-        let game_id_text = game_id.to_string();
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|error| storage_error("begin timeline append", error))?;
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)")
-            .bind(&game_id_text)
-            .execute(&mut *tx)
-            .await
-            .map_err(|error| storage_error("lock timeline game", error))?;
-        let seq: i64 = col(
-            &sqlx::query("SELECT COALESCE(MAX(seq), 0)::bigint + 1 FROM timeline_events WHERE game_id = $1")
-                .bind(&game_id_text)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(|error| storage_error("assign timeline seq", error))?,
-            0,
-            "timeline seq",
-        )?;
-        sqlx::query(
-            "INSERT INTO timeline_events (
-                game_id, seq, occurred_at, visibility_type, visibility_seat, payload_type, payload_json, thought_id, thought_seat
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-        )
-        .bind(&game_id_text)
-        .bind(seq)
-        .bind(format_timestamp(occurred_at))
-        .bind(visibility_type)
-        .bind(visibility_seat)
-        .bind(payload_type)
-        .bind(payload_json)
-        .bind(thought_id)
-        .bind(thought_seat)
-        .execute(&mut *tx)
-        .await
-        .map_err(|error| storage_error("insert timeline event", error))?;
-        tx.commit()
-            .await
-            .map_err(|error| storage_error("commit timeline append", error))?;
-
-        Ok(HistoryEvent {
-            seq: TimelineSeq::from_raw(to_u64(seq, "timeline seq")?),
-            occurred_at,
-            visibility,
-            payload,
-        })
+    async fn append_many(&self, game_id: GameId, events: Vec<NewHistoryEvent>) -> Result<Vec<HistoryEvent>, CoreError> {
+        append_postgres_timeline_events(self, game_id, events).await
     }
 
     async fn history_page(
@@ -577,25 +485,125 @@ impl GameTimeline for PostgresStore {
     }
 
     async fn remove_events_after(&self, game_id: GameId, cutoff: chrono::DateTime<Utc>) -> Result<usize, CoreError> {
-        let mut conn = self.connection().await?;
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|error| storage_error("begin remove events", error))?;
         let cutoff = format_timestamp(cutoff);
         let game_id_text = game_id.to_string();
         let events = sqlx::query("DELETE FROM timeline_events WHERE game_id = $1 AND occurred_at > $2")
             .bind(&game_id_text)
             .bind(&cutoff)
-            .execute(&mut *conn)
+            .execute(&mut *tx)
             .await
             .map_err(|error| storage_error("remove timeline events after cutoff", error))?
             .rows_affected();
         let thoughts = sqlx::query("DELETE FROM thoughts WHERE game_id = $1 AND created_at > $2")
             .bind(&game_id_text)
             .bind(&cutoff)
-            .execute(&mut *conn)
+            .execute(&mut *tx)
             .await
             .map_err(|error| storage_error("remove thoughts after cutoff", error))?
             .rows_affected();
+        tx.commit()
+            .await
+            .map_err(|error| storage_error("commit remove events", error))?;
         usize::try_from(events + thoughts).map_err(|error| storage_error("removed row count", error))
     }
+}
+
+async fn append_postgres_timeline_events(
+    store: &PostgresStore,
+    game_id: GameId,
+    events: Vec<NewHistoryEvent>,
+) -> Result<Vec<HistoryEvent>, CoreError> {
+    if events.is_empty() {
+        return Ok(Vec::new());
+    }
+    let game_id_text = game_id.to_string();
+    let batch_len = i64::try_from(events.len()).map_err(|error| storage_error("timeline batch size", error))?;
+    let mut tx = store
+        .pool
+        .begin()
+        .await
+        .map_err(|error| storage_error("begin timeline append", error))?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)")
+        .bind(&game_id_text)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| storage_error("lock timeline game", error))?;
+    let final_seq: i64 = col(
+        &sqlx::query(
+            "INSERT INTO timeline_sequences (game_id, last_seq) VALUES ($1, $2)
+             ON CONFLICT(game_id) DO UPDATE SET last_seq = timeline_sequences.last_seq + $2
+             RETURNING last_seq",
+        )
+        .bind(&game_id_text)
+        .bind(batch_len)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|error| storage_error("assign timeline seq", error))?,
+        0,
+        "timeline seq",
+    )?;
+    let first_seq = final_seq
+        .checked_sub(batch_len - 1)
+        .ok_or_else(|| storage_error("assign timeline seq", "sequence underflow"))?;
+
+    let mut stored = Vec::with_capacity(events.len());
+    for (index, event) in events.into_iter().enumerate() {
+        let NewHistoryEvent {
+            occurred_at,
+            visibility,
+            payload,
+        } = event;
+        let (visibility_type, visibility_seat) = visibility_columns(&visibility)?;
+        let payload_dto = HistoryPayloadDto::from(&payload);
+        let payload_json =
+            serde_json::to_string(&payload_dto).map_err(|error| storage_error("serialize timeline payload", error))?;
+        let payload_type = match &payload {
+            HistoryPayload::Game(_) => "game",
+            HistoryPayload::ThoughtRecorded(_) => "thought",
+        };
+        let (thought_id, thought_seat) = match &payload {
+            HistoryPayload::Game(_) => (None, None),
+            HistoryPayload::ThoughtRecorded(recorded) => (
+                Some(to_i64(recorded.thought_id.raw(), "timeline thought id")?),
+                Some(to_usize_i64(recorded.seat.index(), "timeline thought seat")?),
+            ),
+        };
+        let seq = first_seq
+            .checked_add(i64::try_from(index).map_err(|error| storage_error("timeline index", error))?)
+            .ok_or_else(|| storage_error("assign timeline seq", "sequence overflow"))?;
+        sqlx::query(
+            "INSERT INTO timeline_events (
+                game_id, seq, occurred_at, visibility_type, visibility_seat, payload_type, payload_json, thought_id, thought_seat
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(&game_id_text)
+        .bind(seq)
+        .bind(format_timestamp(occurred_at))
+        .bind(visibility_type)
+        .bind(visibility_seat)
+        .bind(payload_type)
+        .bind(payload_json)
+        .bind(thought_id)
+        .bind(thought_seat)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| storage_error("insert timeline event", error))?;
+        stored.push(HistoryEvent {
+            seq: TimelineSeq::from_raw(to_u64(seq, "timeline seq")?),
+            occurred_at,
+            visibility,
+            payload,
+        });
+    }
+    tx.commit()
+        .await
+        .map_err(|error| storage_error("commit timeline append", error))?;
+    Ok(stored)
 }
 
 #[async_trait]

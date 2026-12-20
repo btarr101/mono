@@ -1,178 +1,41 @@
+mod common;
+
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
-    time::{Duration as StdDuration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration as StdDuration, Instant},
 };
 
 use agent_knights_core::{
-    CommittedGameAction, CoreError, GameActionChoices, GameActionId, GameActionPayload, GameMetadata, GameOutcome, GameRecord,
-    GameSetup, GameStatus, GameStore, GameTimeline, HistoryPageRequest, HistoryPayload, NewHistoryEvent, PendingGameAction,
-    PriorityActionView, SeatId, SeatMetadata, SeatScope, Thought, ThoughtId, ThoughtPageRequest, ThoughtRecorded, ThoughtStore,
-    TokenConfig, UpdateCursor, UpdateEvent, ViewerRole,
+    CommittedGameAction, CoreError, GameActionId, GameActionPayload, GameListPage, GameMessage, GameMetadata, GameOutcome,
+    GameRecord, GameSetup, GameStatus, GameStore, GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload,
+    ListGamesRequest, MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, SeatId, SeatMetadata, SeatScope, Thought,
+    ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecorded, ThoughtStore, TokenSigner, UpdateCursor, ViewerRole,
 };
-use agent_knights_game::{CreatedGame, GameError, ResumePhase, ResumeState};
-use agent_knights_mtg::{EngineOutcome, EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep, RawGameEvent};
+use agent_knights_game::{CreatedGame, GameError, GameService, GameServiceConfig, ResumePhase, ResumeState};
+use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, EngineOutcome, FakeEngineDriver, FakeEngineStep};
 use agent_knights_simulator::{Simulator, SimulatorConfig, StoreConfig};
 use agent_knights_store::SqliteStore;
+use async_trait::async_trait;
 use chrono::Duration;
-
-const DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
-
-fn fixture_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared/agent-knights-mtg/tests/fixtures/cards_small.json")
-}
-
-fn temp_db_path(label: &str) -> PathBuf {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-    std::env::temp_dir().join(format!("agent-knights-resume-{label}-{}-{nanos}.sqlite", std::process::id()))
-}
-
-fn cleanup_db(path: &Path) {
-    for suffix in ["", "-wal", "-shm", "-journal"] {
-        let mut os = path.as_os_str().to_owned();
-        os.push(suffix);
-        let _ = std::fs::remove_file(PathBuf::from(os));
-    }
-}
+use common::{
+    DECK, boolean_action, cleanup_db, fixture_path, number_action, pending_action_in, priority_action, raw_event, setup,
+    simulator_config, snapshot_with_hands, summaries, temp_db_path, token_config, wait_for_pending, wait_for_terminal,
+};
 
 fn config(path: &Path) -> SimulatorConfig {
-    SimulatorConfig::new(fixture_path())
-        .with_token_config(TokenConfig::new(
-            "agent-knights",
-            b"resume-secret".to_vec(),
-            Duration::seconds(3600),
-        ))
-        .with_store(StoreConfig::Sqlite(path.to_path_buf()))
-        .with_default_max_turns(5)
-        .with_default_message_timeout(Duration::seconds(30))
-}
-
-fn setup() -> GameSetup {
-    GameSetup {
-        decks: vec![DECK.to_owned(), DECK.to_owned()],
-        deck_names: None,
-        player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
-        base_seed: Some(7),
-        max_turns: Some(2),
-        message_timeout: None,
-        action_timeout: None,
-        greetings: None,
-        silent_seats: None,
-        table_talk: None,
-        priority_prompt_policy: None,
-        simulator_revision: None,
-        deck_sources: None,
-        simulator_revision_segments: None,
-        lazy_priority_seats: None,
-    }
-}
-
-fn priority_action(seat: SeatId) -> PendingGameAction {
-    PendingGameAction::new(
-        GameActionId::new(),
-        seat,
-        GameActionChoices::Priority {
-            actions: vec![PriorityActionView {
-                index: 0,
-                kind: "pass_priority".to_owned(),
-                label: "Pass priority".to_owned(),
-            }],
-        },
+    simulator_config(
+        StoreConfig::Sqlite(path.to_path_buf()),
+        "resume-secret",
+        Duration::seconds(30),
     )
 }
 
-fn boolean_action(seat: SeatId) -> PendingGameAction {
-    PendingGameAction::new(
-        GameActionId::new(),
-        seat,
-        GameActionChoices::Boolean {
-            description: "Accept?".to_owned(),
-            can_accept: true,
-            source: None,
-            source_name: None,
-        },
-    )
-}
-
-fn number_action(seat: SeatId) -> PendingGameAction {
-    PendingGameAction::new(
-        GameActionId::new(),
-        seat,
-        GameActionChoices::Number {
-            description: "Choose a number".to_owned(),
-            min: 1,
-            max: 3,
-            is_x_value: false,
-            source: None,
-        },
-    )
-}
-
-fn raw_event(kind: &str, actor: SeatId, summary: &str) -> RawGameEvent {
-    RawGameEvent {
-        turn: 1,
-        kind: kind.to_owned(),
-        actor: Some(actor),
-        object: Some(summary.to_owned()),
-        source: None,
-        summary: summary.to_owned(),
-        amount: None,
-        life: None,
-    }
-}
-
-fn snapshot_with_hands(seats: usize) -> EngineSnapshot {
-    EngineSnapshot {
-        round: 1,
-        turn: 1,
-        phase: "main1".to_owned(),
-        step: None,
-        active_seat: Some(SeatId::from_index(0)),
-        priority_seat: Some(SeatId::from_index(0)),
-        players: (0..seats)
-            .map(|index| {
-                let seat = SeatId::from_index(index);
-                EnginePlayer {
-                    public: agent_knights_core::PublicPlayerState {
-                        seat,
-                        player_name: format!("Player {}", index + 1),
-                        eliminated: false,
-                        life: 40,
-                        hand_size: 1,
-                        library_size: 1,
-                        graveyard: Vec::new(),
-                        exile: Vec::new(),
-                        command_zone: Vec::new(),
-                        poison_counters: 0,
-                        commander_damage: Vec::new(),
-                    },
-                    hand: vec![agent_knights_core::GameObjectView {
-                        object_id: agent_knights_core::GameObjectId::from_raw(index as u64 * 10 + 1),
-                        name: format!("Seat {index} Secret"),
-                        zone: agent_knights_core::ZoneKind::Hand,
-                        owner: seat,
-                        controller: seat,
-                        tapped: false,
-                        face_down: false,
-                        is_commander: false,
-                        mana_cost: None,
-                        type_line: "Creature".to_owned(),
-                        power: Some(2),
-                        toughness: Some(2),
-                        counters: Default::default(),
-                        attached_to: None,
-                        attachments: Vec::new(),
-                        buffs: Vec::new(),
-                        command_tax: 0,
-                    }],
-                    library: Vec::new(),
-                }
-            })
-            .collect(),
-        battlefield: Vec::new(),
-        stack: Vec::new(),
-        combat: None,
-    }
+fn resume_setup() -> GameSetup {
+    let mut setup = setup(vec![DECK.to_owned(), DECK.to_owned()]);
+    setup.player_names = Some(vec!["Alice".to_owned(), "Bob".to_owned()]);
+    setup.max_turns = Some(2);
+    setup
 }
 
 fn resumed_steps() -> Vec<FakeEngineStep> {
@@ -215,18 +78,6 @@ fn resumed_steps() -> Vec<FakeEngineStep> {
     .to_vec()
 }
 
-async fn wait_for_pending(seat: &agent_knights_game::SeatHandle) -> PendingGameAction {
-    let mut stream = seat.subscribe_updates(None).unwrap();
-    loop {
-        let batch = stream.next().await.expect("update stream closed");
-        for event in batch.events {
-            if let UpdateEvent::GameActionPending(action) = event {
-                return action;
-            }
-        }
-    }
-}
-
 async fn wait_for_resume(simulator: &Simulator, game_id: agent_knights_core::GameId) -> CreatedGame {
     let mut status = simulator.game_service().resume_game(game_id).await.unwrap();
     let deadline = Instant::now() + StdDuration::from_secs(5);
@@ -257,36 +108,13 @@ async fn wait_for_resume_failure(simulator: &Simulator, game_id: agent_knights_c
     }
 }
 
-async fn wait_for_terminal(game: &agent_knights_game::GameHandle) {
-    let deadline = Instant::now() + StdDuration::from_secs(2);
-    loop {
-        let metadata = game.metadata().unwrap();
-        if metadata.status.is_terminal() {
-            return;
-        }
-        assert!(Instant::now() < deadline, "game did not reach a terminal state");
-        tokio::time::sleep(StdDuration::from_millis(5)).await;
-    }
-}
-
-fn summaries(history: &agent_knights_core::HistoryPage) -> Vec<String> {
-    history
-        .events
-        .iter()
-        .filter_map(|event| match &event.payload {
-            agent_knights_core::HistoryPayload::Game(game) => Some(game.summary.clone()),
-            agent_knights_core::HistoryPayload::ThoughtRecorded(_) => None,
-        })
-        .collect()
-}
-
 #[tokio::test]
 async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
     let path = temp_db_path("full");
     let driver = Arc::new(FakeEngineDriver::new(resumed_steps()));
 
     let first = Simulator::with_engine_driver(config(&path), driver.clone()).await.unwrap();
-    let created = first.game_service().create_game(setup()).await.unwrap();
+    let created = first.game_service().create_game(resume_setup()).await.unwrap();
     let game_id = created.metadata.game_id;
     let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
     let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
@@ -319,10 +147,11 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
     drop(first);
 
     let second = Simulator::with_engine_driver(config(&path), driver.clone()).await.unwrap();
-    assert!(matches!(
-        second.game_service().game(game_id),
-        Err(GameError::Core(CoreError::GameNotFound(_)))
-    ));
+    match second.game_service().game(game_id) {
+        Err(GameError::Core(CoreError::GameNotFound(id))) if id == game_id => {}
+        Err(other) => panic!("expected game not found, got {other:?}"),
+        Ok(_) => panic!("resumed game should not be published yet"),
+    }
     let persisted = second.game_service().game_metadata(game_id).await.unwrap();
     assert_eq!(persisted.status, GameStatus::Running);
     assert_eq!(persisted.pending_seat, Some(SeatId::from_index(1)));
@@ -385,19 +214,19 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
         panic!("expected replayed pending action");
     };
     let stale_id = GameActionId::new();
-    assert!(matches!(
-        resumed_seat1
-            .submit_game_action(stale_id, GameActionPayload::Priority { action_index: 0 }).await,
-        Err(GameError::Core(CoreError::StaleGameAction(id))) if id == stale_id
-    ));
+    match resumed_seat1
+        .submit_game_action(stale_id, GameActionPayload::Priority { action_index: 0 })
+        .await
+    {
+        Err(GameError::Core(CoreError::StaleGameAction(id))) if id == stale_id => {}
+        Err(other) => panic!("expected stale action error, got {other:?}"),
+        Ok(_) => panic!("stale action should have been rejected"),
+    }
 
     let mut stale_stream = resumed_seat1.subscribe_updates(Some(UpdateCursor::from_raw(999))).unwrap();
     let bootstrap = stale_stream.next().await.expect("bootstrap batch");
     assert!(bootstrap.cursor.raw() > 999, "resumed cursors live in a fresh epoch");
-    assert!(bootstrap.events.iter().any(|event| matches!(
-        event,
-        UpdateEvent::GameActionPending(action) if action.action_id == replayed_pending.action_id
-    )));
+    assert!(pending_action_in(&bootstrap.events).is_some_and(|action| action.action_id == replayed_pending.action_id));
 
     resumed_seat1
         .submit_game_action(replayed_pending.action_id, GameActionPayload::Priority { action_index: 0 })
@@ -440,7 +269,7 @@ async fn resume_live_game_reissues_tokens_without_replaying() {
         snapshot: Some(snapshot_with_hands(2)),
     }]));
     let simulator = Simulator::with_engine_driver(config(&path), driver).await.unwrap();
-    let created = simulator.game_service().create_game(setup()).await.unwrap();
+    let created = simulator.game_service().create_game(resume_setup()).await.unwrap();
     let pending = wait_for_pending(&created.game.seat(&created.seat_tokens[0]).unwrap()).await;
 
     let status = simulator.game_service().resume_game(created.metadata.game_id).await.unwrap();
@@ -484,7 +313,7 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
         },
     ]));
     let first = Simulator::with_engine_driver(config(&path), finished_driver).await.unwrap();
-    let finished = first.game_service().create_game(setup()).await.unwrap();
+    let finished = first.game_service().create_game(resume_setup()).await.unwrap();
     let pending = wait_for_pending(&finished.game.seat(&finished.seat_tokens[0]).unwrap()).await;
     finished
         .game
@@ -504,17 +333,17 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
     .await
     .unwrap();
     let finished_id = finished.metadata.game_id;
-    assert!(matches!(
-        second.game_service().resume_game(finished_id).await,
-        Err(GameError::Core(CoreError::GameNotResumable(id))) if id == finished_id
-    ));
+    match second.game_service().resume_game(finished_id).await {
+        Err(GameError::Core(CoreError::GameNotResumable(id))) if id == finished_id => {}
+        other => panic!("expected finished game to be non-resumable, got {other:?}"),
+    }
     let metadata: GameMetadata = second.game_service().game_metadata(finished_id).await.unwrap();
     assert_eq!(metadata.status, GameStatus::Finished);
     let unknown = agent_knights_core::GameId::new();
-    assert!(matches!(
-        second.game_service().resume_game(unknown).await,
-        Err(GameError::Core(CoreError::GameNotFound(id))) if id == unknown
-    ));
+    match second.game_service().resume_game(unknown).await {
+        Err(GameError::Core(CoreError::GameNotFound(id))) if id == unknown => {}
+        other => panic!("expected unknown game to be not found, got {other:?}"),
+    }
     second.shutdown();
     drop(second);
 
@@ -537,7 +366,7 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
         },
     ]));
     let third = Simulator::with_engine_driver(config(&path), divergent_driver).await.unwrap();
-    let broken = third.game_service().create_game(setup()).await.unwrap();
+    let broken = third.game_service().create_game(resume_setup()).await.unwrap();
     let pending = wait_for_pending(&broken.game.seat(&broken.seat_tokens[0]).unwrap()).await;
     broken
         .game
@@ -574,10 +403,11 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
     let failed_status = fourth.game_service().resume_status(broken_id).await.unwrap();
     assert_eq!(failed_status.state, ResumeState::Failed);
     assert_eq!(failed_status.phase, ResumePhase::Failed);
-    assert!(matches!(
-        fourth.game_service().game(broken_id),
-        Err(GameError::Core(CoreError::GameNotFound(_)))
-    ));
+    match fourth.game_service().game(broken_id) {
+        Err(GameError::Core(CoreError::GameNotFound(id))) if id == broken_id => {}
+        Err(other) => panic!("expected game not found, got {other:?}"),
+        Ok(_) => panic!("failed replay should not leave a live game"),
+    }
     let persisted = fourth.game_service().game_metadata(broken_id).await.unwrap();
     assert_eq!(persisted.status, GameStatus::Aborted);
     assert!(
@@ -640,7 +470,7 @@ async fn resume_recovers_legacy_aborted_action_and_trims_post_abort_journal() {
     store
         .save_game(&GameRecord {
             metadata: metadata.clone(),
-            setup: setup(),
+            setup: resume_setup(),
         })
         .await
         .unwrap();
@@ -727,5 +557,234 @@ async fn resume_recovers_legacy_aborted_action_and_trims_post_abort_journal() {
     let persisted = reopened.game_record(game_id).await.unwrap().unwrap();
     assert_eq!(persisted.metadata.status, GameStatus::Running);
     assert_eq!(persisted.metadata.error, None);
+    cleanup_db(&path);
+}
+
+struct GatedStore {
+    inner: Arc<SqliteStore>,
+    allow_metadata: tokio::sync::watch::Sender<bool>,
+    metadata_update_started: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait]
+impl GameStore for GatedStore {
+    async fn save_game(&self, record: &GameRecord) -> Result<(), CoreError> { self.inner.save_game(record).await }
+
+    async fn update_game_metadata(&self, metadata: &GameMetadata) -> Result<(), CoreError> {
+        self.metadata_update_started.notify_one();
+        let mut receiver = self.allow_metadata.subscribe();
+        while !*receiver.borrow() {
+            if receiver.changed().await.is_err() {
+                break;
+            }
+        }
+        self.inner.update_game_metadata(metadata).await
+    }
+
+    async fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError> {
+        self.inner.append_game_action(action).await
+    }
+
+    async fn game_actions(&self, game_id: agent_knights_core::GameId) -> Result<Vec<CommittedGameAction>, CoreError> {
+        self.inner.game_actions(game_id).await
+    }
+
+    async fn remove_game_action(&self, game_id: agent_knights_core::GameId, action_id: GameActionId) -> Result<(), CoreError> {
+        self.inner.remove_game_action(game_id, action_id).await
+    }
+
+    async fn game_record(&self, game_id: agent_knights_core::GameId) -> Result<Option<GameRecord>, CoreError> {
+        self.inner.game_record(game_id).await
+    }
+
+    async fn games_page(&self, page: ListGamesRequest) -> Result<GameListPage, CoreError> { self.inner.games_page(page).await }
+}
+
+#[async_trait]
+impl MessageStore for GatedStore {
+    async fn append_message(&self, message: &GameMessage) -> Result<(), CoreError> { self.inner.append_message(message).await }
+
+    async fn messages_for_game(&self, game_id: agent_knights_core::GameId) -> Result<Vec<GameMessage>, CoreError> {
+        self.inner.messages_for_game(game_id).await
+    }
+
+    async fn message_page(
+        &self,
+        game_id: agent_knights_core::GameId,
+        page: MessagePageRequest,
+    ) -> Result<MessagePage, CoreError> {
+        self.inner.message_page(game_id, page).await
+    }
+}
+
+#[async_trait]
+impl GameTimeline for GatedStore {
+    async fn append(&self, game_id: agent_knights_core::GameId, event: NewHistoryEvent) -> Result<HistoryEvent, CoreError> {
+        self.inner.append(game_id, event).await
+    }
+
+    async fn history_page(
+        &self,
+        game_id: agent_knights_core::GameId,
+        page: &HistoryPageRequest,
+        role: ViewerRole,
+        viewer_seat: Option<SeatId>,
+    ) -> Result<HistoryPage, CoreError> {
+        self.inner.history_page(game_id, page, role, viewer_seat).await
+    }
+
+    async fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
+        self.inner.thoughts_page(scope, page).await
+    }
+
+    async fn latest_thoughts(&self, scope: SeatScope, limit: usize) -> Result<Vec<Thought>, CoreError> {
+        self.inner.latest_thoughts(scope, limit).await
+    }
+
+    async fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError> {
+        self.inner.latest_thought_id(scope).await
+    }
+
+    async fn remove_events_after(
+        &self,
+        game_id: agent_knights_core::GameId,
+        cutoff: chrono::DateTime<chrono::Utc>,
+    ) -> Result<usize, CoreError> {
+        self.inner.remove_events_after(game_id, cutoff).await
+    }
+}
+
+#[async_trait]
+impl ThoughtStore for GatedStore {
+    async fn append_thought(&self, thought: &Thought) -> Result<(), CoreError> { self.inner.append_thought(thought).await }
+
+    async fn thought_page(&self, scope: SeatScope, page: ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
+        self.inner.thought_page(scope, page).await
+    }
+}
+
+#[tokio::test]
+async fn resume_job_does_not_publish_game_until_replay_is_ready() {
+    let path = temp_db_path("resume-race");
+    let game_id = agent_knights_core::GameId::new();
+    let seat = SeatId::from_index(0);
+    let other = SeatId::from_index(1);
+    let now = chrono::Utc::now();
+    let recorded_action = boolean_action(seat);
+    let metadata = GameMetadata {
+        game_id,
+        status: GameStatus::Running,
+        round: 0,
+        turn: 0,
+        phase: String::new(),
+        step: None,
+        active_seat: None,
+        priority_seat: None,
+        pending_seat: None,
+        seats: vec![
+            SeatMetadata {
+                seat,
+                player_name: "Alice".to_owned(),
+                deck_name: "Hounds".to_owned(),
+                commanders: vec!["Isamaru, Hound of Konda".to_owned()],
+            },
+            SeatMetadata {
+                seat: other,
+                player_name: "Bob".to_owned(),
+                deck_name: "Hounds".to_owned(),
+                commanders: vec!["Isamaru, Hound of Konda".to_owned()],
+            },
+        ],
+        outcome: None,
+        error: None,
+        created_at: now,
+        updated_at: now,
+    };
+    let sqlite = Arc::new(SqliteStore::open(&path).unwrap());
+    sqlite
+        .save_game(&GameRecord {
+            metadata,
+            setup: resume_setup(),
+        })
+        .await
+        .unwrap();
+    sqlite
+        .append_game_action(&CommittedGameAction {
+            game_id,
+            action_id: recorded_action.action_id,
+            seat,
+            payload: GameActionPayload::Boolean(true),
+            committed_at: now,
+            simulator_revision: None,
+            priority_prompt_policy: None,
+        })
+        .await
+        .unwrap();
+
+    let (allow_metadata, _) = tokio::sync::watch::channel(false);
+    let metadata_update_started = Arc::new(tokio::sync::Notify::new());
+    let gated = Arc::new(GatedStore {
+        inner: sqlite,
+        allow_metadata: allow_metadata.clone(),
+        metadata_update_started: metadata_update_started.clone(),
+    });
+    let game_store: Arc<dyn GameStore> = gated.clone();
+    let message_store: Arc<dyn MessageStore> = gated.clone();
+    let timeline: Arc<dyn GameTimeline> = gated.clone();
+    let driver: Arc<dyn EngineDriver> = Arc::new(FakeEngineDriver::new(vec![
+        FakeEngineStep::Decision {
+            action: recorded_action,
+            snapshot: Some(snapshot_with_hands(2)),
+        },
+        FakeEngineStep::Decision {
+            action: priority_action(other),
+            snapshot: Some(snapshot_with_hands(2)),
+        },
+    ]));
+    let service = GameService::new(GameServiceConfig {
+        token_signer: TokenSigner::new(token_config("resume-secret")),
+        catalog: Arc::new(CardCatalog::new(fixture_path())),
+        importer: DeckImporter::new("agent-knights-tests").unwrap(),
+        engine_driver: driver,
+        timeline,
+        game_store: Some(game_store),
+        message_store: Some(message_store),
+        default_max_turns: 5,
+        default_message_timeout: Duration::seconds(30),
+        default_action_timeout: Duration::seconds(120),
+    });
+
+    let entered = metadata_update_started.notified();
+    let status = service.resume_game(game_id).await.unwrap();
+    assert_eq!(status.state, ResumeState::Resuming);
+    tokio::time::timeout(StdDuration::from_secs(2), entered)
+        .await
+        .expect("replay never reached the metadata persist gate");
+
+    assert_eq!(service.resume_status(game_id).await.unwrap().state, ResumeState::Resuming);
+    match service.game(game_id) {
+        Err(GameError::Core(CoreError::GameNotFound(id))) if id == game_id => {}
+        Err(other) => panic!("expected game not found, got {other:?}"),
+        Ok(_) => panic!("game must not be live before replay readiness"),
+    }
+    let still_resuming = service.resume_game(game_id).await.unwrap();
+    assert_eq!(still_resuming.state, ResumeState::Resuming);
+
+    allow_metadata.send(true).unwrap();
+    let deadline = Instant::now() + StdDuration::from_secs(2);
+    let ready = loop {
+        let status = service.resume_status(game_id).await.unwrap();
+        match status.state {
+            ResumeState::Ready => break status,
+            ResumeState::Failed => panic!("resume failed: {:?}", status.message),
+            ResumeState::Resuming => {}
+        }
+        assert!(Instant::now() < deadline, "resume did not become ready");
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    };
+    assert_eq!(ready.phase, ResumePhase::Ready);
+    assert!(service.game(game_id).is_ok());
+    assert_eq!(service.resume_game(game_id).await.unwrap().state, ResumeState::Ready);
+    service.shutdown();
     cleanup_db(&path);
 }

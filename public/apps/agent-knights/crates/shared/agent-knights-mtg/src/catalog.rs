@@ -128,10 +128,16 @@ impl CardCatalog {
         Ok(())
     }
 
-    pub fn definition(&self, name: &str) -> Option<CardDefinition> {
+    pub fn definition(&self, name: &str) -> Option<CardDefinition> { self.with_card(name, |definition, _| definition.clone()) }
+
+    /// Borrow a loaded card definition and its copy limit without cloning the
+    /// whole compiled definition.
+    pub fn with_card<R>(&self, name: &str, f: impl FnOnce(&CardDefinition, CopyLimit) -> R) -> Option<R> {
         let state = self.state.read().ok()?;
         let canonical = state.aliases.get(&lookup_key(name))?;
-        state.registry.get(canonical).cloned()
+        let definition = state.registry.get(canonical)?;
+        let copy_limit = state.copy_limits.get(canonical).copied().unwrap_or(CopyLimit::Singleton);
+        Some(f(definition, copy_limit))
     }
 
     /// Maximum legal copies for `name`; unknown names default to singleton.
@@ -451,36 +457,65 @@ fn copy_limit_for_card(card: &Value) -> CopyLimit {
 }
 
 fn parse_count_word(raw: &str) -> Option<u32> {
-    let token = raw.split_whitespace().next()?.trim_matches(|ch: char| !ch.is_alphanumeric());
-    if let Ok(value) = token.parse::<u32>() {
+    let mut total = 0u32;
+    let mut saw_number = false;
+    'tokens: for raw_token in raw.split_whitespace() {
+        let token = raw_token.trim_matches(|ch: char| !ch.is_alphanumeric() && ch != '-');
+        if token.is_empty() {
+            continue;
+        }
+        for part in token.split('-').filter(|part| !part.is_empty()) {
+            let Some(value) = parse_count_component(part) else {
+                break 'tokens;
+            };
+            saw_number = true;
+            if value == 100 {
+                total = total.max(1).saturating_mul(100);
+            } else {
+                total = total.saturating_add(value);
+            }
+        }
+    }
+    saw_number.then_some(total)
+}
+
+fn parse_count_component(part: &str) -> Option<u32> {
+    if let Ok(value) = part.parse::<u32>() {
         return Some(value);
     }
-    const WORDS: [&str; 20] = [
-        "one",
-        "two",
-        "three",
-        "four",
-        "five",
-        "six",
-        "seven",
-        "eight",
-        "nine",
-        "ten",
-        "eleven",
-        "twelve",
-        "thirteen",
-        "fourteen",
-        "fifteen",
-        "sixteen",
-        "seventeen",
-        "eighteen",
-        "nineteen",
-        "twenty",
-    ];
-    WORDS
-        .iter()
-        .position(|word| *word == token)
-        .and_then(|index| u32::try_from(index + 1).ok())
+    let value = match part.to_ascii_lowercase().as_str() {
+        "zero" => 0,
+        "one" => 1,
+        "two" => 2,
+        "three" => 3,
+        "four" => 4,
+        "five" => 5,
+        "six" => 6,
+        "seven" => 7,
+        "eight" => 8,
+        "nine" => 9,
+        "ten" => 10,
+        "eleven" => 11,
+        "twelve" => 12,
+        "thirteen" => 13,
+        "fourteen" => 14,
+        "fifteen" => 15,
+        "sixteen" => 16,
+        "seventeen" => 17,
+        "eighteen" => 18,
+        "nineteen" => 19,
+        "twenty" => 20,
+        "thirty" => 30,
+        "forty" => 40,
+        "fifty" => 50,
+        "sixty" => 60,
+        "seventy" => 70,
+        "eighty" => 80,
+        "ninety" => 90,
+        "hundred" => 100,
+        _ => return None,
+    };
+    Some(value)
 }
 
 fn lookup_key(name: &str) -> String { normalize_lookup_name(name.trim()).to_lowercase() }

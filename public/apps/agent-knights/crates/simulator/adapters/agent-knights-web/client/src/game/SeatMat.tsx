@@ -11,7 +11,13 @@ import { type PileKind, ZonePile } from '../components/ZonePile'
 import type { TalkBubble } from '../hooks/useTalkBubbles'
 import type { ThoughtBubble } from '../hooks/useThoughts'
 import { CardStackTile } from './CardStackTile'
-import { formatClock, groupBoard, phaseLabel, roundTurnLabel } from './game-format'
+import {
+  formatClock,
+  groupBoard,
+  phaseLabel,
+  playerDisplayName,
+  roundTurnLabel,
+} from './game-format'
 
 interface SeatMatProps {
   seat: number
@@ -26,13 +32,8 @@ interface SeatMatProps {
   talkBubble: TalkBubble | undefined
   players: PublicPlayerState[]
   onOpenThoughts: (seat: number) => void
-  onOpenCard: (card: GameObjectView, count?: number, attachments?: GameObjectView[]) => void
-  onOpenZone: (
-    seat: number,
-    kind: PileKind | 'hand',
-    cards: GameObjectView[],
-    title: string,
-  ) => void
+  onOpenCard: (card: GameObjectView, count?: number) => void
+  onOpenZone: (seat: number, kind: PileKind | 'hand') => void
   onOpenTalk: () => void
   onBubblePause: (seat: number, paused: boolean) => void
   onTalkBubblePause: (seat: number, paused: boolean) => void
@@ -69,8 +70,7 @@ export const SeatMat = ({
   const talkVisible = !thoughtVisible && talkBubble?.visible === true
   const handState: 'cards' | 'hidden' | 'empty' =
     hand.length > 0 ? 'cards' : hidden === undefined && player.hand_size > 0 ? 'hidden' : 'empty'
-  const openCommandZone = () =>
-    onOpenZone(seat, 'command', player.command_zone, `${player.player_name} · Command zone`)
+  const openCommandZone = () => onOpenZone(seat, 'command')
 
   return (
     <section
@@ -79,26 +79,18 @@ export const SeatMat = ({
       style={{ '--accent': seatColorVar(seat) } as CSSProperties}
     >
       <div className="mat-rail">
-        <ZonePile
-          count={libraryCount}
-          kind="library"
-          onOpen={() =>
-            onOpenZone(seat, 'library', library, `${player.player_name} · Library (top to bottom)`)
-          }
-        />
+        <ZonePile count={libraryCount} kind="library" onOpen={() => onOpenZone(seat, 'library')} />
         <ZonePile
           cards={player.graveyard}
           count={player.graveyard.length}
           kind="graveyard"
-          onOpen={() =>
-            onOpenZone(seat, 'graveyard', player.graveyard, `${player.player_name} · Graveyard`)
-          }
+          onOpen={() => onOpenZone(seat, 'graveyard')}
         />
         <ZonePile
           cards={player.exile}
           count={player.exile.length}
           kind="exile"
-          onOpen={() => onOpenZone(seat, 'exile', player.exile, `${player.player_name} · Exile`)}
+          onOpen={() => onOpenZone(seat, 'exile')}
         />
       </div>
 
@@ -143,9 +135,7 @@ export const SeatMat = ({
             {player.commander_damage
               .filter(damage => damage.damage > 0)
               .map(damage => {
-                const fromName =
-                  players.find(candidate => candidate.seat === damage.from_seat)?.player_name ??
-                  `seat ${damage.from_seat}`
+                const fromName = playerDisplayName(players, damage.from_seat)
                 return (
                   <Tooltip
                     multiline
@@ -174,6 +164,7 @@ export const SeatMat = ({
               <button
                 aria-hidden={!thoughtVisible}
                 className={`thought${thoughtVisible ? ' visible' : ''}`}
+                inert={!thoughtVisible}
                 tabIndex={thoughtVisible ? 0 : -1}
                 type="button"
                 onBlur={() => onBubblePause(seat, false)}
@@ -195,6 +186,7 @@ export const SeatMat = ({
               <button
                 aria-hidden={!talkVisible}
                 className={`speech-bubble${talkVisible ? ' visible' : ''}`}
+                inert={!talkVisible}
                 tabIndex={talkVisible ? 0 : -1}
                 type="button"
                 onBlur={() => onTalkBubblePause(seat, false)}
@@ -228,9 +220,7 @@ export const SeatMat = ({
                   attachments={attachments}
                   card={group.card}
                   key={`${group.card.object_id}-${index}`}
-                  onOpen={(card, count, attachmentCards) =>
-                    onOpenCard(card, count, attachmentCards)
-                  }
+                  onOpen={onOpenCard}
                 />
               ) : (
                 <CardTile
@@ -254,9 +244,7 @@ export const SeatMat = ({
                     attachments={attachments}
                     card={group.card}
                     key={`${group.card.object_id}-${index}`}
-                    onOpen={(card, count, attachmentCards) =>
-                      onOpenCard(card, count, attachmentCards)
-                    }
+                    onOpen={onOpenCard}
                   />
                 ) : (
                   <CardTile

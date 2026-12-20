@@ -689,11 +689,10 @@ async fn ironsmith_rejects_invalid_attacker_declaration_and_accepts_correction()
         "test should have reached the declare attackers decision"
     );
     assert_eq!(rejections.len(), 1);
-    assert!(
-        matches!(rejections[0], ActionRejection::InvalidAttackers { .. }),
-        "expected a typed invalid-attackers rejection, got {:?}",
-        rejections[0]
-    );
+    match &rejections[0] {
+        ActionRejection::InvalidAttackers { .. } => {}
+        other => panic!("expected a typed invalid-attackers rejection, got {other:?}"),
+    }
 }
 
 fn event_name(event: &Option<EngineEvent>) -> &'static str {
@@ -817,10 +816,10 @@ async fn ironsmith_replay_reproduces_finished_game_and_rejects_unused_actions() 
     })
     .await
     .expect("replay failure timed out");
-    assert!(
-        matches!(failure, MtgError::ReplayUnusedActions { remaining: 1 }),
-        "expected unused action error, got {failure:?}"
-    );
+    match failure {
+        MtgError::ReplayUnusedActions { remaining: 1 } => {}
+        other => panic!("expected unused action error, got {other:?}"),
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -909,10 +908,40 @@ async fn ironsmith_replay_reproduces_pending_decision_and_detects_seat_divergenc
     })
     .await
     .expect("divergence timed out");
-    assert!(
-        matches!(failure, MtgError::ReplayDivergence { index: 0, .. }),
-        "expected seat divergence, got {failure:?}"
-    );
+    match failure {
+        MtgError::ReplayDivergence { index: 0, .. } => {}
+        other => panic!("expected seat divergence, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ironsmith_shutdown_does_not_hang_on_a_pending_decision() {
+    let catalog = Arc::new(CardCatalog::new(fixture_path()));
+    let mut setup = plains_engine_setup(&catalog);
+    setup.max_turns = 1;
+    let driver = IronsmithEngine::new(catalog);
+    let mut session = driver.spawn(setup).unwrap();
+    let request = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match session.next_event().await {
+                Some(EngineEvent::Decision(request)) => return request,
+                Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. } | EngineEvent::ReplayProgress { .. }) => {}
+                Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
+                Some(EngineEvent::Finished { .. }) => panic!("game finished before the decision"),
+                Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
+                None => panic!("engine closed before presenting a decision"),
+            }
+        }
+    })
+    .await
+    .expect("engine never presented a decision");
+
+    let shutdown = tokio::task::spawn_blocking(move || session.shutdown());
+    tokio::time::timeout(Duration::from_secs(2), shutdown)
+        .await
+        .expect("engine shutdown hung while a decision was pending")
+        .expect("shutdown task panicked");
+    drop(request);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

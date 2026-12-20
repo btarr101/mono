@@ -336,9 +336,11 @@ impl From<&GameSetup> for GameSetupDto {
     }
 }
 
-impl From<GameSetupDto> for GameSetup {
-    fn from(setup: GameSetupDto) -> Self {
-        Self {
+impl TryFrom<GameSetupDto> for GameSetup {
+    type Error = CoreError;
+
+    fn try_from(setup: GameSetupDto) -> Result<Self, Self::Error> {
+        let setup = Self {
             decks: setup.decks,
             deck_names: setup.deck_names,
             player_names: setup.player_names,
@@ -356,7 +358,9 @@ impl From<GameSetupDto> for GameSetup {
                 .simulator_revision_segments
                 .map(|segments| segments.into_iter().map(SimulatorRevisionSegment::from).collect()),
             lazy_priority_seats: setup.lazy_priority_seats,
-        }
+        };
+        setup.revision_provenance()?;
+        Ok(setup)
     }
 }
 
@@ -956,13 +960,17 @@ mod tests {
         };
         let setup_json = serde_json::to_string(&GameSetupDto::from(&setup)).unwrap();
         let setup_dto: GameSetupDto = serde_json::from_str(&setup_json).unwrap();
-        assert_eq!(GameSetup::from(setup_dto), setup);
+        assert_eq!(GameSetup::try_from(setup_dto).unwrap(), setup);
 
         let legacy_dto: GameSetupDto = serde_json::from_str(r#"{"decks":["1 Isamaru, Hound of Konda"]}"#).unwrap();
         assert_eq!(legacy_dto.priority_prompt_policy, None);
-        let legacy_setup = GameSetup::from(legacy_dto);
+        let legacy_setup = GameSetup::try_from(legacy_dto).unwrap();
         assert_eq!(legacy_setup.resolved_priority_prompt_policy(), PriorityPromptPolicy::Legacy);
         assert_eq!(legacy_setup.resolved_simulator_revision(), SimulatorRevision::LegacyV1);
+
+        let partial_dto: GameSetupDto =
+            serde_json::from_str(r#"{"decks":["1 Isamaru, Hound of Konda"],"simulator_revision":"pacing_v1"}"#).unwrap();
+        assert!(GameSetup::try_from(partial_dto).is_err());
 
         for payload in [
             HistoryPayload::Game(GameHistoryEvent {

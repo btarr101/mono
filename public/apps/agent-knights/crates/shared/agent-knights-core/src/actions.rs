@@ -12,6 +12,31 @@ use crate::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorConstraint {
+    Any,
+    SameColor,
+    DistinctColors,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TextRule {
+    Any,
+    KnownNames(Vec<String>),
+}
+
+impl TextRule {
+    pub fn allows(&self, text: &str) -> bool {
+        match self {
+            TextRule::Any => true,
+            TextRule::KnownNames(names) => {
+                let trimmed = text.trim();
+                names.iter().any(|name| name.eq_ignore_ascii_case(trimmed))
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameActionKind {
     Priority,
     Boolean,
@@ -53,8 +78,7 @@ pub enum GameActionChoices {
         description: String,
         placeholder: Option<String>,
         initial_value: Option<String>,
-        require_known_value: bool,
-        allowed_names: Option<Vec<String>>,
+        rule: TextRule,
         source: Option<String>,
     },
     Objects {
@@ -95,8 +119,7 @@ pub enum GameActionChoices {
         description: String,
         source: Option<String>,
         count: u32,
-        same_color: bool,
-        distinct_colors: bool,
+        constraint: ColorConstraint,
         available_colors: Vec<String>,
     },
     Counters {
@@ -223,18 +246,15 @@ impl From<AcceptedGameAction> for GameActionPayload {
 pub struct PendingGameAction {
     pub action_id: GameActionId,
     pub seat: SeatId,
-    pub prompt: Option<String>,
     pub expires_at: Option<DateTime<Utc>>,
     pub choices: GameActionChoices,
 }
 
 impl PendingGameAction {
     pub fn new(action_id: GameActionId, seat: SeatId, choices: GameActionChoices) -> Self {
-        let prompt = choices.prompt().map(str::to_string);
         Self {
             action_id,
             seat,
-            prompt,
             expires_at: None,
             choices,
         }
@@ -244,6 +264,8 @@ impl PendingGameAction {
         self.expires_at = Some(expires_at);
         self
     }
+
+    pub fn prompt(&self) -> Option<&str> { self.choices.prompt() }
 
     pub fn kind(&self) -> GameActionKind { self.choices.kind() }
 
@@ -258,14 +280,14 @@ impl PendingGameAction {
     fn check_submission(&self, payload: &GameActionPayload) -> Result<(), String> {
         match (&self.choices, payload) {
             (GameActionChoices::Priority { actions }, GameActionPayload::Priority { action_index }) => {
-                if *action_index < actions.len() {
+                if actions.iter().any(|action| action.index == *action_index) {
                     Ok(())
                 } else {
-                    Err(format!("priority action index {action_index} is out of range"))
+                    Err(format!("priority action index {action_index} is not offered"))
                 }
             }
             (GameActionChoices::Priority { actions }, GameActionPayload::PassUntil(_)) => {
-                if actions.iter().any(|action| action.kind == "pass_priority") {
+                if actions.iter().any(PriorityActionView::is_pass_priority) {
                     Ok(())
                 } else {
                     Err("pass_until requires pass_priority to be offered".to_owned())
@@ -285,22 +307,12 @@ impl PendingGameAction {
                     Ok(())
                 }
             }
-            (
-                GameActionChoices::Text {
-                    require_known_value,
-                    allowed_names,
-                    ..
-                },
-                GameActionPayload::Text(text),
-            ) => {
-                if *require_known_value {
-                    if let Some(allowed) = allowed_names {
-                        if !allowed.iter().any(|name| name.eq_ignore_ascii_case(text.trim())) {
-                            return Err(format!("'{text}' is not one of the allowed values"));
-                        }
-                    }
+            (GameActionChoices::Text { rule, .. }, GameActionPayload::Text(text)) => {
+                if rule.allows(text) {
+                    Ok(())
+                } else {
+                    Err(format!("'{text}' is not one of the allowed values"))
                 }
-                Ok(())
             }
             (
                 GameActionChoices::Objects {
@@ -461,8 +473,7 @@ impl PendingGameAction {
             (
                 GameActionChoices::Colors {
                     count,
-                    same_color,
-                    distinct_colors,
+                    constraint,
                     available_colors,
                     ..
                 },
@@ -471,24 +482,28 @@ impl PendingGameAction {
                 if colors.len() as u32 != *count {
                     return Err(format!("select {count} color(s), got {}", colors.len()));
                 }
+                let available: BTreeSet<String> = available_colors.iter().map(|color| normalize_color(color)).collect();
                 let mut normalized = Vec::with_capacity(colors.len());
                 for color in colors {
                     let name = normalize_color(color);
-                    if !available_colors
-                        .iter()
-                        .any(|available| available.eq_ignore_ascii_case(&name) || normalize_color(available) == name)
-                    {
+                    if !available.contains(&name) {
                         return Err(format!("color '{color}' is not available"));
                     }
                     normalized.push(name);
                 }
-                if *same_color && normalized.iter().any(|color| color != &normalized[0]) {
-                    return Err("all selected colors must be the same".to_owned());
-                }
-                if *distinct_colors && available_colors.len() >= normalized.len() {
-                    let unique = normalized.iter().collect::<BTreeSet<_>>();
-                    if unique.len() != normalized.len() {
-                        return Err("selected colors must be distinct".to_owned());
+                match constraint {
+                    ColorConstraint::Any => {}
+                    ColorConstraint::SameColor => {
+                        if normalized.windows(2).any(|pair| pair[0] != pair[1]) {
+                            return Err("all selected colors must be the same".to_owned());
+                        }
+                    }
+                    ColorConstraint::DistinctColors => {
+                        let required = normalized.len().min(available.len());
+                        let unique = normalized.iter().collect::<BTreeSet<_>>();
+                        if unique.len() != required {
+                            return Err("selected colors must be distinct when possible".to_owned());
+                        }
                     }
                 }
                 Ok(())
@@ -555,47 +570,7 @@ impl PendingGameAction {
                 Ok(())
             }
             (GameActionChoices::Targets { requirements, .. }, GameActionPayload::Targets(targets)) => {
-                for target in targets {
-                    let legal = requirements.iter().any(|requirement| {
-                        requirement
-                            .legal_targets
-                            .iter()
-                            .any(|view| target_input_matches(target, view))
-                            || requirement
-                                .legal_target_sets
-                                .iter()
-                                .any(|set| set.iter().any(|view| target_input_matches(target, view)))
-                    });
-                    if !legal {
-                        return Err("target is not legal for this choice".to_owned());
-                    }
-                }
-                let min_total: usize = requirements.iter().map(|requirement| requirement.min_targets).sum();
-                let max_total: Option<usize> = requirements
-                    .iter()
-                    .try_fold(0usize, |total, requirement| requirement.max_targets.map(|max| total + max));
-                if targets.len() < min_total {
-                    return Err(format!("select at least {min_total} target(s), got {}", targets.len()));
-                }
-                if let Some(max_total) = max_total {
-                    if targets.len() > max_total {
-                        return Err(format!("select at most {max_total} target(s), got {}", targets.len()));
-                    }
-                }
-                if let [requirement] = requirements.as_slice() {
-                    if !requirement.legal_target_sets.is_empty() {
-                        let matches_set = requirement.legal_target_sets.iter().any(|set| {
-                            set.len() == targets.len()
-                                && set
-                                    .iter()
-                                    .all(|view| targets.iter().any(|target| target_input_matches(target, view)))
-                        });
-                        if !matches_set {
-                            return Err("target selection does not match a legal target set".to_owned());
-                        }
-                    }
-                }
-                Ok(())
+                validate_target_selection(requirements, targets)
             }
             (
                 GameActionChoices::ManaPayment {
@@ -635,8 +610,9 @@ impl PendingGameAction {
             GameActionKind::Priority => match payload {
                 GameActionPayload::Priority { action_index } => match &self.choices {
                     GameActionChoices::Priority { actions } => actions
-                        .get(*action_index)
-                        .map(|action| action.kind != "pass_priority")
+                        .iter()
+                        .find(|action| action.index == *action_index)
+                        .map(|action| !action.is_pass_priority())
                         .unwrap_or(true),
                     _ => true,
                 },
@@ -668,7 +644,7 @@ impl PendingGameAction {
             GameActionChoices::Priority { actions } => {
                 let action_index = actions
                     .iter()
-                    .find(|action| action.kind == "pass_priority")
+                    .find(|action| action.is_pass_priority())
                     .or_else(|| actions.first())
                     .map(|action| action.index)
                     .unwrap_or(0);
@@ -676,24 +652,29 @@ impl PendingGameAction {
             }
             GameActionChoices::Boolean { .. } => GameActionPayload::Boolean(false),
             GameActionChoices::Number { min, .. } => GameActionPayload::Number(*min),
-            GameActionChoices::Text {
-                initial_value,
-                allowed_names,
-                ..
-            } => GameActionPayload::Text(
-                initial_value
-                    .clone()
-                    .or_else(|| allowed_names.as_ref().and_then(|names| names.first().cloned()))
-                    .unwrap_or_default(),
-            ),
-            GameActionChoices::Objects { candidates, min, .. } => GameActionPayload::Objects(
-                candidates
-                    .iter()
-                    .filter(|candidate| candidate.legal)
-                    .take(*min)
-                    .map(|candidate| candidate.object_id)
-                    .collect(),
-            ),
+            GameActionChoices::Text { initial_value, rule, .. } => {
+                let value = match rule {
+                    TextRule::Any => initial_value.clone().unwrap_or_default(),
+                    TextRule::KnownNames(names) => initial_value
+                        .clone()
+                        .filter(|value| rule.allows(value))
+                        .or_else(|| names.first().cloned())
+                        .unwrap_or_default(),
+                };
+                GameActionPayload::Text(value)
+            }
+            GameActionChoices::Objects { candidates, min, .. } => {
+                let mut seen = BTreeSet::new();
+                GameActionPayload::Objects(
+                    candidates
+                        .iter()
+                        .filter(|candidate| candidate.legal)
+                        .filter(|candidate| seen.insert(candidate.object_id))
+                        .take(*min)
+                        .map(|candidate| candidate.object_id)
+                        .collect(),
+                )
+            }
             GameActionChoices::Options { options, min, .. } => {
                 let mut indices = Vec::new();
                 for option in options {
@@ -755,23 +736,33 @@ impl PendingGameAction {
             }
             GameActionChoices::Colors {
                 count,
-                same_color,
-                distinct_colors,
+                constraint,
                 available_colors,
                 ..
             } => {
                 let count = *count as usize;
                 let mut colors = Vec::new();
                 if count > 0 && !available_colors.is_empty() {
-                    if *same_color {
-                        colors = vec![available_colors[0].clone(); count];
-                    } else if *distinct_colors {
-                        for index in 0..count {
-                            colors.push(available_colors.get(index).unwrap_or(&available_colors[0]).clone());
+                    match constraint {
+                        ColorConstraint::Any => {
+                            for index in 0..count {
+                                colors.push(available_colors[index % available_colors.len()].clone());
+                            }
                         }
-                    } else {
-                        for index in 0..count {
-                            colors.push(available_colors[index % available_colors.len()].clone());
+                        ColorConstraint::SameColor => colors = vec![available_colors[0].clone(); count],
+                        ColorConstraint::DistinctColors => {
+                            let mut seen = BTreeSet::new();
+                            for color in available_colors {
+                                if seen.insert(normalize_color(color)) {
+                                    colors.push(color.clone());
+                                    if colors.len() == count {
+                                        break;
+                                    }
+                                }
+                            }
+                            while colors.len() < count {
+                                colors.push(available_colors[0].clone());
+                            }
                         }
                     }
                 }
@@ -805,21 +796,7 @@ impl PendingGameAction {
             GameActionChoices::Targets { requirements, .. } => {
                 let mut targets = Vec::new();
                 for requirement in requirements {
-                    let picked: Vec<TargetView> = if let Some(set) = requirement.legal_target_sets.first() {
-                        set.clone()
-                    } else {
-                        requirement
-                            .legal_targets
-                            .iter()
-                            .take(requirement.min_targets)
-                            .cloned()
-                            .collect()
-                    };
-                    let picked = match requirement.max_targets {
-                        Some(max) => picked.into_iter().take(max).collect::<Vec<_>>(),
-                        None => picked,
-                    };
-                    targets.extend(picked.iter().map(target_input));
+                    targets.extend(default_targets_for_requirement(requirement));
                 }
                 GameActionPayload::Targets(targets)
             }
@@ -837,6 +814,81 @@ pub struct PriorityActionView {
     pub index: usize,
     pub kind: String,
     pub label: String,
+}
+
+impl PriorityActionView {
+    pub fn is_pass_priority(&self) -> bool { self.kind == "pass_priority" }
+
+    pub fn is_activate_mana_ability(&self) -> bool { self.kind == "activate_mana_ability" }
+
+    pub fn is_play_land(&self) -> bool {
+        match self.kind.as_str() {
+            "play_land" | "play_land_back_face" => true,
+            "pass_priority"
+            | "keep_opening_hand"
+            | "take_mulligan"
+            | "choose_pregame_teammate"
+            | "continue_pregame"
+            | "begin_game"
+            | "use_pregame_action"
+            | "cast_spell"
+            | "activate_ability"
+            | "activate_mana_ability"
+            | "turn_face_up"
+            | "special_action"
+            | "open_exiled_card_for_play"
+            | "cast_exiled_card_face_down"
+            | "shortcut_loop" => false,
+            _ => false,
+        }
+    }
+
+    pub fn is_cast_spell(&self) -> bool {
+        match self.kind.as_str() {
+            "cast_spell" | "cast_exiled_card_face_down" => true,
+            "pass_priority"
+            | "keep_opening_hand"
+            | "take_mulligan"
+            | "choose_pregame_teammate"
+            | "continue_pregame"
+            | "begin_game"
+            | "use_pregame_action"
+            | "activate_ability"
+            | "play_land"
+            | "play_land_back_face"
+            | "activate_mana_ability"
+            | "turn_face_up"
+            | "special_action"
+            | "open_exiled_card_for_play"
+            | "shortcut_loop" => false,
+            _ => false,
+        }
+    }
+
+    pub fn is_routine_priority_action(&self) -> bool { self.is_pass_priority() || self.is_activate_mana_ability() }
+
+    pub fn is_pregame_action(&self) -> bool {
+        match self.kind.as_str() {
+            "keep_opening_hand"
+            | "take_mulligan"
+            | "choose_pregame_teammate"
+            | "continue_pregame"
+            | "begin_game"
+            | "use_pregame_action" => true,
+            "pass_priority"
+            | "cast_spell"
+            | "activate_ability"
+            | "play_land"
+            | "play_land_back_face"
+            | "activate_mana_ability"
+            | "turn_face_up"
+            | "special_action"
+            | "open_exiled_card_for_play"
+            | "cast_exiled_card_face_down"
+            | "shortcut_loop" => false,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1004,18 +1056,6 @@ pub enum InvalidAttackersReason {
 
 impl ActionRejection {
     pub fn other(message: impl Into<String>) -> Self { ActionRejection::Other { message: message.into() } }
-
-    pub fn from_attackers_message(message: String) -> Self {
-        if message.contains("obeys fewer attack requirements") {
-            ActionRejection::InvalidAttackers {
-                reason: InvalidAttackersReason::AttackRequirementsUnderSatisfied,
-            }
-        } else {
-            ActionRejection::InvalidAttackers {
-                reason: InvalidAttackersReason::Other { message },
-            }
-        }
-    }
 }
 
 impl std::fmt::Display for ActionRejection {
@@ -1194,6 +1234,146 @@ pub struct SubmissionOutcome {
     pub seat: SeatId,
 }
 
+fn validate_target_selection(requirements: &[TargetRequirementView], targets: &[TargetInput]) -> Result<(), String> {
+    let extra_budget = requirements
+        .iter()
+        .map(|requirement| requirement.additional_target_budget)
+        .max()
+        .unwrap_or(0);
+    let mut counts = Vec::with_capacity(requirements.len());
+    if assign_target_counts(requirements, targets, 0, 0, 0, extra_budget, &mut counts) {
+        Ok(())
+    } else {
+        Err("target selection does not satisfy the targeting requirements".to_owned())
+    }
+}
+
+fn assign_target_counts(
+    requirements: &[TargetRequirementView],
+    targets: &[TargetInput],
+    index: usize,
+    cursor: usize,
+    used_extra: usize,
+    extra_budget: usize,
+    counts: &mut Vec<usize>,
+) -> bool {
+    if index == requirements.len() {
+        return cursor == targets.len();
+    }
+    let requirement = &requirements[index];
+    let remaining = targets.len().saturating_sub(cursor);
+    let future_min: usize = requirements[index + 1..].iter().map(|next| next.min_targets).sum();
+    let max_for_requirement = requirement.max_targets.unwrap_or(remaining).min(remaining);
+    if requirement.min_targets > max_for_requirement {
+        return false;
+    }
+    for count in (requirement.min_targets..=max_for_requirement).rev() {
+        if remaining.saturating_sub(count) < future_min {
+            continue;
+        }
+        let original_max = requirement
+            .max_targets
+            .map(|max| max.saturating_sub(requirement.additional_target_budget));
+        let extra = original_max.map_or(0, |max| count.saturating_sub(max));
+        if used_extra.saturating_add(extra) > extra_budget {
+            continue;
+        }
+        let slice = &targets[cursor..cursor + count];
+        if !target_slice_matches_requirement(requirement, slice) {
+            continue;
+        }
+        counts.push(count);
+        if assign_target_counts(
+            requirements,
+            targets,
+            index + 1,
+            cursor + count,
+            used_extra + extra,
+            extra_budget,
+            counts,
+        ) {
+            return true;
+        }
+        counts.pop();
+    }
+    false
+}
+
+fn target_slice_matches_requirement(requirement: &TargetRequirementView, slice: &[TargetInput]) -> bool {
+    if slice.len() < requirement.min_targets {
+        return false;
+    }
+    if let Some(max) = requirement.max_targets {
+        if slice.len() > max {
+            return false;
+        }
+    }
+    if slice
+        .iter()
+        .enumerate()
+        .any(|(index, target)| slice[..index].contains(target))
+    {
+        return false;
+    }
+    if !slice.iter().all(|target| requirement_allows_target(requirement, target)) {
+        return false;
+    }
+    if !requirement.legal_target_sets.is_empty() {
+        let matches_set = requirement.legal_target_sets.iter().any(|set| {
+            slice
+                .iter()
+                .all(|target| set.iter().any(|view| target_input_matches(target, view)))
+        });
+        if !matches_set {
+            return false;
+        }
+    }
+    true
+}
+
+fn requirement_allows_target(requirement: &TargetRequirementView, target: &TargetInput) -> bool {
+    if !requirement.legal_targets.is_empty() {
+        return requirement
+            .legal_targets
+            .iter()
+            .any(|view| target_input_matches(target, view));
+    }
+    requirement
+        .legal_target_sets
+        .iter()
+        .flatten()
+        .any(|view| target_input_matches(target, view))
+}
+
+fn default_targets_for_requirement(requirement: &TargetRequirementView) -> Vec<TargetInput> {
+    let max = requirement.max_targets;
+    let dedupe = |views: &[TargetView]| -> Vec<TargetInput> {
+        let mut picked: Vec<TargetInput> = Vec::new();
+        for view in views {
+            let input = target_input(view);
+            if requirement_allows_target(requirement, &input) && !picked.contains(&input) {
+                picked.push(input);
+            }
+        }
+        picked
+    };
+    if requirement.min_targets == 0 {
+        return Vec::new();
+    }
+    for set in &requirement.legal_target_sets {
+        let mut picked = dedupe(set);
+        if let Some(max) = max {
+            picked.truncate(max);
+        }
+        if picked.len() >= requirement.min_targets {
+            return picked;
+        }
+    }
+    let mut picked = dedupe(&requirement.legal_targets);
+    picked.truncate(requirement.min_targets.min(max.unwrap_or(usize::MAX)));
+    picked
+}
+
 fn target_input(view: &TargetView) -> TargetInput {
     match view {
         TargetView::Player { seat, .. } => TargetInput::Player { seat: *seat },
@@ -1365,7 +1545,7 @@ mod tests {
             GameActionChoices::Priority { actions: Vec::new() },
         );
         assert_eq!(priority.kind(), GameActionKind::Priority);
-        assert_eq!(priority.prompt, None);
+        assert_eq!(priority.prompt(), None);
 
         let attackers = PendingGameAction::new(
             GameActionId::new(),
@@ -1373,7 +1553,7 @@ mod tests {
             GameActionChoices::Attackers { options: Vec::new() },
         );
         assert_eq!(attackers.kind(), GameActionKind::Attackers);
-        assert_eq!(attackers.prompt.as_deref(), Some("Declare attackers"));
+        assert_eq!(attackers.prompt(), Some("Declare attackers"));
     }
 
     #[test]
@@ -1617,6 +1797,247 @@ mod tests {
         let payload = objects.default_submission();
         assert_eq!(payload, GameActionPayload::Objects(vec![GameObjectId::from_raw(1)]));
         assert!(objects.parse_submission(payload).is_ok());
+    }
+
+    #[test]
+    fn priority_submission_matches_offered_indices_not_positions() {
+        let priority = PendingGameAction::new(
+            GameActionId::new(),
+            SeatId::from_index(0),
+            GameActionChoices::Priority {
+                actions: vec![PriorityActionView {
+                    index: 5,
+                    kind: "pass_priority".to_owned(),
+                    label: "Pass".to_owned(),
+                }],
+            },
+        );
+        assert!(
+            priority
+                .parse_submission(GameActionPayload::Priority { action_index: 0 })
+                .is_err()
+        );
+        assert!(
+            priority
+                .parse_submission(GameActionPayload::Priority { action_index: 5 })
+                .is_ok()
+        );
+        assert_eq!(priority.default_submission(), GameActionPayload::Priority { action_index: 5 });
+    }
+
+    #[test]
+    fn priority_action_predicates_cover_routine_and_pregame_actions() {
+        let action = |kind: &str| PriorityActionView {
+            index: 0,
+            kind: kind.to_owned(),
+            label: String::new(),
+        };
+        assert!(action("pass_priority").is_pass_priority());
+        assert!(action("pass_priority").is_routine_priority_action());
+        assert!(action("activate_mana_ability").is_routine_priority_action());
+        assert!(!action("cast_spell").is_routine_priority_action());
+        assert!(action("keep_opening_hand").is_pregame_action());
+        assert!(!action("pass_priority").is_pregame_action());
+    }
+
+    #[test]
+    fn text_rule_rejects_unknown_names_and_empty_known_sets() {
+        let choices = |rule: TextRule| GameActionChoices::Text {
+            description: "Name a card".to_owned(),
+            placeholder: None,
+            initial_value: Some("not allowed".to_owned()),
+            rule,
+            source: None,
+        };
+
+        let known = PendingGameAction::new(
+            GameActionId::new(),
+            SeatId::from_index(0),
+            choices(TextRule::KnownNames(vec!["Sol Ring".to_owned()])),
+        );
+        assert!(known.parse_submission(GameActionPayload::Text("Sol Ring".to_owned())).is_ok());
+        assert!(
+            known
+                .parse_submission(GameActionPayload::Text("not allowed".to_owned()))
+                .is_err()
+        );
+        assert_eq!(known.default_submission(), GameActionPayload::Text("Sol Ring".to_owned()));
+        assert!(known.parse_submission(known.default_submission()).is_ok());
+
+        let empty = PendingGameAction::new(
+            GameActionId::new(),
+            SeatId::from_index(0),
+            choices(TextRule::KnownNames(Vec::new())),
+        );
+        assert!(
+            empty
+                .parse_submission(GameActionPayload::Text("anything".to_owned()))
+                .is_err()
+        );
+
+        let any = PendingGameAction::new(GameActionId::new(), SeatId::from_index(0), choices(TextRule::Any));
+        assert!(any.parse_submission(GameActionPayload::Text("anything".to_owned())).is_ok());
+    }
+
+    #[test]
+    fn color_constraint_validation_and_default_submission_agree() {
+        let action = |constraint: ColorConstraint, count: u32, available_colors: Vec<&str>| {
+            PendingGameAction::new(
+                GameActionId::new(),
+                SeatId::from_index(0),
+                GameActionChoices::Colors {
+                    description: "Choose colors".to_owned(),
+                    source: None,
+                    count,
+                    constraint,
+                    available_colors: available_colors.into_iter().map(str::to_owned).collect(),
+                },
+            )
+        };
+
+        let same = action(ColorConstraint::SameColor, 3, vec!["white", "blue"]);
+        assert!(
+            same.parse_submission(GameActionPayload::Colors(vec!["white".to_owned(); 3]))
+                .is_ok()
+        );
+        assert!(
+            same.parse_submission(GameActionPayload::Colors(vec![
+                "white".to_owned(),
+                "blue".to_owned(),
+                "white".to_owned()
+            ]))
+            .is_err()
+        );
+        let fallback = same.default_submission();
+        assert!(same.parse_submission(fallback).is_ok());
+
+        let distinct = action(ColorConstraint::DistinctColors, 2, vec!["white", "blue"]);
+        assert!(
+            distinct
+                .parse_submission(GameActionPayload::Colors(vec!["white".to_owned(), "blue".to_owned()]))
+                .is_ok()
+        );
+        assert!(
+            distinct
+                .parse_submission(GameActionPayload::Colors(vec!["white".to_owned(), "white".to_owned()]))
+                .is_err()
+        );
+        let fallback = distinct.default_submission();
+        assert!(distinct.parse_submission(fallback).is_ok());
+
+        let distinct_with_duplicates = action(ColorConstraint::DistinctColors, 2, vec!["white", "W", "blue"]);
+        let fallback = distinct_with_duplicates.default_submission();
+        assert_eq!(
+            fallback,
+            GameActionPayload::Colors(vec!["white".to_owned(), "blue".to_owned()])
+        );
+        assert!(distinct_with_duplicates.parse_submission(fallback).is_ok());
+
+        let impossible = action(ColorConstraint::DistinctColors, 3, vec!["white", "blue"]);
+        let fallback = impossible.default_submission();
+        assert_eq!(
+            fallback,
+            GameActionPayload::Colors(vec!["white".to_owned(), "blue".to_owned(), "white".to_owned()])
+        );
+        assert!(impossible.parse_submission(fallback).is_ok());
+    }
+
+    #[test]
+    fn targets_validate_each_requirement_uniqueness_and_budget() {
+        let requirement =
+            |min_targets: usize, max_targets: Option<usize>, legal: Vec<u64>, budget: usize| TargetRequirementView {
+                description: "target".to_owned(),
+                min_targets,
+                max_targets,
+                legal_targets: legal
+                    .into_iter()
+                    .map(|object_id| TargetView::Object {
+                        object_id: GameObjectId::from_raw(object_id),
+                        name: format!("object {object_id}"),
+                    })
+                    .collect(),
+                legal_target_sets: Vec::new(),
+                additional_target_budget: budget,
+            };
+        let target = |object_id: u64| TargetInput::Object {
+            object_id: GameObjectId::from_raw(object_id),
+        };
+        let action = |requirements: Vec<TargetRequirementView>| {
+            PendingGameAction::new(
+                GameActionId::new(),
+                SeatId::from_index(0),
+                GameActionChoices::Targets {
+                    context: "Choose targets".to_owned(),
+                    source: None,
+                    requirements,
+                },
+            )
+        };
+
+        let two_requirements = action(vec![
+            requirement(1, Some(1), vec![1, 2], 0),
+            requirement(1, Some(1), vec![2, 3], 0),
+        ]);
+        assert!(
+            two_requirements
+                .parse_submission(GameActionPayload::Targets(vec![target(1), target(3)]))
+                .is_ok()
+        );
+        assert!(
+            two_requirements
+                .parse_submission(GameActionPayload::Targets(vec![target(1), target(1)]))
+                .is_err()
+        );
+        assert!(
+            two_requirements
+                .parse_submission(GameActionPayload::Targets(vec![target(1)]))
+                .is_err()
+        );
+        assert!(
+            two_requirements
+                .parse_submission(GameActionPayload::Targets(vec![target(1), target(2), target(3)]))
+                .is_err()
+        );
+
+        let single_multi = action(vec![requirement(1, Some(2), vec![1, 2], 0)]);
+        assert!(
+            single_multi
+                .parse_submission(GameActionPayload::Targets(vec![target(1), target(1)]))
+                .is_err()
+        );
+        assert!(
+            single_multi
+                .parse_submission(GameActionPayload::Targets(vec![target(1), target(2)]))
+                .is_ok()
+        );
+
+        let budgeted = action(vec![
+            requirement(1, Some(2), vec![1, 2], 1),
+            requirement(1, Some(2), vec![3, 4], 1),
+        ]);
+        assert!(
+            budgeted
+                .parse_submission(GameActionPayload::Targets(vec![target(1), target(2), target(3), target(4)]))
+                .is_err()
+        );
+        let shared_budget = action(vec![
+            requirement(1, Some(3), vec![1, 2], 2),
+            requirement(1, Some(3), vec![3, 4], 2),
+        ]);
+        assert!(
+            shared_budget
+                .parse_submission(GameActionPayload::Targets(vec![target(1), target(2), target(3), target(4)]))
+                .is_ok()
+        );
+        let unbudgeted = action(vec![requirement(1, Some(1), vec![1, 2], 0)]);
+        assert!(
+            unbudgeted
+                .parse_submission(GameActionPayload::Targets(vec![target(1), target(2)]))
+                .is_err()
+        );
+
+        let fallback = two_requirements.default_submission();
+        assert!(two_requirements.parse_submission(fallback).is_ok());
     }
 
     #[test]

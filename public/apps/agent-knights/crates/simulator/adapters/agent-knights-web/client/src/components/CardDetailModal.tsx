@@ -1,7 +1,8 @@
 import { useState } from 'react'
 
+import { cardFaceIndex } from '../api/cards'
 import type { GameObjectView, PublicPlayerState } from '../api/types'
-import { counterSummary } from '../game/game-format'
+import { counterSummary, playerDisplayName } from '../game/game-format'
 import { useCardDetails } from '../hooks/useCards'
 import { CardArt } from './CardArt'
 import { GameSheet } from './GameSheet'
@@ -18,17 +19,12 @@ interface CardDetailModalProps {
 
 const AttachmentItem = ({ attachment }: { attachment: GameObjectView }) => {
   const query = useCardDetails(attachment.name)
-  const src = query.data?.image_uri_small ?? query.data?.image_uri_normal
   const effect = query.data?.oracle_text ?? query.data?.type_line ?? attachment.type_line
   return (
     <div className="ca-item">
-      {src ? (
-        <img alt={attachment.name} src={src} />
-      ) : (
-        <span className="zone-thumb" style={{ position: 'relative' }}>
-          <CardArt faceDown={attachment.face_down} name={attachment.name} />
-        </span>
-      )}
+      <span className="zone-thumb">
+        <CardArt faceDown={attachment.face_down} name={attachment.name} />
+      </span>
       <div>
         <div className="ca-name">{attachment.name}</div>
         {effect && (
@@ -53,10 +49,7 @@ export const CardDetailModal = ({
   const [faceChoice, setFaceChoice] = useState<number | null>(null)
   const details = query.data
   const faces = details?.card_faces ?? []
-  const defaultFaceIndex = Math.max(
-    0,
-    faces.findIndex(candidate => candidate.name === card.name),
-  )
+  const defaultFaceIndex = Math.max(0, cardFaceIndex(faces, card.name))
   const faceIndex = faceChoice ?? defaultFaceIndex
   const face = faces[faceIndex] ?? null
 
@@ -66,48 +59,48 @@ export const CardDetailModal = ({
   const oracleText = face?.oracle_text ?? details?.oracle_text ?? null
   const counters = counterSummary(card.counters)
 
-  const ownerName = players.find(player => player.seat === card.owner)?.player_name
-  const controllerName = players.find(player => player.seat === card.controller)?.player_name
+  const ownerName = playerDisplayName(players, card.owner)
+  const controllerName = playerDisplayName(players, card.controller)
 
-  const facts: string[] = []
+  const cardFacts: string[] = []
   if (card.power !== null && card.toughness !== null) {
-    facts.push(`${card.power}/${card.toughness}`)
+    cardFacts.push(`${card.power}/${card.toughness}`)
   }
   if (details?.power && details.toughness) {
     const base = `${details.power}/${details.toughness}`
     const current = `${card.power ?? details.power}/${card.toughness ?? details.toughness}`
-    if (base !== current) facts.push(`Base ${base}`)
+    if (base !== current) cardFacts.push(`Base ${base}`)
   }
-  if (count > 1) facts.push(`×${count} stack`)
-  if (card.tapped) facts.push('Tapped')
-  if (card.face_down) facts.push('Face-down')
-  if (card.is_commander) facts.push('Commander')
-  if (counters) facts.push(counters)
-  if (ownerName && ownerName !== controllerName) facts.push(`Owner ${ownerName}`)
-  if (controllerName) facts.push(`Controlled by ${controllerName}`)
+  if (count > 1) cardFacts.push(`×${count} stack`)
+  if (ownerName !== controllerName) cardFacts.push(`Owner ${ownerName}`)
+  cardFacts.push(`Controlled by ${controllerName}`)
   const attachedTo = card.attached_to
   if (attachedTo?.kind === 'player') {
-    const attachedPlayer =
-      players.find(player => player.seat === attachedTo.seat)?.player_name ??
-      `seat ${attachedTo.seat}`
-    facts.push(`Attached to ${attachedPlayer}`)
+    cardFacts.push(`Attached to ${playerDisplayName(players, attachedTo.seat)}`)
   } else if (attachedTo?.kind === 'object') {
-    facts.push(`Attached to object ${attachedTo.object_id}`)
+    cardFacts.push(`Attached to object ${attachedTo.object_id}`)
   }
+
+  const stateFacts: string[] = []
+  if (card.tapped) stateFacts.push('Tapped')
+  if (card.face_down) stateFacts.push('Face-down')
+  if (card.is_commander) stateFacts.push('Commander')
+  if (counters) stateFacts.push(counters)
 
   const scryfallUrl = `https://scryfall.com/search?q=${encodeURIComponent(`!"${card.name}"`)}`
 
   return (
     <GameSheet opened title="Card" onClose={onClose}>
       <div className="card-sheet">
-        <div className="art" style={{ position: 'relative' }}>
-          <CardArt name={name} variant="normal" />
+        <div className="art">
+          <CardArt faceName={name} name={card.name} variant="normal" />
         </div>
         <div className="info">
           {faces.length > 1 && (
-            <div className="face-switch">
+            <div aria-label="Card faces" className="face-switch" role="group">
               {faces.map((candidate, index) => (
                 <button
+                  aria-pressed={faceIndex === index}
                   className={`chipbtn ${faceIndex === index ? 'on' : ''}`}
                   key={candidate.name}
                   type="button"
@@ -126,7 +119,7 @@ export const CardDetailModal = ({
             </div>
           )}
           <div className="facts">
-            {facts.map((fact, index) => (
+            {cardFacts.map((fact, index) => (
               <span className="pill" key={`${fact}-${index}`}>
                 {fact}
               </span>
@@ -139,7 +132,7 @@ export const CardDetailModal = ({
           </div>
           <div className="oracle">
             {query.isPending ? (
-              <div className="skeleton" style={{ height: 70, borderRadius: 6 }} />
+              <div className="skeleton card-oracle-skeleton" />
             ) : oracleText ? (
               <ManaText text={oracleText} />
             ) : query.isError ? (
@@ -159,7 +152,7 @@ export const CardDetailModal = ({
           <div className="card-attach">
             <div className="ca-title">Buffs &amp; state</div>
             <div className="ca-buffs">
-              {buffs.length === 0 && facts.length === 0 && (
+              {buffs.length === 0 && stateFacts.length === 0 && (
                 <span className="pill">No special state</span>
               )}
               {buffs.map((buff, index) => (
@@ -167,7 +160,7 @@ export const CardDetailModal = ({
                   {buff}
                 </span>
               ))}
-              {facts.map((fact, index) => (
+              {stateFacts.map((fact, index) => (
                 <span className="pill" key={`state-${fact}-${index}`}>
                   {fact}
                 </span>

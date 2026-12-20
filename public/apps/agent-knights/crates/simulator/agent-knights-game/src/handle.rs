@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use agent_knights_core::{
-    CoreError, GameActionId, GameActionPayload, GameActionsView, GameMessage, GameMetadata, GameStateView, HistoryPage,
-    HistoryPageRequest, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundView, SeatId, SeatToken, SubmissionOutcome,
-    Token, TokenRole, UpdateCursor, ViewerRole,
+    GameActionId, GameActionPayload, GameActionsView, GameMessage, GameMetadata, GameStateView, HistoryPage, HistoryPageRequest,
+    MessagePage, MessagePageRequest, MessageRoundId, MessageRoundView, SeatId, SeatToken, SubmissionOutcome, Token, TokenRole,
+    UpdateCursor, ViewerRole,
 };
 
 use crate::{
@@ -30,10 +30,7 @@ impl GameHandle {
                 let claims = self.game.verify_token(token)?;
                 match claims.role {
                     TokenRole::Seat => {
-                        let seat = claims.seat.ok_or(CoreError::InvalidToken)?;
-                        if !self.game.has_seat(seat) {
-                            return Err(CoreError::WrongTokenScope.into());
-                        }
+                        let seat = self.game.seat_from_claims(claims)?;
                         Ok(Viewer::Seat(SeatHandle {
                             game: self.clone(),
                             seat,
@@ -61,7 +58,7 @@ pub struct PublicHandle {
 }
 
 impl PublicHandle {
-    pub fn state(&self) -> GameResult<GameStateView> { self.game.game.public_state_view() }
+    pub fn state(&self) -> GameResult<GameStateView> { Ok(self.game.game.public_state_view()) }
 
     pub async fn history(&self, page: HistoryPageRequest) -> GameResult<HistoryPage> {
         self.game.game.history_page(ViewerRole::Public, None, &page).await
@@ -79,9 +76,9 @@ pub struct SeatHandle {
 impl SeatHandle {
     pub fn seat(&self) -> SeatId { self.seat }
 
-    pub fn state(&self) -> GameResult<GameStateView> { self.game.game.seat_state_view(self.seat) }
+    pub fn state(&self) -> GameResult<GameStateView> { Ok(self.game.game.seat_state_view(self.seat)) }
 
-    pub fn get_game_actions(&self) -> GameResult<GameActionsView> { self.game.game.get_game_actions(self.seat) }
+    pub fn get_game_actions(&self) -> GameResult<GameActionsView> { Ok(self.game.game.get_game_actions(self.seat)) }
 
     pub fn subscribe_updates(&self, after: Option<UpdateCursor>) -> GameResult<UpdateStream> {
         self.game.game.subscribe_updates(self.seat, after)
@@ -106,7 +103,7 @@ pub struct SpectatorHandle {
 }
 
 impl SpectatorHandle {
-    pub fn state(&self) -> GameResult<GameStateView> { self.game.game.full_state_view() }
+    pub fn state(&self) -> GameResult<GameStateView> { Ok(self.game.game.full_state_view()) }
 }
 
 #[derive(Clone)]
@@ -115,7 +112,7 @@ pub struct AdminHandle {
 }
 
 impl AdminHandle {
-    pub fn state(&self) -> GameResult<GameStateView> { self.game.game.full_state_view() }
+    pub fn state(&self) -> GameResult<GameStateView> { Ok(self.game.game.full_state_view()) }
 
     pub async fn end_game(&self) -> GameResult<()> { self.game.game.admin_end_game().await }
 

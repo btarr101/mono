@@ -1,0 +1,16 @@
+[package]
+name = "agent-knights-wire"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Shared wire DTOs, agent hints, request builders, and auth/redaction helpers for Agent Knights adapters"
+
+[dependencies]
+agent-knights-core = { path = "../../../shared/agent-knights-core" }
+agent-knights-game = { path = "../../agent-knights-game" }
+chrono.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true

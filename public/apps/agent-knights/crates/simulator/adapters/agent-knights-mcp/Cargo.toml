@@ -11,6 +11,7 @@ description = "MCP adapter exposing simulator services as tools over stdio and S
 agent-knights-core = { path = "../../../shared/agent-knights-core" }
 agent-knights-game = { path = "../../agent-knights-game" }
 agent-knights-thoughts = { path = "../../agent-knights-thoughts" }
+agent-knights-wire = { path = "../agent-knights-wire" }
 chrono.workspace = true
 http.workspace = true
 rmcp.workspace = true

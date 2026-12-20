@@ -1,5 +1,7 @@
 use chrono::{DateTime, Duration, Utc};
 
+use crate::error::CoreError;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TableTalkMode {
     #[default]
@@ -62,6 +64,26 @@ impl PriorityPromptPolicy {
 /// behavior that produced it instead of assuming current prompt/auto-resolve
 /// behavior. Bump this whenever a bridge change would change which decisions
 /// are surfaced or auto-resolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrioritySkipRuleSet {
+    Disabled,
+    SkipPolicyV1,
+    Expanded,
+    ExpandedWithTriggerBatch,
+}
+
+/// Single capability table for a bridge revision so prompt skipping, proven
+/// offers, auto-resolution, and delivery policies cannot drift apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SimulatorRevisionProfile {
+    pub bounded_menu: bool,
+    pub proven_offers: bool,
+    pub auto_resolves_single_answer: bool,
+    pub auto_passes: bool,
+    pub qa_fixes: bool,
+    pub skip_rules: PrioritySkipRuleSet,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum SimulatorRevision {
     /// Original bridge: prompt every surfaceable decision; no skip policy;
@@ -124,45 +146,68 @@ impl SimulatorRevision {
         }
     }
 
-    pub const fn uses_bounded_menu(self) -> bool {
+    pub const fn profile(self) -> SimulatorRevisionProfile {
         match self {
-            SimulatorRevision::BoundedMenuV1 | SimulatorRevision::QaFixesV1 | SimulatorRevision::PacingV1 => true,
-            SimulatorRevision::LegacyV1 | SimulatorRevision::SkipPolicyV1 | SimulatorRevision::AutoResolveV1 => false,
+            SimulatorRevision::LegacyV1 => SimulatorRevisionProfile {
+                bounded_menu: false,
+                proven_offers: false,
+                auto_resolves_single_answer: false,
+                auto_passes: false,
+                qa_fixes: false,
+                skip_rules: PrioritySkipRuleSet::Disabled,
+            },
+            SimulatorRevision::SkipPolicyV1 => SimulatorRevisionProfile {
+                bounded_menu: false,
+                proven_offers: false,
+                auto_resolves_single_answer: false,
+                auto_passes: false,
+                qa_fixes: false,
+                skip_rules: PrioritySkipRuleSet::SkipPolicyV1,
+            },
+            SimulatorRevision::AutoResolveV1 => SimulatorRevisionProfile {
+                bounded_menu: false,
+                proven_offers: false,
+                auto_resolves_single_answer: true,
+                auto_passes: true,
+                qa_fixes: false,
+                skip_rules: PrioritySkipRuleSet::Expanded,
+            },
+            SimulatorRevision::BoundedMenuV1 => SimulatorRevisionProfile {
+                bounded_menu: true,
+                proven_offers: false,
+                auto_resolves_single_answer: true,
+                auto_passes: true,
+                qa_fixes: false,
+                skip_rules: PrioritySkipRuleSet::Expanded,
+            },
+            SimulatorRevision::QaFixesV1 => SimulatorRevisionProfile {
+                bounded_menu: true,
+                proven_offers: false,
+                auto_resolves_single_answer: true,
+                auto_passes: true,
+                qa_fixes: true,
+                skip_rules: PrioritySkipRuleSet::ExpandedWithTriggerBatch,
+            },
+            SimulatorRevision::PacingV1 => SimulatorRevisionProfile {
+                bounded_menu: true,
+                proven_offers: true,
+                auto_resolves_single_answer: true,
+                auto_passes: true,
+                qa_fixes: true,
+                skip_rules: PrioritySkipRuleSet::ExpandedWithTriggerBatch,
+            },
         }
     }
 
-    pub const fn uses_qa_fixes(self) -> bool {
-        match self {
-            SimulatorRevision::QaFixesV1 | SimulatorRevision::PacingV1 => true,
-            SimulatorRevision::LegacyV1
-            | SimulatorRevision::SkipPolicyV1
-            | SimulatorRevision::AutoResolveV1
-            | SimulatorRevision::BoundedMenuV1 => false,
-        }
-    }
+    pub const fn uses_bounded_menu(self) -> bool { self.profile().bounded_menu }
 
-    /// Revisions whose bridge keeps per-seat `pass_until` auto-pass memory and
-    /// clears empty-stack pass signatures on a non-empty stack.
-    pub const fn uses_auto_passes(self) -> bool {
-        match self {
-            SimulatorRevision::LegacyV1 | SimulatorRevision::SkipPolicyV1 => false,
-            SimulatorRevision::AutoResolveV1
-            | SimulatorRevision::BoundedMenuV1
-            | SimulatorRevision::QaFixesV1
-            | SimulatorRevision::PacingV1 => true,
-        }
-    }
+    pub const fn uses_qa_fixes(self) -> bool { self.profile().qa_fixes }
 
-    pub const fn uses_proven_offers(self) -> bool {
-        match self {
-            SimulatorRevision::PacingV1 => true,
-            SimulatorRevision::LegacyV1
-            | SimulatorRevision::SkipPolicyV1
-            | SimulatorRevision::AutoResolveV1
-            | SimulatorRevision::BoundedMenuV1
-            | SimulatorRevision::QaFixesV1 => false,
-        }
-    }
+    pub const fn uses_proven_offers(self) -> bool { self.profile().proven_offers }
+
+    pub const fn uses_auto_passes(self) -> bool { self.profile().auto_passes }
+
+    pub const fn auto_resolves_single_answer(self) -> bool { self.profile().auto_resolves_single_answer }
 }
 
 impl std::fmt::Display for SimulatorRevision {
@@ -174,6 +219,41 @@ impl std::str::FromStr for SimulatorRevision {
 
     fn from_str(label: &str) -> Result<Self, Self::Err> {
         Self::parse(label).ok_or_else(|| format!("unknown simulator revision '{label}'"))
+    }
+}
+
+/// Closed revision/policy provenance for a persisted setup. Legacy setups may
+/// carry only the historical prompt policy (or neither field); versioned setups
+/// must carry both values together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RevisionProvenance {
+    Legacy {
+        priority_prompt_policy: PriorityPromptPolicy,
+    },
+    Versioned {
+        simulator_revision: SimulatorRevision,
+        priority_prompt_policy: PriorityPromptPolicy,
+    },
+}
+
+impl RevisionProvenance {
+    pub const fn simulator_revision(self) -> SimulatorRevision {
+        match self {
+            RevisionProvenance::Legacy { priority_prompt_policy } => match priority_prompt_policy {
+                PriorityPromptPolicy::Legacy => SimulatorRevision::LegacyV1,
+                PriorityPromptPolicy::SkipEmptyStackPasses => SimulatorRevision::AutoResolveV1,
+            },
+            RevisionProvenance::Versioned { simulator_revision, .. } => simulator_revision,
+        }
+    }
+
+    pub const fn priority_prompt_policy(self) -> PriorityPromptPolicy {
+        match self {
+            RevisionProvenance::Legacy { priority_prompt_policy } => priority_prompt_policy,
+            RevisionProvenance::Versioned {
+                priority_prompt_policy, ..
+            } => priority_prompt_policy,
+        }
     }
 }
 
@@ -249,16 +329,63 @@ impl GameSetup {
             .collect()
     }
 
-    pub fn resolved_priority_prompt_policy(&self) -> PriorityPromptPolicy { self.priority_prompt_policy.unwrap_or_default() }
+    pub fn validate(&self) -> Result<(), CoreError> {
+        let seat_count = self.decks.len();
+        if !(2..=4).contains(&seat_count) {
+            return Err(CoreError::InvalidGameSetup {
+                reason: format!("expected 2 to 4 decks, got {seat_count}"),
+            });
+        }
+        for (field, value) in [
+            ("deck_names", self.deck_names.as_ref().map(Vec::len)),
+            ("player_names", self.player_names.as_ref().map(Vec::len)),
+            ("greetings", self.greetings.as_ref().map(Vec::len)),
+            ("deck_sources", self.deck_sources.as_ref().map(Vec::len)),
+        ] {
+            if let Some(len) = value {
+                if len != seat_count {
+                    return Err(CoreError::InvalidGameSetup {
+                        reason: format!("{field} must have one entry per seat ({seat_count}), got {len}"),
+                    });
+                }
+            }
+        }
+        if let Some(indices) = &self.silent_seats {
+            if let Some(index) = indices.iter().find(|index| **index >= seat_count) {
+                return Err(CoreError::InvalidGameSetup {
+                    reason: format!("silent seat {index} is out of range for {seat_count} seats"),
+                });
+            }
+        }
+        self.revision_provenance()?;
+        Ok(())
+    }
+
+    pub fn revision_provenance(&self) -> Result<RevisionProvenance, CoreError> {
+        match (self.simulator_revision, self.priority_prompt_policy) {
+            (Some(simulator_revision), Some(priority_prompt_policy)) => Ok(RevisionProvenance::Versioned {
+                simulator_revision,
+                priority_prompt_policy,
+            }),
+            (Some(_), None) => Err(CoreError::InvalidGameSetup {
+                reason: "simulator_revision requires priority_prompt_policy".to_owned(),
+            }),
+            (None, priority_prompt_policy) => Ok(RevisionProvenance::Legacy {
+                priority_prompt_policy: priority_prompt_policy.unwrap_or_default(),
+            }),
+        }
+    }
+
+    pub fn resolved_priority_prompt_policy(&self) -> PriorityPromptPolicy {
+        self.revision_provenance()
+            .map(RevisionProvenance::priority_prompt_policy)
+            .unwrap_or_else(|_| self.priority_prompt_policy.unwrap_or_default())
+    }
 
     pub fn resolved_simulator_revision(&self) -> SimulatorRevision {
-        self.simulator_revision.unwrap_or_else(|| match self.priority_prompt_policy {
-            // Games created after the skip policy landed used single-answer
-            // auto-resolution from the next revision onward. Games with no
-            // persisted policy predate both features.
-            Some(PriorityPromptPolicy::SkipEmptyStackPasses) => SimulatorRevision::AutoResolveV1,
-            _ => SimulatorRevision::LegacyV1,
-        })
+        self.revision_provenance()
+            .map(RevisionProvenance::simulator_revision)
+            .unwrap_or_else(|_| self.simulator_revision.unwrap_or_default())
     }
 
     /// Resolve the bridge revision and prompt policy for an unversioned legacy
@@ -369,12 +496,58 @@ mod tests {
         assert!(SimulatorRevision::BoundedMenuV1.uses_auto_passes());
         assert!(SimulatorRevision::QaFixesV1.uses_auto_passes());
         assert!(SimulatorRevision::PacingV1.uses_auto_passes());
+        assert!(!SimulatorRevision::LegacyV1.auto_resolves_single_answer());
+        assert!(SimulatorRevision::AutoResolveV1.auto_resolves_single_answer());
+        assert_eq!(
+            SimulatorRevision::LegacyV1.profile().skip_rules,
+            PrioritySkipRuleSet::Disabled
+        );
+        assert_eq!(
+            SimulatorRevision::SkipPolicyV1.profile().skip_rules,
+            PrioritySkipRuleSet::SkipPolicyV1
+        );
+        assert_eq!(
+            SimulatorRevision::PacingV1.profile().skip_rules,
+            PrioritySkipRuleSet::ExpandedWithTriggerBatch
+        );
 
         let setup = legacy_setup(Some(PriorityPromptPolicy::SkipEmptyStackPasses));
         assert_eq!(setup.resolved_simulator_revision(), SimulatorRevision::AutoResolveV1);
         assert_eq!(
             setup.resolve_legacy_action(532, at("2026-12-20T03:30:00Z")),
             (SimulatorRevision::AutoResolveV1, PriorityPromptPolicy::SkipEmptyStackPasses)
+        );
+    }
+
+    #[test]
+    fn setup_validation_rejects_mismatched_parallel_fields_and_partial_provenance() {
+        let mut setup = legacy_setup(None);
+        setup.decks = vec!["deck".to_owned(), "deck".to_owned()];
+        setup.revision_provenance().unwrap();
+        setup.validate().unwrap();
+
+        setup.greetings = Some(vec!["only one".to_owned()]);
+        match setup.validate() {
+            Err(CoreError::InvalidGameSetup { .. }) => {}
+            other => panic!("expected invalid setup, got {other:?}"),
+        }
+        setup.greetings = None;
+        setup.silent_seats = Some(vec![2]);
+        match setup.validate() {
+            Err(CoreError::InvalidGameSetup { .. }) => {}
+            other => panic!("expected invalid setup, got {other:?}"),
+        }
+        setup.silent_seats = None;
+
+        setup.simulator_revision = Some(SimulatorRevision::PacingV1);
+        assert!(setup.revision_provenance().is_err());
+        setup.priority_prompt_policy = Some(PriorityPromptPolicy::SkipEmptyStackPasses);
+        assert_eq!(
+            setup.revision_provenance().unwrap(),
+            RevisionProvenance::Versioned {
+                simulator_revision: SimulatorRevision::PacingV1,
+                priority_prompt_policy: PriorityPromptPolicy::SkipEmptyStackPasses,
+            }
         );
     }
 

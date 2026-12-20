@@ -8,13 +8,14 @@ pub mod create;
 pub mod error;
 pub mod game;
 pub mod handle;
+pub mod job;
 pub mod resume;
 pub mod service;
 pub mod state_view;
 pub mod updates;
 
 pub mod prelude {
-    pub use crate::{create::*, error::*, game::*, handle::*, resume::*, service::*, state_view::*, updates::*};
+    pub use crate::{create::*, error::*, game::*, handle::*, job::*, resume::*, service::*, state_view::*, updates::*};
 }
 
 pub use prelude::*;

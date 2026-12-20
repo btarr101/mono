@@ -1,4 +1,4 @@
-Submit the action payload matching the pending action's choices.kind and return the outcome plus updated seat view. Pass seat_token (your short ak1. seat handle or full seat JWT); game_id is optional with a handle.
+Submit the action payload matching the pending action's choices.kind and return the outcome plus updated seat view. Pass seat_token (your short ak1./ak2. seat handle or full seat JWT); game_id is optional with a handle.
 
 `thought` is required for significant submissions (anything except mana_payment, pass_priority, pass_until, and mechanical cost steps such as hybrid/Phyrexian pip options) and is recorded in your journal in the same call. It is optional and ignored for non-significant submissions — do not narrate routine passes, mana taps, or cost payment. Use `send_game_message` for public table talk; `submit_game_action` does not post messages.
 

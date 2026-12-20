@@ -1,12 +1,15 @@
 use std::str::FromStr;
 
 use agent_knights_core::{
-    CoreError, EventVisibility, GameId, GameMessage, HistoryEvent, HistoryPayload, MessageId, SeatId, Thought, ThoughtId,
-    TimelineSeq,
+    CommittedGameAction, CoreError, EventVisibility, GameActionId, GameActionPayload, GameId, GameMessage, HistoryEvent,
+    HistoryPayload, MessageId, PriorityPromptPolicy, SeatId, SimulatorRevision, Thought, ThoughtId, TimelineSeq, ViewerRole,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 
-use crate::{dto::HistoryPayloadDto, error::storage_error};
+use crate::{
+    dto::{GameActionPayloadDto, HistoryPayloadDto},
+    error::storage_error,
+};
 
 pub fn format_timestamp(value: DateTime<Utc>) -> String { value.to_rfc3339_opts(SecondsFormat::Nanos, true) }
 
@@ -30,6 +33,23 @@ pub fn to_u64(value: i64, context: &str) -> Result<u64, CoreError> {
 
 pub fn to_usize(value: i64, context: &str) -> Result<usize, CoreError> {
     usize::try_from(value).map_err(|error| storage_error(context, error))
+}
+
+pub enum VisibilityScope {
+    Public,
+    Seat(SeatId),
+    Full,
+}
+
+pub fn visibility_scope(role: ViewerRole, viewer_seat: Option<SeatId>) -> VisibilityScope {
+    match role {
+        ViewerRole::Public => VisibilityScope::Public,
+        ViewerRole::Seat => match viewer_seat {
+            Some(seat) => VisibilityScope::Seat(seat),
+            None => VisibilityScope::Public,
+        },
+        ViewerRole::Spectator | ViewerRole::Admin => VisibilityScope::Full,
+    }
 }
 
 pub fn visibility_columns(visibility: &EventVisibility) -> Result<(&'static str, Option<i64>), CoreError> {
@@ -67,6 +87,49 @@ pub fn raw_to_history_event(row: RawTimelineRow) -> Result<HistoryEvent, CoreErr
         occurred_at: parse_timestamp(&row.occurred_at, "timeline occurred_at")?,
         visibility,
         payload: HistoryPayload::from(payload_dto),
+    })
+}
+
+pub struct RawGameActionRow {
+    pub game_id: String,
+    pub action_id: String,
+    pub seat: i64,
+    pub payload_json: String,
+    pub committed_at: String,
+    pub simulator_revision: Option<String>,
+    pub priority_prompt_policy: Option<String>,
+}
+
+pub fn raw_to_game_action(index: usize, row: RawGameActionRow) -> Result<CommittedGameAction, CoreError> {
+    let payload_dto: GameActionPayloadDto =
+        serde_json::from_str(&row.payload_json).map_err(|error| storage_error("deserialize game action payload", error))?;
+    let simulator_revision = row
+        .simulator_revision
+        .map(|label| {
+            SimulatorRevision::parse(&label).ok_or_else(|| CoreError::GameNotReplayable {
+                reason: format!(
+                    "action {index} requires unsupported simulator revision '{label}' (this build supports {})",
+                    SimulatorRevision::ALL.map(SimulatorRevision::label).join(", ")
+                ),
+            })
+        })
+        .transpose()?;
+    let priority_prompt_policy = row
+        .priority_prompt_policy
+        .map(|label| {
+            PriorityPromptPolicy::parse(&label).ok_or_else(|| CoreError::GameNotReplayable {
+                reason: format!("action {index} has unsupported prompt policy '{label}'"),
+            })
+        })
+        .transpose()?;
+    Ok(CommittedGameAction {
+        game_id: GameId::from_str(&row.game_id).map_err(|error| storage_error("parse game action game id", error))?,
+        action_id: GameActionId::from_str(&row.action_id).map_err(|error| storage_error("parse game action id", error))?,
+        seat: SeatId::from_index(to_usize(row.seat, "game action seat")?),
+        payload: GameActionPayload::try_from(payload_dto)?,
+        committed_at: parse_timestamp(&row.committed_at, "game action committed_at")?,
+        simulator_revision,
+        priority_prompt_policy,
     })
 }
 

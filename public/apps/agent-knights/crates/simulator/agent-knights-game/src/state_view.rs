@@ -5,12 +5,34 @@ use agent_knights_core::{
 };
 use agent_knights_mtg::{EngineAttackTarget, EngineCombat, EngineSnapshot, EngineTarget};
 
+pub const INITIAL_LIFE_TOTAL: i32 = 40;
+pub const REDACTED_PERMANENT_NAME: &str = "Face-down permanent";
+pub const REDACTED_SPELL_NAME: &str = "Face-down spell";
+pub const REDACTED_TYPE_LINE: &str = "face-down";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StateViewer {
+    Public,
+    Seat(SeatId),
+    Full,
+}
+
+impl StateViewer {
+    fn hides_face_down(self, controller: SeatId) -> bool {
+        match self {
+            StateViewer::Public => true,
+            StateViewer::Seat(seat) => seat != controller,
+            StateViewer::Full => false,
+        }
+    }
+}
+
 pub fn public_state(game_id: GameId, status: GameStatus, snapshot: &EngineSnapshot) -> PublicGameState {
-    build_public(game_id, status, snapshot, None, true)
+    build_public(game_id, status, snapshot, StateViewer::Public)
 }
 
 pub fn public_state_for_seat(game_id: GameId, status: GameStatus, snapshot: &EngineSnapshot, seat: SeatId) -> PublicGameState {
-    build_public(game_id, status, snapshot, Some(seat), true)
+    build_public(game_id, status, snapshot, StateViewer::Seat(seat))
 }
 
 pub fn seat_state(
@@ -51,7 +73,7 @@ pub fn full_state(
         })
         .collect();
     FullGameState {
-        public: build_public(game_id, status, snapshot, None, false),
+        public: build_public(game_id, status, snapshot, StateViewer::Full),
         hidden,
         pending_game_action: pending.cloned(),
         seed,
@@ -75,7 +97,7 @@ pub fn empty_public_state(
             seat: seat.seat,
             player_name: seat.player_name.clone(),
             eliminated: false,
-            life: 40,
+            life: INITIAL_LIFE_TOTAL,
             hand_size: 0,
             library_size: 0,
             graveyard: Vec::new(),
@@ -101,13 +123,7 @@ pub fn empty_public_state(
     }
 }
 
-fn build_public(
-    game_id: GameId,
-    status: GameStatus,
-    snapshot: &EngineSnapshot,
-    viewer_seat: Option<SeatId>,
-    redact: bool,
-) -> PublicGameState {
+fn build_public(game_id: GameId, status: GameStatus, snapshot: &EngineSnapshot, viewer: StateViewer) -> PublicGameState {
     let players = snapshot
         .players
         .iter()
@@ -116,17 +132,13 @@ fn build_public(
             public.graveyard = public
                 .graveyard
                 .into_iter()
-                .map(|object| redact_object(object, viewer_seat, redact))
+                .map(|object| redact_object(object, viewer))
                 .collect();
-            public.exile = public
-                .exile
-                .into_iter()
-                .map(|object| redact_object(object, viewer_seat, redact))
-                .collect();
+            public.exile = public.exile.into_iter().map(|object| redact_object(object, viewer)).collect();
             public.command_zone = public
                 .command_zone
                 .into_iter()
-                .map(|object| redact_object(object, viewer_seat, redact))
+                .map(|object| redact_object(object, viewer))
                 .collect();
             public
         })
@@ -136,16 +148,16 @@ fn build_public(
         .battlefield
         .iter()
         .cloned()
-        .map(|object| redact_object(object, viewer_seat, redact))
+        .map(|object| redact_object(object, viewer))
         .collect();
 
     let stack = snapshot
         .stack
         .iter()
         .map(|entry| {
-            let redacted_face_down = redact && entry.face_down && viewer_seat != Some(entry.controller);
+            let redacted_face_down = entry.face_down && viewer.hides_face_down(entry.controller);
             let name = if redacted_face_down {
-                "Face-down spell".to_owned()
+                REDACTED_SPELL_NAME.to_owned()
             } else {
                 entry.name.clone()
             };
@@ -197,11 +209,11 @@ fn build_public(
     }
 }
 
-fn redact_object(mut object: GameObjectView, viewer_seat: Option<SeatId>, redact: bool) -> GameObjectView {
-    if redact && object.face_down && viewer_seat != Some(object.controller) {
-        object.name = "Face-down permanent".to_owned();
+fn redact_object(mut object: GameObjectView, viewer: StateViewer) -> GameObjectView {
+    if object.face_down && viewer.hides_face_down(object.controller) {
+        object.name = REDACTED_PERMANENT_NAME.to_owned();
         object.mana_cost = None;
-        object.type_line = "face-down".to_owned();
+        object.type_line = REDACTED_TYPE_LINE.to_owned();
         object.power = None;
         object.toughness = None;
         object.buffs.clear();
@@ -213,7 +225,7 @@ fn combat_view(combat: &EngineCombat) -> CombatView {
     let attackers = combat
         .attackers
         .iter()
-        .filter_map(|attacker| match &attacker.target {
+        .filter_map(|attacker| match attacker.target.as_ref()? {
             EngineAttackTarget::Player { seat, name } => Some(AttackerView {
                 creature: attacker.creature,
                 target: AttackTargetView::Player {
@@ -235,7 +247,6 @@ fn combat_view(combat: &EngineCombat) -> CombatView {
                     name: name.clone(),
                 },
             }),
-            EngineAttackTarget::None => None,
         })
         .collect();
     let blockers = combat

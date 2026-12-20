@@ -1,13 +1,19 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use agent_knights_core::{
-    CoreError, GameId, GameTimeline, HistoryPageRequest, HistoryPayload, InMemoryGameTimeline, NewHistoryEvent, PaginationError,
-    SeatId, SeatScope, SeatToken, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecorded, ThoughtStore,
-    TokenConfig, TokenSigner, ViewerRole,
+    CoreError, GameId, GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, InMemoryGameTimeline,
+    NewHistoryEvent, PaginationError, SeatId, SeatScope, SeatToken, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest,
+    ThoughtRecorded, ThoughtStore, TokenConfig, TokenSigner, ViewerRole,
 };
 use agent_knights_thoughts::{ThoughtService, ThoughtServiceConfig};
 use async_trait::async_trait;
-use chrono::Duration;
+use chrono::{DateTime, Duration, Utc};
 
 struct TestService {
     service: ThoughtService,
@@ -349,4 +355,169 @@ async fn repeated_thoughts_after_their_windows_are_kept() {
         .await
         .unwrap();
     assert_eq!(near_after_window.thought_id, ThoughtId::from_raw(102));
+}
+
+#[derive(Default)]
+struct FailingThoughtStore {
+    thoughts: Mutex<Vec<Thought>>,
+    fail_next: AtomicBool,
+}
+
+#[async_trait]
+impl ThoughtStore for FailingThoughtStore {
+    async fn append_thought(&self, thought: &Thought) -> Result<(), CoreError> {
+        if self.fail_next.swap(false, Ordering::SeqCst) {
+            return Err(CoreError::Storage("storage unavailable".to_owned()));
+        }
+        self.thoughts.lock().unwrap().push(thought.clone());
+        Ok(())
+    }
+
+    async fn thought_page(&self, scope: SeatScope, page: ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
+        let page = ThoughtPageRequest::new(page.after, page.limit)?;
+        let stored = self.thoughts.lock().unwrap();
+        let mut thoughts: Vec<Thought> = stored
+            .iter()
+            .filter(|thought| thought.game_id == scope.game_id && thought.seat == scope.seat)
+            .filter(|thought| page.after.map_or(true, |after| thought.thought_id.raw() > after.raw()))
+            .cloned()
+            .collect();
+        let has_more = thoughts.len() > page.limit;
+        thoughts.truncate(page.limit);
+        let next = if has_more {
+            thoughts.last().map(|thought| thought.thought_id)
+        } else {
+            None
+        };
+        Ok(ThoughtPage { thoughts, next })
+    }
+}
+
+#[tokio::test]
+async fn concurrent_records_serialize_ids_and_dedupe_same_seat() {
+    let env = setup();
+    let game_id = GameId::new();
+    let journal = env.service.journal(&seat_token(&env.signer, game_id, 0)).unwrap();
+    let mut tasks = Vec::new();
+    for index in 0..8 {
+        let journal = journal.clone();
+        tasks.push(tokio::spawn(async move {
+            journal.record(format!("distinct concurrent thought {index}")).await
+        }));
+    }
+    let mut ids = BTreeSet::new();
+    for task in tasks {
+        let thought = task.await.unwrap().unwrap();
+        ids.insert(thought.thought_id.raw());
+    }
+    assert_eq!(ids.into_iter().collect::<Vec<_>>(), (1..=8).collect::<Vec<_>>());
+    let page = journal.entries(ThoughtPageRequest::first(20).unwrap()).await.unwrap();
+    assert_eq!(page.thoughts.len(), 8);
+
+    let (first, second) = tokio::join!(
+        journal.record("same note from two concurrent writers".to_owned()),
+        journal.record("same note from two concurrent writers".to_owned()),
+    );
+    assert_eq!(first.unwrap().thought_id, second.unwrap().thought_id);
+    let page = journal.entries(ThoughtPageRequest::first(20).unwrap()).await.unwrap();
+    assert_eq!(page.thoughts.len(), 9);
+}
+
+#[tokio::test]
+async fn partial_write_failure_burns_thought_id_and_keeps_retry_monotonic() {
+    let store = Arc::new(FailingThoughtStore::default());
+    store.fail_next.store(true, Ordering::SeqCst);
+    let env = setup_with_store(Some(store.clone() as Arc<dyn ThoughtStore>));
+    let game_id = GameId::new();
+    let journal = env.service.journal(&seat_token(&env.signer, game_id, 0)).unwrap();
+
+    let error = journal.record("first attempt".to_owned()).await.unwrap_err();
+    assert_eq!(error, CoreError::Storage("storage unavailable".to_owned()));
+
+    let second = journal.record("second attempt".to_owned()).await.unwrap();
+    assert_eq!(second.thought_id, ThoughtId::from_raw(2));
+    let stored = store.thoughts.lock().unwrap();
+    assert_eq!(stored.as_slice(), &[second]);
+}
+
+struct GatedTimeline {
+    inner: Arc<InMemoryGameTimeline>,
+    blocked_scope: SeatScope,
+    entered: Arc<tokio::sync::Notify>,
+    gate: Arc<tokio::sync::Semaphore>,
+}
+
+#[async_trait]
+impl GameTimeline for GatedTimeline {
+    async fn append(&self, game_id: GameId, event: NewHistoryEvent) -> Result<HistoryEvent, CoreError> {
+        self.inner.append(game_id, event).await
+    }
+
+    async fn history_page(
+        &self,
+        game_id: GameId,
+        page: &HistoryPageRequest,
+        role: ViewerRole,
+        viewer_seat: Option<SeatId>,
+    ) -> Result<HistoryPage, CoreError> {
+        self.inner.history_page(game_id, page, role, viewer_seat).await
+    }
+
+    async fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
+        self.inner.thoughts_page(scope, page).await
+    }
+
+    async fn latest_thoughts(&self, scope: SeatScope, limit: usize) -> Result<Vec<Thought>, CoreError> {
+        if scope == self.blocked_scope {
+            self.entered.notify_one();
+            let permit = self.gate.acquire().await.expect("gate permit");
+            permit.forget();
+        }
+        self.inner.latest_thoughts(scope, limit).await
+    }
+
+    async fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError> {
+        self.inner.latest_thought_id(scope).await
+    }
+
+    async fn remove_events_after(&self, game_id: GameId, cutoff: DateTime<Utc>) -> Result<usize, CoreError> {
+        self.inner.remove_events_after(game_id, cutoff).await
+    }
+}
+
+#[tokio::test]
+async fn blocked_seat_journal_does_not_block_other_seats_or_games() {
+    let inner = Arc::new(InMemoryGameTimeline::new());
+    let blocked_scope = SeatScope::new(GameId::new(), SeatId::from_index(0));
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let timeline: Arc<dyn GameTimeline> = Arc::new(GatedTimeline {
+        inner,
+        blocked_scope,
+        entered: entered.clone(),
+        gate: gate.clone(),
+    });
+    let signer = TokenSigner::ephemeral();
+    let service = ThoughtService::new(ThoughtServiceConfig {
+        token_signer: signer.clone(),
+        timeline,
+        thought_store: None,
+    });
+    let blocked_journal = service.journal(&seat_token(&signer, blocked_scope.game_id, 0)).unwrap();
+    let other_journal = service.journal(&seat_token(&signer, blocked_scope.game_id, 1)).unwrap();
+
+    let entered_notify = entered.notified();
+    let blocked_task = {
+        let journal = blocked_journal.clone();
+        tokio::spawn(async move { journal.record("blocked note".to_owned()).await })
+    };
+    entered_notify.await;
+
+    let other = other_journal.record("other seat note".to_owned()).await.unwrap();
+    assert_eq!(other.thought_id, ThoughtId::from_raw(1));
+    assert!(!blocked_task.is_finished());
+
+    gate.add_permits(1);
+    let blocked = blocked_task.await.unwrap().unwrap();
+    assert_eq!(blocked.thought_id, ThoughtId::from_raw(1));
 }

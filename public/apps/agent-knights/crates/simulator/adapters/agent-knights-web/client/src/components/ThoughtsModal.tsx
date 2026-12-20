@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { HistoryEvent, PublicPlayerState, ThoughtRecord } from '../api/types'
-import { seatAvatar } from '../brand'
-import { thoughtStamp } from '../game/game-format'
+import { seatAvatar, seatTone } from '../brand'
+import { buildThoughtStampIndex, playerDisplayName, thoughtStamp } from '../game/game-format'
 import { GameSheet } from './GameSheet'
 import { ProseText } from './ProseText'
 
@@ -35,11 +35,12 @@ export const ThoughtsModal = ({
     () => thoughts.slice().sort((left, right) => right.thought_id - left.thought_id),
     [thoughts],
   )
-  const filtered = ordered.filter(thought => seatFilter === null || thought.seat === seatFilter)
-  const selectedName =
-    seatFilter === null
-      ? null
-      : (players.find(player => player.seat === seatFilter)?.player_name ?? `Seat ${seatFilter}`)
+  const filtered = useMemo(
+    () => ordered.filter(thought => seatFilter === null || thought.seat === seatFilter),
+    [ordered, seatFilter],
+  )
+  const stampIndex = useMemo(() => buildThoughtStampIndex(events), [events])
+  const selectedName = seatFilter === null ? null : playerDisplayName(players, seatFilter)
   const title = selectedName ? `${selectedName}'s thoughts` : 'Thoughts'
 
   useEffect(() => {
@@ -67,8 +68,9 @@ export const ThoughtsModal = ({
   return (
     <GameSheet opened title={title} onClose={onClose}>
       <div className="sheet-sub">Private reasoning per seat — table talk lives in Talk.</div>
-      <div aria-label="Filter thoughts by seat" className="chips">
+      <div aria-label="Filter thoughts by seat" className="chips" role="group">
         <button
+          aria-pressed={seatFilter === null}
           className={`chipbtn ${seatFilter === null ? 'on' : ''}`}
           type="button"
           onClick={() => setSeatFilter(null)}
@@ -77,6 +79,7 @@ export const ThoughtsModal = ({
         </button>
         {players.map(player => (
           <button
+            aria-pressed={seatFilter === player.seat}
             className={`chipbtn ${seatFilter === player.seat ? 'on' : ''}`}
             key={player.seat}
             type="button"
@@ -95,19 +98,17 @@ export const ThoughtsModal = ({
           </p>
         )}
         {filtered.map(thought => {
-          const name =
-            players.find(player => player.seat === thought.seat)?.player_name ??
-            `Seat ${thought.seat}`
+          const name = playerDisplayName(players, thought.seat)
           return (
             <div
-              className={`thought-item thought-seat-${thought.seat % 4}`}
+              className={`thought-item thought-seat-${seatTone(thought.seat)}`}
               key={thought.thought_id}
             >
               <img alt="" src={seatAvatar(thought.seat)} />
               <div>
                 <div className="meta">
-                  <b className={`pn pn-${thought.seat % 4}`}>{name}</b> ·{' '}
-                  {thoughtStamp(thought, events)}
+                  <b className={`pn pn-${seatTone(thought.seat)}`}>{name}</b> ·{' '}
+                  {thoughtStamp(thought, stampIndex)}
                 </div>
                 <p>
                   <ProseText players={players} text={thought.text} />

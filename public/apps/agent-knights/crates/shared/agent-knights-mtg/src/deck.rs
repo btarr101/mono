@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, sync::Arc};
 
-use agent_knights_core::{GameSetup, PriorityPromptPolicy, SeatId};
+use agent_knights_core::{CoreError, GameSetup, PriorityPromptPolicy, SeatId};
 use ironsmith::{
     cards::CardDefinition,
     color::ColorSet,
@@ -47,16 +47,36 @@ impl ResolvedDeck {
 
     /// Canonical decklist text that re-imports deterministically without network access.
     pub fn to_decklist(&self) -> String {
-        let mut text = String::from("Commander\n");
-        for entry in &self.commander {
-            text.push_str(&format!("{} {}\n", entry.count, entry.name));
-        }
-        text.push_str("\nDeck\n");
-        for entry in &self.mainboard {
-            text.push_str(&format!("{} {}\n", entry.count, entry.name));
-        }
-        text
+        let commander: Vec<String> = self
+            .commander
+            .iter()
+            .map(|entry| format!("{} {}", entry.count, entry.name))
+            .collect();
+        let mainboard: Vec<String> = self
+            .mainboard
+            .iter()
+            .map(|entry| format!("{} {}", entry.count, entry.name))
+            .collect();
+        format_decklist_sections(commander.iter().map(String::as_str), mainboard.iter().map(String::as_str))
     }
+}
+
+/// Shared canonical formatter for imported and resolved decklists.
+pub fn format_decklist_sections<'a>(
+    commander: impl IntoIterator<Item = &'a str>,
+    mainboard: impl IntoIterator<Item = &'a str>,
+) -> String {
+    let mut text = String::from("Commander\n");
+    for line in commander {
+        text.push_str(line);
+        text.push('\n');
+    }
+    text.push_str("\nDeck\n");
+    for line in mainboard {
+        text.push_str(line);
+        text.push('\n');
+    }
+    text
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,7 +142,11 @@ pub fn validate_parsed_deck(
     let commander_count = count_cards(&parsed.commander);
     let main_count = count_cards(&parsed.mainboard);
 
-    if !matches!(commander_count, 1 | 2) {
+    let valid_commander_count = match commander_count {
+        1 | 2 => true,
+        _ => false,
+    };
+    if !valid_commander_count {
         errors.push(format!("Commander deck needs 1 or 2 commanders, found {commander_count}"));
     }
     let expected_main = match commander_count {
@@ -159,64 +183,74 @@ pub fn validate_parsed_deck(
     let mut mainboard_definitions = Vec::new();
 
     for entry in parsed.commander {
-        let Some(definition) = catalog.definition(&entry.name) else {
+        let Some(definition) = catalog.with_card(&entry.name, |definition, copy_limit| ValidatedCard {
+            canonical: definition.card.name.to_string(),
+            color_identity: definition.card.color_identity(),
+            legendary_creature: is_legendary_creature(definition),
+            basic_land: is_basic_land(definition),
+            copy_limit,
+        }) else {
             errors.push(format!("unknown or unsupported card: {}", entry.name));
             continue;
         };
-        let canonical = definition.card.name.to_string();
         commander_entries.push(DeckEntry {
             count: entry.count,
-            name: canonical,
+            name: definition.canonical.clone(),
         });
         commander_definitions.push((entry.count, definition));
     }
     for entry in parsed.mainboard {
-        let Some(definition) = catalog.definition(&entry.name) else {
+        let Some(definition) = catalog.with_card(&entry.name, |definition, copy_limit| ValidatedCard {
+            canonical: definition.card.name.to_string(),
+            color_identity: definition.card.color_identity(),
+            legendary_creature: is_legendary_creature(definition),
+            basic_land: is_basic_land(definition),
+            copy_limit,
+        }) else {
             errors.push(format!("unknown or unsupported card: {}", entry.name));
             continue;
         };
-        let canonical = definition.card.name.to_string();
         mainboard_entries.push(DeckEntry {
             count: entry.count,
-            name: canonical,
+            name: definition.canonical.clone(),
         });
         mainboard_definitions.push((entry.count, definition));
     }
 
     let mut commander_identity = ColorSet::COLORLESS;
     for (_, definition) in &commander_definitions {
-        if !is_legendary_creature(definition) {
+        if !definition.legendary_creature {
             errors.push(format!(
                 "{} is not a supported Commander (legendary creature required)",
-                definition.card.name
+                definition.canonical
             ));
         }
-        commander_identity = commander_identity.union(definition.card.color_identity());
+        commander_identity = commander_identity.union(definition.color_identity);
     }
 
     let mut counts: BTreeMap<String, CopyCount> = BTreeMap::new();
     for (count, definition) in &commander_definitions {
-        let limit = if is_basic_land(definition) {
+        let limit = if definition.basic_land {
             CopyLimit::Unlimited
         } else {
-            catalog.copy_limit(&definition.card.name)
+            definition.copy_limit
         };
         counts
-            .entry(definition.card.name.to_string())
+            .entry(definition.canonical.clone())
             .and_modify(|entry| entry.count += *count)
             .or_insert(CopyCount { count: *count, limit });
     }
     for (count, definition) in &mainboard_definitions {
-        if !commander_identity.contains_all(definition.card.color_identity()) {
-            errors.push(format!("{} is outside the commander's color identity", definition.card.name));
+        if !commander_identity.contains_all(definition.color_identity) {
+            errors.push(format!("{} is outside the commander's color identity", definition.canonical));
         }
-        let limit = if is_basic_land(definition) {
+        let limit = if definition.basic_land {
             CopyLimit::Unlimited
         } else {
-            catalog.copy_limit(&definition.card.name)
+            definition.copy_limit
         };
         counts
-            .entry(definition.card.name.to_string())
+            .entry(definition.canonical.clone())
             .and_modify(|entry| entry.count += *count)
             .or_insert(CopyCount { count: *count, limit });
     }
@@ -246,6 +280,14 @@ pub fn validate_parsed_deck(
     }
 }
 
+struct ValidatedCard {
+    canonical: String,
+    color_identity: ColorSet,
+    legendary_creature: bool,
+    basic_land: bool,
+    copy_limit: CopyLimit,
+}
+
 struct CopyCount {
     count: u32,
     limit: CopyLimit,
@@ -272,22 +314,10 @@ pub async fn prepare_engine_setup_with_progress(
     setup: &GameSetup,
     on_progress: impl Fn(SetupProgress) + Send + Sync + 'static,
 ) -> MtgResult<EngineSetup> {
-    if !(2..=4).contains(&setup.decks.len()) {
-        return Err(MtgError::InvalidSetup(format!(
-            "expected 2 to 4 decks, got {}",
-            setup.decks.len()
-        )));
-    }
-    if let Some(names) = &setup.deck_names {
-        if names.len() != setup.decks.len() {
-            return Err(MtgError::InvalidSetup("deck_names length must match decks".to_owned()));
-        }
-    }
-    if let Some(names) = &setup.player_names {
-        if names.len() != setup.decks.len() {
-            return Err(MtgError::InvalidSetup("player_names length must match decks".to_owned()));
-        }
-    }
+    setup.validate().map_err(|error| match error {
+        CoreError::InvalidGameSetup { reason } => MtgError::InvalidSetup(reason),
+        other => MtgError::Core(other),
+    })?;
 
     let total = setup.decks.len();
     on_progress(SetupProgress::ResolvingDecks { completed: 0, total });
@@ -564,7 +594,10 @@ mod tests {
     #[test]
     fn zero_count_is_rejected() {
         let error = parse_deck_text("Deck\n0 Forest\n").unwrap_err();
-        assert!(matches!(error, MtgError::DeckParse(_)));
+        match error {
+            MtgError::DeckParse(_) => {}
+            other => panic!("expected a deck parse error, got {other:?}"),
+        }
     }
 
     fn copy_limit_fixture() -> (std::path::PathBuf, CardCatalog) {
@@ -706,7 +739,10 @@ mod tests {
                 "nazgul-over".to_owned(),
                 None,
             );
-            assert!(matches!(ten_nazgul, Err(MtgError::InvalidDeck(_))), "{ten_nazgul:?}");
+            match &ten_nazgul {
+                Err(MtgError::InvalidDeck(_)) => {}
+                other => panic!("expected invalid deck, got {other:?}"),
+            }
 
             let rats = validate_parsed_deck(
                 &catalog,
@@ -722,7 +758,10 @@ mod tests {
                 "rings".to_owned(),
                 None,
             );
-            assert!(matches!(two_rings, Err(MtgError::InvalidDeck(_))), "{two_rings:?}");
+            match &two_rings {
+                Err(MtgError::InvalidDeck(_)) => {}
+                other => panic!("expected invalid deck, got {other:?}"),
+            }
             std::fs::remove_file(path).ok();
         });
     }

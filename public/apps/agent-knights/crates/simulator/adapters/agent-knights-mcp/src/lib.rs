@@ -1,14 +1,16 @@
 //! MCP adapter exposing simulator services as tools over stdio and Streamable HTTP.
 //!
-//! Owns wire DTOs/JSON schemas; contains no game rules or persistence code and
-//! never depends on the concrete store.
+//! Owns request schemas/action parsing; game rules and wire DTO shapes live in
+//! `agent-knights-core`/`agent-knights-game`/`agent-knights-wire`, and it never
+//! depends on the concrete store.
 
 pub mod auth;
 pub mod dto;
+pub mod error;
 pub mod server;
 
 pub mod prelude {
-    pub use crate::{auth::*, dto::*, server::*};
+    pub use crate::{auth::*, dto::*, error::*, server::*};
 }
 
 pub use prelude::*;

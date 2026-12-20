@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use agent_knights_core::{
-    AttachmentTargetView, CommanderDamageView, GameObjectId, GameObjectView, PublicPlayerState, SeatId, ZoneKind, turn_position,
+    AttachmentTargetView, CommanderDamageView, GameObjectId, GameObjectView, PublicPlayerState, SeatId, TargetView, ZoneKind,
+    turn_position,
 };
 use ironsmith::{
     Ability, AbilityKind, ObjectId, PlayerId, StackEntry,
@@ -13,6 +14,8 @@ use ironsmith::{
     triggers::{TriggerIdentity, compute_trigger_identity},
     zone::Zone,
 };
+
+use crate::naming::{object_name, player_name};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EngineSnapshot {
@@ -63,11 +66,7 @@ pub struct EngineStackObject {
     pub targets: Vec<EngineTarget>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum EngineTarget {
-    Player { seat: SeatId, name: String },
-    Object { object_id: GameObjectId, name: String },
-}
+pub use agent_knights_core::TargetView as EngineTarget;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EngineCombat {
@@ -79,7 +78,8 @@ pub struct EngineCombat {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EngineAttacker {
     pub creature: GameObjectId,
-    pub target: EngineAttackTarget,
+    /// `None` when the attacker is not currently attacking a player, planeswalker, or battle.
+    pub target: Option<EngineAttackTarget>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,7 +87,6 @@ pub enum EngineAttackTarget {
     Player { seat: SeatId, name: String },
     Planeswalker { object_id: GameObjectId, name: String },
     Battle { object_id: GameObjectId, name: String },
-    None,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,12 +101,22 @@ pub fn snapshot(game: &GameState) -> EngineSnapshot {
         .iter()
         .map(|player| EnginePlayer {
             public: public_player_state(game, player),
-            hand: player.hand.iter().copied().map(|id| object_view(game, id)).collect(),
-            library: player.library.iter().copied().map(|id| object_view(game, id)).collect(),
+            hand: player.hand.iter().copied().filter_map(|id| object_view(game, id)).collect(),
+            library: player
+                .library
+                .iter()
+                .copied()
+                .filter_map(|id| object_view(game, id))
+                .collect(),
         })
         .collect();
 
-    let battlefield = game.battlefield.iter().copied().map(|id| object_view(game, id)).collect();
+    let battlefield = game
+        .battlefield
+        .iter()
+        .copied()
+        .filter_map(|id| object_view(game, id))
+        .collect();
 
     let stack = game
         .stack
@@ -235,20 +244,25 @@ fn object_ability_text(game: &GameState, object_id: ObjectId, index: usize) -> O
 
 fn public_player_state(game: &GameState, player: &ironsmith::player::Player) -> PublicPlayerState {
     let seat = SeatId::from_index(player.id.index());
-    let graveyard = player.graveyard.iter().copied().map(|id| object_view(game, id)).collect();
+    let graveyard = player
+        .graveyard
+        .iter()
+        .copied()
+        .filter_map(|id| object_view(game, id))
+        .collect();
     let exile = game
         .exile
         .iter()
         .copied()
         .filter(|id| game.object(*id).is_some_and(|object| object.owner == player.id))
-        .map(|id| object_view(game, id))
+        .filter_map(|id| object_view(game, id))
         .collect();
     let command_zone = game
         .command_zone
         .iter()
         .copied()
         .filter(|id| game.object(*id).is_some_and(|object| object.owner == player.id))
-        .map(|id| object_view(game, id))
+        .filter_map(|id| object_view(game, id))
         .collect();
     let commander_damage = player
         .commander_damage
@@ -276,29 +290,9 @@ fn public_player_state(game: &GameState, player: &ironsmith::player::Player) -> 
     }
 }
 
-fn object_view(game: &GameState, id: ObjectId) -> GameObjectView {
+fn object_view(game: &GameState, id: ObjectId) -> Option<GameObjectView> {
     let object_id = GameObjectId::from_raw(id.0);
-    let Some(object) = game.object(id) else {
-        return GameObjectView {
-            object_id,
-            name: format!("object {}", id.0),
-            zone: ZoneKind::Battlefield,
-            owner: SeatId::from_index(0),
-            controller: SeatId::from_index(0),
-            tapped: false,
-            face_down: false,
-            is_commander: false,
-            mana_cost: None,
-            type_line: String::new(),
-            power: None,
-            toughness: None,
-            counters: BTreeMap::new(),
-            attached_to: None,
-            attachments: Vec::new(),
-            buffs: Vec::new(),
-            command_tax: 0,
-        };
-    };
+    let object = game.object(id)?;
 
     let controller = game.controller_of(object);
     let counters: BTreeMap<String, u32> = object
@@ -340,7 +334,7 @@ fn object_view(game: &GameState, id: ObjectId) -> GameObjectView {
         0
     };
 
-    GameObjectView {
+    Some(GameObjectView {
         object_id,
         name: object.name.to_string(),
         zone: zone_kind(object.zone),
@@ -358,7 +352,7 @@ fn object_view(game: &GameState, id: ObjectId) -> GameObjectView {
         attachments,
         buffs,
         command_tax,
-    }
+    })
 }
 
 fn object_buffs(
@@ -452,14 +446,6 @@ fn format_symbol(symbol: &ManaSymbol) -> String {
     }
 }
 
-fn player_name(game: &GameState, player: PlayerId) -> String {
-    game.player(player)
-        .map(|player| player.name.clone())
-        .unwrap_or_else(|| format!("Seat {}", player.index() + 1))
-}
-
-fn object_name(game: &GameState, id: ObjectId) -> Option<String> { game.object(id).map(|object| object.name.to_string()) }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -539,6 +525,12 @@ mod tests {
     }
 
     #[test]
+    fn missing_objects_are_omitted_from_snapshots() {
+        let game = GameState::new(vec!["Alice".to_owned(), "Bob".to_owned()], 40);
+        assert_eq!(object_view(&game, ObjectId::from_raw(999)), None);
+    }
+
+    #[test]
     fn snapshot_marks_eliminated_players() {
         let mut game = GameState::new(vec!["Alice".to_owned(), "Bob".to_owned()], 40);
         game.mark_player_lost(PlayerId(1)).expect("mark Bob lost");
@@ -576,18 +568,7 @@ mod tests {
     }
 }
 
-fn engine_target(game: &GameState, target: Target) -> EngineTarget {
-    match target {
-        Target::Player(player) => EngineTarget::Player {
-            seat: SeatId::from_index(player.index()),
-            name: player_name(game, player),
-        },
-        Target::Object(id) => EngineTarget::Object {
-            object_id: GameObjectId::from_raw(id.0),
-            name: object_name(game, id).unwrap_or_else(|| format!("object {}", id.0)),
-        },
-    }
-}
+fn engine_target(game: &GameState, target: Target) -> TargetView { crate::naming::target_view(game, target) }
 
 fn combat_snapshot(game: &GameState) -> Option<EngineCombat> {
     let combat = game.combat.as_ref()?;
@@ -626,20 +607,20 @@ fn combat_snapshot(game: &GameState) -> Option<EngineCombat> {
     })
 }
 
-fn engine_attack_target(game: &GameState, target: &ironsmith::combat_state::AttackTarget) -> EngineAttackTarget {
+fn engine_attack_target(game: &GameState, target: &ironsmith::combat_state::AttackTarget) -> Option<EngineAttackTarget> {
     match target {
-        ironsmith::combat_state::AttackTarget::Player(player) => EngineAttackTarget::Player {
+        ironsmith::combat_state::AttackTarget::Player(player) => Some(EngineAttackTarget::Player {
             seat: SeatId::from_index(player.index()),
             name: player_name(game, *player),
-        },
-        ironsmith::combat_state::AttackTarget::Planeswalker(id) => EngineAttackTarget::Planeswalker {
+        }),
+        ironsmith::combat_state::AttackTarget::Planeswalker(id) => Some(EngineAttackTarget::Planeswalker {
             object_id: GameObjectId::from_raw(id.0),
             name: object_name(game, *id).unwrap_or_else(|| "planeswalker".to_owned()),
-        },
-        ironsmith::combat_state::AttackTarget::Battle(id) => EngineAttackTarget::Battle {
+        }),
+        ironsmith::combat_state::AttackTarget::Battle(id) => Some(EngineAttackTarget::Battle {
             object_id: GameObjectId::from_raw(id.0),
             name: object_name(game, *id).unwrap_or_else(|| "battle".to_owned()),
-        },
-        ironsmith::combat_state::AttackTarget::Nothing { .. } => EngineAttackTarget::None,
+        }),
+        ironsmith::combat_state::AttackTarget::Nothing { .. } => None,
     }
 }

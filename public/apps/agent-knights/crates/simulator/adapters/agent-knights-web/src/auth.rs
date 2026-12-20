@@ -5,18 +5,22 @@ use std::{
     time::{Duration as StdDuration, Instant},
 };
 
+use agent_knights_wire::constant_time_eq;
 use argon2::{
     Argon2,
-    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString, rand_core::OsRng},
 };
 use chrono::{DateTime, Duration, Utc};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-pub const ADMIN_SESSION_COOKIE: &str = "ak_admin_session";
+use crate::cookies::{ADMIN_SESSION_COOKIE, cookie_value};
+
 const SESSION_TTL_DAYS: i64 = 7;
+pub const ADMIN_SESSION_TTL_SECONDS: i64 = SESSION_TTL_DAYS * 24 * 60 * 60;
 const MAX_FAILED_LOGINS: u32 = 5;
 const FAILURE_WINDOW: StdDuration = StdDuration::from_secs(5 * 60);
+const DUMMY_PASSWORD: &str = "agent-knights-dummy-password";
 
 struct AdminAccount {
     username: String,
@@ -35,6 +39,7 @@ pub struct AdminAuth {
 
 struct AdminAuthInner {
     account: Option<AdminAccount>,
+    dummy_password_hash: String,
     sessions: Mutex<HashMap<String, DateTime<Utc>>>,
     failures: Mutex<HashMap<String, FailureWindow>>,
 }
@@ -67,6 +72,7 @@ impl AdminAuth {
         Self {
             inner: Arc::new(AdminAuthInner {
                 account: None,
+                dummy_password_hash: dummy_password_hash(""),
                 sessions: Mutex::new(HashMap::new()),
                 failures: Mutex::new(HashMap::new()),
             }),
@@ -84,12 +90,15 @@ impl AdminAuth {
     }
 
     pub fn with_password_hash(username: impl Into<String>, password_hash: impl Into<String>) -> Self {
+        let password_hash = password_hash.into();
+        let dummy_password_hash = dummy_password_hash(&password_hash);
         Self {
             inner: Arc::new(AdminAuthInner {
                 account: Some(AdminAccount {
                     username: username.into(),
-                    password_hash: password_hash.into(),
+                    password_hash,
                 }),
+                dummy_password_hash,
                 sessions: Mutex::new(HashMap::new()),
                 failures: Mutex::new(HashMap::new()),
             }),
@@ -104,46 +113,58 @@ impl AdminAuth {
         let Some(account) = &self.inner.account else {
             return false;
         };
-        if account.username != username {
-            return false;
-        }
-        let Ok(parsed) = PasswordHash::new(&account.password_hash) else {
-            return false;
+        let username_matches = constant_time_eq(account.username.as_bytes(), username.as_bytes());
+        // Always run Argon2, even for a wrong username, so timing does not
+        // reveal whether the account exists.
+        let parsed_real = PasswordHash::new(&account.password_hash);
+        let parsed_dummy = PasswordHash::new(&self.inner.dummy_password_hash);
+        let parsed = match (username_matches, parsed_real.as_ref()) {
+            (true, Ok(parsed)) => parsed,
+            _ => match parsed_dummy.as_ref() {
+                Ok(parsed) => parsed,
+                Err(_) => return false,
+            },
         };
-        Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok()
+        let verified = Argon2::default().verify_password(password.as_bytes(), parsed).is_ok();
+        username_matches && parsed_real.is_ok() && verified
     }
 
-    pub fn allow_login_attempt(&self, key: &str) -> bool {
+    /// Atomically check the window and reserve one attempt. Concurrent failures
+    /// share the same lock and cannot slip past the limit between check and record.
+    pub fn begin_login_attempt(&self, key: &str) -> bool {
         let mut failures = self.inner.failures.lock();
-        prune_failures(&mut failures, key);
-        failures.get(key).is_none_or(|window| window.attempts < MAX_FAILED_LOGINS)
-    }
-
-    pub fn record_login_failure(&self, key: &str) {
-        let mut failures = self.inner.failures.lock();
-        prune_failures(&mut failures, key);
+        prune_failures(&mut failures);
         let window = failures.entry(key.to_owned()).or_insert_with(|| FailureWindow {
             attempts: 0,
             started_at: Instant::now(),
         });
+        if window.attempts >= MAX_FAILED_LOGINS {
+            return false;
+        }
         window.attempts += 1;
+        true
     }
 
-    pub fn clear_login_failures(&self, key: &str) { self.inner.failures.lock().remove(key); }
+    pub fn complete_login_success(&self, key: &str) {
+        let mut failures = self.inner.failures.lock();
+        failures.remove(key);
+    }
 
     pub fn create_session(&self) -> String {
         let session_id = Uuid::new_v4().to_string();
         let expires_at = Utc::now() + Duration::days(SESSION_TTL_DAYS);
+        let now = Utc::now();
         let mut sessions = self.inner.sessions.lock();
-        sessions.retain(|_, expiry| *expiry > Utc::now());
+        sessions.retain(|_, expiry| *expiry > now);
         sessions.insert(session_id.clone(), expires_at);
         session_id
     }
 
     pub fn session_is_valid(&self, session_id: &str) -> bool {
+        let now = Utc::now();
         let mut sessions = self.inner.sessions.lock();
         match sessions.get(session_id) {
-            Some(expires_at) if *expires_at > Utc::now() => true,
+            Some(expires_at) if *expires_at > now => true,
             Some(_) => {
                 sessions.remove(session_id);
                 false
@@ -156,39 +177,24 @@ impl AdminAuth {
 }
 
 pub fn hash_password(password: &str) -> Result<String, argon2::password_hash::Error> {
-    let salt = SaltString::encode_b64(Uuid::new_v4().as_bytes())?;
+    let salt = SaltString::generate(&mut OsRng);
     Ok(Argon2::default().hash_password(password.as_bytes(), &salt)?.to_string())
 }
 
-pub fn session_cookie_header(session_id: &str) -> String {
-    format!(
-        "{ADMIN_SESSION_COOKIE}={session_id}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}",
-        SESSION_TTL_DAYS * 24 * 60 * 60
-    )
+fn dummy_password_hash(fallback: &str) -> String {
+    match hash_password(DUMMY_PASSWORD) {
+        Ok(hash) => hash,
+        Err(_) => fallback.to_owned(),
+    }
 }
 
-pub fn clear_session_cookie_header() -> String { format!("{ADMIN_SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0") }
+fn prune_failures(failures: &mut HashMap<String, FailureWindow>) {
+    let now = Instant::now();
+    failures.retain(|_, window| now.duration_since(window.started_at) < FAILURE_WINDOW);
+}
 
 pub fn session_id_from_cookie_header(cookie_header: &str) -> Option<String> {
-    for part in cookie_header.split(';') {
-        let part = part.trim();
-        if let Some(value) = part.strip_prefix(&format!("{ADMIN_SESSION_COOKIE}=")) {
-            let trimmed = value.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_owned());
-            }
-        }
-    }
-    None
-}
-
-fn prune_failures(failures: &mut HashMap<String, FailureWindow>, key: &str) {
-    if failures
-        .get(key)
-        .is_some_and(|window| window.started_at.elapsed() >= FAILURE_WINDOW)
-    {
-        failures.remove(key);
-    }
+    cookie_value(cookie_header, ADMIN_SESSION_COOKIE).map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -202,22 +208,23 @@ mod tests {
         assert!(auth.verify_credentials("admin", "correct horse"));
         assert!(!auth.verify_credentials("admin", "wrong"));
         assert!(!auth.verify_credentials("someone", "correct horse"));
+        assert!(!auth.verify_credentials("adm", "correct horse"));
     }
 
     #[test]
-    fn sessions_validate_and_rate_limit_counts_failures() {
+    fn sessions_validate_and_rate_limit_reserves_attempts_atomically() {
         let auth = AdminAuth::from_plain_password("admin", "secret");
         let session = auth.create_session();
         assert!(auth.session_is_valid(&session));
         auth.destroy_session(&session);
         assert!(!auth.session_is_valid(&session));
 
-        assert!(auth.allow_login_attempt("test"));
         for _ in 0..MAX_FAILED_LOGINS {
-            auth.record_login_failure("test");
+            assert!(auth.begin_login_attempt("test"));
         }
-        assert!(!auth.allow_login_attempt("test"));
-        auth.clear_login_failures("test");
-        assert!(auth.allow_login_attempt("test"));
+        assert!(!auth.begin_login_attempt("test"));
+        auth.complete_login_success("test");
+        assert!(auth.begin_login_attempt("test"));
+        assert!(auth.begin_login_attempt("other-key"));
     }
 }
