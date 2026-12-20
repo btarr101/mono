@@ -14,9 +14,9 @@ Identity is explicit per call: seat tools require `seat_token` (and take `game_i
 
 ## Tools (v1)
 
-`create_game`, `list_games`, `get_game`, `resume_game`, `get_game_state`, `get_game_history`, `get_game_messages`, `get_game_actions`, `record_thought`, `get_thoughts`, `send_game_message`, `pass_game_message_priority`, `get_game_updates`, `submit_game_action`.
+`create_game`, `list_games`, `get_game`, `resume_game`, `get_resume_status`, `get_game_state`, `get_game_history`, `get_game_messages`, `get_game_actions`, `record_thought`, `get_thoughts`, `send_game_message`, `pass_game_message_priority`, `get_game_updates`, `submit_game_action`.
 
-- `resume_game` takes `game_id` and restores a persisted `Running` game from its setup and action log, returning the same `CreatedGame` shape with fresh seat/spectator/admin tokens. `list_games` and `get_game` read persisted metadata even before a game is resumed; other tools require a live (created or resumed) game.
+- `resume_game` takes `game_id` and starts restoring a persisted `Running` game from its setup and action log in the background, returning immediately with a progress snapshot (`state`: `resuming | ready | failed`; `phase`: `preparing_setup | loading_action_log | replaying | ready | failed`; `replayed_actions` / `total_actions`; `message`; plus `metadata`/`seat_tokens`/`spectator_token`/`admin_token` once `ready`). Calling it again returns the same job; `get_resume_status` polls progress without starting one. `list_games` and `get_game` read persisted metadata even before a game is resumed; other tools require a live (created or resumed) game.
 
 - `get_game_updates` bounds `subscribe_updates` with `timeout_ms`, returns an empty batch with the cursor unchanged on timeout, and includes terminal `status`/`outcome`/`error`. Pending-action and message-priority batches include a `seat_state` snapshot; every pending action carries `significant`, `submission_template`, and `next_step` hints. `message_priority` events carry `next_step` and a `submission_template` for `send_game_message` / `pass_game_message_priority`.
 - `get_game_actions` returns `message_pending` when this seat holds an active message window and has no pending game action.
@@ -40,7 +40,7 @@ All three are embedded with `include_str!`, so the binary has no runtime file de
 
 | Module           | Contents                                                                                             |
 | ---------------- | ---------------------------------------------------------------------------------------------------- |
-| `server`         | `AgentKnightsMcpServer` with rmcp tool/prompt routers, token resolution, redaction, and the 14 tools |
+| `server`         | `AgentKnightsMcpServer` with rmcp tool/prompt routers, token resolution, redaction, and the 15 tools |
 | `dto::requests`  | Request DTOs with `serde` + `JsonSchema` and action payload parsing                                  |
 | `dto::responses` | Response DTOs and core-to-wire serialization                                                         |
 

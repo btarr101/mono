@@ -27,6 +27,8 @@ use crate::{
     updates::{UpdateAudience, UpdateLog},
 };
 
+pub type ReplayProgressCallback = Arc<dyn Fn(usize, usize) + Send + Sync>;
+
 pub struct Game {
     pub id: GameId,
     token_signer: TokenSigner,
@@ -40,6 +42,7 @@ pub struct Game {
     message_timeout: Duration,
     silent_seats: BTreeSet<SeatId>,
     table_talk: TableTalkMode,
+    replay_progress: Option<ReplayProgressCallback>,
 }
 
 struct GameInner {
@@ -92,6 +95,7 @@ impl Game {
         message_timeout: Duration,
         silent_seats: BTreeSet<SeatId>,
         table_talk: TableTalkMode,
+        replay_progress: Option<ReplayProgressCallback>,
     ) -> Self {
         let (update_notify, _) = watch::channel(UpdateCursor::from_raw(0));
         let (resume_ready, _) = watch::channel(false);
@@ -118,6 +122,7 @@ impl Game {
             message_timeout,
             silent_seats,
             table_talk,
+            replay_progress,
         }
     }
 
@@ -781,6 +786,11 @@ impl Game {
                     if let Err(error) = self.record_engine_events(events) {
                         self.fail(error.to_string());
                         return;
+                    }
+                }
+                EngineEvent::ReplayProgress { replayed, total } => {
+                    if let Some(callback) = &self.replay_progress {
+                        callback(replayed, total);
                     }
                 }
                 EngineEvent::ReplayFailed { error } => {

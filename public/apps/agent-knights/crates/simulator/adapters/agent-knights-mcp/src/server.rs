@@ -220,12 +220,21 @@ impl AgentKnightsMcpServer {
     }
 
     #[tool(
-        description = "Resume a persisted running game from its setup and action log; returns metadata plus fresh seat, spectator, and admin tokens"
+        description = "Start resuming a persisted running game in the background from its setup and action log; returns progress immediately and, once state is ready, metadata plus fresh seat, spectator, and admin tokens. Poll with get_resume_status."
     )]
     pub async fn resume_game(&self, Parameters(request): Parameters<ResumeGameRequest>) -> Result<String, String> {
         let game_id = parse_game_id(&request.game_id)?;
-        let created = self.games.resume_game(game_id).await.map_err(|error| error.to_string())?;
-        to_toon(&CreatedGameResponse::from(&created))
+        let status = self.games.resume_game(game_id).await.map_err(|error| error.to_string())?;
+        to_toon(&ResumeStatusResponse::from(&status))
+    }
+
+    #[tool(
+        description = "Report progress of a resumed or live game; once state is ready the response includes metadata plus fresh seat, spectator, and admin tokens"
+    )]
+    pub async fn get_resume_status(&self, Parameters(request): Parameters<ResumeGameRequest>) -> Result<String, String> {
+        let game_id = parse_game_id(&request.game_id)?;
+        let status = self.games.resume_status(game_id).map_err(|error| error.to_string())?;
+        to_toon(&ResumeStatusResponse::from(&status))
     }
 
     #[tool(

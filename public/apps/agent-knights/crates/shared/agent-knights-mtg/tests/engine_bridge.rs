@@ -96,7 +96,7 @@ async fn ironsmith_engine_emits_and_accepts_decisions() {
                         .expect("test reply should match offered choices");
                     let _ = request.responder.send(accepted);
                 }
-                Some(EngineEvent::Events { .. }) => {}
+                Some(EngineEvent::Events { .. } | EngineEvent::ReplayProgress { .. }) => {}
                 Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
                 Some(EngineEvent::TurnCompleted { .. }) => {}
                 Some(EngineEvent::Finished { .. }) => return true,
@@ -181,7 +181,7 @@ async fn ironsmith_engine_autopays_mana_and_skips_pass_only_priority() {
                         let _ = request.responder.send(accepted);
                     }
                 },
-                Some(EngineEvent::Events { .. }) => {}
+                Some(EngineEvent::Events { .. } | EngineEvent::ReplayProgress { .. }) => {}
                 Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
                 Some(EngineEvent::TurnCompleted { .. }) => {}
                 Some(EngineEvent::Finished { .. }) => return true,
@@ -254,6 +254,7 @@ async fn ironsmith_engine_emits_events_mid_turn_and_across_turns() {
                         }
                     }
                 }
+                Some(EngineEvent::ReplayProgress { .. }) => {}
                 Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
                 Some(EngineEvent::Finished { .. }) => return true,
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
@@ -403,19 +404,25 @@ async fn fake_engine_replay_suppresses_prefix_events_and_stops_at_pending_decisi
     }];
     let mut session = driver.spawn_replay(setup, replay).unwrap();
 
-    match session.next_event().await {
-        Some(EngineEvent::Decision(request)) => {
-            assert_eq!(request.action, second);
-            let accepted = request.action.parse_submission(GameActionPayload::Number(2)).unwrap();
-            request.responder.send(accepted).unwrap();
+    let mut progress = Vec::new();
+    loop {
+        match session.next_event().await {
+            Some(EngineEvent::ReplayProgress { replayed, total }) => progress.push((replayed, total)),
+            Some(EngineEvent::Decision(request)) => {
+                assert_eq!(request.action, second);
+                let accepted = request.action.parse_submission(GameActionPayload::Number(2)).unwrap();
+                request.responder.send(accepted).unwrap();
+                break;
+            }
+            Some(EngineEvent::Events { .. }) => panic!("replayed prefix events must be suppressed"),
+            Some(EngineEvent::TurnCompleted { .. }) => panic!("replayed turn completions must be suppressed"),
+            Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
+            Some(EngineEvent::Finished { .. }) => panic!("replay finished before pending decision"),
+            Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
+            None => panic!("engine closed"),
         }
-        Some(EngineEvent::Events { .. }) => panic!("replayed prefix events must be suppressed"),
-        Some(EngineEvent::TurnCompleted { .. }) => panic!("replayed turn completions must be suppressed"),
-        Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
-        Some(EngineEvent::Finished { .. }) => panic!("replay finished before pending decision"),
-        Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
-        None => panic!("engine closed"),
     }
+    assert_eq!(progress, vec![(1, 1)]);
     match session.next_event().await {
         Some(EngineEvent::Finished { .. }) => {}
         _ => panic!("expected finished event"),
@@ -520,17 +527,21 @@ async fn fake_engine_replay_reports_divergence_and_unused_actions() {
             ],
         )
         .unwrap();
-    match unused.next_event().await {
-        Some(EngineEvent::ReplayFailed {
-            error: MtgError::ReplayUnusedActions { remaining: 1 },
-        }) => {}
-        other => panic!("expected unused actions, got {}", event_name(&other)),
+    loop {
+        match unused.next_event().await {
+            Some(EngineEvent::ReplayProgress { replayed: 1, total: 2 }) => {}
+            Some(EngineEvent::ReplayFailed {
+                error: MtgError::ReplayUnusedActions { remaining: 1 },
+            }) => break,
+            other => panic!("expected unused actions, got {}", event_name(&other)),
+        }
     }
 }
 
 fn event_name(event: &Option<EngineEvent>) -> &'static str {
     match event {
         Some(EngineEvent::Events { .. }) => "events",
+        Some(EngineEvent::ReplayProgress { .. }) => "replay_progress",
         Some(EngineEvent::ReplayFailed { .. }) => "replay_failed",
         Some(EngineEvent::Decision(_)) => "decision",
         Some(EngineEvent::TurnCompleted { .. }) => "turn_completed",
@@ -575,7 +586,7 @@ async fn play_ironsmith_to_finish(
                 });
                 let _ = request.responder.send(accepted);
             }
-            Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. }) => {}
+            Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. } | EngineEvent::ReplayProgress { .. }) => {}
             Some(EngineEvent::ReplayFailed { error }) => panic!("unexpected replay failure: {error}"),
             Some(EngineEvent::Finished { outcome, snapshot, .. }) => return (recorded, outcome, snapshot),
             Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
@@ -606,6 +617,7 @@ async fn ironsmith_replay_reproduces_finished_game_and_rejects_unused_actions() 
                 Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. }) => {
                     panic!("replay must not re-emit persisted events")
                 }
+                Some(EngineEvent::ReplayProgress { .. }) => {}
                 Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
                 Some(EngineEvent::Finished {
                     outcome,
@@ -635,7 +647,7 @@ async fn ironsmith_replay_reproduces_finished_game_and_rejects_unused_actions() 
                 Some(EngineEvent::Decision(_)) => panic!("replay log should cover every decision"),
                 Some(EngineEvent::Finished { .. }) => panic!("unused replay action was not detected"),
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
-                Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. }) => {}
+                Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. } | EngineEvent::ReplayProgress { .. }) => {}
                 None => panic!("engine closed before reporting replay failure"),
             }
         }
@@ -671,7 +683,7 @@ async fn ironsmith_replay_reproduces_pending_decision_and_detects_seat_divergenc
                     });
                     let _ = request.responder.send(accepted);
                 }
-                Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. }) => {}
+                Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. } | EngineEvent::ReplayProgress { .. }) => {}
                 Some(EngineEvent::ReplayFailed { error }) => panic!("unexpected replay failure: {error}"),
                 Some(EngineEvent::Finished { .. }) => panic!("game finished before the second decision"),
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
@@ -684,8 +696,10 @@ async fn ironsmith_replay_reproduces_pending_decision_and_detects_seat_divergenc
 
     let replayed = tokio::time::timeout(Duration::from_secs(20), async {
         let mut session = driver.spawn_replay(setup.clone(), recorded.clone()).unwrap();
+        let mut progress = Vec::new();
         let result = loop {
             match session.next_event().await {
+                Some(EngineEvent::ReplayProgress { replayed, total }) => progress.push((replayed, total)),
                 Some(EngineEvent::Decision(request)) => break (request.action.seat, request.action.choices),
                 Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. }) => {
                     panic!("replay must not re-emit persisted events")
@@ -696,6 +710,7 @@ async fn ironsmith_replay_reproduces_pending_decision_and_detects_seat_divergenc
                 None => panic!("engine closed before reaching the pending decision"),
             }
         };
+        assert_eq!(progress, vec![(1, 1)]);
         session.shutdown();
         result
     })
@@ -719,7 +734,7 @@ async fn ironsmith_replay_reproduces_pending_decision_and_detects_seat_divergenc
                 Some(EngineEvent::ReplayFailed { error }) => return error,
                 Some(EngineEvent::Decision(_)) => panic!("divergent replay should stop at the first decision"),
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
-                Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. }) => {}
+                Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. } | EngineEvent::ReplayProgress { .. }) => {}
                 None => panic!("engine closed before reporting replay failure"),
                 Some(EngineEvent::Finished { .. }) => panic!("unexpected finish"),
             }

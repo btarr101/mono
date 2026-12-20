@@ -417,6 +417,14 @@ Goal: restore live games after server restart from persisted setup plus the comm
 - [x] Reset/epoch update cursors and stale pending `action_id`s on resume so old clients resync cleanly.
 - [x] Tests: mid-game resume matches pre-restart state/history/messages/thoughts/pending action; no duplicate timeline entries; tokens stay valid across restart with configured secret; persisted games appear in metadata/list; replay failures map to typed errors.
 
+### P8.4 Async resume progress (follow-up)
+
+- [x] Start persisted-game resume in a background job: `resume_game` returns immediately with `ResumeStatus` (`state`, `phase`, `replayed_actions`, `total_actions`, `message`, and tokens/metadata once `ready`); live games return `Ready` synchronously.
+- [x] Add `GameService::resume_status(game_id)` and MCP `get_resume_status`; polling the same job is idempotent.
+- [x] Emit `EngineEvent::ReplayProgress { replayed, total }` from both engine drivers and drive job progress through a callback; phases are `preparing_setup`, `loading_action_log`, `replaying`, `ready`, `failed`.
+- [x] Batch catalog loading in `prepare_engine_setup` (parse all resolved decks, call `CardCatalog::ensure_cards` once) so resume/create no longer scans the real ~200MB catalog once per seat.
+- [x] Tests: replay progress events, resume status/progress fields, async MCP polling, failure status persistence.
+
 P8 implementation notes:
 
 - Commit boundary: `Game::submit_game_action` parses the submission against the pending action, appends the committed action record, then replies to the engine; metadata is persisted after the lock releases. A crash between append and engine reply/apply is safe because replay re-consumes the log through the same typed parser.
@@ -424,7 +432,7 @@ P8 implementation notes:
 - Both engine drivers treat an empty replay log as replay mode: events, turn completions, and finish events are suppressed until the first live decision so persisted history is never re-appended.
 - `Game::shutdown` keeps the persisted record `Running` (aborts only the in-memory runtime) so restarts can resume; replay divergence/unused-action failures are deterministic and persist the record `Aborted` with the typed error.
 - Resumed games issue a fresh 32-bit update-cursor epoch in the high bits, so any pre-restart cursor (including one numerically equal to the fresh log's latest) bootstrap-resyncs; replayed decisions get new `GameActionId`s.
-- Tests: `agent-knights-mtg/tests/engine_bridge.rs` (fake + Ironsmith replay/determinism/divergence), `agent-knights-simulator/tests/p8_resume.rs` (mid-game resume, live resume, terminal/unknown/divergence errors), `bins/agent-knights-simulator/tests/mcp_resume.rs` (stdio process restart with shared store).
+- Tests: `agent-knights-mtg/tests/engine_bridge.rs` (fake + Ironsmith replay/determinism/divergence/progress), `agent-knights-simulator/tests/p8_resume.rs` (mid-game async resume status, live resume, terminal/unknown/divergence failures), `bins/agent-knights-simulator/tests/mcp_resume.rs` (stdio process restart with shared store and resume polling).
 
 ## P9 — Spectator/admin web adapter and frontend
 

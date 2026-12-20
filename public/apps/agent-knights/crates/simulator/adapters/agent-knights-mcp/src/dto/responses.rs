@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use agent_knights_core::*;
-use agent_knights_game::CreatedGame;
+use agent_knights_game::{CreatedGame, ResumePhase, ResumeState, ResumeStatus};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
@@ -24,6 +24,80 @@ impl From<&CreatedGame> for CreatedGameResponse {
             seat_tokens: created.seat_tokens.iter().map(|token| token.as_str().to_owned()).collect(),
             spectator_token: created.spectator_token.as_str().to_owned(),
             admin_token: created.admin_token.as_str().to_owned(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResumeStateDto {
+    Resuming,
+    Ready,
+    Failed,
+}
+
+impl From<ResumeState> for ResumeStateDto {
+    fn from(state: ResumeState) -> Self {
+        match state {
+            ResumeState::Resuming => ResumeStateDto::Resuming,
+            ResumeState::Ready => ResumeStateDto::Ready,
+            ResumeState::Failed => ResumeStateDto::Failed,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResumePhaseDto {
+    PreparingSetup,
+    LoadingActionLog,
+    Replaying,
+    Ready,
+    Failed,
+}
+
+impl From<ResumePhase> for ResumePhaseDto {
+    fn from(phase: ResumePhase) -> Self {
+        match phase {
+            ResumePhase::PreparingSetup => ResumePhaseDto::PreparingSetup,
+            ResumePhase::LoadingActionLog => ResumePhaseDto::LoadingActionLog,
+            ResumePhase::Replaying => ResumePhaseDto::Replaying,
+            ResumePhase::Ready => ResumePhaseDto::Ready,
+            ResumePhase::Failed => ResumePhaseDto::Failed,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct ResumeStatusResponse {
+    pub game_id: String,
+    pub state: ResumeStateDto,
+    pub phase: ResumePhaseDto,
+    pub replayed_actions: u32,
+    pub total_actions: u32,
+    pub message: Option<String>,
+    pub updated_at: DateTime<Utc>,
+    pub metadata: Option<GameMetadataDto>,
+    pub seat_tokens: Option<Vec<String>>,
+    pub spectator_token: Option<String>,
+    pub admin_token: Option<String>,
+}
+
+impl From<&ResumeStatus> for ResumeStatusResponse {
+    fn from(status: &ResumeStatus) -> Self {
+        let created = status.created.as_ref();
+        Self {
+            game_id: status.game_id.to_string(),
+            state: ResumeStateDto::from(status.state),
+            phase: ResumePhaseDto::from(status.phase),
+            replayed_actions: status.replayed_actions,
+            total_actions: status.total_actions,
+            message: status.message.clone(),
+            updated_at: status.updated_at,
+            metadata: created.map(|created| GameMetadataDto::from(&created.metadata)),
+            seat_tokens: created.map(|created| created.seat_tokens.iter().map(|token| token.as_str().to_owned()).collect()),
+            spectator_token: created.map(|created| created.spectator_token.as_str().to_owned()),
+            admin_token: created.map(|created| created.admin_token.as_str().to_owned()),
         }
     }
 }

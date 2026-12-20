@@ -8,8 +8,8 @@ use agent_knights_core::{
     CoreError, GameActionChoices, GameActionId, GameActionPayload, GameMetadata, GameOutcome, GameSetup, GameStatus,
     PendingGameAction, PriorityActionView, SeatId, ThoughtPageRequest, TokenConfig, UpdateCursor, UpdateEvent,
 };
-use agent_knights_game::GameError;
-use agent_knights_mtg::{EngineOutcome, EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep, MtgError, RawGameEvent};
+use agent_knights_game::{CreatedGame, GameError, ResumePhase, ResumeState};
+use agent_knights_mtg::{EngineOutcome, EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep, RawGameEvent};
 use agent_knights_simulator::{Simulator, SimulatorConfig, StoreConfig};
 use chrono::Duration;
 
@@ -211,6 +211,36 @@ async fn wait_for_pending(seat: &agent_knights_game::SeatHandle) -> PendingGameA
     }
 }
 
+async fn wait_for_resume(simulator: &Simulator, game_id: agent_knights_core::GameId) -> CreatedGame {
+    let mut status = simulator.game_service().resume_game(game_id).await.unwrap();
+    let deadline = Instant::now() + StdDuration::from_secs(5);
+    loop {
+        match status.state {
+            ResumeState::Ready => return status.created.expect("ready resume returns a created game"),
+            ResumeState::Failed => panic!("resume failed: {:?}", status.message),
+            ResumeState::Resuming => {}
+        }
+        assert!(Instant::now() < deadline, "resume timed out: {status:?}");
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+        status = simulator.game_service().resume_status(game_id).unwrap();
+    }
+}
+
+async fn wait_for_resume_failure(simulator: &Simulator, game_id: agent_knights_core::GameId) -> String {
+    let mut status = simulator.game_service().resume_game(game_id).await.unwrap();
+    let deadline = Instant::now() + StdDuration::from_secs(5);
+    loop {
+        match status.state {
+            ResumeState::Failed => return status.message.unwrap_or_default(),
+            ResumeState::Ready => panic!("expected resume failure, got ready"),
+            ResumeState::Resuming => {}
+        }
+        assert!(Instant::now() < deadline, "resume timed out: {status:?}");
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+        status = simulator.game_service().resume_status(game_id).unwrap();
+    }
+}
+
 async fn wait_for_terminal(game: &agent_knights_game::GameHandle) {
     let deadline = Instant::now() + StdDuration::from_secs(2);
     loop {
@@ -282,7 +312,12 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
     assert_eq!(listed.total, 1);
     assert_eq!(listed.games[0].game_id, game_id);
 
-    let resumed = second.game_service().resume_game(game_id).await.unwrap();
+    let resumed = wait_for_resume(&second, game_id).await;
+    let resume_status = second.game_service().resume_status(game_id).unwrap();
+    assert_eq!(resume_status.state, ResumeState::Ready);
+    assert_eq!(resume_status.phase, ResumePhase::Ready);
+    assert_eq!(resume_status.replayed_actions, 1);
+    assert_eq!(resume_status.total_actions, 1);
     assert_eq!(resumed.metadata.status, GameStatus::Running);
     assert_eq!(resumed.metadata.pending_seat, Some(SeatId::from_index(1)));
     assert_eq!(resumed.seat_tokens.len(), 2);
@@ -385,7 +420,9 @@ async fn resume_live_game_reissues_tokens_without_replaying() {
     let created = simulator.game_service().create_game(setup()).await.unwrap();
     let pending = wait_for_pending(&created.game.seat(&created.seat_tokens[0]).unwrap()).await;
 
-    let resumed = simulator.game_service().resume_game(created.metadata.game_id).await.unwrap();
+    let status = simulator.game_service().resume_game(created.metadata.game_id).await.unwrap();
+    assert_eq!(status.state, ResumeState::Ready);
+    let resumed = status.created.expect("live resume returns a created game");
     assert_eq!(resumed.seat_tokens.len(), 2);
     let action = resumed
         .game
@@ -503,16 +540,14 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
         },
     ]));
     let fourth = Simulator::with_engine_driver(config(&path), changed_driver).unwrap();
-    let error = fourth
-        .game_service()
-        .resume_game(broken_id)
-        .await
-        .err()
-        .expect("divergent replay should fail");
+    let failure = wait_for_resume_failure(&fourth, broken_id).await;
     assert!(
-        matches!(error, GameError::Mtg(MtgError::ReplayDivergence { index: 0, .. })),
-        "expected replay divergence, got {error:?}"
+        failure.contains("replay divergence"),
+        "expected replay divergence, got {failure}"
     );
+    let failed_status = fourth.game_service().resume_status(broken_id).unwrap();
+    assert_eq!(failed_status.state, ResumeState::Failed);
+    assert_eq!(failed_status.phase, ResumePhase::Failed);
     assert!(matches!(
         fourth.game_service().game(broken_id),
         Err(GameError::Core(CoreError::GameNotFound(_)))
@@ -527,10 +562,9 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
         "expected persisted divergence error, got {:?}",
         persisted.error
     );
-    assert!(matches!(
-        fourth.game_service().resume_game(broken_id).await,
-        Err(GameError::Core(CoreError::GameNotResumable(id))) if id == broken_id
-    ));
+    let retried = fourth.game_service().resume_game(broken_id).await.unwrap();
+    assert_eq!(retried.state, ResumeState::Failed);
+    assert!(retried.message.is_some_and(|message| message.contains("replay divergence")));
 
     fourth.shutdown();
     drop(fourth);

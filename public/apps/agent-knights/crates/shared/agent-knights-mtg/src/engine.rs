@@ -77,6 +77,10 @@ pub enum EngineEvent {
     Events {
         events: Vec<RawGameEvent>,
     },
+    ReplayProgress {
+        replayed: usize,
+        total: usize,
+    },
     ReplayFailed {
         error: MtgError,
     },
@@ -232,6 +236,7 @@ fn run_fake_engine(
 ) {
     // An empty replay log still means "rebuilding persisted state": suppress
     // events until the first live decision so history is not appended twice.
+    let replay_total = replay.as_ref().map_or(0, Vec::len);
     let mut replaying = replay.is_some();
     let mut replay = std::collections::VecDeque::from(replay.unwrap_or_default());
     let mut consumed = 0usize;
@@ -275,6 +280,10 @@ fn run_fake_engine(
                         if let Ok(mut replies) = replies.lock() {
                             replies.push(recorded.payload);
                         }
+                        let _ = tx.send(EngineEvent::ReplayProgress {
+                            replayed: index + 1,
+                            total: replay_total,
+                        });
                         continue;
                     }
                     replaying = false;
@@ -581,7 +590,13 @@ impl IronsmithDecisionBridge {
                     return None;
                 }
                 return match to_engine_reply(recorded.payload, reply_context) {
-                    Ok(reply) => Some(reply),
+                    Ok(reply) => {
+                        let _ = self.tx.send(EngineEvent::ReplayProgress {
+                            replayed: index + 1,
+                            total: self.replay_total,
+                        });
+                        Some(reply)
+                    }
                     Err(error) => {
                         self.fail_replay(MtgError::ReplayDivergence {
                             index,

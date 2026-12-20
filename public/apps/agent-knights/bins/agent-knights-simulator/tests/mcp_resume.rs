@@ -16,6 +16,22 @@ fn temp_dir() -> PathBuf {
     std::env::temp_dir().join(format!("agent-knights-mcp-resume-{}-{nanos}", std::process::id()))
 }
 
+fn wait_for_resume_ready(client: &mut McpClient, game_id: &str) -> Value {
+    let mut status = client.call("resume_game", json!({ "game_id": game_id }));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match status["state"].as_str().unwrap_or("") {
+            "ready" => return status,
+            "failed" => panic!("resume failed: {status}"),
+            "resuming" => {}
+            other => panic!("unexpected resume state {other}: {status}"),
+        }
+        assert!(Instant::now() < deadline, "resume timed out: {status}");
+        sleep(Duration::from_millis(10));
+        status = client.call("get_resume_status", json!({ "game_id": game_id }));
+    }
+}
+
 fn wait_for_pending_seat(client: &mut McpClient, game_id: &str) -> u64 {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -115,9 +131,15 @@ fn mcp_process_resumes_persisted_game_across_restart() {
     let not_live = resumed_client.call_error("get_game_state", json!({ "game_id": game_id, "token": tokens[0] }));
     assert!(not_live.contains("not found"), "{not_live}");
 
-    let resumed = resumed_client.call("resume_game", json!({ "game_id": game_id }));
+    let resumed = wait_for_resume_ready(&mut resumed_client, &game_id);
     assert_eq!(resumed["game_id"], game_id.as_str());
+    assert_eq!(resumed["state"], "ready");
+    assert_eq!(resumed["phase"], "ready");
+    assert_eq!(resumed["replayed_actions"], resumed["total_actions"]);
     assert_eq!(resumed["metadata"]["status"], "running");
+    let status_check = resumed_client.call("get_resume_status", json!({ "game_id": game_id }));
+    assert_eq!(status_check["state"], "ready");
+    assert!(status_check["seat_tokens"].is_array());
     let fresh_tokens: Vec<String> = resumed["seat_tokens"]
         .as_array()
         .unwrap()

@@ -15,8 +15,9 @@ use parking_lot::RwLock;
 
 use crate::{
     error::{GameError, GameResult},
-    game::Game,
+    game::{Game, ReplayProgressCallback},
     handle::GameHandle,
+    resume::{ResumeJob, ResumePhase, ResumeState, ResumeStatus},
 };
 
 #[derive(Clone)]
@@ -49,6 +50,7 @@ pub struct GameService {
 struct ServiceInner {
     config: GameServiceConfig,
     games: RwLock<HashMap<GameId, Arc<Game>>>,
+    resumes: RwLock<HashMap<GameId, Arc<ResumeJob>>>,
 }
 
 impl GameService {
@@ -57,6 +59,7 @@ impl GameService {
             inner: Arc::new(ServiceInner {
                 config,
                 games: RwLock::new(HashMap::new()),
+                resumes: RwLock::new(HashMap::new()),
             }),
         }
     }
@@ -122,6 +125,7 @@ impl GameService {
             message_timeout,
             silent_seats,
             table_talk,
+            None,
         ));
         if let Some(greetings) = &setup.greetings {
             game.seed_greetings(greetings)?;
@@ -154,31 +158,15 @@ impl GameService {
         Ok((seat_tokens, spectator_token, admin_token))
     }
 
-    pub async fn resume_game(&self, game_id: GameId) -> GameResult<CreatedGame> {
-        if let Some(game) = self.inner.games.read().get(&game_id).cloned() {
-            let metadata = game.metadata();
-            let seats = metadata
-                .seats
-                .iter()
-                .map(|seat| agent_knights_mtg::PreparedSeat {
-                    seat: seat.seat,
-                    player_name: seat.player_name.clone(),
-                    deck: agent_knights_mtg::ResolvedDeck {
-                        name: seat.deck_name.clone(),
-                        source: None,
-                        commander: Vec::new(),
-                        mainboard: Vec::new(),
-                    },
-                })
-                .collect::<Vec<_>>();
-            let (seat_tokens, spectator_token, admin_token) = self.issue_tokens(game_id, &seats)?;
-            return Ok(CreatedGame {
-                game: GameHandle::new(game),
-                metadata,
-                seat_tokens,
-                spectator_token,
-                admin_token,
-            });
+    /// Start resuming a persisted running game in the background and return
+    /// its current progress. Calling this again (or `resume_status`) polls the
+    /// same job; once ready the snapshot carries fresh tokens.
+    pub async fn resume_game(&self, game_id: GameId) -> GameResult<ResumeStatus> {
+        if let Some(status) = self.live_resume_status(game_id)? {
+            return Ok(status);
+        }
+        if let Some(job) = self.inner.resumes.read().get(&game_id).cloned() {
+            return Ok(job.snapshot());
         }
 
         let store = self
@@ -194,14 +182,112 @@ impl GameService {
         if record.metadata.status != GameStatus::Running {
             return Err(CoreError::GameNotResumable(game_id).into());
         }
+
+        let job = Arc::new(ResumeJob::new(game_id));
+        {
+            let mut resumes = self.inner.resumes.write();
+            if let Some(existing) = resumes.get(&game_id) {
+                return Ok(existing.snapshot());
+            }
+            resumes.insert(game_id, job.clone());
+        }
+        let service = self.clone();
+        let job_task = job.clone();
+        tokio::spawn(async move {
+            if let Err(error) = service.run_resume_job(game_id, &job_task).await {
+                job_task.mark_failed(error.to_string());
+            }
+        });
+        Ok(job.snapshot())
+    }
+
+    /// Report resume progress for a live game or an in-flight/finished resume job.
+    pub fn resume_status(&self, game_id: GameId) -> GameResult<ResumeStatus> {
+        if let Some(job) = self.inner.resumes.read().get(&game_id).cloned() {
+            return Ok(job.snapshot());
+        }
+        self.live_resume_status(game_id)?
+            .ok_or_else(|| CoreError::GameNotFound(game_id).into())
+    }
+
+    fn live_resume_status(&self, game_id: GameId) -> GameResult<Option<ResumeStatus>> {
+        let Some(game) = self.inner.games.read().get(&game_id).cloned() else {
+            return Ok(None);
+        };
+        let metadata = game.metadata();
+        let seats = metadata
+            .seats
+            .iter()
+            .map(|seat| agent_knights_mtg::PreparedSeat {
+                seat: seat.seat,
+                player_name: seat.player_name.clone(),
+                deck: agent_knights_mtg::ResolvedDeck {
+                    name: seat.deck_name.clone(),
+                    source: None,
+                    commander: Vec::new(),
+                    mainboard: Vec::new(),
+                },
+            })
+            .collect::<Vec<_>>();
+        let (seat_tokens, spectator_token, admin_token) = self.issue_tokens(game_id, &seats)?;
+        let created = CreatedGame {
+            game: GameHandle::new(game),
+            metadata,
+            seat_tokens,
+            spectator_token,
+            admin_token,
+        };
+        let total_actions = self.persisted_action_count(game_id);
+        Ok(Some(ResumeStatus {
+            game_id,
+            state: ResumeState::Ready,
+            phase: ResumePhase::Ready,
+            replayed_actions: total_actions,
+            total_actions,
+            message: None,
+            updated_at: Utc::now(),
+            created: Some(created),
+        }))
+    }
+
+    fn persisted_action_count(&self, game_id: GameId) -> u32 {
+        self.inner
+            .config
+            .game_store
+            .as_ref()
+            .and_then(|store| store.game_actions(game_id).ok())
+            .and_then(|actions| u32::try_from(actions.len()).ok())
+            .unwrap_or(0)
+    }
+
+    async fn run_resume_job(&self, game_id: GameId, job: &Arc<ResumeJob>) -> GameResult<()> {
+        let store = self
+            .inner
+            .config
+            .game_store
+            .as_ref()
+            .ok_or_else(|| CoreError::GameNotResumable(game_id))?;
+        let record = store
+            .game_record(game_id)
+            .map_err(GameError::Core)?
+            .ok_or(CoreError::GameNotFound(game_id))?;
+        if record.metadata.status != GameStatus::Running {
+            return Err(CoreError::GameNotResumable(game_id).into());
+        }
         let setup = record.setup;
+        job.set_phase(ResumePhase::LoadingActionLog, None);
+        let committed = store.game_actions(game_id).map_err(GameError::Core)?;
+        let total_actions = u32::try_from(committed.len()).unwrap_or(u32::MAX);
+
+        job.set_phase(ResumePhase::PreparingSetup, Some(total_actions));
         let mut engine_setup = prepare_engine_setup(&self.inner.config.catalog, &self.inner.config.importer, &setup).await?;
         engine_setup.max_turns = setup.max_turns.unwrap_or(self.inner.config.default_max_turns).max(1);
         let silent_seats = validate_silent_seats(&setup, engine_setup.seats.len())?;
         let seed = engine_setup.seed;
         let message_timeout = setup.message_timeout.unwrap_or(self.inner.config.default_message_timeout);
         let table_talk = setup.table_talk.unwrap_or(TableTalkMode::Off);
-        let committed = store.game_actions(game_id).map_err(GameError::Core)?;
+
+        job.set_phase(ResumePhase::Replaying, Some(total_actions));
         let replay = committed
             .into_iter()
             .map(|action| ReplayAction {
@@ -210,6 +296,10 @@ impl GameService {
             })
             .collect::<Vec<_>>();
 
+        let progress_job = job.clone();
+        let progress: ReplayProgressCallback = Arc::new(move |replayed, total| {
+            progress_job.set_progress(replayed, total);
+        });
         let game = Arc::new(Game::new(
             game_id,
             self.inner.config.token_signer.clone(),
@@ -221,6 +311,7 @@ impl GameService {
             message_timeout,
             silent_seats,
             table_talk,
+            Some(progress),
         ));
         let epoch = (GameActionId::new().as_uuid().as_u128() as u32).max(1);
         game.start_update_epoch(epoch);
@@ -236,13 +327,15 @@ impl GameService {
         }
         let metadata = game.metadata();
         let (seat_tokens, spectator_token, admin_token) = self.issue_tokens(game_id, &engine_setup.seats)?;
-        Ok(CreatedGame {
+        let created = CreatedGame {
             game: GameHandle::new(game),
             metadata,
             seat_tokens,
             spectator_token,
             admin_token,
-        })
+        };
+        job.mark_ready(created, total_actions);
+        Ok(())
     }
 
     pub fn game_metadata(&self, game_id: GameId) -> GameResult<GameMetadata> {

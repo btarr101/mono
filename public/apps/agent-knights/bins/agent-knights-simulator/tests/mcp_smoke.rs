@@ -52,6 +52,7 @@ fn mcp_stdio_server_lists_tools_answers_calls_and_exits_on_stdin_close() {
         "get_game_messages",
         "get_game_state",
         "get_game_updates",
+        "get_resume_status",
         "get_thoughts",
         "list_games",
         "pass_game_message_priority",
