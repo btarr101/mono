@@ -273,6 +273,18 @@ async fn admin_mcp_tools_require_bearer_api_key() {
     )
     .await;
     assert_admin_denied(resume_missing).await;
+    let create_status_missing = post_mcp_call(
+        &client,
+        &url,
+        &session_id,
+        &tool_call_body(
+            "get_create_status",
+            json!({"game_id": "00000000-0000-0000-0000-000000000000"}),
+        ),
+        None,
+    )
+    .await;
+    assert_admin_denied(create_status_missing).await;
     let wrong = post_mcp_call(
         &client,
         &url,
@@ -317,11 +329,12 @@ async fn web_mode_serves_mcp_over_streamable_http() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(names.len(), 15);
+    assert_eq!(names.len(), 16);
     assert!(names.contains(&"create_game"));
+    assert!(names.contains(&"get_create_status"));
     assert!(names.contains(&"submit_game_action"));
 
-    let created = mcp
+    let started = mcp
         .call_tool(
             "create_game",
             json!({
@@ -332,7 +345,19 @@ async fn web_mode_serves_mcp_over_streamable_http() {
             }),
         )
         .await;
-    let game_id = created["game_id"].as_str().unwrap().to_owned();
+    let game_id = started["game_id"].as_str().unwrap().to_owned();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let created = loop {
+        let status = mcp.call_tool("get_create_status", json!({"game_id": game_id})).await;
+        match status["state"].as_str().unwrap_or("") {
+            "ready" => break status,
+            "failed" => panic!("create failed: {status}"),
+            "creating" => {}
+            other => panic!("unexpected create state {other}: {status}"),
+        }
+        assert!(Instant::now() < deadline, "create timed out: {status}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
     assert_eq!(created["seat_tokens"].as_array().unwrap().len(), 2);
 
     let metadata = mcp.call_tool("get_game", json!({"game_id": game_id})).await;

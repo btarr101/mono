@@ -6,7 +6,9 @@ use std::{
 };
 
 use agent_knights_core::prelude::*;
-use agent_knights_game::{CreatedGame, GameError, GameService, GameServiceConfig, SeatHandle, UpdateStream};
+use agent_knights_game::{
+    CreatePhase, CreateState, CreatedGame, GameError, GameService, GameServiceConfig, SeatHandle, UpdateStream,
+};
 use agent_knights_mtg::{
     CardCatalog, DeckImporter, EngineDriver, EngineOutcome, EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep,
     RawGameEvent,
@@ -1053,4 +1055,75 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
         seat0.get_game_actions().unwrap(),
         GameActionsView::MessagePending(_)
     ));
+}
+
+fn setup_two_seats() -> GameSetup {
+    GameSetup {
+        decks: vec![DECK.to_owned(), DECK.to_owned()],
+        deck_names: None,
+        player_names: None,
+        base_seed: Some(7),
+        max_turns: Some(1),
+        message_timeout: None,
+        greetings: None,
+        silent_seats: None,
+        table_talk: None,
+        priority_prompt_policy: None,
+        simulator_revision: None,
+        simulator_revision_segments: None,
+    }
+}
+
+#[tokio::test]
+async fn background_creation_reports_progress_and_tokens() {
+    let service = service(test_env(Vec::new(), Duration::seconds(30)));
+    let started = service.start_create_game(setup_two_seats()).await.unwrap();
+    assert_eq!(started.state, CreateState::Creating);
+
+    let deadline = std::time::Instant::now() + StdDuration::from_secs(2);
+    let status = loop {
+        let status = service.create_status(started.game_id).await.unwrap();
+        match status.state {
+            CreateState::Ready => break status,
+            CreateState::Failed => panic!("create failed: {}", status.message.unwrap_or_default()),
+            CreateState::Creating => {}
+        }
+        assert!(std::time::Instant::now() < deadline, "create timed out");
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    };
+    assert_eq!(status.phase, CreatePhase::Ready);
+    assert_eq!(status.progress_percent, 100);
+    let created = status.created.expect("ready create status carries created game");
+    assert_eq!(created.metadata.game_id, started.game_id);
+    assert_eq!(created.seat_tokens.len(), 2);
+    assert!(service.game(started.game_id).is_ok());
+}
+
+#[tokio::test]
+async fn background_creation_reports_failures() {
+    let service = service(test_env(Vec::new(), Duration::seconds(30)));
+    let mut setup = setup_two_seats();
+    setup.decks.pop();
+    let started = service.start_create_game(setup).await.unwrap();
+
+    let deadline = std::time::Instant::now() + StdDuration::from_secs(2);
+    let status = loop {
+        let status = service.create_status(started.game_id).await.unwrap();
+        match status.state {
+            CreateState::Failed => break status,
+            CreateState::Ready => panic!("create unexpectedly succeeded"),
+            CreateState::Creating => {}
+        }
+        assert!(std::time::Instant::now() < deadline, "create timed out");
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    };
+    assert_eq!(status.phase, CreatePhase::Failed);
+    assert!(
+        status
+            .message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("expected 2 to 4 decks"),
+        "unexpected create failure: {status:?}"
+    );
 }

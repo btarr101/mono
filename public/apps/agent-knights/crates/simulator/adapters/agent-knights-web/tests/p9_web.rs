@@ -805,12 +805,26 @@ async fn watch_session_admin_login_creation_and_handoff() {
     );
     let response = send(&env.web, create_request).await;
     assert_eq!(response.status(), StatusCode::OK);
-    let created_body = json_body(response).await;
-    assert!(created_body["game_id"].is_string());
+    let started_body = json_body(response).await;
+    let new_game_id = started_body["game_id"].as_str().unwrap().to_owned();
+    assert_eq!(started_body["state"], "creating");
+    let creation_uri = format!("/api/games/{new_game_id}/creation");
+    let deadline = Instant::now() + StdDuration::from_secs(5);
+    let created_body = loop {
+        let (status, body) = get_json(&env.web, with_cookie(get(&creation_uri, None), &login_cookie)).await;
+        assert_eq!(status, StatusCode::OK);
+        match body["state"].as_str().unwrap_or("") {
+            "ready" => break body,
+            "failed" => panic!("create failed: {body}"),
+            "creating" => {}
+            other => panic!("unexpected create state {other}: {body}"),
+        }
+        assert!(Instant::now() < deadline, "create timed out: {body}");
+        tokio::time::sleep(StdDuration::from_millis(10)).await;
+    };
     assert_eq!(created_body["seat_tokens"].as_array().unwrap().len(), 2);
     assert!(created_body.get("spectator_token").is_none());
     assert!(created_body.get("admin_token").is_none());
-    let new_game_id = created_body["game_id"].as_str().unwrap();
     let (status, detail) = get_json(&env.web, get(&format!("/api/games/{new_game_id}"), None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["live"], true);

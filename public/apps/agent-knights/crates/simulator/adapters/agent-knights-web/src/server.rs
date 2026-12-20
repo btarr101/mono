@@ -79,6 +79,7 @@ impl AgentKnightsWeb {
             .route("/api/auth/me", get(auth_me))
             .route("/api/games", get(list_games).post(create_game))
             .route("/api/games/{game_id}", get(get_game))
+            .route("/api/games/{game_id}/creation", get(get_create_status))
             .route("/api/games/{game_id}/watch", post(watch_game))
             .route("/api/games/{game_id}/viewer", get(get_viewer))
             .route("/api/games/{game_id}/state", get(get_state))
@@ -462,7 +463,7 @@ async fn create_game(
     State(state): State<WebState>,
     headers: HeaderMap,
     Json(request): Json<CreateGameRequest>,
-) -> Result<Json<CreateGameResponse>, ApiError> {
+) -> Result<Json<CreateStatusResponse>, ApiError> {
     require_admin_session(&state, &headers)?;
     let message_timeout = match request.message_timeout_ms {
         Some(ms) => {
@@ -486,8 +487,21 @@ async fn create_game(
         simulator_revision: None,
         simulator_revision_segments: None,
     };
-    let created = state.games.create_game(setup).await?;
-    Ok(Json(CreateGameResponse::from(&created)))
+    let status = state.games.start_create_game(setup).await?;
+    Ok(Json(CreateStatusResponse::from(&status)))
+}
+
+async fn get_create_status(
+    State(state): State<WebState>,
+    Path(game_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<CreateStatusResponse>, ApiError> {
+    if !admin_session_valid(&state, &headers) {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "admin session required"));
+    }
+    let game_id = parse_game_id(&game_id)?;
+    let status = state.games.create_status(game_id).await?;
+    Ok(Json(CreateStatusResponse::from(&status)))
 }
 
 async fn watch_game(State(state): State<WebState>, Path(game_id): Path<String>) -> Result<Response, ApiError> {

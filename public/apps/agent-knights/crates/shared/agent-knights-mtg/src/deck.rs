@@ -226,7 +226,23 @@ pub fn validate_parsed_deck(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupProgress {
+    ResolvingDecks { completed: usize, total: usize },
+    LoadingCards,
+    ValidatingDecks { completed: usize, total: usize },
+}
+
 pub async fn prepare_engine_setup(catalog: &CardCatalog, importer: &DeckImporter, setup: &GameSetup) -> MtgResult<EngineSetup> {
+    prepare_engine_setup_with_progress(catalog, importer, setup, |_| {}).await
+}
+
+pub async fn prepare_engine_setup_with_progress(
+    catalog: &CardCatalog,
+    importer: &DeckImporter,
+    setup: &GameSetup,
+    mut on_progress: impl FnMut(SetupProgress),
+) -> MtgResult<EngineSetup> {
     if !(2..=4).contains(&setup.decks.len()) {
         return Err(MtgError::InvalidSetup(format!(
             "expected 2 to 4 decks, got {}",
@@ -244,10 +260,16 @@ pub async fn prepare_engine_setup(catalog: &CardCatalog, importer: &DeckImporter
         }
     }
 
-    let mut resolved_inputs = Vec::with_capacity(setup.decks.len());
+    let total = setup.decks.len();
+    on_progress(SetupProgress::ResolvingDecks { completed: 0, total });
+    let mut resolved_inputs = Vec::with_capacity(total);
     for (index, input) in setup.decks.iter().enumerate() {
         let fallback_name = format!("Deck {}", index + 1);
         resolved_inputs.push(importer.resolve(input, &fallback_name).await?);
+        on_progress(SetupProgress::ResolvingDecks {
+            completed: index + 1,
+            total,
+        });
     }
 
     // Load every deck's cards in one catalog pass. Each `ensure_cards` call can
@@ -257,13 +279,15 @@ pub async fn prepare_engine_setup(catalog: &CardCatalog, importer: &DeckImporter
     for resolved_input in &resolved_inputs {
         parsed_decks.push(parse_deck_text(&resolved_input.text)?);
     }
+    on_progress(SetupProgress::LoadingCards);
     let requested_names = parsed_decks
         .iter()
         .flat_map(|parsed| parsed.commander.iter().chain(&parsed.mainboard))
         .map(|entry| entry.name.as_str());
     catalog.ensure_cards(requested_names)?;
 
-    let mut seats = Vec::with_capacity(setup.decks.len());
+    on_progress(SetupProgress::ValidatingDecks { completed: 0, total });
+    let mut seats = Vec::with_capacity(total);
     for (index, (resolved_input, parsed)) in resolved_inputs.into_iter().zip(parsed_decks).enumerate() {
         let deck_name = setup
             .deck_names
@@ -280,6 +304,10 @@ pub async fn prepare_engine_setup(catalog: &CardCatalog, importer: &DeckImporter
             seat: SeatId::from_index(index),
             player_name,
             deck,
+        });
+        on_progress(SetupProgress::ValidatingDecks {
+            completed: index + 1,
+            total,
         });
     }
 

@@ -127,16 +127,13 @@ fn mcp_process_plays_a_short_game_and_enforces_token_scopes() {
     let mut client = McpClient::start();
     client.initialize();
 
-    let created = client.call(
-        "create_game",
-        json!({
-            "decks": [DECK, DECK, DECK, DECK],
-            "player_names": ["Alice", "Bob", "Carol", "Dave"],
-            "base_seed": 7,
-            "max_turns": 1,
-            "message_timeout_ms": 30000
-        }),
-    );
+    let created = client.create_game_wait(json!({
+        "decks": [DECK, DECK, DECK, DECK],
+        "player_names": ["Alice", "Bob", "Carol", "Dave"],
+        "base_seed": 7,
+        "max_turns": 1,
+        "message_timeout_ms": 30000
+    }));
     let game_id = created["game_id"].as_str().unwrap().to_owned();
     let tokens: Vec<String> = created["seat_tokens"]
         .as_array()
@@ -366,15 +363,12 @@ fn mcp_process_plays_a_short_game_and_enforces_token_scopes() {
             .any(|event| event["payload"]["type"] == "thought_recorded")
     );
 
-    let second = client.call(
-        "create_game",
-        json!({
-            "decks": [DECK, DECK],
-            "base_seed": 11,
-            "max_turns": 1,
-            "message_timeout_ms": 30000
-        }),
-    );
+    let second = client.create_game_wait(json!({
+        "decks": [DECK, DECK],
+        "base_seed": 11,
+        "max_turns": 1,
+        "message_timeout_ms": 30000
+    }));
     let second_game_id = second["game_id"].as_str().unwrap();
     let second_seat = second["seat_tokens"][0].as_str().unwrap();
     let second_spectator = second["spectator_token"].as_str().unwrap();

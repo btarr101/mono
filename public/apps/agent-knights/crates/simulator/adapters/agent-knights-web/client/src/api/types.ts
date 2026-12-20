@@ -461,10 +461,25 @@ export interface ResumeStatus {
   admin_token: string | null
 }
 
-export interface CreateGameResponse {
+export type CreateState = 'creating' | 'ready' | 'failed'
+export type CreatePhase =
+  | 'resolving_decks'
+  | 'loading_cards'
+  | 'validating_decks'
+  | 'starting_engine'
+  | 'ready'
+  | 'failed'
+
+export interface CreateGameStatus {
   game_id: string
-  metadata: GameMetadata
-  seat_tokens: string[]
+  state: CreateState
+  phase: CreatePhase
+  progress_percent: number
+  message: string | null
+  updated_at: string
+  metadata: GameMetadata | null
+  seat_tokens: string[] | null
+  seat_handles: string[] | null
 }
 
 export interface HandoffResponse {

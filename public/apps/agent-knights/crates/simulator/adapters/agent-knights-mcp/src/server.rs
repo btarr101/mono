@@ -238,7 +238,7 @@ impl AgentKnightsMcpServer {
     }
 
     #[tool(
-        description = "Create a live Commander game from deck inputs and return game metadata plus one seat token and one short seat_handle (ak1.…) per seat, a spectator token, and an admin token. Prefer seat_handles in agent prompts and pass one as seat_token; game_id is optional when using a handle. Optional table_talk (off|turn_start|round_boundary|significant_event) controls server-opened message windows; defaults to round_boundary."
+        description = "Start creating a live Commander game in the background from deck inputs; returns game_id and progress immediately. Poll get_create_status until state is ready for game metadata plus one seat token and one short seat_handle (ak1.…) per seat, a spectator token, and an admin token. Prefer seat_handles in agent prompts and pass one as seat_token; game_id is optional when using a handle. Optional table_talk (off|turn_start|round_boundary|significant_event) controls server-opened message windows; defaults to round_boundary."
     )]
     pub async fn create_game(
         &self,
@@ -273,8 +273,22 @@ impl AgentKnightsMcpServer {
             simulator_revision: None,
             simulator_revision_segments: None,
         };
-        let created = self.games.create_game(setup).await.map_err(|error| error.to_string())?;
-        to_toon(&CreatedGameResponse::from(&created))
+        let status = self.games.start_create_game(setup).await.map_err(|error| error.to_string())?;
+        to_toon(&CreateStatusResponse::from(&status))
+    }
+
+    #[tool(
+        description = "Report progress of a game creation job started by create_game; once state is ready the response includes metadata plus seat tokens, short seat_handles, spectator token, and admin token"
+    )]
+    pub async fn get_create_status(
+        &self,
+        auth: AdminAuthContext,
+        Parameters(request): Parameters<ResumeGameRequest>,
+    ) -> Result<String, String> {
+        self.require_admin(&auth)?;
+        let game_id = parse_game_id(&request.game_id)?;
+        let status = self.games.create_status(game_id).await.map_err(|error| error.to_string())?;
+        to_toon(&CreateStatusResponse::from(&status))
     }
 
     #[tool(description = "List games with status and metadata")]

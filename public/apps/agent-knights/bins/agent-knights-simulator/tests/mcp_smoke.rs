@@ -46,6 +46,7 @@ fn mcp_stdio_server_lists_tools_answers_calls_and_exits_on_stdin_close() {
     tool_names.sort();
     let expected = vec![
         "create_game",
+        "get_create_status",
         "get_game",
         "get_game_actions",
         "get_game_history",

@@ -61,7 +61,7 @@ struct Args {
         default_value = "localhost,127.0.0.1,::1,agentknights.btarr.xyz"
     )]
     mcp_allowed_hosts: Vec<String>,
-    /// Shared bearer token required by admin MCP tools (create_game, resume_game, get_resume_status).
+    /// Shared bearer token required by admin MCP tools (create_game, get_create_status, resume_game, get_resume_status).
     #[arg(long, env = "AGENT_KNIGHTS_MCP_API_KEY")]
     mcp_api_key: Option<String>,
 }

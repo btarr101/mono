@@ -6,13 +6,14 @@ Owns `GameService` and `GameHandle`/viewer/seat handles, engine lifecycle, pendi
 
 ## Status
 
-P3, P8 (persisted metadata, action log, replay-based resume, and background resume progress), and P9 admin operations implemented and tested against the fake engine driver.
+P3, P8 (persisted metadata, action log, replay-based resume, and background resume progress), and P9 admin operations (including background game creation with progress) implemented and tested against the fake engine driver.
 
 ## Modules
 
 | Module       | Contents                                                                                                                   |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------- |
 | `service`    | `GameService`, `GameServiceConfig`, `CreatedGame`, async create/resume jobs, persisted metadata lookups, paginated listing |
+| `create`     | `CreateStatus`, `CreateState`, `CreatePhase`, and the internal job state used to report background creation progress       |
 | `resume`     | `ResumeStatus`, `ResumeState`, `ResumePhase`, and the internal job state used to report background resume progress         |
 | `game`       | Per-game runtime state, engine task, pending action slot, message rounds/timers, update log, history writes, shutdown      |
 | `handle`     | `GameHandle`, `Viewer`, `SeatHandle`, `SpectatorHandle`, `AdminHandle`, `PublicHandle`                                     |
@@ -37,6 +38,7 @@ P3, P8 (persisted metadata, action log, replay-based resume, and background resu
 - `SeatHandle::subscribe_updates(after)` is cancellation-driven: dropping the `UpdateStream` cancels it. With `None`, the first batch bootstraps current pending action/message priority without replaying old chat.
 - Engine raw events map into history with draw events seat-scoped and other events public; thoughts from the shared timeline remain role-filtered.
 - With a configured store, creation persists the resolved setup (including `priority_prompt_policy`, `simulator_revision`, and optional explicit `simulator_revision_segments`) and each accepted action records the simulator revision + prompt policy that produced it; metadata is updated as actions, decisions, turns, finishes, and failures occur. `GameService::resume_game(game_id)` starts a background resume job and returns a `ResumeStatus` immediately (or `Ready` with fresh tokens synchronously when the game is already live); `resume_status(game_id)` polls the same snapshot. Persisted `Running` games are rebuilt by loading the ordered action log, `spawn_replay` to the first unresolved decision, restoring persisted messages, and reattaching the engine; timeline/thought reads come from the shared store. Finished/aborted records and unknown games return `CoreError::GameNotResumable` / `GameNotFound`.
+- `GameService::start_create_game(setup)` starts deck resolution, catalog loading, deck validation, and engine startup in a background job and returns `CreateStatus` immediately; `create_status(game_id)` polls the same snapshot (or reports `Ready` with fresh tokens for an already-live game). Creation progress reports `state` (`creating | ready | failed`), `phase` (`resolving_decks | loading_cards | validating_decks | starting_engine | ready | failed`), and `progress_percent`; a ready snapshot carries `metadata` and tokens. `GameService::create_game(setup)` remains the synchronous wrapper for direct callers/tests.
 - Resume progress reports `state` (`resuming | ready | failed`), `phase` (`preparing_setup | loading_action_log | replaying | ready | failed`), `replayed_actions` / `total_actions`, and `progress_percent` (0–100; 100 when ready). Engine `ReplayProgress` events drive the replay counters via a progress callback; `replayed_actions` is counted against the persisted action log. A ready snapshot carries `metadata` and fresh seat/spectator/admin tokens.
 - Replay resolves per-action revisions/policies from the committed action log; unversioned legacy actions fall back to `GameSetup::resolve_legacy_action(index, committed_at)` (explicit segments first, then the pre-versioning dev cutoff schedule) and old rows lacking metadata are migrated in place by the store.
 - Legacy recovery: `resume_game` also accepts a pre-fix `Aborted` game whose error is `engine error: Response error: ...` and whose last action is unversioned. It removes that trailing rejected action, deletes timeline/thought entries recorded after the abort timestamp, flips metadata back to `Running`, and replays the remaining log; a legacy failed replay still persists `Aborted` with the new error.

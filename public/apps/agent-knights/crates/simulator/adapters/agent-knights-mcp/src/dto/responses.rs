@@ -1,31 +1,84 @@
 use std::collections::BTreeMap;
 
 use agent_knights_core::*;
-use agent_knights_game::{CreatedGame, ResumePhase, ResumeState, ResumeStatus};
+use agent_knights_game::{CreatePhase, CreateState, CreateStatus, ResumePhase, ResumeState, ResumeStatus};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 fn seat_index(seat: SeatId) -> usize { seat.index() }
 
-#[derive(Serialize)]
-pub struct CreatedGameResponse {
-    pub game_id: String,
-    pub metadata: GameMetadataDto,
-    pub seat_tokens: Vec<String>,
-    pub seat_handles: Vec<String>,
-    pub spectator_token: String,
-    pub admin_token: String,
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CreateStateDto {
+    Creating,
+    Ready,
+    Failed,
 }
 
-impl From<&CreatedGame> for CreatedGameResponse {
-    fn from(created: &CreatedGame) -> Self {
+impl From<CreateState> for CreateStateDto {
+    fn from(state: CreateState) -> Self {
+        match state {
+            CreateState::Creating => CreateStateDto::Creating,
+            CreateState::Ready => CreateStateDto::Ready,
+            CreateState::Failed => CreateStateDto::Failed,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CreatePhaseDto {
+    ResolvingDecks,
+    LoadingCards,
+    ValidatingDecks,
+    StartingEngine,
+    Ready,
+    Failed,
+}
+
+impl From<CreatePhase> for CreatePhaseDto {
+    fn from(phase: CreatePhase) -> Self {
+        match phase {
+            CreatePhase::ResolvingDecks => CreatePhaseDto::ResolvingDecks,
+            CreatePhase::LoadingCards => CreatePhaseDto::LoadingCards,
+            CreatePhase::ValidatingDecks => CreatePhaseDto::ValidatingDecks,
+            CreatePhase::StartingEngine => CreatePhaseDto::StartingEngine,
+            CreatePhase::Ready => CreatePhaseDto::Ready,
+            CreatePhase::Failed => CreatePhaseDto::Failed,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct CreateStatusResponse {
+    pub game_id: String,
+    pub state: CreateStateDto,
+    pub phase: CreatePhaseDto,
+    pub progress_percent: u8,
+    pub message: Option<String>,
+    pub updated_at: DateTime<Utc>,
+    pub metadata: Option<GameMetadataDto>,
+    pub seat_tokens: Option<Vec<String>>,
+    pub seat_handles: Option<Vec<String>>,
+    pub spectator_token: Option<String>,
+    pub admin_token: Option<String>,
+}
+
+impl From<&CreateStatus> for CreateStatusResponse {
+    fn from(status: &CreateStatus) -> Self {
+        let created = status.created.as_ref();
         Self {
-            game_id: created.metadata.game_id.to_string(),
-            metadata: GameMetadataDto::from(&created.metadata),
-            seat_tokens: created.seat_tokens.iter().map(|token| token.as_str().to_owned()).collect(),
-            seat_handles: created.seat_handles.iter().map(|handle| handle.as_str().to_owned()).collect(),
-            spectator_token: created.spectator_token.as_str().to_owned(),
-            admin_token: created.admin_token.as_str().to_owned(),
+            game_id: status.game_id.to_string(),
+            state: CreateStateDto::from(status.state),
+            phase: CreatePhaseDto::from(status.phase),
+            progress_percent: status.progress_percent,
+            message: status.message.clone(),
+            updated_at: status.updated_at,
+            metadata: created.map(|created| GameMetadataDto::from(&created.metadata)),
+            seat_tokens: created.map(|created| created.seat_tokens.iter().map(|token| token.as_str().to_owned()).collect()),
+            seat_handles: created.map(|created| created.seat_handles.iter().map(|handle| handle.as_str().to_owned()).collect()),
+            spectator_token: created.map(|created| created.spectator_token.as_str().to_owned()),
+            admin_token: created.map(|created| created.admin_token.as_str().to_owned()),
         }
     }
 }

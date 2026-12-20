@@ -47,30 +47,31 @@ If neither password form is set (or the username is missing), admin login is dis
 
 ## Routes
 
-| Method | Path                                                    | Auth                   | Description                                                               |
-| ------ | ------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------- |
-| GET    | `/*` (non-API fallback)                                 | none                   | Embedded Vite build with SPA fallback to `index.html`                     |
-| GET    | `/api/health`                                           | none                   | `{"ok": true}`                                                            |
-| POST   | `/api/auth/login`                                       | credentials in body    | Verify username/password, set `ak_admin_session` cookie                   |
-| POST   | `/api/auth/logout`                                      | admin session cookie   | Destroy session and clear cookie                                          |
-| GET    | `/api/auth/me`                                          | optional session       | `{"admin": bool, "username": string \| null}`                             |
-| GET    | `/api/games?offset=&limit=`                             | none                   | Paginated live and persisted game metadata (`live`, `seat_lives`)         |
-| POST   | `/api/games`                                            | admin session          | Create a game from setup JSON; returns `game_id`, metadata, `seat_tokens` |
-| GET    | `/api/games/{game_id}`                                  | none                   | Game metadata (`live`, `seat_lives`)                                      |
-| POST   | `/api/games/{game_id}/watch`                            | none                   | Issue a game spectator token as an HttpOnly `ak_token` cookie             |
-| GET    | `/api/games/{game_id}/viewer?token=`                    | optional               | Inferred role (`public`, `seat`, `spectator`, `admin`) and seat           |
-| GET    | `/api/games/{game_id}/state?token=`                     | optional               | Role-filtered `GameStateView` (public, seat, or full)                     |
-| GET    | `/api/games/{game_id}/history?offset=&limit=&token=`    | optional               | Role-filtered history page                                                |
-| GET    | `/api/games/{game_id}/messages?after=&limit=&token=`    | optional               | Message page plus active message round                                    |
-| GET    | `/api/games/{game_id}/actions?token=`                   | seat token             | Seat `get_game_actions` view (pending/waiting/message/terminal)           |
-| GET    | `/api/games/{game_id}/events?token=`                    | optional               | SSE stream polling state/messages every 500 ms                            |
-| GET    | `/api/games/{game_id}/resume?token=`                    | admin token or session | Resume status and progress percent                                        |
-| POST   | `/api/games/{game_id}/resume?token=`                    | admin token or session | Start/join background resume of a persisted game                          |
-| POST   | `/api/games/{game_id}/admin/end?token=`                 | admin token or session | Abort the game (`ended by admin`)                                         |
-| POST   | `/api/games/{game_id}/admin/clear-message-round?token=` | admin token or session | Close the active message priority round                                   |
-| GET    | `/api/games/{game_id}/admin/handoff?token=`             | admin token or session | Fresh seat tokens for the agent handoff panel (no spectator/admin tokens) |
-| GET    | `/api/cards/{name}`                                     | none                   | Card catalog lookup (name, mana cost, type line, oracle text, faces, art) |
-| GET    | `/api/thoughts?after=&limit=&token=`                    | seat token             | Seat-scoped thought journal entries                                       |
+| Method | Path                                                    | Auth                   | Description                                                                                                                                                       |
+| ------ | ------------------------------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/*` (non-API fallback)                                 | none                   | Embedded Vite build with SPA fallback to `index.html`                                                                                                             |
+| GET    | `/api/health`                                           | none                   | `{"ok": true}`                                                                                                                                                    |
+| POST   | `/api/auth/login`                                       | credentials in body    | Verify username/password, set `ak_admin_session` cookie                                                                                                           |
+| POST   | `/api/auth/logout`                                      | admin session cookie   | Destroy session and clear cookie                                                                                                                                  |
+| GET    | `/api/auth/me`                                          | optional session       | `{"admin": bool, "username": string \| null}`                                                                                                                     |
+| GET    | `/api/games?offset=&limit=`                             | none                   | Paginated live and persisted game metadata (`live`, `seat_lives`)                                                                                                 |
+| POST   | `/api/games`                                            | admin session + CSRF   | Start creating a game in the background; returns `game_id` plus creation progress (`state`, `phase`, `progress_percent`, `message`; tokens/metadata once `ready`) |
+| GET    | `/api/games/{game_id}/creation`                         | admin session          | Poll creation progress for `game_id`; once `ready`, includes metadata and `seat_tokens`/`seat_handles` (never spectator/admin tokens)                             |
+| GET    | `/api/games/{game_id}`                                  | none                   | Game metadata (`live`, `seat_lives`)                                                                                                                              |
+| POST   | `/api/games/{game_id}/watch`                            | none                   | Issue a game spectator token as an HttpOnly `ak_token` cookie                                                                                                     |
+| GET    | `/api/games/{game_id}/viewer?token=`                    | optional               | Inferred role (`public`, `seat`, `spectator`, `admin`) and seat                                                                                                   |
+| GET    | `/api/games/{game_id}/state?token=`                     | optional               | Role-filtered `GameStateView` (public, seat, or full)                                                                                                             |
+| GET    | `/api/games/{game_id}/history?offset=&limit=&token=`    | optional               | Role-filtered history page                                                                                                                                        |
+| GET    | `/api/games/{game_id}/messages?after=&limit=&token=`    | optional               | Message page plus active message round                                                                                                                            |
+| GET    | `/api/games/{game_id}/actions?token=`                   | seat token             | Seat `get_game_actions` view (pending/waiting/message/terminal)                                                                                                   |
+| GET    | `/api/games/{game_id}/events?token=`                    | optional               | SSE stream polling state/messages every 500 ms                                                                                                                    |
+| GET    | `/api/games/{game_id}/resume?token=`                    | admin token or session | Resume status and progress percent                                                                                                                                |
+| POST   | `/api/games/{game_id}/resume?token=`                    | admin token or session | Start/join background resume of a persisted game                                                                                                                  |
+| POST   | `/api/games/{game_id}/admin/end?token=`                 | admin token or session | Abort the game (`ended by admin`)                                                                                                                                 |
+| POST   | `/api/games/{game_id}/admin/clear-message-round?token=` | admin token or session | Close the active message priority round                                                                                                                           |
+| GET    | `/api/games/{game_id}/admin/handoff?token=`             | admin token or session | Fresh seat tokens for the agent handoff panel (no spectator/admin tokens)                                                                                         |
+| GET    | `/api/cards/{name}`                                     | none                   | Card catalog lookup (name, mana cost, type line, oracle text, faces, art)                                                                                         |
+| GET    | `/api/thoughts?after=&limit=&token=`                    | seat token             | Seat-scoped thought journal entries                                                                                                                               |
 
 ## Auth and errors
 
@@ -135,8 +136,9 @@ Implemented screens and flows:
   clear message round, resume progress, on-demand handoff tokens/prompts,
   diagnostics).
 - `/create` admin game creation (2–4 seats, deck URL/decklist input, table talk
-  mode, timeout/max turns/seed) with a handoff screen (public watch link, seat
-  token copy buttons, agent prompt snippets).
+  mode, timeout/max turns/seed) with background creation progress phases and a
+  handoff screen (public watch link, seat token copy buttons, agent prompt
+  snippets) once the creation job is ready.
 - `/admin/login` username/password admin sign-in.
 
 `pnpm build` writes `client/dist/`, which `src/assets.rs` embeds at compile time with `rust_embed` and serves with SPA fallback. Unknown `/api/*` paths return `404` rather than the SPA shell. `client/dist` is gitignored; build the client before compiling the Rust crate when you want the embedded UI; without a build, the root route returns a `404` explaining how to build it.
