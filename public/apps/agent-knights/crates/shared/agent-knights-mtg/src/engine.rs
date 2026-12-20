@@ -50,6 +50,16 @@ use crate::{
     state::{EngineSnapshot, snapshot},
 };
 
+/// Bounded-menu proof search units per source. Enough to settle ordinary
+/// unaffordable cards quickly without letting the payment search explode.
+const BOUNDED_MENU_PROOF_BUDGET: usize = 128;
+
+fn configure_priority_analysis(revision: SimulatorRevision) {
+    let bounded = revision.uses_bounded_menu();
+    ironsmith::game_loop::set_priority_analysis_bounded(bounded);
+    ironsmith::game_loop::set_priority_analysis_bounded_proof_budget(if bounded { BOUNDED_MENU_PROOF_BUDGET } else { 0 });
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EngineOutcome {
     pub outcome: Option<GameOutcome>,
@@ -436,6 +446,7 @@ fn run_ironsmith_engine(
         replay,
         setup.priority_prompt_policy,
     );
+    configure_priority_analysis(bridge.active_simulator_revision());
     let mut combat = CombatState::default();
     let mut trigger_queue = TriggerQueue::new();
     let mut turns_played = 0u32;
@@ -635,16 +646,18 @@ fn priority_pass_signature(
                 .map(|action| (action.kind.clone(), action.label.clone()))
                 .collect(),
         },
-        SimulatorRevision::LegacyV1 | SimulatorRevision::AutoResolveV1 => PriorityPassSignature::AutoResolveV1 {
-            active_player: SeatId::from_index(game.turn.active_player.index()),
-            turn_number: game.turn.turn_number,
-            stack_empty: game.stack.is_empty(),
-            actions: actions
-                .iter()
-                .filter(|action| action.kind != "pass_priority" && action.kind != "activate_mana_ability")
-                .map(|action| (action.kind.clone(), action.label.clone()))
-                .collect(),
-        },
+        SimulatorRevision::LegacyV1 | SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 => {
+            PriorityPassSignature::AutoResolveV1 {
+                active_player: SeatId::from_index(game.turn.active_player.index()),
+                turn_number: game.turn.turn_number,
+                stack_empty: game.stack.is_empty(),
+                actions: actions
+                    .iter()
+                    .filter(|action| action.kind != "pass_priority" && action.kind != "activate_mana_ability")
+                    .map(|action| (action.kind.clone(), action.label.clone()))
+                    .collect(),
+            }
+        }
     }
 }
 
@@ -970,7 +983,12 @@ impl IronsmithDecisionBridge {
         }
     }
 
-    fn auto_resolves_single_answer(&self) -> bool { self.active_simulator_revision() == SimulatorRevision::AutoResolveV1 }
+    fn auto_resolves_single_answer(&self) -> bool {
+        match self.active_simulator_revision() {
+            SimulatorRevision::LegacyV1 | SimulatorRevision::SkipPolicyV1 => false,
+            SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 => true,
+        }
+    }
 
     fn fail_replay(&mut self, error: MtgError) {
         let _ = self.tx.send(EngineEvent::ReplayFailed { error });
@@ -1027,6 +1045,7 @@ impl IronsmithDecisionBridge {
                 return match to_engine_reply(recorded.payload, reply_context) {
                     Ok(reply) => match validate_reply(game, player, validation, &reply) {
                         Ok(()) => {
+                            configure_priority_analysis(self.active_simulator_revision());
                             let _ = self.tx.send(EngineEvent::ReplayProgress {
                                 replayed: index + 1,
                                 total: self.replay_total,
@@ -1052,6 +1071,7 @@ impl IronsmithDecisionBridge {
             }
             // Replay is done; drop events from the replayed prefix and go live.
             self.replaying = false;
+            configure_priority_analysis(self.active_simulator_revision());
             let _ = self.drain_events(game);
         }
 
@@ -1312,7 +1332,10 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
         let active_policy = self.active_priority_prompt_policy();
         let skip_empty_stack =
             revision != SimulatorRevision::LegacyV1 && active_policy == PriorityPromptPolicy::SkipEmptyStackPasses;
-        let auto_passes_enabled = revision == SimulatorRevision::AutoResolveV1;
+        let auto_passes_enabled = match revision {
+            SimulatorRevision::LegacyV1 | SimulatorRevision::SkipPolicyV1 => false,
+            SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 => true,
+        };
         let seat = SeatId::from_index(ctx.player.index());
         if auto_passes_enabled {
             if let Some(auto) = self.auto_passes.get(&seat) {
@@ -1323,7 +1346,7 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
                 }
             }
         }
-        if revision == SimulatorRevision::AutoResolveV1 && !game.stack.is_empty() {
+        if auto_passes_enabled && !game.stack.is_empty() {
             self.last_priority_passes.remove(&seat);
         }
         let filtered_ctx = skip_empty_stack.then(|| filter_proven_priority_context(game, ctx)).flatten();
@@ -1343,7 +1366,9 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
                 let skip = match revision {
                     SimulatorRevision::LegacyV1 => false,
                     SimulatorRevision::SkipPolicyV1 => should_skip_non_active_priority_skip_policy_v1(game, ctx.player, actions),
-                    SimulatorRevision::AutoResolveV1 => should_skip_non_active_priority(game, ctx.player, actions),
+                    SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 => {
+                        should_skip_non_active_priority(game, ctx.player, actions)
+                    }
                 };
                 if skip {
                     return LegalAction::PassPriority;
@@ -1424,6 +1449,12 @@ mod tests {
                 simulator_revision: SimulatorRevision::AutoResolveV1,
                 priority_prompt_policy: PriorityPromptPolicy::SkipEmptyStackPasses,
             },
+            ReplayAction {
+                seat: SeatId::from_index(0),
+                payload: GameActionPayload::Boolean(true),
+                simulator_revision: SimulatorRevision::BoundedMenuV1,
+                priority_prompt_policy: PriorityPromptPolicy::SkipEmptyStackPasses,
+            },
         ];
         IronsmithDecisionBridge::new(
             tx,
@@ -1454,9 +1485,30 @@ mod tests {
         assert!(bridge.auto_resolves_single_answer());
 
         bridge.replay.pop_front();
+        assert_eq!(bridge.active_simulator_revision(), SimulatorRevision::BoundedMenuV1);
+        assert!(bridge.auto_resolves_single_answer());
+
+        bridge.replay.pop_front();
         assert_eq!(bridge.active_simulator_revision(), SimulatorRevision::CURRENT);
         assert_eq!(bridge.active_priority_prompt_policy(), PriorityPromptPolicy::Legacy);
         assert!(bridge.auto_resolves_single_answer());
+    }
+
+    #[test]
+    fn priority_analysis_policy_follows_simulator_revision() {
+        configure_priority_analysis(SimulatorRevision::BoundedMenuV1);
+        assert!(ironsmith::game_loop::priority_analysis_bounded());
+        assert_eq!(
+            ironsmith::game_loop::priority_analysis_bounded_proof_budget(),
+            BOUNDED_MENU_PROOF_BUDGET
+        );
+
+        configure_priority_analysis(SimulatorRevision::AutoResolveV1);
+        assert!(!ironsmith::game_loop::priority_analysis_bounded());
+        assert_eq!(ironsmith::game_loop::priority_analysis_bounded_proof_budget(), 0);
+
+        configure_priority_analysis(SimulatorRevision::LegacyV1);
+        assert!(!ironsmith::game_loop::priority_analysis_bounded());
     }
 
     #[test]

@@ -63,17 +63,24 @@ pub enum SimulatorRevision {
     /// `9ca11ce`+: single-answer auto-resolution, expanded skip rules, and
     /// `pass_until` auto-pass windows.
     AutoResolveV1,
+    /// `AutoResolveV1` plus Ironsmith bounded priority-menu analysis (with a
+    /// proof budget) instead of exact payment proof search. Exact menus can
+    /// stall for seconds on a fresh main phase with an unaffordable commander
+    /// or spell, so new games use the bounded menu while older logs replay
+    /// under the revision that produced their action indexes.
+    BoundedMenuV1,
 }
 
 impl SimulatorRevision {
-    pub const CURRENT: Self = Self::AutoResolveV1;
-    pub const ALL: [Self; 3] = [Self::LegacyV1, Self::SkipPolicyV1, Self::AutoResolveV1];
+    pub const CURRENT: Self = Self::BoundedMenuV1;
+    pub const ALL: [Self; 4] = [Self::LegacyV1, Self::SkipPolicyV1, Self::AutoResolveV1, Self::BoundedMenuV1];
 
     pub const fn label(self) -> &'static str {
         match self {
             SimulatorRevision::LegacyV1 => "legacy_v1",
             SimulatorRevision::SkipPolicyV1 => "skip_policy_v1",
             SimulatorRevision::AutoResolveV1 => "auto_resolve_v1",
+            SimulatorRevision::BoundedMenuV1 => "bounded_menu_v1",
         }
     }
 
@@ -82,7 +89,15 @@ impl SimulatorRevision {
             "legacy_v1" => Some(SimulatorRevision::LegacyV1),
             "skip_policy_v1" => Some(SimulatorRevision::SkipPolicyV1),
             "auto_resolve_v1" => Some(SimulatorRevision::AutoResolveV1),
+            "bounded_menu_v1" => Some(SimulatorRevision::BoundedMenuV1),
             _ => None,
+        }
+    }
+
+    pub const fn uses_bounded_menu(self) -> bool {
+        match self {
+            SimulatorRevision::BoundedMenuV1 => true,
+            SimulatorRevision::LegacyV1 | SimulatorRevision::SkipPolicyV1 | SimulatorRevision::AutoResolveV1 => false,
         }
     }
 }
@@ -172,7 +187,9 @@ impl GameSetup {
                     .unwrap_or_else(|| match segment.simulator_revision {
                         SimulatorRevision::LegacyV1 => PriorityPromptPolicy::Legacy,
                         SimulatorRevision::SkipPolicyV1 => PriorityPromptPolicy::SkipEmptyStackPasses,
-                        SimulatorRevision::AutoResolveV1 => self.resolved_priority_prompt_policy(),
+                        SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 => {
+                            self.resolved_priority_prompt_policy()
+                        }
                     });
                 return (segment.simulator_revision, policy);
             }
@@ -231,6 +248,24 @@ mod tests {
         assert_eq!(
             skip_setup.resolve_legacy_action(243, at("2026-12-20T02:23:21Z")),
             (SimulatorRevision::SkipPolicyV1, PriorityPromptPolicy::SkipEmptyStackPasses)
+        );
+    }
+
+    #[test]
+    fn bounded_menu_revision_round_trips_and_keeps_legacy_cutoffs_old() {
+        assert_eq!(SimulatorRevision::CURRENT, SimulatorRevision::BoundedMenuV1);
+        assert_eq!(
+            SimulatorRevision::parse(SimulatorRevision::BoundedMenuV1.label()),
+            Some(SimulatorRevision::BoundedMenuV1)
+        );
+        assert!(SimulatorRevision::BoundedMenuV1.uses_bounded_menu());
+        assert!(!SimulatorRevision::AutoResolveV1.uses_bounded_menu());
+
+        let setup = legacy_setup(Some(PriorityPromptPolicy::SkipEmptyStackPasses));
+        assert_eq!(setup.resolved_simulator_revision(), SimulatorRevision::AutoResolveV1);
+        assert_eq!(
+            setup.resolve_legacy_action(532, at("2026-12-20T03:30:00Z")),
+            (SimulatorRevision::AutoResolveV1, PriorityPromptPolicy::SkipEmptyStackPasses)
         );
     }
 

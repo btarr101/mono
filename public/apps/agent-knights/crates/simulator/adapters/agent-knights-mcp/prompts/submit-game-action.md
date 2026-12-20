@@ -6,7 +6,7 @@ Payload shapes (`action`):
 
 - priority: {"action_index": <index into choices.actions>} or {"kind":"priority","action_index":<index>}. Pick the action you want, including pass_priority.
 - pass_until: {"kind":"pass_until","until":"phase_end"|"turn_end"|"next_stack_change"}. Only valid when pass_priority is offered. Auto-passes this seat on empty-stack priority windows until the chosen window ends or the stack changes, collapsing repeated pass prompts into one call.
-- mana_payment: {"kind":"mana_payment","action":"confirm"|"cancel"|"activate"|"auto","source":<object_id>,"ability_index":<index>}. Prefer "auto" when offered: it activates the remaining plan steps and confirms. Use source/ability_index with "activate" or inspect the view for real choices.
+- mana_payment: {"kind":"mana_payment","action":"confirm"|"cancel"|"activate"|"auto","source":<object_id>,"ability_index":<index>}. Prefer "auto" when offered: it activates the remaining plan steps and confirms. Use source/ability_index with "activate" or inspect the view for real choices. If `payable` is false, submit "cancel" and pick a legal priority action instead.
 - attackers: {"kind":"attackers","attackers":[{"creature":<object_id>,"target":{"kind":"player","seat":<n>}}]} — target may also be {"kind":"planeswalker","object_id":<id>} or {"kind":"battle","object_id":<id>}. Empty attackers list to attack with nothing.
 - blockers: {"kind":"blockers","blockers":[{"blocker":<object_id>,"attacker":<object_id>}]}. Empty list for no blocks.
 - targets: {"kind":"targets","targets":[{"kind":"player","seat":<n>} | {"kind":"object","object_id":<id>}]} — satisfy each requirement's min_targets/max_targets from its legal_targets (or legal_target_sets).

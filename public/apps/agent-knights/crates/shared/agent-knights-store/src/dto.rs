@@ -244,6 +244,7 @@ pub enum SimulatorRevisionDto {
     LegacyV1,
     SkipPolicyV1,
     AutoResolveV1,
+    BoundedMenuV1,
 }
 
 impl From<SimulatorRevision> for SimulatorRevisionDto {
@@ -252,6 +253,7 @@ impl From<SimulatorRevision> for SimulatorRevisionDto {
             SimulatorRevision::LegacyV1 => SimulatorRevisionDto::LegacyV1,
             SimulatorRevision::SkipPolicyV1 => SimulatorRevisionDto::SkipPolicyV1,
             SimulatorRevision::AutoResolveV1 => SimulatorRevisionDto::AutoResolveV1,
+            SimulatorRevision::BoundedMenuV1 => SimulatorRevisionDto::BoundedMenuV1,
         }
     }
 }
@@ -262,6 +264,7 @@ impl From<SimulatorRevisionDto> for SimulatorRevision {
             SimulatorRevisionDto::LegacyV1 => SimulatorRevision::LegacyV1,
             SimulatorRevisionDto::SkipPolicyV1 => SimulatorRevision::SkipPolicyV1,
             SimulatorRevisionDto::AutoResolveV1 => SimulatorRevision::AutoResolveV1,
+            SimulatorRevisionDto::BoundedMenuV1 => SimulatorRevision::BoundedMenuV1,
         }
     }
 }
@@ -919,8 +922,8 @@ mod tests {
             greetings: Some(vec!["hello".to_owned()]),
             silent_seats: Some(vec![0]),
             table_talk: Some(TableTalkMode::RoundBoundary),
-            priority_prompt_policy: None,
-            simulator_revision: None,
+            priority_prompt_policy: Some(PriorityPromptPolicy::SkipEmptyStackPasses),
+            simulator_revision: Some(SimulatorRevision::BoundedMenuV1),
             simulator_revision_segments: None,
         };
         let setup_json = serde_json::to_string(&GameSetupDto::from(&setup)).unwrap();
