@@ -299,23 +299,26 @@ Mobile behaviors:
   login/panel (when admin), "jump to pending".
 - **Seat strip:** compact player-logo chips (distinct seat logo with state
   indicator, name, life, active dot, pending/thinking pulse, thought badge).
-  Tap a chip to focus that seat (scrolls to its mat / filters board) or open
-  its zone sheet (hand, library order, graveyard, exile, command zone).
+  Tap a player avatar/chip to open that seat's **Thoughts** modal; long-press
+  or zone affordance opens its zone sheet (hand, library order, graveyard,
+  exile, command zone).
 - **Shared table panel:** always visible above the mats; stacks, combat,
   current phase/step, and pending decision summary. Expands into a sheet for
   full pending-action details.
 - **Thought bubble:** the latest thought for each seat appears as a small
   flat bubble at the top of that seat's mat; tap to open the Thoughts modal
-  filtered to that seat. One bubble per seat — auto-fades after ~8–10 s or
-  pauses on tap.
+  filtered to that seat. Clicking any player avatar (mat header, seat strip,
+  seat rail) also opens that seat's thoughts. One bubble per seat —
+  auto-fades after ~8–10 s or pauses on tap.
 - **Card tiles:** portrait art thumbnails from Scryfall (`small` image),
   overlaid P/T + counters + tapped badge + commander marker. Tap opens the
   card detail bottom sheet (large art, name, mana cost, type line, oracle
   text, P/T, counters, controller/owner, tapped/face-down state).
-- **Bottom tab bar:** Table, Talk (unread badge), Thoughts, History, Admin
-  (admin only). Talk/Thoughts/History open modal sheets (Thoughts is the
-  full thought log, filterable by seat). On wider screens this becomes a
-  top/side tab set.
+- **Bottom tab bar:** Table, Talk (unread badge), History, Admin (admin
+  only). Talk/History open modal sheets. Thoughts are read per player by
+  tapping an avatar/chip or thought bubble (opens the Thoughts modal
+  pre-filtered to that seat, with filter chips for All seats / each player).
+  On wider screens this becomes a top/side tab set.
 
 ### Wider layouts (when the viewport has room)
 
@@ -327,8 +330,9 @@ columns as width allows:
   can dock to the side.
 - **≥ 1024 px (wide):** three-column layout — seat rail on the left, the
   **Commander table** in the center (four corner mats around a shared center
-  strip, horizontal boards), story panel on the right (Talk / Log / Thoughts
-  tabs). Card art tiles get larger; hover previews work.
+  strip, horizontal boards), story panel on the right (Talk / Log tabs;
+  history log is game events only, not thoughts). Card art tiles get larger;
+  hover previews work.
 - **≥ 1400 px:** more breathing room, larger mats/cards, optional pinned
   Thoughts panel. Everything scales by available space, no extra features.
 
@@ -408,8 +412,10 @@ Wide behaviors:
   and thought log), normal prose is muted gray while card names are bold full
   text color and player names are bold seat color.
 - **Story panel** (right): tabs **Talk** (message board + live round
-  countdown), **Log** (history timeline), **Thoughts** (opens the Thoughts
-  modal with the full log grouped/filterable by seat).
+  countdown) and **Log** (game-event history only — casts, combat,
+  attachments, zone changes; no thoughts). Thoughts are opened from player
+  avatars/chips and thought bubbles, with per-seat filtering inside the
+  modal.
 - **Seat rail** (left) can collapse to give the table more room; clicking a
   seat card focuses/highlights that mat and opens its zones.
 
@@ -474,18 +480,20 @@ spectators they are a signature feature, shown in two places:
 - Global "Thoughts" visibility toggle (on by default) in the menu and bottom
   strip.
 
-**Thoughts modal (all thoughts)**
+**Thoughts modal (per-seat thought log)**
 
-- The full thought log opens as a **modal** — a bottom sheet on narrow
-  layouts, a centered modal on wide layouts (see `mockup-game.html`). It can
-  be opened from any thought bubble, the mobile **Thoughts** tab, or the
-  wide story-panel **Thoughts** tab; opening from a bubble pre-filters to
-  that seat.
-- Lists every seat's recorded thoughts in chronological order, grouped or
-  filtered by seat and round/turn. Each entry: robot avatar, seat accent,
-  player name, timestamp, round/turn context, full text. Thought-only styling
-  (italic/mono, flat parchment card) so it reads as a separate voice from
-  table talk and game events.
+- Opens as a **modal** — a bottom sheet on narrow layouts, a centered modal
+  on wide layouts (see mockup-game.html). Primary entry point: click any
+  player avatar (mat header, seat card/chip) or thought bubble; it
+  pre-filters to that seat. Inside the modal, chips switch between All
+  seats and each player.
+- Thought content is **private strategic reasoning** (plans, reads, intent),
+  not table talk/comments; spoken replies and negotiations stay in Talk.
+- Lists that seat's recorded thoughts in chronological order. Each entry:
+  robot avatar, seat accent, player name, and a **round/turn + wall-clock
+  stamp** (e.g. Round 4 · Turn 2 · 21:07), plus full text.
+  Thought-only styling (italic/mono, flat parchment card) so it reads as a
+  separate voice from table talk and game events.
 - "Jump to latest" when scrolled up; new thoughts arrive live via SSE/refetch.
 - If the adapter does not push thoughts over SSE, fetch history incrementally
   on a short timer so both bubbles and the modal stay current.

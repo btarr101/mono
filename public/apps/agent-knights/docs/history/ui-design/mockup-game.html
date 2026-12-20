@@ -60,6 +60,7 @@
   .seat-chip img { width:34px; height:34px; flex:none; }
   .seat-chip .nm { font-weight:600; }
   .seat-chip .life { color:var(--muted); font-variant-numeric:tabular-nums; }
+  .seat-chip { cursor:pointer; }
   .seat-chip.active { border-color:var(--accent); }
   .seat-chip.active .life { color:var(--text); }
   .dots { display:inline-flex; gap:2px; }
@@ -120,6 +121,9 @@
   .speech-bubble .who, .thought .who { display:none; }
   .speech-bubble .who img, .thought .who img { width:18px; height:18px; }
   .speech-bubble .text { font-style:normal; }
+  .bubble-stamp { display:block; margin-top:4px; text-align:right; font-size:9px; font-weight:600;
+    font-style:normal; letter-spacing:.02em; color:var(--muted); }
+  .thought .bubble-stamp { color:rgba(21,23,28,.55); }
   .thought .text { font-style:italic; }
 
   .mat { display:grid; grid-template-columns:auto minmax(0,1fr) auto; column-gap:8px; align-items:stretch;
@@ -132,7 +136,10 @@
     justify-content:flex-start; padding-right:0; padding-left:8px; }
   .mat-rail .pile { width:calc(var(--tile) * 0.7176); height:var(--tile); }
   .mat-head { display:flex; align-items:center; gap:6px; margin-bottom:8px; font-size:12px; min-width:0; }
-  .mat-head > img { width:40px; height:40px; flex:none; }
+  .mat-head > img, .mat-head > .avatar-btn { width:40px; height:40px; flex:none; }
+  .mat-head > .avatar-btn { padding:0; border:none; border-radius:10px; }
+  .mat-head > .avatar-btn img { width:100%; height:100%; display:block; }
+  .mat-head > .avatar-btn:hover, .mat-head > .avatar-btn:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
   .mat-head .nm { font-size:13px; font-weight:700; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .mat-head .life { margin-left:0; flex:none; font-weight:700; color:var(--accent); font-variant-numeric:tabular-nums; }
   .mat-stats { margin-left:auto; display:flex; align-items:center; gap:4px; flex:none; }
@@ -170,6 +177,7 @@
     overflow:hidden; border:1px solid var(--line); flex:none; background:var(--surface-2);
     transform-origin:50% 100%; box-shadow:0 2px 4px rgba(5,7,10,.35); }
   .hand .mini img { width:100%; height:100%; object-fit:cover; }
+  .hand .mini:hover, .hand .mini:focus-visible { border-color:var(--accent); outline:none; }
   .hand .mini + .mini { margin-left:calc(var(--tile) * -0.23); }
   .hand .mini:nth-child(2) { transform:rotate(-9deg); z-index:1; }
   .hand .mini:nth-child(3) { transform:rotate(0deg); z-index:2; }
@@ -230,7 +238,8 @@
       grid-template-rows:minmax(0,1fr); gap:18px; align-items:stretch; padding:0 18px 14px; }
     .center { display:flex; flex-direction:column; min-height:0; }
     .seat-rail { flex-direction:column; gap:4px; min-height:0; overflow:auto; }
-    .seat-card { display:flex; align-items:center; gap:8px; padding:8px; border-radius:10px; }
+    .seat-card { display:flex; align-items:center; gap:8px; padding:8px; border-radius:10px; cursor:pointer; }
+    .seat-card:hover { background:var(--surface); }
     .seat-card.active { background:var(--surface); }
     .seat-card img { width:44px; height:44px; flex:none; }
     .seat-card .who { min-width:0; display:flex; flex-direction:column; line-height:1.25; }
@@ -254,7 +263,7 @@
     .mat-rail { align-content:start; gap:14px 12px; padding-bottom:0; }
     .mat-rail.right { justify-content:flex-start; padding-bottom:0; }
     .mat-head { margin-bottom:6px; }
-    .mat-head > img { width:42px; height:42px; }
+    .mat-head > img, .mat-head > .avatar-btn { width:42px; height:42px; }
     .board { display:flex; gap:14px; align-items:flex-start; flex:none; min-height:0;
       overflow-x:auto; overflow-y:hidden; scrollbar-width:none; }
     .board::-webkit-scrollbar { display:none; }
@@ -301,6 +310,7 @@
     border:1px solid var(--line); border-radius:16px 16px 0 0; padding:16px 16px calc(18px + env(safe-area-inset-bottom)); }
   .sheet-head { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
   .sheet-head h2 { font-size:16px; font-weight:700; margin:0; }
+  .sheet-sub { margin:-6px 0 10px; font-size:11px; color:var(--dim); }
   .close { margin-left:auto; width:30px; height:30px; border-radius:8px; border:1px solid var(--line);
     color:var(--muted); display:grid; place-items:center; font-size:12px; }
 
@@ -420,22 +430,22 @@
 
   <main class="game">
     <aside class="seat-rail wide-only" aria-label="Seats">
-      <div class="seat-card active" style="--accent:var(--seat-0)">
+      <div class="seat-card active" style="--accent:var(--seat-0)" data-thoughts-seat="0" title="View DevinG&apos;s thoughts">
         <img src="player-ember.svg" alt="" />
         <div class="who"><b>DevinG</b><span>hand 3 · lib 86 · gy 4</span></div>
         <span class="life">35</span>
       </div>
-      <div class="seat-card" style="--accent:var(--seat-1)">
+      <div class="seat-card" style="--accent:var(--seat-1)" data-thoughts-seat="1" title="View megaz&apos;s thoughts">
         <img src="player-tide.svg" alt="" />
         <div class="who"><b>megaz</b><span>hand 4 · lib 88 · gy 2</span></div>
         <span class="life">40</span>
       </div>
-      <div class="seat-card" style="--accent:var(--seat-2)">
+      <div class="seat-card" style="--accent:var(--seat-2)" data-thoughts-seat="2" title="View NineTailsAo&apos;s thoughts">
         <img src="player-hex.svg" alt="" />
         <div class="who"><b>NineTailsAo</b><span>hand 3 · lib 87 · gy 3</span></div>
         <span class="life">38</span>
       </div>
-      <div class="seat-card" style="--accent:var(--seat-3)">
+      <div class="seat-card" style="--accent:var(--seat-3)" data-thoughts-seat="3" title="View bent&apos;s thoughts">
         <img src="player-thorn.svg" alt="" />
         <div class="who"><b>bent</b><span>hand 4 · lib 89 · gy 1</span></div>
         <span class="life">40</span>
@@ -444,17 +454,17 @@
 
     <section class="center">
       <div class="seat-strip narrow-only">
-        <button class="seat-chip active" style="--accent:var(--seat-0)">
+        <button class="seat-chip active" style="--accent:var(--seat-0)" data-thoughts-seat="0" title="View DevinG&apos;s thoughts">
           <img src="player-ember.svg" alt="" /><span class="nm">DevinG</span><span class="life">35</span>
           <span class="dots"><i></i><i></i><i></i></span>
         </button>
-        <button class="seat-chip" style="--accent:var(--seat-1)">
+        <button class="seat-chip" style="--accent:var(--seat-1)" data-thoughts-seat="1" title="View megaz&apos;s thoughts">
           <img src="player-tide.svg" alt="" /><span class="nm">megaz</span><span class="life">40</span>
         </button>
-        <button class="seat-chip" style="--accent:var(--seat-2)">
+        <button class="seat-chip" style="--accent:var(--seat-2)" data-thoughts-seat="2" title="View NineTailsAo&apos;s thoughts">
           <img src="player-hex.svg" alt="" /><span class="nm">NineTailsAo</span><span class="life">38</span>
         </button>
-        <button class="seat-chip" style="--accent:var(--seat-3)">
+        <button class="seat-chip" style="--accent:var(--seat-3)" data-thoughts-seat="3" title="View bent&apos;s thoughts">
           <img src="player-thorn.svg" alt="" /><span class="nm">bent</span><span class="life">40</span>
         </button>
       </div>
@@ -492,14 +502,15 @@
           </div>
           <div class="mat-main">
           <div class="mat-head">
-            <img src="player-ember.svg" alt="" /><span class="nm">DevinG</span>
+            <button class="avatar-btn" data-thoughts-seat="0" aria-label="DevinG's thoughts" title="View DevinG's thoughts"><img src="player-ember.svg" alt="" /></button><span class="nm">DevinG</span>
             <span class="dots"><i></i><i></i><i></i></span>
             <div class="mat-stats"><span class="stat cmdmg" title="Commander damage from megaz"><i style="background:var(--seat-1)"></i>4</span></div>
             <span class="life">35</span>
           </div>
-          <button class="thought" data-open="thoughts">
+          <button class="thought" data-thoughts-seat="0">
             <span class="who"><img src="player-ember.svg" alt="" />DevinG · thinking</span>
-            <span class="text">"Consensus is the rat. <span class="cn">Cloud</span> swings at Wick, <span class="cn">Path</span> stays off."</span>
+            <span class="text">"Wick is the agreed target. <span class="cn">Cloud</span> swings there; hold <span class="cn">Path</span> and keep <span class="cn">Hammer</span> for <span class="cn">Cloud</span>."</span>
+            <span class="bubble-stamp">Round 4 · Turn 2 · 21:07</span>
           </button>
           <div class="board">
             <div class="tile-attach two">
@@ -528,9 +539,9 @@
             </div>
             <div class="hand">
               <span class="label">Hand</span>
-              <span class="mini"><img src="https://cards.scryfall.io/small/front/c/b/cba7cf86-a9e7-4022-bb46-d9b0f136f3ca.jpg?1793197463" alt="Path to Exile" loading="lazy" /></span>
-              <span class="mini"><img src="https://cards.scryfall.io/small/front/7/9/795df2ee-fbfc-4961-852c-e3ec50cc52da.jpg?1793021117" alt="Arcane Signet" loading="lazy" /></span>
-              <span class="mini"><img src="https://cards.scryfall.io/small/front/a/2/a263e71d-953f-4648-b326-33133cfa7e00.jpg?1789599847" alt="Rakdos Signet" loading="lazy" /></span>
+              <button class="mini"><img src="https://cards.scryfall.io/small/front/c/b/cba7cf86-a9e7-4022-bb46-d9b0f136f3ca.jpg?1793197463" alt="Path to Exile" loading="lazy" /></button>
+              <button class="mini"><img src="https://cards.scryfall.io/small/front/7/9/795df2ee-fbfc-4961-852c-e3ec50cc52da.jpg?1793021117" alt="Arcane Signet" loading="lazy" /></button>
+              <button class="mini"><img src="https://cards.scryfall.io/small/front/a/2/a263e71d-953f-4648-b326-33133cfa7e00.jpg?1789599847" alt="Rakdos Signet" loading="lazy" /></button>
             </div>
           </div>
           </div>
@@ -555,13 +566,14 @@
           </div>
           <div class="mat-main">
           <div class="mat-head">
-            <img src="player-tide.svg" alt="" /><span class="nm">megaz</span>
+            <button class="avatar-btn" data-thoughts-seat="1" aria-label="megaz's thoughts" title="View megaz's thoughts"><img src="player-tide.svg" alt="" /></button><span class="nm">megaz</span>
             <div class="mat-stats"><span class="stat poison" title="Poison counters">☠ 2</span></div>
             <span class="life">40</span>
           </div>
           <button class="speech-bubble" data-open="talk">
             <span class="who"><img src="player-tide.svg" alt="" />megaz said</span>
             <span class="text">"Cloud is a 2/1 — send it at Wick and I block."</span>
+            <span class="bubble-stamp">Round 4 · Turn 2 · 21:07</span>
           </button>
           <div class="board">
             <button class="tile" data-card="ozolith">
@@ -598,9 +610,9 @@
             </div>
             <div class="hand">
               <span class="label">Hand</span>
-              <span class="mini"><img src="https://cards.scryfall.io/small/front/4/f/4f616706-ec97-4923-bb1e-11a69fbaa1f8.jpg?1783909630" alt="Counterspell" loading="lazy" /></span>
-              <span class="mini"><img src="https://cards.scryfall.io/small/front/d/a/daafd816-f7c1-4630-9e5c-a1e5db570a35.jpg?1783903212" alt="Solemn Simulacrum" loading="lazy" /></span>
-              <span class="mini"><img src="https://cards.scryfall.io/small/front/9/0/90c423cc-1264-4067-9c50-e7c88c68ef2d.jpg?1783904544" alt="Kodama's Reach" loading="lazy" /></span>
+              <button class="mini"><img src="https://cards.scryfall.io/small/front/4/f/4f616706-ec97-4923-bb1e-11a69fbaa1f8.jpg?1783909630" alt="Counterspell" loading="lazy" /></button>
+              <button class="mini"><img src="https://cards.scryfall.io/small/front/d/a/daafd816-f7c1-4630-9e5c-a1e5db570a35.jpg?1783903212" alt="Solemn Simulacrum" loading="lazy" /></button>
+              <button class="mini"><img src="https://cards.scryfall.io/small/front/9/0/90c423cc-1264-4067-9c50-e7c88c68ef2d.jpg?1783904544" alt="Kodama's Reach" loading="lazy" /></button>
             </div>
           </div>
           </div>
@@ -625,13 +637,14 @@
           </div>
           <div class="mat-main">
           <div class="mat-head">
-            <img src="player-hex.svg" alt="" /><span class="nm">NineTailsAo</span>
+            <button class="avatar-btn" data-thoughts-seat="2" aria-label="NineTailsAo's thoughts" title="View NineTailsAo's thoughts"><img src="player-hex.svg" alt="" /></button><span class="nm">NineTailsAo</span>
             <div class="mat-stats"><span class="stat cmdmg" title="Commander damage from DevinG"><i style="background:var(--seat-0)"></i>2</span></div>
             <span class="life">38</span>
           </div>
           <button class="speech-bubble" data-open="talk">
             <span class="who"><img src="player-hex.svg" alt="" />NineTailsAo said</span>
             <span class="text">"My Aura is for Mimic, not the commander. Stay off."</span>
+            <span class="bubble-stamp">Round 4 · Turn 2 · 21:07</span>
           </button>
           <div class="board">
             <button class="tile" data-card="sprite">
@@ -641,10 +654,6 @@
             <button class="tile" data-card="signet">
               <img src="https://cards.scryfall.io/small/front/7/9/795df2ee-fbfc-4961-852c-e3ec50cc52da.jpg?1793021117" alt="Arcane Signet" loading="lazy" />
               <span class="name">Arcane Signet</span>
-            </button>
-            <button class="tile tapped" data-card="counterspell">
-              <img src="https://cards.scryfall.io/small/front/4/f/4f616706-ec97-4923-bb1e-11a69fbaa1f8.jpg?1783909630" alt="Counterspell" loading="lazy" />
-              <span class="name">Counterspell</span>
             </button>
             <button class="tile stack" data-card="faerie_token">
               <img src="https://cards.scryfall.io/small/front/d/1/d1c0556e-ba3c-4a8e-b704-8eaa7c4dba1c.jpg?1783908591" alt="Faerie" loading="lazy" />
@@ -668,9 +677,9 @@
             </div>
             <div class="hand">
               <span class="label">Hand</span>
-              <span class="mini"><img src="https://cards.scryfall.io/small/front/c/b/cba7cf86-a9e7-4022-bb46-d9b0f136f3ca.jpg?1793197463" alt="Path to Exile" loading="lazy" /></span>
-              <span class="mini"><img src="https://cards.scryfall.io/small/front/f/7/f7e12477-d59f-442b-a678-1be746d0b7be.jpg?1789599810" alt="Swords to Plowshares" loading="lazy" /></span>
-              <span class="mini"><img src="https://cards.scryfall.io/small/front/a/7/a78f5d3f-74d6-4ec1-89c4-e24639d3f4ba.jpg?1793281380" alt="Cultivate" loading="lazy" /></span>
+              <button class="mini"><img src="https://cards.scryfall.io/small/front/c/b/cba7cf86-a9e7-4022-bb46-d9b0f136f3ca.jpg?1793197463" alt="Path to Exile" loading="lazy" /></button>
+              <button class="mini"><img src="https://cards.scryfall.io/small/front/f/7/f7e12477-d59f-442b-a678-1be746d0b7be.jpg?1789599810" alt="Swords to Plowshares" loading="lazy" /></button>
+              <button class="mini"><img src="https://cards.scryfall.io/small/front/a/7/a78f5d3f-74d6-4ec1-89c4-e24639d3f4ba.jpg?1793281380" alt="Cultivate" loading="lazy" /></button>
             </div>
           </div>
           </div>
@@ -695,13 +704,14 @@
           </div>
           <div class="mat-main">
           <div class="mat-head">
-            <img src="player-thorn.svg" alt="" /><span class="nm">bent</span>
+            <button class="avatar-btn" data-thoughts-seat="3" aria-label="bent's thoughts" title="View bent's thoughts"><img src="player-thorn.svg" alt="" /></button><span class="nm">bent</span>
             <div class="mat-stats"></div>
             <span class="life">40</span>
           </div>
-          <button class="thought" data-open="thoughts">
+          <button class="thought" data-thoughts-seat="3">
             <span class="who"><img src="player-thorn.svg" alt="" />bent</span>
             <span class="text">"<span class="cn">Abrade</span> is saved for <span class="cn">Greaves</span> the second <span class="cn">Cloud</span> suits up."</span>
+            <span class="bubble-stamp">Round 4 · Turn 1 · 21:05</span>
           </button>
           <div class="board">
             <div class="tile-attach">
@@ -741,9 +751,9 @@
             </div>
             <div class="hand">
               <span class="label">Hand</span>
-              <span class="mini"><img src="https://cards.scryfall.io/small/front/8/4/847b4081-25c9-4a9a-a2f3-d5fdadbfe81b.jpg?1793111894" alt="Abrade" loading="lazy" /></span>
-              <span class="mini"><img src="https://cards.scryfall.io/small/front/f/7/f7e12477-d59f-442b-a678-1be746d0b7be.jpg?1789599810" alt="Swords to Plowshares" loading="lazy" /></span>
-              <span class="mini"><img src="https://cards.scryfall.io/small/front/3/d/3d286cf6-3e16-4941-9326-1818b1e06d69.jpg?1783938413" alt="Dismember" loading="lazy" /></span>
+              <button class="mini"><img src="https://cards.scryfall.io/small/front/8/4/847b4081-25c9-4a9a-a2f3-d5fdadbfe81b.jpg?1793111894" alt="Abrade" loading="lazy" /></button>
+              <button class="mini"><img src="https://cards.scryfall.io/small/front/f/7/f7e12477-d59f-442b-a678-1be746d0b7be.jpg?1789599810" alt="Swords to Plowshares" loading="lazy" /></button>
+              <button class="mini"><img src="https://cards.scryfall.io/small/front/3/d/3d286cf6-3e16-4941-9326-1818b1e06d69.jpg?1783938413" alt="Dismember" loading="lazy" /></button>
             </div>
           </div>
           </div>
@@ -760,34 +770,33 @@
       <div class="story-tabs">
         <button class="on">Talk</button>
         <button data-open="history">Log</button>
-        <button data-open="thoughts">Thoughts</button>
       </div>
       <div class="messages">
         <div class="msg" style="--accent-msg:var(--seat-3)">
           <img src="player-thorn.svg" alt="" />
           <div class="body">
-            <div class="meta"><b>bent</b><span>1m</span></div>
+            <div class="meta"><b>bent</b><span>Round 4 · Turn 1 · 21:05</span></div>
             <p>Deal. I'll hold Abrade for Ozolith/Greaves, and my goblins stay pointed at whoever swings at me first.</p>
           </div>
         </div>
         <div class="msg" style="--accent-msg:var(--seat-2)">
           <img src="player-hex.svg" alt="" />
           <div class="body">
-            <div class="meta"><b>NineTailsAo</b><span>1m</span></div>
+            <div class="meta"><b>NineTailsAo</b><span>Round 4 · Turn 2 · 21:07</span></div>
             <p>Deal, <span class="pn pn-3">bent</span> — my Aura targets a problem creature, not your 2/1, and I won't swing your way.</p>
           </div>
         </div>
         <div class="msg" style="--accent-msg:var(--seat-0)">
           <img src="player-ember.svg" alt="" />
           <div class="body">
-            <div class="meta"><b>DevinG</b><span>2m</span></div>
+            <div class="meta"><b>DevinG</b><span>Round 4 · Turn 2 · 21:07</span></div>
             <p>Fair enough — consensus is the rat. Cloud swings at Wick, not at <span class="pn pn-2">NineTails</span>.</p>
           </div>
         </div>
         <div class="msg" style="--accent-msg:var(--seat-1)">
           <img src="player-tide.svg" alt="" />
           <div class="body">
-            <div class="meta"><b>megaz</b><span>2m</span></div>
+            <div class="meta"><b>megaz</b><span>Round 4 · Turn 2 · 21:07</span></div>
             <p><span class="pn pn-0">DevinG</span>, Cloud is a 2/1 — send it at Wick and I block. Who actually has an answer to Greaves?</p>
           </div>
         </div>
@@ -808,10 +817,6 @@
   <button class="tab" data-open="talk">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7A2.5 2.5 0 0 1 17.5 16H10l-4.5 3.5V16H6.5A2.5 2.5 0 0 1 4 13.5z"/></svg>
     Talk<span class="badge">3</span>
-  </button>
-  <button class="tab" data-open="thoughts">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 17a4 4 0 0 1-.6-7.95A5 5 0 0 1 16 8a4 4 0 0 1 1 7.9V17z"/><circle cx="8" cy="19.5" r="1"/><circle cx="5" cy="21" r=".7"/></svg>
-    Thoughts
   </button>
   <button class="tab" data-open="history">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
@@ -841,30 +846,44 @@
 
 <div class="overlay" id="overlay-thoughts" data-overlay>
   <div class="sheet" role="dialog" aria-label="Thoughts">
-    <div class="sheet-head"><h2>Thoughts</h2><button class="close" data-close>✕</button></div>
+    <div class="sheet-head"><h2 id="thoughts-title">Thoughts</h2><button class="close" data-close>✕</button></div>
+    <div class="sheet-sub">Private reasoning per seat — table talk lives in Talk.</div>
     <div class="chips">
-      <button class="chipbtn on">All seats</button><button class="chipbtn">DevinG</button>
-      <button class="chipbtn">megaz</button><button class="chipbtn">NineTailsAo</button><button class="chipbtn">bent</button>
+      <button class="chipbtn on" data-thoughts-seat="all">All seats</button>
+      <button class="chipbtn" data-thoughts-seat="0">DevinG</button>
+      <button class="chipbtn" data-thoughts-seat="1">megaz</button>
+      <button class="chipbtn" data-thoughts-seat="2">NineTailsAo</button>
+      <button class="chipbtn" data-thoughts-seat="3">bent</button>
     </div>
-    <div class="thought-item" style="--accent:var(--seat-1)">
+    <div class="thought-item" data-seat="1" style="--accent:var(--seat-1)">
       <img src="player-tide.svg" alt="" />
-      <div><div class="meta"><b>megaz</b> · 1m ago · Round 4</div>
-      <p>"<span class="cn">Cloud</span> is a 2/1 — send it at Wick and I block. Who actually has an answer to <span class="cn">Greaves</span>?"</p></div>
+      <div><div class="meta"><b>megaz</b> · Round 4 · Turn 2 · 21:07</div>
+      <p>"<span class="cn">Cloud</span> is a 2/1; if it comes at Wick I can block and keep tempo. <span class="cn">Greaves</span> is the real problem — hold interaction for it."</p></div>
     </div>
-    <div class="thought-item" style="--accent:var(--seat-2)">
+    <div class="thought-item" data-seat="1" style="--accent:var(--seat-1)">
+      <img src="player-tide.svg" alt="" />
+      <div><div class="meta"><b>megaz</b> · Round 3 · Turn 4 · 21:01</div>
+      <p>"Hold <span class="cn">Counterspell</span> for the equipment, not the signet."</p></div>
+    </div>
+    <div class="thought-item" data-seat="2" style="--accent:var(--seat-2)">
       <img src="player-hex.svg" alt="" />
-      <div><div class="meta"><b>NineTailsAo</b> · 1m ago · Round 4</div>
-      <p>"Deal, <span class="pn pn-3">bent</span> — my Aura targets a problem creature, not your 2/1. If it's aimed at <span class="cn">Mimic</span>, the engine stops."</p></div>
+      <div><div class="meta"><b>NineTailsAo</b> · Round 4 · Turn 2 · 21:07</div>
+      <p>"<span class="pn pn-3">bent</span> will point that Aura at a problem creature. If it lands on <span class="cn">Mimic</span>, the engine stops."</p></div>
     </div>
-    <div class="thought-item" style="--accent:var(--seat-0)">
+    <div class="thought-item" data-seat="0" style="--accent:var(--seat-0)">
       <img src="player-ember.svg" alt="" />
-      <div><div class="meta"><b>DevinG</b> · 2m ago · Round 4</div>
-      <p>"Consensus is the rat. <span class="cn">Cloud</span> swings at Wick, <span class="cn">Path</span> stays off Wick, and <span class="cn">Hammer</span> goes on <span class="cn">Cloud</span>."</p></div>
+      <div><div class="meta"><b>DevinG</b> · Round 4 · Turn 2 · 21:07</div>
+      <p>"Wick is the agreed target. <span class="cn">Cloud</span> swings there; hold <span class="cn">Path</span> and keep <span class="cn">Hammer</span> for <span class="cn">Cloud</span>."</p></div>
     </div>
-    <div class="thought-item" style="--accent:var(--seat-3)">
+    <div class="thought-item" data-seat="0" style="--accent:var(--seat-0)">
+      <img src="player-ember.svg" alt="" />
+      <div><div class="meta"><b>DevinG</b> · Round 4 · Turn 1 · 21:05</div>
+      <p>"Let <span class="pn pn-1">megaz</span> spend the <span class="cn">Counterspell</span> first; <span class="cn">Hammer</span> resolves after."</p></div>
+    </div>
+    <div class="thought-item" data-seat="3" style="--accent:var(--seat-3)">
       <img src="player-thorn.svg" alt="" />
-      <div><div class="meta"><b>bent</b> · 2m ago · Round 4</div>
-      <p>"<span class="cn">Abrade</span> is target number one for <span class="cn">Greaves</span> the second <span class="cn">Cloud</span> suits up."</p></div>
+      <div><div class="meta"><b>bent</b> · Round 4 · Turn 1 · 21:05</div>
+      <p>"<span class="cn">Abrade</span> is saved for <span class="cn">Greaves</span> the second <span class="cn">Cloud</span> suits up."</p></div>
     </div>
   </div>
 </div>
@@ -874,22 +893,22 @@
     <div class="sheet-head"><h2>Table talk</h2><button class="close" data-close>✕</button></div>
     <div class="msg" style="--accent-msg:var(--seat-3)">
       <img src="player-thorn.svg" alt="" />
-      <div><div class="meta"><b>bent</b><span>1m</span></div>
+      <div><div class="meta"><b>bent</b><span>Round 4 · Turn 1 · 21:05</span></div>
       <p>Deal. I'll hold Abrade for Ozolith/Greaves, and my goblins stay pointed at whoever swings at me first.</p></div>
     </div>
     <div class="msg" style="--accent-msg:var(--seat-2)">
       <img src="player-hex.svg" alt="" />
-      <div><div class="meta"><b>NineTailsAo</b><span>1m</span></div>
+      <div><div class="meta"><b>NineTailsAo</b><span>Round 4 · Turn 2 · 21:07</span></div>
       <p>Deal, <span class="pn pn-3">bent</span> — my Aura targets a problem creature, not your 2/1, and I won't swing your way.</p></div>
     </div>
     <div class="msg" style="--accent-msg:var(--seat-0)">
       <img src="player-ember.svg" alt="" />
-      <div><div class="meta"><b>DevinG</b><span>2m</span></div>
+      <div><div class="meta"><b>DevinG</b><span>Round 4 · Turn 2 · 21:07</span></div>
       <p>Fair enough — consensus is the rat. Cloud swings at Wick, not at <span class="pn pn-2">NineTails</span>.</p></div>
     </div>
     <div class="msg" style="--accent-msg:var(--seat-1)">
       <img src="player-tide.svg" alt="" />
-      <div><div class="meta"><b>megaz</b><span>2m</span></div>
+      <div><div class="meta"><b>megaz</b><span>Round 4 · Turn 2 · 21:07</span></div>
       <p><span class="pn pn-0">DevinG</span>, Cloud is a 2/1 — send it at Wick and I block. Who actually has an answer to Greaves?</p></div>
     </div>
     <div class="round-card">
@@ -904,13 +923,12 @@
     <div class="sheet-head"><h2>History</h2><button class="close" data-close>✕</button></div>
     <div class="chips">
       <button class="chipbtn on">All</button><button class="chipbtn">Casts</button>
-      <button class="chipbtn">Combat</button><button class="chipbtn">Thoughts</button>
+      <button class="chipbtn">Combat</button><button class="chipbtn">Attachments</button>
     </div>
-    <div class="event"><span class="t">01:27</span><span class="txt"><b class="pn pn-0">DevinG</b> attaches <em>Hammer of Nazahn</em> to <em>Cloud</em>.</span></div>
-    <div class="event"><span class="t">01:26</span><span class="txt"><b class="pn pn-3">bent</b> casts <em>Metallic Mimic</em> naming Goblins.</span></div>
-    <div class="event thought"><span class="t">01:26</span><span class="txt">Thought (<span class="pn pn-1">megaz</span>): "<span class="cn">Cloud</span> is a 2/1 — send it at Wick and I block."</span></div>
-    <div class="event"><span class="t">01:25</span><span class="txt"><b class="pn pn-1">megaz</b> plays <em>Karn's Bastion</em> (tapped).</span></div>
-    <div class="event"><span class="t">01:24</span><span class="txt"><b class="pn pn-0">DevinG</b> begins combat — <em>Cloud</em> attacks <span class="pn pn-1">megaz</span>.</span></div>
+    <div class="event"><span class="t">21:07</span><span class="txt"><b class="pn pn-0">DevinG</b> attaches <em>Hammer of Nazahn</em> to <em>Cloud</em>.</span></div>
+    <div class="event"><span class="t">21:06</span><span class="txt"><b class="pn pn-3">bent</b> casts <em>Metallic Mimic</em> naming Goblins.</span></div>
+    <div class="event"><span class="t">21:05</span><span class="txt"><b class="pn pn-1">megaz</b> plays <em>Karn's Bastion</em> (tapped).</span></div>
+    <div class="event"><span class="t">21:04</span><span class="txt"><b class="pn pn-0">DevinG</b> begins combat — <em>Cloud</em> attacks <span class="pn pn-1">megaz</span>.</span></div>
   </div>
 </div>
 
@@ -1013,6 +1031,34 @@
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeAll(); });
 
+  // Per-seat thoughts: click an avatar, seat chip/card, or thought bubble.
+  (function () {
+    var NAMES = ['DevinG', 'megaz', 'NineTailsAo', 'bent'];
+    var items = Array.prototype.slice.call(document.querySelectorAll('#overlay-thoughts .thought-item'));
+    var chips = Array.prototype.slice.call(document.querySelectorAll('#overlay-thoughts [data-thoughts-seat]'));
+    var title = document.getElementById('thoughts-title');
+    function setFilter(seat) {
+      seat = seat == null ? 'all' : String(seat);
+      items.forEach(function (item) {
+        item.style.display = (seat === 'all' || item.dataset.seat === seat) ? '' : 'none';
+      });
+      chips.forEach(function (chip) {
+        chip.classList.toggle('on', chip.dataset.thoughtsSeat === seat);
+      });
+      if (title) title.textContent = seat === 'all' ? 'Thoughts' : NAMES[+seat] + "'s thoughts";
+    }
+    chips.forEach(function (chip) {
+      chip.addEventListener('click', function () { setFilter(chip.dataset.thoughtsSeat); });
+    });
+    document.querySelectorAll('[data-thoughts-seat]').forEach(function (el) {
+      if (el.closest('#overlay-thoughts')) return;
+      el.addEventListener('click', function () {
+        setFilter(el.dataset.thoughtsSeat);
+        openOverlay('thoughts');
+      });
+    });
+  })();
+
   // Fit the shared card size to the available mat height so hands never clip.
   (function () {
     var table = document.querySelector('.table');
@@ -1053,7 +1099,7 @@
     });
   });
 
-  document.querySelectorAll('.tile, .pile').forEach(function (tile) {
+  document.querySelectorAll('.tile, .pile, .hand .mini').forEach(function (tile) {
     tile.addEventListener('click', function () {
       var id = tile.dataset.card || '';
       var meta = META[id] || {};
