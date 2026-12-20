@@ -29,6 +29,7 @@ flate2 = "1"
 hmac = "0.12"
 mime_guess = "2"
 percent-encoding = "2"
+postgres = "0.19"
 futures-util = "0.3"
 ironsmith = { package = "ironsmith-runtime", git = "https://github.com/Chiplis/ironsmith.git", rev = "63a6297fb717e5f2516fe165aa4188d402482c3a", default-features = false, features = [
     "serialization",

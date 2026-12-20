@@ -501,6 +501,13 @@ P9 deployment follow-up (landed on the P10 branch):
 
 - Hosted deployment wired in `public/services/btarr.xyz`: `agent_knights.service` runs `/opt/agent_knights/bin/agent_knights web` as `svc` with `.env` and data under `/opt/agent_knights`; Ansible playbook creates directories, writes `AGENT_KNIGHTS_SIGNING_SECRET`/`AK_ADMIN_USERNAME`/`AK_ADMIN_PASSWORD_HASH`, installs the unit, and schedules daily `sync-cards`; nginx adds `agentknights.btarr.xyz` with SSE-safe proxying to `127.0.0.1:8787`; `.github/workflows/agent_knights.yml` builds the Vite client + release server and deploys to the droplet; `dispatch_workflows.yml` invokes it on `agent-knights` changes; droplet bumped from `s-1vcpu-2gb` to `s-2vcpu-4gb`. Infrastructure changes are prepared but not applied until the live game maintenance window allows rebuilding/restarting the process.
 
+P9.5 hosted Postgres store (landed on the p9.5 branch):
+
+- `agent-knights-store` adds `PostgresStore::connect(database_url)` backed by the synchronous `postgres` crate behind a mutex; it implements `GameStore`, `GameTimeline`, `MessageStore`, and `ThoughtStore` with the same tables/DTOs as SQLite. Postgres migrations (`migrations/postgres/0001`–`0003`) are embedded and applied under a session advisory lock with versions tracked in `schema_migrations`; per-game timeline `seq` assignment uses `pg_advisory_xact_lock(hashtext(game_id))`. Shared timestamp/ID/row helpers moved to a private `common` module used by both stores.
+- `StoreConfig::Postgres(String)` wires the store into the simulator facade; the CLI adds `--database-url` / `AGENT_KNIGHTS_DATABASE_URL` with precedence Postgres > SQLite `--store-path` > memory, and requires a signing secret for any persistent store (including Postgres). Store contract, reconnect/migration-idempotency, and concurrent-append tests run against Postgres when `AGENT_KNIGHTS_TEST_DATABASE_URL` is set.
+- Deployment: `ansible/playbooks/services/postgres.yml` creates the `agent_knights` role/database; `AGENT_KNIGHTS_PG_PASSWORD` is threaded through `group_vars/all.yml`, `ansible/.env.example`, `.github/workflows/btarr_xyz.yml`, and the `agent_knights` playbook writes `DATABASE_URL=postgresql://agent_knights:...@127.0.0.1:5432/agent_knights` in `/opt/agent_knights/.env`. SQLite remains available for local/single-host use.
+- P14 prerequisite: a shared networked storage backend now exists; the remaining P14 work is the shared game index/ownership routing and idempotency, not persistence.
+
 ## P10 — Recording artifacts
 
 Goal: produce immutable game recordings for production without coupling production to live game state.
@@ -575,7 +582,8 @@ Tracked follow-ups once v1 is playable:
 
 Goal: scale a hosted deployment past one node without replicating live game state. Design is fixed in the PRD as **sticky single-owner routing**; implementation waits until the HTTPS adapter and shared store exist.
 
-- [ ] Prerequisite: shared/networked storage backend implementing game setup, action log, thoughts, history/timeline, and the game index traits (Postgres or equivalent); keep SQLite for local/single-host.
+- [x] Prerequisite: shared/networked storage backend implementing game setup, action log, thoughts, and history/timeline (Postgres landed in P9.5); keep SQLite for local/single-host.
+- [ ] Game index traits and owner-node routing on top of the Postgres store.
 - [ ] Add a shared game index (`game_id -> owner_node, status, public metadata`) and route `list_games`/`get_game` metadata from it.
 - [ ] Add ownership claim/lease with heartbeat and node draining; owner-only serving of live `Game`s; non-owner nodes return redirect/owner hint or proxy.
 - [ ] Route all game-scoped operations by `game_id` to the owner (state, history, messages, game actions, updates, thoughts); share the JWT signing secret across nodes.

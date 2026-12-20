@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use agent_knights_core::{GameStore, GameTimeline, MessageStore, ThoughtStore, TokenConfig, TokenSigner};
 use agent_knights_game::{GameService, GameServiceConfig};
 use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, IronsmithEngine};
-use agent_knights_store::{MemoryStore, SqliteStore};
+use agent_knights_store::{MemoryStore, PostgresStore, SqliteStore};
 use agent_knights_thoughts::{ThoughtService, ThoughtServiceConfig};
 use chrono::Duration;
 
@@ -17,6 +17,7 @@ pub const DEFAULT_DECK_IMPORTER_USER_AGENT: &str = "agent-knights/0.1 (Commander
 pub enum StoreConfig {
     Memory,
     Sqlite(PathBuf),
+    Postgres(String),
 }
 
 #[derive(Clone)]
@@ -83,6 +84,10 @@ impl Simulator {
                 let store = Arc::new(SqliteStore::open(path)?);
                 Self::build_with_store(config, catalog, engine_driver, store)
             }
+            StoreConfig::Postgres(database_url) => {
+                let store = Arc::new(PostgresStore::connect(&database_url)?);
+                Self::build_with_store(config, catalog, engine_driver, store)
+            }
         }
     }
 
@@ -92,6 +97,10 @@ impl Simulator {
             StoreConfig::Memory => Self::build_with_store(config, catalog, engine_driver, Arc::new(MemoryStore::new())),
             StoreConfig::Sqlite(path) => {
                 let store = Arc::new(SqliteStore::open(path)?);
+                Self::build_with_store(config, catalog, engine_driver, store)
+            }
+            StoreConfig::Postgres(database_url) => {
+                let store = Arc::new(PostgresStore::connect(&database_url)?);
                 Self::build_with_store(config, catalog, engine_driver, store)
             }
         }

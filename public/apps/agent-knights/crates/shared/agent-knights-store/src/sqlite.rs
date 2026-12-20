@@ -1,17 +1,20 @@
 use std::{path::Path, str::FromStr};
 
 use agent_knights_core::{
-    CommittedGameAction, CoreError, EventVisibility, GameActionPayload, GameId, GameListPage, GameMessage, GameMetadata,
-    GameRecord, GameStore, GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest,
-    MessageId, MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope,
-    SimulatorRevision, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtStore, TimelineSeq, ViewerRole,
-    pagination::next_offset,
+    CommittedGameAction, CoreError, GameActionPayload, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameStore,
+    GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest, MessagePage,
+    MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope, SimulatorRevision, Thought,
+    ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtStore, TimelineSeq, ViewerRole, pagination::next_offset,
 };
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::Utc;
 use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use crate::{
+    common::{
+        RawMessageRow, RawThoughtRow, RawTimelineRow, decode_thought_payload, format_timestamp, parse_timestamp,
+        raw_to_history_event, raw_to_message, raw_to_thought, to_i64, to_u64, to_usize, to_usize_i64, visibility_columns,
+    },
     dto::{GameActionPayloadDto, GameMetadataDto, GameSetupDto, HistoryPayloadDto},
     error::storage_error,
     schema::apply_migrations,
@@ -40,38 +43,6 @@ impl SqliteStore {
     }
 }
 
-fn format_timestamp(value: DateTime<Utc>) -> String { value.to_rfc3339_opts(SecondsFormat::Nanos, true) }
-
-fn parse_timestamp(value: &str, context: &str) -> Result<DateTime<Utc>, CoreError> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|parsed| parsed.with_timezone(&Utc))
-        .map_err(|error| storage_error(context, error))
-}
-
-fn to_i64(value: u64, context: &str) -> Result<i64, CoreError> {
-    i64::try_from(value).map_err(|error| storage_error(context, error))
-}
-
-fn to_usize_i64(value: usize, context: &str) -> Result<i64, CoreError> {
-    i64::try_from(value).map_err(|error| storage_error(context, error))
-}
-
-fn to_u64(value: i64, context: &str) -> Result<u64, CoreError> {
-    u64::try_from(value).map_err(|error| storage_error(context, error))
-}
-
-fn to_usize(value: i64, context: &str) -> Result<usize, CoreError> {
-    usize::try_from(value).map_err(|error| storage_error(context, error))
-}
-
-fn visibility_columns(visibility: &EventVisibility) -> Result<(&'static str, Option<i64>), CoreError> {
-    Ok(match visibility {
-        EventVisibility::Public => ("public", None),
-        EventVisibility::Seat(seat) => ("seat", Some(to_usize_i64(seat.index(), "visibility seat")?)),
-        EventVisibility::FullOnly => ("full", None),
-    })
-}
-
 fn visibility_clause(role: ViewerRole, viewer_seat: Option<SeatId>) -> Result<(&'static str, Option<i64>), CoreError> {
     Ok(match role {
         ViewerRole::Public => (" AND visibility_type = 'public'", None),
@@ -86,14 +57,6 @@ fn visibility_clause(role: ViewerRole, viewer_seat: Option<SeatId>) -> Result<(&
     })
 }
 
-struct RawTimelineRow {
-    seq: i64,
-    occurred_at: String,
-    visibility_type: String,
-    visibility_seat: Option<i64>,
-    payload_json: String,
-}
-
 fn map_timeline_row(row: &Row<'_>) -> rusqlite::Result<RawTimelineRow> {
     Ok(RawTimelineRow {
         seq: row.get(0)?,
@@ -102,43 +65,6 @@ fn map_timeline_row(row: &Row<'_>) -> rusqlite::Result<RawTimelineRow> {
         visibility_seat: row.get(3)?,
         payload_json: row.get(4)?,
     })
-}
-
-fn raw_to_history_event(row: RawTimelineRow) -> Result<HistoryEvent, CoreError> {
-    let visibility = match row.visibility_type.as_str() {
-        "public" => EventVisibility::Public,
-        "seat" => {
-            let seat = row
-                .visibility_seat
-                .ok_or_else(|| storage_error("timeline event", "seat visibility is missing its seat"))?;
-            EventVisibility::Seat(SeatId::from_index(to_usize(seat, "timeline visibility seat")?))
-        }
-        "full" => EventVisibility::FullOnly,
-        other => return Err(storage_error("timeline event", format!("unknown visibility type {other}"))),
-    };
-    let payload_dto: HistoryPayloadDto =
-        serde_json::from_str(&row.payload_json).map_err(|error| storage_error("deserialize timeline payload", error))?;
-    Ok(HistoryEvent {
-        seq: TimelineSeq::from_raw(to_u64(row.seq, "timeline seq")?),
-        occurred_at: parse_timestamp(&row.occurred_at, "timeline occurred_at")?,
-        visibility,
-        payload: HistoryPayload::from(payload_dto),
-    })
-}
-
-fn decode_thought_payload(game_id: GameId, payload_json: &str) -> Result<Thought, CoreError> {
-    let payload_dto: HistoryPayloadDto =
-        serde_json::from_str(payload_json).map_err(|error| storage_error("deserialize thought payload", error))?;
-    match HistoryPayload::from(payload_dto) {
-        HistoryPayload::ThoughtRecorded(recorded) => Ok(Thought {
-            thought_id: recorded.thought_id,
-            game_id,
-            seat: recorded.seat,
-            text: recorded.text,
-            created_at: recorded.created_at,
-        }),
-        HistoryPayload::Game(_) => Err(storage_error("decode thought", "timeline payload is not a thought")),
-    }
 }
 
 impl GameStore for SqliteStore {
@@ -512,18 +438,6 @@ impl GameTimeline for SqliteStore {
     }
 }
 
-struct RawMessageRow {
-    message_id: i64,
-    game_id: String,
-    seat: i64,
-    player_name: String,
-    text: String,
-    round: i64,
-    turn: i64,
-    phase: Option<String>,
-    created_at: String,
-}
-
 fn map_message_row(row: &Row<'_>) -> rusqlite::Result<RawMessageRow> {
     Ok(RawMessageRow {
         message_id: row.get(0)?,
@@ -535,20 +449,6 @@ fn map_message_row(row: &Row<'_>) -> rusqlite::Result<RawMessageRow> {
         turn: row.get(6)?,
         phase: row.get(7)?,
         created_at: row.get(8)?,
-    })
-}
-
-fn raw_to_message(row: RawMessageRow) -> Result<GameMessage, CoreError> {
-    Ok(GameMessage {
-        message_id: MessageId::from_raw(to_u64(row.message_id, "message id")?),
-        game_id: GameId::from_str(&row.game_id).map_err(|error| storage_error("parse message game id", error))?,
-        seat: SeatId::from_index(to_usize(row.seat, "message seat")?),
-        player_name: row.player_name,
-        text: row.text,
-        round: u32::try_from(row.round).map_err(|error| storage_error("message round", error))?,
-        turn: u32::try_from(row.turn).map_err(|error| storage_error("message turn", error))?,
-        phase: row.phase,
-        created_at: parse_timestamp(&row.created_at, "message created_at")?,
     })
 }
 
@@ -623,14 +523,6 @@ impl MessageStore for SqliteStore {
     }
 }
 
-struct RawThoughtRow {
-    game_id: String,
-    seat: i64,
-    thought_id: i64,
-    text: String,
-    created_at: String,
-}
-
 fn map_thought_row(row: &Row<'_>) -> rusqlite::Result<RawThoughtRow> {
     Ok(RawThoughtRow {
         game_id: row.get(0)?,
@@ -638,16 +530,6 @@ fn map_thought_row(row: &Row<'_>) -> rusqlite::Result<RawThoughtRow> {
         thought_id: row.get(2)?,
         text: row.get(3)?,
         created_at: row.get(4)?,
-    })
-}
-
-fn raw_to_thought(row: RawThoughtRow) -> Result<Thought, CoreError> {
-    Ok(Thought {
-        thought_id: agent_knights_core::ThoughtId::from_raw(to_u64(row.thought_id, "thought id")?),
-        game_id: GameId::from_str(&row.game_id).map_err(|error| storage_error("parse thought game id", error))?,
-        seat: SeatId::from_index(to_usize(row.seat, "thought seat")?),
-        text: row.text,
-        created_at: parse_timestamp(&row.created_at, "thought created_at")?,
     })
 }
 

@@ -12,7 +12,7 @@ use agent_knights_core::{
     MessageStore, NewHistoryEvent, PaginationError, SeatId, SeatMetadata, SeatScope, Thought, ThoughtId, ThoughtPageRequest,
     ThoughtRecorded, ThoughtStore, ViewerRole,
 };
-use agent_knights_store::{MemoryStore, SqliteStore};
+use agent_knights_store::{MemoryStore, PostgresStore, SqliteStore};
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::Connection;
 
@@ -467,6 +467,13 @@ fn run_all_sqlite_contracts(store: &SqliteStore) {
     run_thought_store_contract(store);
 }
 
+fn run_all_postgres_contracts(store: &PostgresStore) {
+    run_game_store_contract(store);
+    run_timeline_contract(store);
+    run_message_store_contract(store);
+    run_thought_store_contract(store);
+}
+
 #[test]
 fn memory_store_passes_contracts() {
     let store = MemoryStore::new();
@@ -634,4 +641,69 @@ fn concurrent_timeline_appends_assign_unique_monotonic_sequences() {
         )
         .unwrap();
     assert_eq!(sqlite_history.total, 16);
+}
+
+fn postgres_test_url() -> Option<String> {
+    std::env::var("AGENT_KNIGHTS_TEST_DATABASE_URL")
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+}
+
+#[test]
+fn postgres_store_passes_contracts_when_configured() {
+    let Some(url) = postgres_test_url() else {
+        eprintln!("skipping Postgres contract test; set AGENT_KNIGHTS_TEST_DATABASE_URL to run it");
+        return;
+    };
+    let store = PostgresStore::connect(&url).unwrap();
+    let mut admin = postgres::Client::connect(&url, postgres::NoTls).unwrap();
+    admin
+        .batch_execute("TRUNCATE games, game_actions, timeline_events, messages, thoughts")
+        .unwrap();
+    drop(admin);
+    run_all_postgres_contracts(&store);
+}
+
+#[test]
+fn postgres_store_migrations_are_idempotent_and_data_persists_across_reconnect() {
+    let Some(url) = postgres_test_url() else {
+        eprintln!("skipping Postgres reconnect test; set AGENT_KNIGHTS_TEST_DATABASE_URL to run it");
+        return;
+    };
+    let game = game_id(9_901);
+    let now = timestamp(1_700_009_000, 42);
+    let record = sample_record(game, now, "postgres persisted", GameStatus::Running, None);
+    {
+        let store = PostgresStore::connect(&url).unwrap();
+        store.save_game(&record).unwrap();
+        store
+            .append(game, NewHistoryEvent::public(now, game_payload("postgres event")))
+            .unwrap();
+    }
+    let reopened = PostgresStore::connect(&url).unwrap();
+    assert_eq!(reopened.game_record(game).unwrap(), Some(record));
+    let history = reopened
+        .history_page(game, &HistoryPageRequest { offset: 0, limit: 10 }, ViewerRole::Public, None)
+        .unwrap();
+    assert!(history.events.iter().any(|event| event.seq.raw() >= 1));
+}
+
+#[test]
+fn postgres_concurrent_timeline_appends_assign_unique_monotonic_sequences() {
+    let Some(url) = postgres_test_url() else {
+        eprintln!("skipping Postgres concurrency test; set AGENT_KNIGHTS_TEST_DATABASE_URL to run it");
+        return;
+    };
+    let store = PostgresStore::connect(&url).unwrap();
+    let game = game_id(9_902);
+    let mut admin = postgres::Client::connect(&url, postgres::NoTls).unwrap();
+    admin
+        .execute("DELETE FROM timeline_events WHERE game_id = $1", &[&game.to_string()])
+        .unwrap();
+    drop(admin);
+    let store = Arc::new(store);
+    let timeline: Arc<dyn GameTimeline> = store.clone();
+    let mut seqs = concurrent_append_sequences(timeline, game);
+    seqs.sort_unstable();
+    assert_eq!(seqs, (1..=16).collect::<Vec<_>>());
 }
