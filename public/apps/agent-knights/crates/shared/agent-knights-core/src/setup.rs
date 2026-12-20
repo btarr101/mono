@@ -145,6 +145,9 @@ pub struct GameSetup {
     pub base_seed: Option<u64>,
     pub max_turns: Option<u32>,
     pub message_timeout: Option<Duration>,
+    /// Deadline for a seat to answer a pending game action; `None` uses the
+    /// service default, and a zero duration disables the timer.
+    pub action_timeout: Option<Duration>,
     /// Optional opening message per seat (index matches seat order).
     pub greetings: Option<Vec<String>>,
     /// Seats that should never be woken for message-priority turns; the server
@@ -240,6 +243,7 @@ mod tests {
             base_seed: None,
             max_turns: None,
             message_timeout: None,
+            action_timeout: None,
             greetings: None,
             silent_seats: None,
             table_talk: None,

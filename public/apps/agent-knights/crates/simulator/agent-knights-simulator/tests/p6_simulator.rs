@@ -67,6 +67,7 @@ fn setup(decks: Vec<String>) -> GameSetup {
         base_seed: Some(7),
         max_turns: Some(1),
         message_timeout: None,
+        action_timeout: None,
         greetings: None,
         silent_seats: None,
         table_talk: None,

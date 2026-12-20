@@ -43,6 +43,7 @@ pub struct Game {
     resume_ready: watch::Sender<bool>,
     engine_stop: Mutex<Option<Arc<AtomicBool>>>,
     message_timeout: Duration,
+    action_timeout: Duration,
     silent_seats: BTreeSet<SeatId>,
     table_talk: TableTalkMode,
     simulator_revision: SimulatorRevision,
@@ -100,6 +101,7 @@ impl Game {
         metadata: GameMetadata,
         seed: u64,
         message_timeout: Duration,
+        action_timeout: Duration,
         silent_seats: BTreeSet<SeatId>,
         table_talk: TableTalkMode,
         simulator_revision: SimulatorRevision,
@@ -131,6 +133,7 @@ impl Game {
             resume_ready,
             engine_stop: Mutex::new(None),
             message_timeout,
+            action_timeout,
             silent_seats,
             table_talk,
             simulator_revision,
@@ -930,13 +933,13 @@ impl Game {
     }
 
     async fn accept_decision(self: &Arc<Self>, request: EngineDecisionRequest) -> bool {
-        let (cursor, open_table_talk_for, metadata) = {
+        let (cursor, open_table_talk_for, metadata, action_timer) = {
             let mut inner = self.state.lock();
             if inner.metadata.status.is_terminal() {
                 return false;
             }
             let EngineDecisionRequest {
-                action,
+                mut action,
                 snapshot,
                 responder,
             } = request;
@@ -949,22 +952,74 @@ impl Game {
             } else {
                 None
             };
+            if self.action_timeout > Duration::zero() {
+                action.expires_at = Some(Utc::now() + self.action_timeout);
+            }
+            let action_timer = action
+                .expires_at
+                .map(|expires_at| (action.action_id, action.seat, expires_at));
             inner.snapshot = Some(snapshot);
             inner.updates.append(
                 UpdateAudience::Seat(action.seat),
                 UpdateEvent::GameActionPending(action.clone()),
             );
             inner.pending = Some(PendingActionState { action, responder });
-            (inner.updates.latest(), open_table_talk_for, inner.metadata.clone())
+            (
+                inner.updates.latest(),
+                open_table_talk_for,
+                inner.metadata.clone(),
+                action_timer,
+            )
         };
         self.update_notify.send_replace(cursor);
         self.persist_metadata(&metadata).await;
         self.mark_ready();
+        if let Some((action_id, seat, expires_at)) = action_timer {
+            self.schedule_action_timer(action_id, seat, expires_at);
+        }
         if let Some(seat) = open_table_talk_for {
             self.open_message_round(Some(seat), MessageRoundTrigger::SignificantEvent)
                 .await;
         }
         true
+    }
+
+    fn schedule_action_timer(self: &Arc<Self>, action_id: GameActionId, seat: SeatId, expires_at: DateTime<Utc>) {
+        let game = self.clone();
+        tokio::spawn(async move {
+            let wait = (expires_at - Utc::now()).to_std().unwrap_or(std::time::Duration::ZERO);
+            tokio::time::sleep(wait).await;
+            game.expire_pending_action(action_id, seat, expires_at).await;
+        });
+    }
+
+    async fn expire_pending_action(self: &Arc<Self>, action_id: GameActionId, seat: SeatId, expires_at: DateTime<Utc>) {
+        let payload = {
+            let inner = self.state.lock();
+            if inner.metadata.status.is_terminal() {
+                return;
+            }
+            let Some(pending) = inner.pending.as_ref() else {
+                return;
+            };
+            if pending.action.action_id != action_id
+                || pending.action.seat != seat
+                || pending.action.expires_at != Some(expires_at)
+            {
+                return;
+            }
+            pending.action.default_submission()
+        };
+        match self.submit_game_action(seat, action_id, payload).await {
+            Ok(_) => {}
+            Err(GameError::Core(CoreError::NoPendingGameAction))
+            | Err(GameError::Core(CoreError::StaleGameAction(_)))
+            | Err(GameError::Core(CoreError::GameFinished)) => {}
+            Err(error) => {
+                let message = format!("timed-out action auto-resolution failed: {error}");
+                self.fail(message).await;
+            }
+        }
     }
 
     async fn note_turn_completed(self: &Arc<Self>, turn: u32) {

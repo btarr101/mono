@@ -1104,6 +1104,7 @@ pub struct PendingGameActionDto {
     pub seat: usize,
     pub prompt: Option<String>,
     pub significant: bool,
+    pub expires_at: Option<DateTime<Utc>>,
     pub submission_template: serde_json::Value,
     pub next_step: String,
     pub choices: GameActionChoicesDto,
@@ -1199,13 +1200,22 @@ fn next_step(choices: &GameActionChoices, significant: bool) -> String {
 impl From<&PendingGameAction> for PendingGameActionDto {
     fn from(action: &PendingGameAction) -> Self {
         let significant = significant_hint(&action.choices);
+        let next_step = if action.expires_at.is_some() {
+            format!(
+                "{} Answer before expires_at; if the timer expires the server auto-resolves this action.",
+                next_step(&action.choices, significant)
+            )
+        } else {
+            next_step(&action.choices, significant)
+        };
         Self {
             action_id: action.action_id.to_string(),
             seat: seat_index(action.seat),
             prompt: action.prompt.clone(),
             significant,
+            expires_at: action.expires_at,
             submission_template: submission_template(&action.choices),
-            next_step: next_step(&action.choices, significant),
+            next_step,
             choices: GameActionChoicesDto::from(&action.choices),
         }
     }

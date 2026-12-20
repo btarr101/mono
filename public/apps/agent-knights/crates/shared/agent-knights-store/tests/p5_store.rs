@@ -79,6 +79,7 @@ fn sample_record(
             base_seed: Some(42),
             max_turns: Some(50),
             message_timeout: Some(Duration::milliseconds(1500)),
+            action_timeout: Some(Duration::seconds(120)),
             greetings: None,
             silent_seats: None,
             table_talk: None,

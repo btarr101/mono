@@ -171,6 +171,7 @@ pub struct GameSetupDto {
     pub base_seed: Option<u64>,
     pub max_turns: Option<u32>,
     pub message_timeout_ms: Option<i64>,
+    pub action_timeout_ms: Option<i64>,
     #[serde(default)]
     pub greetings: Option<Vec<String>>,
     #[serde(default)]
@@ -312,6 +313,7 @@ impl From<&GameSetup> for GameSetupDto {
             base_seed: setup.base_seed,
             max_turns: setup.max_turns,
             message_timeout_ms: setup.message_timeout.map(|duration| duration.num_milliseconds()),
+            action_timeout_ms: setup.action_timeout.map(|duration| duration.num_milliseconds()),
             greetings: setup.greetings.clone(),
             silent_seats: setup.silent_seats.clone(),
             table_talk: setup.table_talk.map(TableTalkModeDto::from),
@@ -334,6 +336,7 @@ impl From<GameSetupDto> for GameSetup {
             base_seed: setup.base_seed,
             max_turns: setup.max_turns,
             message_timeout: setup.message_timeout_ms.map(Duration::milliseconds),
+            action_timeout: setup.action_timeout_ms.map(Duration::milliseconds),
             greetings: setup.greetings,
             silent_seats: setup.silent_seats,
             table_talk: setup.table_talk.map(TableTalkMode::from),
@@ -922,6 +925,7 @@ mod tests {
             base_seed: Some(7),
             max_turns: Some(20),
             message_timeout: Some(Duration::milliseconds(1500)),
+            action_timeout: Some(Duration::seconds(120)),
             greetings: Some(vec!["hello".to_owned()]),
             silent_seats: Some(vec![0]),
             table_talk: Some(TableTalkMode::RoundBoundary),

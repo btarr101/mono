@@ -48,6 +48,7 @@ fn test_env(steps: Vec<FakeEngineStep>, message_timeout: Duration) -> TestEnv {
         message_store: None,
         default_max_turns: 200,
         default_message_timeout: message_timeout,
+        default_action_timeout: Duration::seconds(120),
     };
     TestEnv {
         config,
@@ -67,6 +68,7 @@ async fn create_game(service: &GameService, message_timeout: Option<Duration>) -
             base_seed: Some(7),
             max_turns: Some(1),
             message_timeout,
+            action_timeout: None,
             greetings: None,
             silent_seats: None,
             table_talk: None,
@@ -570,6 +572,61 @@ async fn message_round_rotation_and_finish_closure() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn action_timeout_auto_resolves_with_default() {
+    let action = PendingGameAction::new(
+        GameActionId::new(),
+        SeatId::from_index(0),
+        GameActionChoices::Priority {
+            actions: vec![
+                PriorityActionView {
+                    index: 0,
+                    kind: "cast_spell".to_owned(),
+                    label: "Cast".to_owned(),
+                },
+                PriorityActionView {
+                    index: 1,
+                    kind: "pass_priority".to_owned(),
+                    label: "Pass".to_owned(),
+                },
+            ],
+        },
+    );
+    let mut env = test_env(
+        vec![
+            FakeEngineStep::Decision {
+                action: action.clone(),
+                snapshot: Some(secret_snapshot()),
+            },
+            FakeEngineStep::Finish {
+                outcome: EngineOutcome {
+                    outcome: None,
+                    error: Some("test finish".to_owned()),
+                },
+                snapshot: Some(secret_snapshot()),
+                events: Vec::new(),
+            },
+        ],
+        Duration::seconds(30),
+    );
+    env.config.default_action_timeout = Duration::seconds(2);
+    let driver = env.driver.clone();
+    let service = service(env);
+    let created = create_game(&service, None).await;
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    let pending = wait_for_pending(&seat0).await;
+    assert_eq!(pending.action_id, action.action_id);
+    assert!(pending.expires_at.is_some());
+
+    tokio::task::yield_now().await;
+    tokio::time::advance(StdDuration::from_secs(3)).await;
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+
+    assert_eq!(driver.replies(), vec![GameActionPayload::Priority { action_index: 1 }]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn message_timeout_auto_passes() {
     let action = priority_action(GameActionId::new(), SeatId::from_index(0));
     let env = test_env(
@@ -845,6 +902,7 @@ async fn greetings_seed_the_board_and_silent_seats_are_skipped_in_message_rounds
             base_seed: Some(7),
             max_turns: Some(1),
             message_timeout: None,
+            action_timeout: None,
             greetings: Some(vec!["hello from zero".to_owned(), String::new(), "hello from two".to_owned()]),
             silent_seats: Some(vec![1]),
             table_talk: None,
@@ -957,6 +1015,7 @@ async fn table_talk_round_boundary_opens_a_message_window_with_message_pending_s
             base_seed: Some(7),
             max_turns: Some(2),
             message_timeout: None,
+            action_timeout: None,
             greetings: None,
             silent_seats: None,
             table_talk: Some(TableTalkMode::RoundBoundary),
@@ -1022,6 +1081,7 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
             base_seed: Some(7),
             max_turns: Some(1),
             message_timeout: None,
+            action_timeout: None,
             greetings: None,
             silent_seats: None,
             table_talk: Some(TableTalkMode::SignificantEvent),
@@ -1065,6 +1125,7 @@ fn setup_two_seats() -> GameSetup {
         base_seed: Some(7),
         max_turns: Some(1),
         message_timeout: None,
+        action_timeout: None,
         greetings: None,
         silent_seats: None,
         table_talk: None,

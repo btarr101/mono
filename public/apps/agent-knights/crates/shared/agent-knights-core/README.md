@@ -10,7 +10,7 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 - `SeatScope`, typed `CoreError` / `PaginationError` errors (including `CoreError::ActionRejected(ActionRejection)` for engine-rejected submissions), pagination requests/helpers
 - Stateless HS256 JWT tokens: claims/signer/verifier and redacted typed token wrappers (`Token`, `SeatToken`, `SpectatorToken`, `AdminToken`), plus compact `SeatHandleToken` credentials (`ak1.<base32 game>.<seat>.<base36 exp>.<tag>`, HMAC-SHA256 tagged) accepted anywhere a seat token is
 - Public metadata and role-filtered state views (`Public` / `Seat` / `Full`), including `round` + `turn` (MTG rotation/position via `turn_position`). Object views carry attachment relations (`AttachmentTargetView` for `attached_to` and host `attachments`), engine-derived `buffs` strings, and `command_tax` on command-zone commanders. Stack views (`StackObjectView`) carry `ability_text` (printed ability wording for abilities on the stack, `None` for spells).
-- Game action choices, typed submissions (including `ManaPaymentAction::Auto`, `PassUntil`, `GameActionChoices::is_mechanical_cost`, `PendingGameAction::submission_is_significant`, and `PendingGameAction::parse_submission` into a proof-carrying `AcceptedGameAction`), typed `ActionRejection` / `InvalidAttackersReason` values for rules-engine rejections that leave the pending action open, messaging/update events, and history types
+- Game action choices, typed submissions (including `ManaPaymentAction::Auto`, `PassUntil`, `GameActionChoices::is_mechanical_cost`, `PendingGameAction::submission_is_significant`, `PendingGameAction::parse_submission` into a proof-carrying `AcceptedGameAction`, and `PendingGameAction::default_submission` for action-deadline fallbacks), optional `expires_at` on pending actions, typed `ActionRejection` / `InvalidAttackersReason` values for rules-engine rejections that leave the pending action open, messaging/update events, and history types
 - `SimulatorRevision` (`LegacyV1`, `SkipPolicyV1`, `AutoResolveV1`, `BoundedMenuV1`, `QaFixesV1`) recorded on committed actions and persisted setups, plus `SimulatorRevisionSegment` overrides and `GameSetup::resolve_legacy_action` timestamp cutoffs for unversioned legacy action logs. `QaFixesV1` is current: it keeps `BoundedMenuV1` behavior and enables the QA fixes (no prompts for eliminated seats, live-object candidate filtering, one-prompt repeated optional triggers, active-player trigger-batch skipping, auto-resolved blocker history note, and `next_stack_change` waiting for a new stack object). Legacy setups with no explicit revision still infer `AutoResolveV1`/`LegacyV1` from `priority_prompt_policy`.
 - `PriorityPromptPolicy` in `GameSetup` (persisted per game; legacy records default to `Legacy`) and `MessageRoundTrigger` (`manual | turn_start | round_boundary | significant_event`) on message round views
 - `GameActionsView::MessagePending` for seats holding message priority, and `TableTalkMode` (`Off | TurnStart | RoundBoundary | SignificantEvent`) in `GameSetup`
@@ -26,22 +26,22 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 
 ## Modules
 
-| Module       | Contents                                                                                                 |
-| ------------ | -------------------------------------------------------------------------------------------------------- |
-| `ids`        | Newtype identifiers and display/parse conversions                                                        |
-| `error`      | `CoreError`, `PaginationError`                                                                           |
-| `scope`      | `SeatScope`                                                                                              |
-| `roles`      | `TokenRole`, `ViewerRole`                                                                                |
-| `pagination` | Page request types and `next_offset`                                                                     |
-| `setup`      | `GameSetup` (including optional `greetings`, `silent_seats`, `table_talk`, and `priority_prompt_policy`) |
-| `metadata`   | `GameStatus`, `GameOutcome`, `GameMetadata`, `GameListPage`, `turn_position`                             |
-| `state`      | Role-filtered game state view structures                                                                 |
-| `actions`    | Pending actions, choice shapes, typed payloads, significance, `GameActionsView`                          |
-| `messaging`  | Messages, message rounds, update events/batches                                                          |
-| `history`    | Thoughts, history payloads, event visibility, history pages                                              |
-| `timeline`   | `GameTimeline`, `InMemoryGameTimeline`, role-filtered history and seat thought queries                   |
-| `tokens`     | JWT config, signer/verifier, compact seat handles, claims, typed tokens                                  |
-| `storage`    | Persistence record types and storage traits                                                              |
+| Module       | Contents                                                                                                                          |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `ids`        | Newtype identifiers and display/parse conversions                                                                                 |
+| `error`      | `CoreError`, `PaginationError`                                                                                                    |
+| `scope`      | `SeatScope`                                                                                                                       |
+| `roles`      | `TokenRole`, `ViewerRole`                                                                                                         |
+| `pagination` | Page request types and `next_offset`                                                                                              |
+| `setup`      | `GameSetup` (including optional message/action timeouts, `greetings`, `silent_seats`, `table_talk`, and `priority_prompt_policy`) |
+| `metadata`   | `GameStatus`, `GameOutcome`, `GameMetadata`, `GameListPage`, `turn_position`                                                      |
+| `state`      | Role-filtered game state view structures                                                                                          |
+| `actions`    | Pending actions, choice shapes, typed payloads, significance, `GameActionsView`                                                   |
+| `messaging`  | Messages, message rounds, update events/batches                                                                                   |
+| `history`    | Thoughts, history payloads, event visibility, history pages                                                                       |
+| `timeline`   | `GameTimeline`, `InMemoryGameTimeline`, role-filtered history and seat thought queries                                            |
+| `tokens`     | JWT config, signer/verifier, compact seat handles, claims, typed tokens                                                           |
+| `storage`    | Persistence record types and storage traits                                                                                       |
 
 ## Token model
 

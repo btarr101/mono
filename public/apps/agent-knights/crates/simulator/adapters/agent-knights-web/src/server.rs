@@ -355,6 +355,7 @@ struct CreateGameRequest {
     base_seed: Option<u64>,
     max_turns: Option<u32>,
     message_timeout_ms: Option<u64>,
+    action_timeout_ms: Option<u64>,
     greetings: Option<Vec<String>>,
     silent_seats: Option<Vec<usize>>,
     table_talk: Option<TableTalkModeRequest>,
@@ -473,6 +474,14 @@ async fn create_game(
         }
         None => None,
     };
+    let action_timeout = match request.action_timeout_ms {
+        Some(ms) => {
+            Some(chrono::Duration::milliseconds(i64::try_from(ms).map_err(|_| {
+                ApiError::new(StatusCode::BAD_REQUEST, "action_timeout_ms is too large")
+            })?))
+        }
+        None => None,
+    };
     let setup = GameSetup {
         decks: request.decks,
         deck_names: request.deck_names,
@@ -480,6 +489,7 @@ async fn create_game(
         base_seed: request.base_seed,
         max_turns: request.max_turns,
         message_timeout,
+        action_timeout,
         greetings: request.greetings,
         silent_seats: request.silent_seats,
         table_talk: request.table_talk.map(TableTalkMode::from),

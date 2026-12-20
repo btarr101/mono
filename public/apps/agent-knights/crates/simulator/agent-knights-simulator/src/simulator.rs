@@ -10,7 +10,8 @@ use chrono::Duration;
 use crate::error::SimulatorResult;
 
 pub const DEFAULT_MAX_TURNS: u32 = 200;
-pub const DEFAULT_MESSAGE_TIMEOUT_SECONDS: i64 = 30;
+pub const DEFAULT_MESSAGE_TIMEOUT_SECONDS: i64 = 60;
+pub const DEFAULT_ACTION_TIMEOUT_SECONDS: i64 = 120;
 pub const DEFAULT_DECK_IMPORTER_USER_AGENT: &str = "agent-knights/0.1 (Commander playtesting)";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +28,7 @@ pub struct SimulatorConfig {
     pub cards_path: PathBuf,
     pub default_max_turns: u32,
     pub default_message_timeout: Duration,
+    pub default_action_timeout: Duration,
     pub deck_importer_user_agent: String,
 }
 
@@ -38,6 +40,7 @@ impl SimulatorConfig {
             cards_path: cards_path.into(),
             default_max_turns: DEFAULT_MAX_TURNS,
             default_message_timeout: Duration::seconds(DEFAULT_MESSAGE_TIMEOUT_SECONDS),
+            default_action_timeout: Duration::seconds(DEFAULT_ACTION_TIMEOUT_SECONDS),
             deck_importer_user_agent: DEFAULT_DECK_IMPORTER_USER_AGENT.to_owned(),
         }
     }
@@ -59,6 +62,11 @@ impl SimulatorConfig {
 
     pub fn with_default_message_timeout(mut self, default_message_timeout: Duration) -> Self {
         self.default_message_timeout = default_message_timeout;
+        self
+    }
+
+    pub fn with_default_action_timeout(mut self, default_action_timeout: Duration) -> Self {
+        self.default_action_timeout = default_action_timeout;
         self
     }
 
@@ -132,6 +140,7 @@ impl Simulator {
             message_store: Some(message_store),
             default_max_turns: config.default_max_turns,
             default_message_timeout: config.default_message_timeout,
+            default_action_timeout: config.default_action_timeout,
         });
         let thoughts = ThoughtService::new(ThoughtServiceConfig {
             token_signer,

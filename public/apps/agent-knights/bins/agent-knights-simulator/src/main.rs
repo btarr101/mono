@@ -4,7 +4,8 @@ use agent_knights_core::TokenConfig;
 use agent_knights_mcp::AgentKnightsMcpServer;
 use agent_knights_mtg::sync_oracle_cards;
 use agent_knights_simulator::{
-    DEFAULT_DECK_IMPORTER_USER_AGENT, DEFAULT_MAX_TURNS, DEFAULT_MESSAGE_TIMEOUT_SECONDS, Simulator, SimulatorConfig, StoreConfig,
+    DEFAULT_ACTION_TIMEOUT_SECONDS, DEFAULT_DECK_IMPORTER_USER_AGENT, DEFAULT_MAX_TURNS, DEFAULT_MESSAGE_TIMEOUT_SECONDS,
+    Simulator, SimulatorConfig, StoreConfig,
 };
 use agent_knights_web::AgentKnightsWeb;
 use anyhow::{Context, Result};
@@ -50,6 +51,12 @@ struct Args {
         default_value_t = (DEFAULT_MESSAGE_TIMEOUT_SECONDS * 1000) as u64
     )]
     message_timeout_ms: u64,
+    #[arg(
+        long,
+        env = "AGENT_KNIGHTS_ACTION_TIMEOUT_MS",
+        default_value_t = (DEFAULT_ACTION_TIMEOUT_SECONDS * 1000) as u64
+    )]
+    action_timeout_ms: u64,
     #[arg(long, env = "AGENT_KNIGHTS_USER_AGENT", default_value = DEFAULT_DECK_IMPORTER_USER_AGENT)]
     user_agent: String,
     #[arg(long, env = "AGENT_KNIGHTS_WEB_ADDR", default_value = "127.0.0.1:8787")]
@@ -107,12 +114,15 @@ fn simulator_config(args: &Args) -> Result<SimulatorConfig> {
     };
     let message_timeout =
         Duration::milliseconds(i64::try_from(args.message_timeout_ms).context("AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS is too large")?);
+    let action_timeout =
+        Duration::milliseconds(i64::try_from(args.action_timeout_ms).context("AGENT_KNIGHTS_ACTION_TIMEOUT_MS is too large")?);
 
     Ok(SimulatorConfig::new(&args.cards_path)
         .with_token_config(token_config)
         .with_store(store)
         .with_default_max_turns(args.default_max_turns)
         .with_default_message_timeout(message_timeout)
+        .with_default_action_timeout(action_timeout)
         .with_deck_importer_user_agent(&args.user_agent))
 }
 
