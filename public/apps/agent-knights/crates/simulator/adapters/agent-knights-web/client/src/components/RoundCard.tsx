@@ -31,7 +31,7 @@ export const RoundCard = ({ round, players }: RoundCardProps) => {
   }, [active])
 
   if (!round) {
-    return <div className="round-card">Board idle</div>
+    return <div className="round-card round-idle">Board idle</div>
   }
 
   const expiresAt = new Date(round.expires_at).getTime()
@@ -43,13 +43,17 @@ export const RoundCard = ({ round, players }: RoundCardProps) => {
 
   return (
     <div className="round-card">
-      Round open · <ProseText players={players} text={responderName} /> · {remainingSeconds}s left
+      <div className="round-head">
+        <strong>Table talk open</strong>
+        <span className="round-timer">{remainingSeconds}s left</span>
+      </div>
+      <div className="round-detail">
+        Waiting on <ProseText players={players} text={responderName} />
+      </div>
       <div className="bar">
         <i style={{ width: `${percent}%` }} />
       </div>
-      <div className="round-meta">
-        Trigger: {triggerLabels[round.trigger]} · last message {round.last_message_id ?? '—'}
-      </div>
+      <div className="round-meta">{triggerLabels[round.trigger]} window</div>
     </div>
   )
 }

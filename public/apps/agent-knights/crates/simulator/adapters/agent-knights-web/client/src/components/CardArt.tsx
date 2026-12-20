@@ -27,10 +27,22 @@ export const CardArt = ({ name, variant = 'small', faceDown = false, className }
     )
   }
 
+  const normalizedName = name.trim().toLowerCase()
+  const face = query.data?.card_faces.find(
+    candidate => candidate.name.trim().toLowerCase() === normalizedName,
+  )
   const src =
     variant === 'normal'
-      ? (query.data?.image_uri_normal ?? query.data?.image_uri_small ?? null)
-      : (query.data?.image_uri_small ?? query.data?.image_uri_normal ?? null)
+      ? (face?.image_uri_normal ??
+        face?.image_uri_small ??
+        query.data?.image_uri_normal ??
+        query.data?.image_uri_small ??
+        null)
+      : (face?.image_uri_small ??
+        face?.image_uri_normal ??
+        query.data?.image_uri_small ??
+        query.data?.image_uri_normal ??
+        null)
 
   if (!src) {
     return <div className="tile-text">{name}</div>

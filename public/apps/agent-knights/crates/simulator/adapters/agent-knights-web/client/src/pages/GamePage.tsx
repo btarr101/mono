@@ -33,9 +33,11 @@ import { GameTable } from '../game/GameTable'
 import { SeatRail } from '../game/SeatRail'
 import { SeatStrip } from '../game/SeatStrip'
 import { StoryPanel } from '../game/StoryPanel'
+import { TurnTimer } from '../game/TurnTimer'
 import { useAuthMe } from '../hooks/useAuth'
 import { useGameHistory } from '../hooks/useGameHistory'
 import { useGameLive } from '../hooks/useGameLive'
+import { useTalkBubbles } from '../hooks/useTalkBubbles'
 import { thoughtsFromHistory, useThoughtBubbles } from '../hooks/useThoughts'
 
 type SheetState =
@@ -104,8 +106,22 @@ export const GamePage = () => {
   const round = live.snapshot?.messages.round ?? null
   const pendingAction = fullState?.pending_game_action ?? null
 
+  const turnStartedAt = useMemo(() => {
+    if (!publicState) return null
+    const first = history.events.find(
+      event =>
+        event.payload.type === 'game' &&
+        event.payload.round === publicState.round &&
+        event.payload.turn === publicState.turn,
+    )
+    if (!first) return null
+    const time = Date.parse(first.occurred_at.replace(/(\.\d{3})\d+/, '$1'))
+    return Number.isFinite(time) ? time : null
+  }, [history.events, publicState])
+
   const thoughts = useMemo(() => thoughtsFromHistory(history.events), [history.events])
   const { bubbles, pause } = useThoughtBubbles(thoughts, thoughtsVisible && enabledLive)
+  const { bubbles: talkBubbles, pause: pauseTalkBubble } = useTalkBubbles(messages, enabledLive)
 
   const hiddenBySeat = useMemo(
     () => new Map((fullState?.hidden ?? []).map(hidden => [hidden.seat, hidden])),
@@ -465,6 +481,12 @@ export const GamePage = () => {
             <span>
               <ProseText players={players} text={`${activeName}'s turn`} />
             </span>
+            {turnStartedAt !== null && (
+              <>
+                <span className="sep">·</span>
+                <TurnTimer className="turn-timer" prefix="Turn time " startedAt={turnStartedAt} />
+              </>
+            )}
           </>
         )}
         {priorityName && (
@@ -509,6 +531,7 @@ export const GamePage = () => {
           hiddenBySeat={hiddenBySeat}
           pendingSeat={pendingSeat}
           players={players}
+          turnStartedAt={turnStartedAt}
           onOpenThoughts={openThoughts}
         />
 
@@ -525,9 +548,9 @@ export const GamePage = () => {
             bubbles={bubbles}
             events={history.events}
             fullState={fullState}
-            messages={messages}
             metadataPendingSeat={metadata.pending_seat}
             publicState={publicState}
+            talkBubbles={talkBubbles}
             onBubblePause={pause}
             onOpenCard={openCard}
             onOpenPending={() => {
@@ -540,6 +563,7 @@ export const GamePage = () => {
             }}
             onOpenThoughts={openThoughts}
             onOpenZone={openZone}
+            onTalkBubblePause={pauseTalkBubble}
           />
         </section>
 

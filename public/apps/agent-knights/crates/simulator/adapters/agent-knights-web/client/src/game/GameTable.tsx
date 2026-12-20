@@ -1,7 +1,6 @@
 import type {
   AttackTargetView,
   FullGameState,
-  GameMessage,
   GameObjectView,
   HistoryEvent,
   PublicGameState,
@@ -9,6 +8,7 @@ import type {
 import { CardArt } from '../components/CardArt'
 import { ProseText } from '../components/ProseText'
 import type { PileKind } from '../components/ZonePile'
+import type { TalkBubble } from '../hooks/useTalkBubbles'
 import type { ThoughtBubble } from '../hooks/useThoughts'
 import { phaseLabel, prioritySeatName, thoughtStamp } from './game-format'
 import { SeatMat } from './SeatMat'
@@ -16,9 +16,9 @@ import { SeatMat } from './SeatMat'
 interface GameTableProps {
   publicState: PublicGameState
   fullState: FullGameState | null
-  messages: GameMessage[]
   events: HistoryEvent[]
   bubbles: Record<number, ThoughtBubble>
+  talkBubbles: Record<number, TalkBubble>
   metadataPendingSeat: number | null
   onOpenThoughts: (seat?: number | null) => void
   onOpenCard: (card: GameObjectView, count?: number, attachments?: GameObjectView[]) => void
@@ -32,14 +32,15 @@ interface GameTableProps {
   onOpenStack: () => void
   onOpenPending: () => void
   onBubblePause: (seat: number, paused: boolean) => void
+  onTalkBubblePause: (seat: number, paused: boolean) => void
 }
 
 export const GameTable = ({
   publicState,
   fullState,
-  messages,
   events,
   bubbles,
+  talkBubbles,
   metadataPendingSeat,
   onOpenThoughts,
   onOpenCard,
@@ -48,6 +49,7 @@ export const GameTable = ({
   onOpenStack,
   onOpenPending,
   onBubblePause,
+  onTalkBubblePause,
 }: GameTableProps) => {
   const players = publicState.players
   const seatCount = players.length
@@ -60,10 +62,6 @@ export const GameTable = ({
     }
   }
   const hiddenBySeat = new Map((fullState?.hidden ?? []).map(hidden => [hidden.seat, hidden]))
-  const latestMessageBySeat = new Map<number, GameMessage>()
-  for (const message of messages) {
-    latestMessageBySeat.set(message.seat, message)
-  }
   const pendingAction = fullState?.pending_game_action ?? null
   const pendingSeat = pendingAction?.seat ?? metadataPendingSeat
   const stackTop = publicState.stack[publicState.stack.length - 1] ?? null
@@ -179,17 +177,19 @@ export const GameTable = ({
             bubbleStamp={bubbleStamp}
             cards={cards}
             hidden={hiddenBySeat.get(seat)}
+            isActiveTurn={publicState.active_seat === seat}
             key={seat}
-            latestMessage={latestMessageBySeat.get(seat) ?? null}
             pendingSeat={pendingSeat}
             player={player}
             players={players}
             seat={seat}
+            talkBubble={talkBubbles[seat]}
             onBubblePause={onBubblePause}
             onOpenCard={onOpenCard}
             onOpenTalk={onOpenTalk}
             onOpenThoughts={onOpenThoughts}
             onOpenZone={onOpenZone}
+            onTalkBubblePause={onTalkBubblePause}
           />
         )
       })}

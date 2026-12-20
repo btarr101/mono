@@ -48,6 +48,11 @@ export const StackModal = ({ onClose, stack, players }: StackModalProps) => {
                   </span>
                   {index === 0 && <span className="stack-kind ability">Top of stack</span>}
                 </b>
+                {item.ability_text && (
+                  <p className="stack-ability-text">
+                    <ProseText players={players} text={item.ability_text} />
+                  </p>
+                )}
                 <em>
                   <ProseText players={players} text={controller} />
                   {item.targets.length > 0 && (

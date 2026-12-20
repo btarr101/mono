@@ -1,5 +1,7 @@
+import { Tooltip } from '@mantine/core'
+
 import type { GameObjectView } from '../api/types'
-import { primaryCounterBadge } from '../game/game-format'
+import { counterSummary, primaryCounterBadge } from '../game/game-format'
 import { CardArt } from './CardArt'
 
 interface CardTileProps {
@@ -10,6 +12,7 @@ interface CardTileProps {
 
 export const CardTile = ({ card, count = 1, onOpen }: CardTileProps) => {
   const counterBadge = primaryCounterBadge(card.counters)
+  const counterText = counterSummary(card.counters)
   const classes = ['tile']
   if (card.tapped) classes.push('tapped')
   if (card.face_down) classes.push('facedown')
@@ -29,20 +32,37 @@ export const CardTile = ({ card, count = 1, onOpen }: CardTileProps) => {
     <button
       aria-label={label}
       className={classes.join(' ')}
-      title={card.name}
       type="button"
       onClick={() => onOpen(card, count)}
     >
       <CardArt faceDown={card.face_down} name={card.name} />
-      {count > 1 && <span className="count">×{count}</span>}
-      {card.face_down && <span className="flag">face-down</span>}
-      {!card.face_down && counterBadge && <span className="counter">{counterBadge}</span>}
-      {card.is_commander && <span className="cmd">★</span>}
+      {count > 1 && (
+        <Tooltip withArrow label={`${count} identical permanents grouped on the battlefield`}>
+          <span className="count">×{count}</span>
+        </Tooltip>
+      )}
+      {card.face_down && (
+        <Tooltip withArrow label="Face-down permanent">
+          <span className="flag">face-down</span>
+        </Tooltip>
+      )}
+      {!card.face_down && counterBadge && (
+        <Tooltip withArrow label={`Counters: ${counterText ?? counterBadge}`}>
+          <span className="counter">{counterBadge}</span>
+        </Tooltip>
+      )}
+      {card.is_commander && (
+        <Tooltip withArrow label="Commander">
+          <span className="cmd">★</span>
+        </Tooltip>
+      )}
       <span className="name">{card.name}</span>
       {card.power !== null && card.toughness !== null && (
-        <span className="pt">
-          {card.power}/{card.toughness}
-        </span>
+        <Tooltip withArrow label={`Power / Toughness: ${card.power}/${card.toughness}`}>
+          <span className="pt">
+            {card.power}/{card.toughness}
+          </span>
+        </Tooltip>
       )}
     </button>
   )

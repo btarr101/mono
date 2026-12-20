@@ -2,12 +2,14 @@ import type { CSSProperties } from 'react'
 
 import type { FullPlayerHiddenState, PublicPlayerState } from '../api/types'
 import { seatAvatar } from '../brand'
+import { TurnTimer } from './TurnTimer'
 
 interface SeatRailProps {
   players: PublicPlayerState[]
   hiddenBySeat: Map<number, FullPlayerHiddenState>
   activeSeat: number | null
   pendingSeat: number | null
+  turnStartedAt: number | null
   onOpenThoughts: (seat: number) => void
 }
 
@@ -16,6 +18,7 @@ export const SeatRail = ({
   hiddenBySeat,
   activeSeat,
   pendingSeat,
+  turnStartedAt,
   onOpenThoughts,
 }: SeatRailProps) => (
   <aside aria-label="Seats" className="seat-rail wide-only">
@@ -42,7 +45,12 @@ export const SeatRail = ({
               {pendingSeat === player.seat ? ' · thinking…' : ''}
             </span>
           </div>
-          <span className="life">{player.life}</span>
+          <div className="seat-meta">
+            <span className="life">{player.life}</span>
+            {player.seat === activeSeat && turnStartedAt !== null && (
+              <TurnTimer className="seat-turn-timer" startedAt={turnStartedAt} />
+            )}
+          </div>
         </button>
       )
     })}

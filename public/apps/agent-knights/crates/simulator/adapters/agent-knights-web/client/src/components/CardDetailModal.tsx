@@ -1,10 +1,11 @@
 import { useState } from 'react'
 
 import type { GameObjectView, PublicPlayerState } from '../api/types'
-import { counterSummary, manaColor } from '../game/game-format'
+import { counterSummary } from '../game/game-format'
 import { useCardDetails } from '../hooks/useCards'
 import { CardArt } from './CardArt'
 import { GameSheet } from './GameSheet'
+import { ManaSymbol, ManaText } from './ManaSymbols'
 
 interface CardDetailModalProps {
   card: GameObjectView
@@ -30,7 +31,11 @@ const AttachmentItem = ({ attachment }: { attachment: GameObjectView }) => {
       )}
       <div>
         <div className="ca-name">{attachment.name}</div>
-        {effect && <div className="ca-eff">{effect}</div>}
+        {effect && (
+          <div className="ca-eff">
+            <ManaText text={effect} />
+          </div>
+        )}
       </div>
     </div>
   )
@@ -45,9 +50,14 @@ export const CardDetailModal = ({
   buffs = [],
 }: CardDetailModalProps) => {
   const query = useCardDetails(card.name)
-  const [faceIndex, setFaceIndex] = useState(0)
+  const [faceChoice, setFaceChoice] = useState<number | null>(null)
   const details = query.data
   const faces = details?.card_faces ?? []
+  const defaultFaceIndex = Math.max(
+    0,
+    faces.findIndex(candidate => candidate.name === card.name),
+  )
+  const faceIndex = faceChoice ?? defaultFaceIndex
   const face = faces[faceIndex] ?? null
 
   const name = face?.name ?? details?.name ?? card.name
@@ -60,7 +70,6 @@ export const CardDetailModal = ({
   const controllerName = players.find(player => player.seat === card.controller)?.player_name
 
   const facts: string[] = []
-  if (manaCost) facts.push(`Mana ${manaCost}`)
   if (card.power !== null && card.toughness !== null) {
     facts.push(`${card.power}/${card.toughness}`)
   }
@@ -92,7 +101,7 @@ export const CardDetailModal = ({
     <GameSheet opened title="Card" onClose={onClose}>
       <div className="card-sheet">
         <div className="art" style={{ position: 'relative' }}>
-          <CardArt name={card.name} variant="normal" />
+          <CardArt name={name} variant="normal" />
         </div>
         <div className="info">
           {faces.length > 1 && (
@@ -102,7 +111,7 @@ export const CardDetailModal = ({
                   className={`chipbtn ${faceIndex === index ? 'on' : ''}`}
                   key={candidate.name}
                   type="button"
-                  onClick={() => setFaceIndex(index)}
+                  onClick={() => setFaceChoice(index)}
                 >
                   {candidate.name}
                 </button>
@@ -111,6 +120,11 @@ export const CardDetailModal = ({
           )}
           <h3>{name}</h3>
           <div className="type">{typeLine || 'Card'}</div>
+          {manaCost && (
+            <div aria-label={`Mana cost ${manaCost}`} className="mana-cost">
+              <ManaText text={manaCost} />
+            </div>
+          )}
           <div className="facts">
             {facts.map((fact, index) => (
               <span className="pill" key={`${fact}-${index}`}>
@@ -118,13 +132,8 @@ export const CardDetailModal = ({
               </span>
             ))}
             {(details?.color_identity ?? []).map(color => (
-              <span
-                className="pill color-pill"
-                key={color}
-                style={{ background: manaColor(color), color: '#15171c', fontWeight: 700 }}
-                title={`Color identity: ${color}`}
-              >
-                {color}
+              <span className="pill color-pill" key={color} title={`Color identity: ${color}`}>
+                <ManaSymbol symbol={color} />
               </span>
             ))}
           </div>
@@ -132,7 +141,7 @@ export const CardDetailModal = ({
             {query.isPending ? (
               <div className="skeleton" style={{ height: 70, borderRadius: 6 }} />
             ) : oracleText ? (
-              oracleText
+              <ManaText text={oracleText} />
             ) : query.isError ? (
               'Card details are unavailable from the catalog for this name.'
             ) : (

@@ -61,6 +61,7 @@ pub struct GameObjectView {
 pub struct StackObjectView {
     pub object_id: GameObjectId,
     pub name: String,
+    pub ability_text: Option<String>,
     pub controller: SeatId,
     pub is_ability: bool,
     pub targets: Vec<TargetView>,

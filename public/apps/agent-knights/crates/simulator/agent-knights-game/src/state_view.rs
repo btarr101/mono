@@ -142,10 +142,16 @@ fn build_public(
         .stack
         .iter()
         .map(|entry| {
-            let name = if redact && entry.face_down && viewer_seat != Some(entry.controller) {
+            let redacted_face_down = redact && entry.face_down && viewer_seat != Some(entry.controller);
+            let name = if redacted_face_down {
                 "Face-down spell".to_owned()
             } else {
                 entry.name.clone()
+            };
+            let ability_text = if redacted_face_down {
+                None
+            } else {
+                entry.ability_text.clone()
             };
             let targets = entry
                 .targets
@@ -164,6 +170,7 @@ fn build_public(
             StackObjectView {
                 object_id: entry.object_id,
                 name,
+                ability_text,
                 controller: entry.controller,
                 is_ability: entry.is_ability,
                 targets,

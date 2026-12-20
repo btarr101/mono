@@ -94,6 +94,7 @@ export type AttackTargetView =
 export interface StackObjectView {
   object_id: number
   name: string
+  ability_text: string | null
   controller: number
   is_ability: boolean
   targets: TargetView[]

@@ -410,6 +410,7 @@ impl From<&GameObjectView> for GameObjectViewDto {
 pub struct StackObjectViewDto {
     pub object_id: u64,
     pub name: String,
+    pub ability_text: Option<String>,
     pub controller: usize,
     pub is_ability: bool,
     pub targets: Vec<TargetViewDto>,
@@ -420,6 +421,7 @@ impl From<&StackObjectView> for StackObjectViewDto {
         Self {
             object_id: object.object_id.raw(),
             name: object.name.clone(),
+            ability_text: object.ability_text.clone(),
             controller: seat_index(object.controller),
             is_ability: object.is_ability,
             targets: object.targets.iter().map(TargetViewDto::from).collect(),

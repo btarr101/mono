@@ -21,7 +21,6 @@ export const CardStackTile = ({ card, attachments, onOpen }: CardStackTileProps)
           role="button"
           style={{
             transform: `translate(${(index + 1) * 13}px, ${(index + 1) * 10}px)`,
-            zIndex: 2 - index,
           }}
           tabIndex={0}
           onClick={() => onOpen(card, 1, attachments)}

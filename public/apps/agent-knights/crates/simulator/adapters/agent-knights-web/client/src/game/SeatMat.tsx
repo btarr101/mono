@@ -1,17 +1,14 @@
+import { Tooltip } from '@mantine/core'
 import type { CSSProperties } from 'react'
 import { useMemo } from 'react'
 
-import type {
-  FullPlayerHiddenState,
-  GameMessage,
-  GameObjectView,
-  PublicPlayerState,
-} from '../api/types'
+import type { FullPlayerHiddenState, GameObjectView, PublicPlayerState } from '../api/types'
 import { seatAvatar, seatColorVar } from '../brand'
 import { CardArt } from '../components/CardArt'
 import { CardTile } from '../components/CardTile'
 import { ProseText } from '../components/ProseText'
 import { type PileKind, ZonePile } from '../components/ZonePile'
+import type { TalkBubble } from '../hooks/useTalkBubbles'
 import type { ThoughtBubble } from '../hooks/useThoughts'
 import { CardStackTile } from './CardStackTile'
 import { formatClock, groupBoard, phaseLabel, roundTurnLabel } from './game-format'
@@ -21,11 +18,12 @@ interface SeatMatProps {
   player: PublicPlayerState
   cards: GameObjectView[]
   hidden: FullPlayerHiddenState | undefined
+  isActiveTurn: boolean
   attachmentsByHost: Map<number, GameObjectView[]>
   pendingSeat: number | null
   bubble: ThoughtBubble | undefined
   bubbleStamp: string
-  latestMessage: GameMessage | null
+  talkBubble: TalkBubble | undefined
   players: PublicPlayerState[]
   onOpenThoughts: (seat: number) => void
   onOpenCard: (card: GameObjectView, count?: number, attachments?: GameObjectView[]) => void
@@ -37,6 +35,7 @@ interface SeatMatProps {
   ) => void
   onOpenTalk: () => void
   onBubblePause: (seat: number, paused: boolean) => void
+  onTalkBubblePause: (seat: number, paused: boolean) => void
 }
 
 export const SeatMat = ({
@@ -44,31 +43,36 @@ export const SeatMat = ({
   player,
   cards,
   hidden,
+  isActiveTurn,
   attachmentsByHost,
   pendingSeat,
   bubble,
   bubbleStamp,
-  latestMessage,
+  talkBubble,
   players,
   onOpenThoughts,
   onOpenCard,
   onOpenZone,
   onOpenTalk,
   onBubblePause,
+  onTalkBubblePause,
 }: SeatMatProps) => {
   const grouped = useMemo(() => groupBoard(cards), [cards])
   const hand = hidden?.hand ?? []
+  const handSpread = hand.length > 1 ? Math.min(42, (hand.length - 1) * 6) : 0
+  const handAngle = (index: number) =>
+    hand.length > 1 ? -handSpread / 2 + (handSpread * index) / (hand.length - 1) : 0
   const library = hidden?.library ?? []
   const libraryCount = hidden ? library.length : player.library_size
   const thinking = pendingSeat === seat
-  const visibleBubble = bubble?.visible ? bubble : null
-  const showSpeech = !visibleBubble && latestMessage !== null
+  const thoughtVisible = bubble?.visible === true
+  const talkVisible = !thoughtVisible && talkBubble?.visible === true
   const hasBoard = grouped.nonLands.length > 0 || grouped.lands.length > 0
 
   return (
     <section
       aria-label={`${player.player_name}'s board`}
-      className={`mat mat-${seat}`}
+      className={`mat mat-${seat}${isActiveTurn ? ' active' : ''}`}
       style={{ '--accent': seatColorVar(seat) } as CSSProperties}
     >
       <div className="mat-rail">
@@ -108,17 +112,29 @@ export const SeatMat = ({
           </button>
           <span className="nm">{player.player_name}</span>
           {thinking && (
-            <span aria-label="Thinking" className="dots" title="Choosing an action…">
-              <i />
-              <i />
-              <i />
-            </span>
+            <Tooltip withArrow label="Choosing an action…">
+              <span aria-label="Thinking" className="dots">
+                <i />
+                <i />
+                <i />
+              </span>
+            </Tooltip>
           )}
           <div className="mat-stats">
             {player.poison_counters > 0 && (
-              <span className="stat poison" title="Poison counters">
-                ☠ {player.poison_counters}
-              </span>
+              <Tooltip
+                multiline
+                withArrow
+                label={`Poison counters: ${player.poison_counters}. A player loses the game at 10 poison counters.`}
+                maw={260}
+              >
+                <span
+                  aria-label={`Poison counters: ${player.poison_counters}`}
+                  className="stat poison"
+                >
+                  ☠ {player.poison_counters}
+                </span>
+              </Tooltip>
             )}
             {player.commander_damage
               .filter(damage => damage.damage > 0)
@@ -127,51 +143,72 @@ export const SeatMat = ({
                   players.find(candidate => candidate.seat === damage.from_seat)?.player_name ??
                   `seat ${damage.from_seat}`
                 return (
-                  <span
-                    className="stat cmdmg"
+                  <Tooltip
+                    multiline
+                    withArrow
                     key={damage.from_seat}
-                    title={`Commander damage from ${fromName}`}
+                    label={`Commander damage from ${fromName}: ${damage.damage}. A player loses the game at 21 commander damage from a single commander.`}
+                    maw={280}
                   >
-                    <i style={{ background: seatColorVar(damage.from_seat) }} />
-                    {damage.damage}
-                  </span>
+                    <span
+                      aria-label={`Commander damage from ${fromName}: ${damage.damage}`}
+                      className="stat cmdmg"
+                    >
+                      <i style={{ background: seatColorVar(damage.from_seat) }} />
+                      {damage.damage}
+                    </span>
+                  </Tooltip>
                 )
               })}
           </div>
           <span className="life">{player.life}</span>
         </div>
 
-        {visibleBubble && (
-          <button
-            className="thought"
-            type="button"
-            onBlur={() => onBubblePause(seat, false)}
-            onClick={() => onOpenThoughts(seat)}
-            onFocus={() => onBubblePause(seat, true)}
-            onMouseEnter={() => onBubblePause(seat, true)}
-            onMouseLeave={() => onBubblePause(seat, false)}
-          >
-            <span className="trail-dot" />
-            <span className="text">
-              {visibleBubble.count > 1 && (
-                <span className="new-count">{visibleBubble.count} new</span>
-              )}
-              <ProseText players={players} text={visibleBubble.thought.text} />
-            </span>
-            <span className="bubble-stamp">{bubbleStamp}</span>
-          </button>
-        )}
+        {(bubble || talkBubble) && (
+          <div className="mat-bubble-layer">
+            {bubble && (
+              <button
+                aria-hidden={!thoughtVisible}
+                className={`thought${thoughtVisible ? ' visible' : ''}`}
+                tabIndex={thoughtVisible ? 0 : -1}
+                type="button"
+                onBlur={() => onBubblePause(seat, false)}
+                onClick={() => onOpenThoughts(seat)}
+                onFocus={() => onBubblePause(seat, true)}
+                onMouseEnter={() => onBubblePause(seat, true)}
+                onMouseLeave={() => onBubblePause(seat, false)}
+              >
+                <span className="trail-dot" />
+                <span className="text">
+                  {bubble.count > 1 && <span className="new-count">{bubble.count} new</span>}
+                  <ProseText players={players} text={bubble.thought.text} />
+                </span>
+                <span className="bubble-stamp">{bubbleStamp}</span>
+              </button>
+            )}
 
-        {showSpeech && latestMessage && (
-          <button className="speech-bubble" type="button" onClick={onOpenTalk}>
-            <span className="text">
-              <ProseText players={players} text={latestMessage.text} />
-            </span>
-            <span className="bubble-stamp">
-              {roundTurnLabel(latestMessage)} · {phaseLabel(latestMessage.phase)} ·{' '}
-              {formatClock(latestMessage.created_at)}
-            </span>
-          </button>
+            {talkBubble && (
+              <button
+                aria-hidden={!talkVisible}
+                className={`speech-bubble${talkVisible ? ' visible' : ''}`}
+                tabIndex={talkVisible ? 0 : -1}
+                type="button"
+                onBlur={() => onTalkBubblePause(seat, false)}
+                onClick={onOpenTalk}
+                onFocus={() => onTalkBubblePause(seat, true)}
+                onMouseEnter={() => onTalkBubblePause(seat, true)}
+                onMouseLeave={() => onTalkBubblePause(seat, false)}
+              >
+                <span className="text">
+                  <ProseText players={players} text={talkBubble.message.text} />
+                </span>
+                <span className="bubble-stamp">
+                  {roundTurnLabel(talkBubble.message)} · {phaseLabel(talkBubble.message.phase)} ·{' '}
+                  {formatClock(talkBubble.message.created_at)}
+                </span>
+              </button>
+            )}
+          </div>
         )}
 
         {grouped.nonLands.length > 0 && (
@@ -226,13 +263,22 @@ export const SeatMat = ({
             </div>
           )}
           {hand.length > 0 && (
-            <div className="hand">
+            <div
+              className="hand"
+              style={{ '--hand-fan': hand.length > 1 ? handSpread / 42 : 0 } as CSSProperties}
+            >
               <span className="label">Hand</span>
-              {hand.map(card => (
+              {hand.map((card, index) => (
                 <button
                   aria-label={card.name}
                   className="mini"
                   key={card.object_id}
+                  style={
+                    {
+                      '--fan-angle': `${handAngle(index)}deg`,
+                      '--hand-order': index + 1,
+                    } as CSSProperties
+                  }
                   title={card.name}
                   type="button"
                   onClick={() => onOpenCard(card)}
