@@ -81,7 +81,7 @@ jobs:
                       sudo install -m 755 /tmp/agent_knights/agent-knights-simulator /opt/agent_knights/bin/agent_knights
                       sudo chown -R svc:svc /opt/agent_knights/data
                       if [ ! -s /opt/agent_knights/data/cards.json ]; then
-                        (cd /opt/agent_knights && sudo -u svc /opt/agent_knights/bin/agent_knights sync-cards)
+                        sudo runuser -u svc -- sh -c 'cd /opt/agent_knights && /opt/agent_knights/bin/agent_knights sync-cards'
                       fi
                       rm -rf /tmp/agent_knights
                       sudo systemctl restart agent_knights.service
