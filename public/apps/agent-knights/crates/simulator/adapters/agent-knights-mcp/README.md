@@ -1,10 +1,15 @@
 # agent-knights-mcp
 
-> MCP stdio adapter for Agent Knights.
+> MCP adapter for Agent Knights (stdio and Streamable HTTP).
 
 Thin translation layer: owns MCP tool DTOs/schemas, parses JSON tool arguments into core types, maps tokens to game/viewer/seat and thought journal handles, and applies adapter-level wait deadlines around the core update stream. Tool results are encoded as TOON (Token-Oriented Object Notation) via `toon-format` to reduce token usage; the MCP JSON-RPC envelope and tool arguments remain JSON.
 
 Identity is explicit per call: seat tools require `seat_token` (and take `game_id`, which may be inferred from the token), viewer tools take an optional `token`, and no auth state is bound to the server process. The server exposes authoritative how-to-play `instructions`, a `seat-agent` example prompt, and payload-shape docs on `submit_game_action`, all embedded from the markdown files under `prompts/`.
+
+## Transports
+
+- **stdio** — `AgentKnightsMcpServer::serve(rmcp::transport::stdio())` for local clients such as Zed.
+- **Streamable HTTP** — `AgentKnightsMcpServer::streamable_http(config)` returns an `rmcp` `StreamableHttpService`; the simulator CLI mounts it at `/mcp` in `web` and `all` modes on one shared `GameService`/`ThoughtService`. Behind nginx TLS it serves `https://agentknights.btarr.xyz/mcp`, so seat agents can run off-box. Host validation is configured via `StreamableHttpServerConfig::allowed_hosts` (`AGENT_KNIGHTS_MCP_ALLOWED_HOSTS`); tokens stay explicit per tool call, never bound to the transport/session.
 
 ## Boundaries
 
@@ -41,11 +46,11 @@ All three are embedded with `include_str!`, so the binary has no runtime file de
 
 ## Modules
 
-| Module           | Contents                                                                                             |
-| ---------------- | ---------------------------------------------------------------------------------------------------- |
-| `server`         | `AgentKnightsMcpServer` with rmcp tool/prompt routers, token resolution, redaction, and the 15 tools |
-| `dto::requests`  | Request DTOs with `serde` + `JsonSchema` and action payload parsing                                  |
-| `dto::responses` | Response DTOs and core-to-wire serialization                                                         |
+| Module           | Contents                                                                                                                                |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `server`         | `AgentKnightsMcpServer` with rmcp tool/prompt routers, `streamable_http` service factory, token resolution, redaction, and the 15 tools |
+| `dto::requests`  | Request DTOs with `serde` + `JsonSchema` and action payload parsing                                                                     |
+| `dto::responses` | Response DTOs and core-to-wire serialization                                                                                            |
 
 ## Testing
 

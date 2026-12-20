@@ -38,7 +38,10 @@ ironsmith-registry = { git = "https://github.com/Chiplis/ironsmith.git", rev = "
 jsonwebtoken = "9.3.1"
 parking_lot = "0.12"
 reqwest = { version = "0.13.4", features = ["json", "stream"] }
-rmcp = { version = "3.16.0", features = ["transport-io"] }
+rmcp = { version = "3.16.0", features = [
+    "transport-io",
+    "transport-streamable-http-server",
+] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 rust-embed = "8"
 schemars = "1.0"

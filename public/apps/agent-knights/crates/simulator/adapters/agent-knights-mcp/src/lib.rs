@@ -1,4 +1,4 @@
-//! MCP stdio adapter exposing simulator services as tools.
+//! MCP adapter exposing simulator services as tools over stdio and Streamable HTTP.
 //!
 //! Owns wire DTOs/JSON schemas; contains no game rules or persistence code and
 //! never depends on the concrete store.
