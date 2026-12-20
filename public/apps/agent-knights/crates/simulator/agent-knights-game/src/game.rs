@@ -9,9 +9,9 @@ use std::{
 use agent_knights_core::{
     CommittedGameAction, CoreError, EventVisibility, FullGameState, GameActionId, GameActionPayload, GameActionsView,
     GameHistoryEvent, GameId, GameMessage, GameMetadata, GameStateView, GameStatus, GameStore, GameTimeline, HistoryPage,
-    HistoryPageRequest, HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundView,
-    MessageStore, NewHistoryEvent, PendingGameAction, SeatGameState, SeatId, SeatMetadata, SubmissionOutcome, TableTalkMode,
-    Token, TokenClaims, TokenRole, TokenSigner, UpdateBatch, UpdateCursor, UpdateEvent, ViewerRole, turn_position,
+    HistoryPageRequest, HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundTrigger,
+    MessageRoundView, MessageStore, NewHistoryEvent, PendingGameAction, SeatGameState, SeatId, SeatMetadata, SubmissionOutcome,
+    TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner, UpdateBatch, UpdateCursor, UpdateEvent, ViewerRole, turn_position,
 };
 use agent_knights_mtg::{
     EngineDecisionRequest, EngineDecisionResponder, EngineEvent, EngineOutcome, EngineSession, EngineSnapshot, MtgError,
@@ -70,6 +70,7 @@ struct ActiveMessageRound {
     consecutive_passes: usize,
     generation: u64,
     expired_seats: BTreeSet<SeatId>,
+    trigger: MessageRoundTrigger,
 }
 
 impl ActiveMessageRound {
@@ -79,6 +80,7 @@ impl ActiveMessageRound {
             current_responder: self.current_responder,
             last_message_id: self.last_message_id,
             expires_at: self.expires_at,
+            trigger: self.trigger,
         }
     }
 }
@@ -475,6 +477,7 @@ impl Game {
                         consecutive_passes: 0,
                         generation: 1,
                         expired_seats: BTreeSet::new(),
+                        trigger: MessageRoundTrigger::Manual,
                     };
                     let view = round.view();
                     inner.round = Some(round);
@@ -508,7 +511,7 @@ impl Game {
 
     /// Open a server-initiated table-talk window. Does nothing when a round is
     /// already open or fewer than two active seats remain.
-    pub fn open_message_round(self: &Arc<Self>, preferred_first: Option<SeatId>) -> bool {
+    pub fn open_message_round(self: &Arc<Self>, preferred_first: Option<SeatId>, trigger: MessageRoundTrigger) -> bool {
         let now = Utc::now();
         let cursor;
         let timer;
@@ -538,6 +541,7 @@ impl Game {
                 consecutive_passes: 0,
                 generation: 1,
                 expired_seats: BTreeSet::new(),
+                trigger,
             };
             let view = round.view();
             inner.round = Some(round);
@@ -861,7 +865,7 @@ impl Game {
         self.persist_metadata(&metadata);
         self.mark_ready();
         if let Some(seat) = open_table_talk_for {
-            self.open_message_round(Some(seat));
+            self.open_message_round(Some(seat), MessageRoundTrigger::SignificantEvent);
         }
         true
     }
@@ -884,18 +888,22 @@ impl Game {
                 let next_active = Some(SeatId::from_index(turn as usize % seat_count));
                 match self.table_talk {
                     TableTalkMode::Off | TableTalkMode::SignificantEvent => None,
-                    TableTalkMode::TurnStart => next_active,
+                    TableTalkMode::TurnStart => next_active.map(|seat| (seat, MessageRoundTrigger::TurnStart)),
                     TableTalkMode::RoundBoundary => {
                         let next = turn_position(turn + 1, seat_count);
-                        if next.turn == 1 && next.round > 1 { next_active } else { None }
+                        if next.turn == 1 && next.round > 1 {
+                            next_active.map(|seat| (seat, MessageRoundTrigger::RoundBoundary))
+                        } else {
+                            None
+                        }
                     }
                 }
             };
             (open_for, inner.metadata.clone())
         };
         self.persist_metadata(&metadata);
-        if let Some(seat) = open_for {
-            self.open_message_round(Some(seat));
+        if let Some((seat, trigger)) = open_for {
+            self.open_message_round(Some(seat), trigger);
         }
     }
 

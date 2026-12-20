@@ -3,7 +3,8 @@ use std::str::FromStr;
 use agent_knights_core::{
     AttackTargetInput, AttackerInput, BlockerInput, CoreError, CounterAllocationInput, DistributionInput, GameActionPayload,
     GameHistoryEvent, GameId, GameMetadata, GameObjectId, GameOutcome, GameSetup, GameStatus, HistoryPayload, ManaPaymentAction,
-    ManaPaymentInput, ProliferateInput, SeatId, SeatMetadata, TableTalkMode, TargetInput, ThoughtId, ThoughtRecorded,
+    ManaPaymentInput, PriorityPromptPolicy, ProliferateInput, SeatId, SeatMetadata, TableTalkMode, TargetInput, ThoughtId,
+    ThoughtRecorded,
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -176,6 +177,33 @@ pub struct GameSetupDto {
     pub silent_seats: Option<Vec<usize>>,
     #[serde(default)]
     pub table_talk: Option<TableTalkModeDto>,
+    #[serde(default)]
+    pub priority_prompt_policy: Option<PriorityPromptPolicyDto>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PriorityPromptPolicyDto {
+    Legacy,
+    SkipEmptyStackPasses,
+}
+
+impl From<PriorityPromptPolicy> for PriorityPromptPolicyDto {
+    fn from(policy: PriorityPromptPolicy) -> Self {
+        match policy {
+            PriorityPromptPolicy::Legacy => PriorityPromptPolicyDto::Legacy,
+            PriorityPromptPolicy::SkipEmptyStackPasses => PriorityPromptPolicyDto::SkipEmptyStackPasses,
+        }
+    }
+}
+
+impl From<PriorityPromptPolicyDto> for PriorityPromptPolicy {
+    fn from(policy: PriorityPromptPolicyDto) -> Self {
+        match policy {
+            PriorityPromptPolicyDto::Legacy => PriorityPromptPolicy::Legacy,
+            PriorityPromptPolicyDto::SkipEmptyStackPasses => PriorityPromptPolicy::SkipEmptyStackPasses,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,6 +249,7 @@ impl From<&GameSetup> for GameSetupDto {
             greetings: setup.greetings.clone(),
             silent_seats: setup.silent_seats.clone(),
             table_talk: setup.table_talk.map(TableTalkModeDto::from),
+            priority_prompt_policy: setup.priority_prompt_policy.map(PriorityPromptPolicyDto::from),
         }
     }
 }
@@ -237,6 +266,7 @@ impl From<GameSetupDto> for GameSetup {
             greetings: setup.greetings,
             silent_seats: setup.silent_seats,
             table_talk: setup.table_talk.map(TableTalkMode::from),
+            priority_prompt_policy: setup.priority_prompt_policy.map(PriorityPromptPolicy::from),
         }
     }
 }
@@ -788,10 +818,18 @@ mod tests {
             greetings: Some(vec!["hello".to_owned()]),
             silent_seats: Some(vec![0]),
             table_talk: Some(TableTalkMode::RoundBoundary),
+            priority_prompt_policy: None,
         };
         let setup_json = serde_json::to_string(&GameSetupDto::from(&setup)).unwrap();
         let setup_dto: GameSetupDto = serde_json::from_str(&setup_json).unwrap();
         assert_eq!(GameSetup::from(setup_dto), setup);
+
+        let legacy_dto: GameSetupDto = serde_json::from_str(r#"{"decks":["1 Isamaru, Hound of Konda"]}"#).unwrap();
+        assert_eq!(legacy_dto.priority_prompt_policy, None);
+        assert_eq!(
+            GameSetup::from(legacy_dto).resolved_priority_prompt_policy(),
+            PriorityPromptPolicy::Legacy
+        );
 
         for payload in [
             HistoryPayload::Game(GameHistoryEvent {

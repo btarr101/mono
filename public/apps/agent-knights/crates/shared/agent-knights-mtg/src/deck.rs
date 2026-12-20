@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use agent_knights_core::{GameSetup, SeatId};
+use agent_knights_core::{GameSetup, PriorityPromptPolicy, SeatId};
 use ironsmith::{
     cards::CardDefinition,
     color::ColorSet,
@@ -71,6 +71,7 @@ pub struct EngineSetup {
     pub seats: Vec<PreparedSeat>,
     pub seed: u64,
     pub max_turns: u32,
+    pub priority_prompt_policy: PriorityPromptPolicy,
 }
 
 pub fn parse_deck_text(text: &str) -> MtgResult<ParsedDeck> {
@@ -286,6 +287,7 @@ pub async fn prepare_engine_setup(catalog: &CardCatalog, importer: &DeckImporter
         seats,
         seed: setup.base_seed.unwrap_or(0),
         max_turns: setup.max_turns.unwrap_or(DEFAULT_MAX_TURNS).max(1),
+        priority_prompt_policy: setup.resolved_priority_prompt_policy(),
     })
 }
 

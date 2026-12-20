@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -7,7 +8,8 @@ use std::{
 };
 
 use agent_knights_core::{
-    AcceptedGameAction, GameActionChoices, GameActionId, GameActionPayload, GameOutcome, PendingGameAction, SeatId,
+    AcceptedGameAction, GameActionChoices, GameActionId, GameActionPayload, GameOutcome, PendingGameAction, PriorityActionView,
+    PriorityPromptPolicy, SeatId,
 };
 use ironsmith::{
     CombatState, ExecutionProgress, GameResult, ObjectId, PlayerId, TriggerQueue, Zone,
@@ -23,7 +25,7 @@ use ironsmith::{
         spec::{AttackerDeclaration, BlockerDeclaration},
     },
     engine::prelude::{GameState, execute_turn_with},
-    game_state::Target,
+    game_state::{Phase, Target},
     mana_payment::ManaPaymentResponse,
     object::CounterType,
 };
@@ -356,7 +358,13 @@ fn run_ironsmith_engine(
         }
     };
 
-    let mut bridge = IronsmithDecisionBridge::new(tx.clone(), stop.clone(), game.turn.turn_number, replay);
+    let mut bridge = IronsmithDecisionBridge::new(
+        tx.clone(),
+        stop.clone(),
+        game.turn.turn_number,
+        replay,
+        setup.priority_prompt_policy,
+    );
     let mut combat = CombatState::default();
     let mut trigger_queue = TriggerQueue::new();
     let mut turns_played = 0u32;
@@ -446,6 +454,70 @@ fn run_ironsmith_engine(
     }
 }
 
+fn filter_proven_priority_context(game: &GameState, ctx: &PriorityContext) -> Option<PriorityContext> {
+    let proven = ctx.payment_proven_actions.as_ref()?;
+    let actions: Vec<LegalAction> = ctx
+        .actions
+        .iter()
+        .filter(|action| matches!(action, LegalAction::PassPriority) || proven.contains(action))
+        .cloned()
+        .collect();
+    if actions.len() == ctx.actions.len() {
+        return None;
+    }
+    let mut filtered = PriorityContext::new(game, ctx.player, actions).ok()?;
+    filtered.analysis_complete = ctx.analysis_complete;
+    filtered.payment_proven_actions = Some(proven.clone());
+    filtered.presentation_actions = ctx.presentation_actions.clone();
+    filtered.payment_unresolved = ctx.payment_unresolved;
+    filtered.payment_unknown_actions = ctx.payment_unknown_actions.clone();
+    Some(filtered)
+}
+
+fn should_skip_non_active_priority(game: &GameState, player: PlayerId, actions: &[PriorityActionView]) -> bool {
+    let has_pass = actions.iter().any(|action| action.kind == "pass_priority");
+    let has_pregame = actions.iter().any(|action| {
+        matches!(
+            action.kind.as_str(),
+            "keep_opening_hand"
+                | "take_mulligan"
+                | "choose_pregame_teammate"
+                | "continue_pregame"
+                | "begin_game"
+                | "use_pregame_action"
+        )
+    });
+    should_skip_non_active_flags(
+        game.stack.is_empty(),
+        player == game.turn.active_player,
+        game.turn.phase,
+        has_pass,
+        has_pregame,
+    )
+}
+
+fn should_skip_non_active_flags(
+    stack_empty: bool,
+    player_is_active: bool,
+    phase: Phase,
+    has_pass: bool,
+    has_pregame: bool,
+) -> bool {
+    stack_empty && !player_is_active && !matches!(phase, Phase::Combat | Phase::Ending) && has_pass && !has_pregame
+}
+
+fn priority_signature(game: &GameState, actions: &[PriorityActionView]) -> PrioritySignature {
+    PrioritySignature {
+        active_player: SeatId::from_index(game.turn.active_player.index()),
+        turn_number: game.turn.turn_number,
+        phase: game.turn.phase,
+        actions: actions
+            .iter()
+            .map(|action| (action.kind.clone(), action.label.clone()))
+            .collect(),
+    }
+}
+
 fn build_game_state(catalog: &CardCatalog, setup: &EngineSetup) -> MtgResult<GameState> {
     let player_names: Vec<String> = setup.seats.iter().map(|seat| seat.player_name.clone()).collect();
     catalog.with_registry(|registry| {
@@ -518,6 +590,14 @@ fn map_game_result(result: GameResult) -> EngineOutcome {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PrioritySignature {
+    active_player: SeatId,
+    turn_number: u32,
+    phase: Phase,
+    actions: Vec<(String, String)>,
+}
+
 struct IronsmithDecisionBridge {
     tx: mpsc::UnboundedSender<EngineEvent>,
     stop: Arc<AtomicBool>,
@@ -526,6 +606,8 @@ struct IronsmithDecisionBridge {
     replay: std::collections::VecDeque<ReplayAction>,
     replay_total: usize,
     replaying: bool,
+    priority_policy: PriorityPromptPolicy,
+    last_priority_passes: HashMap<SeatId, PrioritySignature>,
 }
 
 impl IronsmithDecisionBridge {
@@ -534,6 +616,7 @@ impl IronsmithDecisionBridge {
         stop: Arc<AtomicBool>,
         current_turn: u32,
         replay: Option<Vec<ReplayAction>>,
+        priority_policy: PriorityPromptPolicy,
     ) -> Self {
         let replaying = replay.is_some();
         let replay = std::collections::VecDeque::from(replay.unwrap_or_default());
@@ -546,6 +629,8 @@ impl IronsmithDecisionBridge {
             replaying,
             replay,
             replay_total,
+            priority_policy,
+            last_priority_passes: HashMap::new(),
         }
     }
 
@@ -780,7 +865,12 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
     }
 
     fn decide_priority(&mut self, game: &GameState, ctx: &PriorityContext) -> LegalAction {
+        let skip_empty_stack = self.priority_policy == PriorityPromptPolicy::SkipEmptyStackPasses;
+        let filtered_ctx = skip_empty_stack.then(|| filter_proven_priority_context(game, ctx)).flatten();
+        let ctx = filtered_ctx.as_ref().unwrap_or(ctx);
+        let seat = SeatId::from_index(ctx.player.index());
         let choices = choices_priority(game, ctx);
+        let mut signature = None;
         if let GameActionChoices::Priority { actions } = &choices {
             // Mana abilities alone are never a reason to wake a seat: casting a
             // spell pays its own mana, and pre-tapping lands just loses mana.
@@ -790,15 +880,34 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
             {
                 return LegalAction::PassPriority;
             }
+            if skip_empty_stack && should_skip_non_active_priority(game, ctx.player, actions) {
+                return LegalAction::PassPriority;
+            }
+            if skip_empty_stack && game.stack.is_empty() {
+                let current = priority_signature(game, actions);
+                if self.last_priority_passes.get(&seat) == Some(&current) {
+                    return LegalAction::PassPriority;
+                }
+                signature = Some(current);
+            }
         }
         let reply_context = ReplyContext {
             priority: Some(ctx),
             ..ReplyContext::default()
         };
-        match self.ask(game, ctx.player, choices, reply_context) {
+        let action = match self.ask(game, ctx.player, choices, reply_context) {
             Some(EngineReply::Priority(action)) => action,
             _ => LegalAction::PassPriority,
+        };
+        match (&signature, matches!(action, LegalAction::PassPriority)) {
+            (Some(signature), true) => {
+                self.last_priority_passes.insert(seat, signature.clone());
+            }
+            _ => {
+                self.last_priority_passes.remove(&seat);
+            }
         }
+        action
     }
 
     fn decide_targets(&mut self, game: &GameState, ctx: &TargetsContext) -> Vec<Target> {
@@ -807,5 +916,23 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
             Some(EngineReply::Targets(targets)) => targets,
             _ => Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_active_empty_stack_priority_is_skipped_outside_combat_and_ending() {
+        assert!(should_skip_non_active_flags(true, false, Phase::FirstMain, true, false));
+        assert!(should_skip_non_active_flags(true, false, Phase::NextMain, true, false));
+        assert!(should_skip_non_active_flags(true, false, Phase::Beginning, true, false));
+        assert!(!should_skip_non_active_flags(false, false, Phase::FirstMain, true, false));
+        assert!(!should_skip_non_active_flags(true, true, Phase::FirstMain, true, false));
+        assert!(!should_skip_non_active_flags(true, false, Phase::Combat, true, false));
+        assert!(!should_skip_non_active_flags(true, false, Phase::Ending, true, false));
+        assert!(!should_skip_non_active_flags(true, false, Phase::FirstMain, false, false));
+        assert!(!should_skip_non_active_flags(true, false, Phase::Beginning, true, true));
     }
 }

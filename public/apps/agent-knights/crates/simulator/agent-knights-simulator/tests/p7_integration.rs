@@ -221,6 +221,7 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
             greetings: None,
             silent_seats: None,
             table_talk: None,
+            priority_prompt_policy: None,
         })
         .await
         .unwrap();
@@ -414,6 +415,7 @@ async fn message_timeout_auto_passes_through_facade() {
             greetings: None,
             silent_seats: None,
             table_talk: None,
+            priority_prompt_policy: None,
         })
         .await
         .unwrap();

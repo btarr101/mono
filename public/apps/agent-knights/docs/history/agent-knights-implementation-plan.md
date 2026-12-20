@@ -425,6 +425,15 @@ Goal: restore live games after server restart from persisted setup plus the comm
 - [x] Batch catalog loading in `prepare_engine_setup` (parse all resolved decks, call `CardCatalog::ensure_cards` once) so resume/create no longer scans the real ~200MB catalog once per seat.
 - [x] Tests: replay progress events, resume status/progress fields, async MCP polling, failure status persistence.
 
+### P8.5 Live-game pacing and table-talk improvements (QA follow-up)
+
+- [x] Persist `PriorityPromptPolicy` in `GameSetup` (`Legacy` default for existing records, `SkipEmptyStackPasses` for new games) so prompt-skipping changes keep old action logs replayable.
+- [x] Under `SkipEmptyStackPasses`, auto-pass non-active seats on empty-stack priority windows outside combat/ending, collapse identical consecutive empty-stack prompts after that seat passed, and filter priority offers outside `ctx.payment_proven_actions` when proofs are provided.
+- [x] Surface optional `message` in significant pending-action `submission_template` and `next_step` guidance.
+- [x] Frame table talk as politics in the embedded seat prompt and server instructions (threat calls, truces, proportional retaliation, asking for answers, bluff/deny; 1–2 sentences ~15–25 words tied to the board).
+- [x] Carry `MessageRoundTrigger` and last two `recent_messages` in `message_priority` updates and `message_pending` responses; `next_step` quotes the latest post.
+- [x] Tests: skip-policy replay determinism, non-active skip predicate, old setup policy default, message template/recent-context assertions.
+
 P8 implementation notes:
 
 - Commit boundary: `Game::submit_game_action` parses the submission against the pending action, appends the committed action record, then replies to the engine; metadata is persisted after the lock releases. A crash between append and engine reply/apply is safe because replay re-consumes the log through the same typed parser.

@@ -27,6 +27,7 @@ P3 and P8 (persisted metadata, action log, replay-based resume, and background r
 - `SeatHandle::pass_message_priority()` returns `Option<MessageRoundView>` where `None` means the round closed.
 - Message priority rounds use core-owned timers that auto-pass expired responders and emit `MessagePriorityExpired`; expired seats get `MessagePriorityExpired` on late calls.
 - `GameSetup::greetings` seeds opening messages on the message board at creation; `GameSetup::silent_seats` are skipped when choosing message-round responders (and never receive `MessagePriority`).
+- Message rounds carry a `MessageRoundTrigger` (`manual`, `turn_start`, `round_boundary`, `significant_event`) on `MessageRoundView` so adapters can explain why a window opened.
 - `GameSetup::table_talk` opens server-initiated message windows at turn boundaries (`TurnStart`), round boundaries (`RoundBoundary`), or after a significant submission resolves (`SignificantEvent`); `Off` disables server-opened windows. Silent seats are skipped when choosing the first responder.
 - Engine events arrive incrementally during a turn (`EngineEvent::Events`) as well as on turn completion, so public history advances with live state. Turn-completion events are appended before metadata advances to the next turn.
 - `GameActionsView::MessagePending` reports when a seat holds an active message window while no game action is pending for it.

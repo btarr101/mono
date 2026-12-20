@@ -19,12 +19,23 @@ pub struct GameMessage {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MessageRoundTrigger {
+    /// A seat started the window with `send_game_message`.
+    #[default]
+    Manual,
+    TurnStart,
+    RoundBoundary,
+    SignificantEvent,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageRoundView {
     pub round_id: MessageRoundId,
     pub current_responder: SeatId,
     pub last_message_id: MessageId,
     pub expires_at: DateTime<Utc>,
+    pub trigger: MessageRoundTrigger,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

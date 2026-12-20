@@ -5,8 +5,8 @@ use std::{
 
 use agent_knights_core::{
     AdminToken, CoreError, GameActionId, GameId, GameListPage, GameMetadata, GameRecord, GameSetup, GameStatus, GameStore,
-    GameTimeline, ListGamesRequest, MessageStore, SeatId, SeatMetadata, SeatScope, SeatToken, SpectatorToken, TableTalkMode,
-    Token, TokenClaims, TokenSigner,
+    GameTimeline, ListGamesRequest, MessageStore, PriorityPromptPolicy, SeatId, SeatMetadata, SeatScope, SeatToken,
+    SpectatorToken, TableTalkMode, Token, TokenClaims, TokenSigner,
     pagination::{MAX_PAGE_LIMIT, next_offset},
 };
 use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, EngineSetup, ReplayAction, prepare_engine_setup};
@@ -65,6 +65,10 @@ impl GameService {
     }
 
     pub async fn create_game(&self, setup: GameSetup) -> GameResult<CreatedGame> {
+        let mut setup = setup;
+        if setup.priority_prompt_policy.is_none() {
+            setup.priority_prompt_policy = Some(PriorityPromptPolicy::CURRENT);
+        }
         let mut engine_setup = prepare_engine_setup(&self.inner.config.catalog, &self.inner.config.importer, &setup).await?;
         engine_setup.max_turns = setup.max_turns.unwrap_or(self.inner.config.default_max_turns).max(1);
         let seat_count = engine_setup.seats.len();
@@ -460,6 +464,7 @@ fn resolved_setup(
         greetings: setup.greetings.clone(),
         silent_seats: setup.silent_seats.clone(),
         table_talk: Some(table_talk),
+        priority_prompt_policy: Some(engine_setup.priority_prompt_policy),
     }
 }
 

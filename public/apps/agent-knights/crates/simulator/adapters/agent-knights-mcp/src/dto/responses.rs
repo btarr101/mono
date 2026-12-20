@@ -993,8 +993,8 @@ fn significant_hint(choices: &GameActionChoices) -> bool {
     }
 }
 
-fn submission_template(choices: &GameActionChoices) -> serde_json::Value {
-    match choices {
+fn submission_template(choices: &GameActionChoices, significant: bool) -> serde_json::Value {
+    let mut template = match choices {
         GameActionChoices::Priority { .. } => serde_json::json!({"action_index": "<index into choices.actions>"}),
         GameActionChoices::Boolean { .. } => serde_json::json!({"kind":"boolean","value":"<true|false>"}),
         GameActionChoices::Number { .. } => serde_json::json!({"kind":"number","value":"<u32 within min..max>"}),
@@ -1035,7 +1035,16 @@ fn submission_template(choices: &GameActionChoices) -> serde_json::Value {
             "source":null,
             "ability_index":null
         }),
+    };
+    if significant {
+        if let Some(object) = template.as_object_mut() {
+            object.insert(
+                "message".to_owned(),
+                serde_json::json!("<optional 1-2 sentence public political table talk>"),
+            );
+        }
     }
+    template
 }
 
 fn next_step(choices: &GameActionChoices, significant: bool) -> String {
@@ -1044,7 +1053,7 @@ fn next_step(choices: &GameActionChoices, significant: bool) -> String {
             "Mana is auto-paid when unambiguous; if prompted this is a real choice. Submit action auto or confirm/cancel/activate.".to_owned()
         }
         _ if significant => {
-            "Choose the best option, then call submit_game_action with action_id, action, and a short thought.".to_owned()
+            "Choose the best option, then call submit_game_action with action_id, action, and a short thought; optional message attaches 1-2 sentences of political table talk.".to_owned()
         }
         _ => "Call submit_game_action with action_id and action; thought is optional here.".to_owned(),
     }
@@ -1058,7 +1067,7 @@ impl From<&PendingGameAction> for PendingGameActionDto {
             seat: seat_index(action.seat),
             prompt: action.prompt.clone(),
             significant,
-            submission_template: submission_template(&action.choices),
+            submission_template: submission_template(&action.choices, significant),
             next_step: next_step(&action.choices, significant),
             choices: GameActionChoicesDto::from(&action.choices),
         }
@@ -1073,6 +1082,7 @@ pub enum GameActionsViewDto {
     },
     MessagePending {
         round: MessageRoundViewDto,
+        recent_messages: Vec<GameMessageDto>,
         next_step: String,
         submission_template: serde_json::Value,
     },
@@ -1083,26 +1093,55 @@ pub enum GameActionsViewDto {
     },
 }
 
-fn message_priority_next_step() -> String {
-    "Reply with send_game_message before expires_at, or call pass_game_message_priority to pass.".to_owned()
+fn message_priority_trigger_label(trigger: MessageRoundTrigger) -> &'static str {
+    match trigger {
+        MessageRoundTrigger::Manual => "a seat opened the floor",
+        MessageRoundTrigger::TurnStart => "turn start",
+        MessageRoundTrigger::RoundBoundary => "round boundary",
+        MessageRoundTrigger::SignificantEvent => "a significant play",
+    }
+}
+
+fn message_snippet(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let mut snippet: String = text.chars().take(max_chars).collect();
+    snippet.push('…');
+    snippet
+}
+
+fn message_priority_next_step(round: &MessageRoundView, recent_messages: &[GameMessage]) -> String {
+    let trigger = message_priority_trigger_label(round.trigger);
+    match recent_messages.last() {
+        Some(message) => format!(
+            "Table-talk window ({trigger}). Latest from {}: \"{}\". Reply with a specific 1-2 sentence political line (~15-25 words) via send_game_message, or pass with pass_game_message_priority before expires_at.",
+            message.player_name,
+            message_snippet(&message.text, 180),
+        ),
+        None => format!(
+            "Table-talk window ({trigger}); no messages yet. Start with a specific 1-2 sentence political line (~15-25 words) via send_game_message, or pass with pass_game_message_priority before expires_at."
+        ),
+    }
 }
 
 fn message_priority_template() -> serde_json::Value {
     serde_json::json!({
-        "reply": {"tool": "send_game_message", "arguments": {"text": "<message to the table>"}},
+        "reply": {"tool": "send_game_message", "arguments": {"text": "<1-2 sentence political line tied to the current board>"}},
         "pass": {"tool": "pass_game_message_priority", "arguments": {}}
     })
 }
 
-impl From<&GameActionsView> for GameActionsViewDto {
-    fn from(view: &GameActionsView) -> Self {
+impl GameActionsViewDto {
+    pub fn from_view_with_messages(view: &GameActionsView, recent_messages: &[GameMessage]) -> Self {
         match view {
             GameActionsView::Pending(action) => GameActionsViewDto::Pending {
                 action: PendingGameActionDto::from(action),
             },
             GameActionsView::MessagePending(round) => GameActionsViewDto::MessagePending {
                 round: MessageRoundViewDto::from(round),
-                next_step: message_priority_next_step(),
+                recent_messages: recent_messages.iter().map(GameMessageDto::from).collect(),
+                next_step: message_priority_next_step(round, recent_messages),
                 submission_template: message_priority_template(),
             },
             GameActionsView::Waiting => GameActionsViewDto::Waiting,
@@ -1112,6 +1151,10 @@ impl From<&GameActionsView> for GameActionsViewDto {
             },
         }
     }
+}
+
+impl From<&GameActionsView> for GameActionsViewDto {
+    fn from(view: &GameActionsView) -> Self { Self::from_view_with_messages(view, &[]) }
 }
 
 #[derive(Serialize)]
@@ -1379,12 +1422,33 @@ impl From<&GameMessage> for GameMessageDto {
     }
 }
 
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageRoundTriggerDto {
+    Manual,
+    TurnStart,
+    RoundBoundary,
+    SignificantEvent,
+}
+
+impl From<MessageRoundTrigger> for MessageRoundTriggerDto {
+    fn from(trigger: MessageRoundTrigger) -> Self {
+        match trigger {
+            MessageRoundTrigger::Manual => MessageRoundTriggerDto::Manual,
+            MessageRoundTrigger::TurnStart => MessageRoundTriggerDto::TurnStart,
+            MessageRoundTrigger::RoundBoundary => MessageRoundTriggerDto::RoundBoundary,
+            MessageRoundTrigger::SignificantEvent => MessageRoundTriggerDto::SignificantEvent,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct MessageRoundViewDto {
     pub round_id: String,
     pub current_responder: usize,
     pub last_message_id: u64,
     pub expires_at: DateTime<Utc>,
+    pub trigger: MessageRoundTriggerDto,
 }
 
 impl From<&MessageRoundView> for MessageRoundViewDto {
@@ -1394,6 +1458,7 @@ impl From<&MessageRoundView> for MessageRoundViewDto {
             current_responder: seat_index(round.current_responder),
             last_message_id: round.last_message_id.raw(),
             expires_at: round.expires_at,
+            trigger: MessageRoundTriggerDto::from(round.trigger),
         }
     }
 }
@@ -1441,6 +1506,7 @@ pub enum UpdateEventDto {
     },
     MessagePriority {
         round: MessageRoundViewDto,
+        recent_messages: Vec<GameMessageDto>,
         next_step: String,
         submission_template: serde_json::Value,
     },
@@ -1462,15 +1528,16 @@ pub enum UpdateEventDto {
     },
 }
 
-impl From<&UpdateEvent> for UpdateEventDto {
-    fn from(event: &UpdateEvent) -> Self {
+impl UpdateEventDto {
+    pub fn from_with_messages(event: &UpdateEvent, recent_messages: &[GameMessage]) -> Self {
         match event {
             UpdateEvent::MessagePosted(message) => UpdateEventDto::MessagePosted {
                 message: GameMessageDto::from(message),
             },
             UpdateEvent::MessagePriority(round) => UpdateEventDto::MessagePriority {
                 round: MessageRoundViewDto::from(round),
-                next_step: message_priority_next_step(),
+                recent_messages: recent_messages.iter().map(GameMessageDto::from).collect(),
+                next_step: message_priority_next_step(round, recent_messages),
                 submission_template: message_priority_template(),
             },
             UpdateEvent::MessagePriorityExpired {
@@ -1498,6 +1565,10 @@ impl From<&UpdateEvent> for UpdateEventDto {
     }
 }
 
+impl From<&UpdateEvent> for UpdateEventDto {
+    fn from(event: &UpdateEvent) -> Self { Self::from_with_messages(event, &[]) }
+}
+
 #[derive(Serialize)]
 pub struct UpdateBatchDto {
     pub cursor: u64,
@@ -1511,9 +1582,21 @@ pub struct UpdateBatchDto {
 
 impl UpdateBatchDto {
     pub fn from_batch(batch: &UpdateBatch, seat_state: Option<&SeatGameState>) -> Self {
+        Self::from_batch_with_messages(batch, seat_state, &[])
+    }
+
+    pub fn from_batch_with_messages(
+        batch: &UpdateBatch,
+        seat_state: Option<&SeatGameState>,
+        recent_messages: &[GameMessage],
+    ) -> Self {
         Self {
             cursor: batch.cursor.raw(),
-            events: batch.events.iter().map(UpdateEventDto::from).collect(),
+            events: batch
+                .events
+                .iter()
+                .map(|event| UpdateEventDto::from_with_messages(event, recent_messages))
+                .collect(),
             outcome: batch.metadata.outcome.as_ref().map(GameOutcomeDto::from),
             error: batch.metadata.error.clone(),
             metadata: GameMetadataDto::from(&batch.metadata),

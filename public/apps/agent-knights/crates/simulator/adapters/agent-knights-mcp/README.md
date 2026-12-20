@@ -25,6 +25,9 @@ Identity is explicit per call: seat tools require `seat_token` (and take `game_i
 - `record_thought`, `get_thoughts`, and `send_game_message` reject token-like or known-bound-token strings so credentials cannot enter journals/messages/history.
 - `mana_payment` is auto-paid by the engine when the plan is unambiguous; the prompt only appears for real choices. Priority windows with only pass and mana-ability options are auto-passed by the engine and do not emit pending actions; empty attacker/blocker declarations and forced single-option color choices are auto-submitted.
 - Current turn state is reported as `round` + `turn` (Round N, Turn M = the Mth seat's turn in the Nth rotation), not a monotonic turn counter.
+- Significant pending actions include an optional `message` field in `submission_template` and mention it in `next_step`, framing table talk as politics (steer attacks, offer truces, call out threats, bluff, deny).
+- `message_priority` updates and `message_pending` responses carry the round `trigger` and the last two `recent_messages`; `next_step` quotes the latest post so replies react to the actual table talk.
+- Embedded `seat-agent` and server instructions frame table talk as a political win condition (point at the biggest threat, propose truces, threaten proportional retaliation, ask for answers, bluff, deny; 1–2 sentences ~15–25 words tied to the current board; don't repeat greetings or narrate land drops).
 
 ## Prompts and embedded docs
 

@@ -67,6 +67,7 @@ async fn create_game(service: &GameService, message_timeout: Option<Duration>) -
             greetings: None,
             silent_seats: None,
             table_talk: None,
+            priority_prompt_policy: None,
         })
         .await
         .expect("create game")
@@ -711,6 +712,7 @@ async fn greetings_seed_the_board_and_silent_seats_are_skipped_in_message_rounds
             greetings: Some(vec!["hello from zero".to_owned(), String::new(), "hello from two".to_owned()]),
             silent_seats: Some(vec![1]),
             table_talk: None,
+            priority_prompt_policy: None,
         })
         .await
         .unwrap();
@@ -815,6 +817,7 @@ async fn table_talk_round_boundary_opens_a_message_window_with_message_pending_s
             greetings: None,
             silent_seats: None,
             table_talk: Some(TableTalkMode::RoundBoundary),
+            priority_prompt_policy: None,
         })
         .await
         .unwrap();
@@ -877,6 +880,7 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
             greetings: None,
             silent_seats: None,
             table_talk: Some(TableTalkMode::SignificantEvent),
+            priority_prompt_policy: None,
         })
         .await
         .unwrap();

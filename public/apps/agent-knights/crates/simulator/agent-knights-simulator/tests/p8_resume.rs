@@ -55,6 +55,7 @@ fn setup() -> GameSetup {
         greetings: None,
         silent_seats: None,
         table_talk: None,
+        priority_prompt_policy: None,
     }
 }
 

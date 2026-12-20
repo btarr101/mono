@@ -1,9 +1,9 @@
 use std::str::FromStr;
 
 use agent_knights_core::{
-    GameActionId, GameActionsView, GameId, GameStateView, HistoryPageRequest, ListGamesRequest as CoreListGamesRequest,
-    MessageId, MessagePageRequest, MessageRoundView, SeatToken, TableTalkMode, ThoughtId, ThoughtPageRequest, Token, UpdateBatch,
-    UpdateCursor,
+    GameActionId, GameActionsView, GameId, GameMessage, GameStateView, HistoryPageRequest,
+    ListGamesRequest as CoreListGamesRequest, MessageId, MessagePageRequest, MessageRoundView, SeatToken, TableTalkMode,
+    ThoughtId, ThoughtPageRequest, Token, UpdateBatch, UpdateCursor, UpdateEvent,
     pagination::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT},
 };
 use agent_knights_game::{GameHandle, GameService, SeatHandle};
@@ -53,6 +53,32 @@ fn parse_action_id(raw: &str) -> Result<GameActionId, String> {
 }
 
 fn page_limit(limit: Option<usize>) -> usize { limit.unwrap_or(DEFAULT_PAGE_LIMIT).min(MAX_PAGE_LIMIT) }
+
+fn recent_message_context(game: &GameHandle, round: &MessageRoundView) -> Vec<GameMessage> {
+    let last_id = round.last_message_id.raw();
+    if last_id == 0 {
+        return Vec::new();
+    }
+    let after = MessageId::from_raw(last_id.saturating_sub(2));
+    let Ok(request) = MessagePageRequest::new(Some(after), 5) else {
+        return Vec::new();
+    };
+    let Ok(viewer) = game.viewer(None) else {
+        return Vec::new();
+    };
+    let Ok(page) = viewer.messages(request) else {
+        return Vec::new();
+    };
+    let mut messages: Vec<GameMessage> = page
+        .messages
+        .into_iter()
+        .filter(|message| message.message_id.raw() <= last_id)
+        .collect();
+    if messages.len() > 2 {
+        messages.drain(0..messages.len() - 2);
+    }
+    messages
+}
 
 fn empty_update_batch(game: &GameHandle, cursor: Option<UpdateCursor>) -> Result<UpdateBatch, String> {
     let metadata = game.metadata().map_err(|error| error.to_string())?;
@@ -199,6 +225,7 @@ impl AgentKnightsMcpServer {
             greetings: request.greetings,
             silent_seats: request.silent_seats,
             table_talk: Some(table_talk),
+            priority_prompt_policy: None,
         };
         let created = self.games.create_game(setup).await.map_err(|error| error.to_string())?;
         to_toon(&CreatedGameResponse::from(&created))
@@ -271,9 +298,13 @@ impl AgentKnightsMcpServer {
         description = "Read this seat's pending game action (with submission_template/next_step/significant), waiting state, or terminal result"
     )]
     pub async fn get_game_actions(&self, Parameters(request): Parameters<GetGameActionsRequest>) -> Result<String, String> {
-        let (_, _, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
+        let (_, game, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
         let actions = seat.get_game_actions().map_err(|error| error.to_string())?;
-        to_toon(&GameActionsViewDto::from(&actions))
+        let recent = match &actions {
+            GameActionsView::MessagePending(round) => recent_message_context(&game, round),
+            GameActionsView::Pending(_) | GameActionsView::Waiting | GameActionsView::Terminal { .. } => Vec::new(),
+        };
+        to_toon(&GameActionsViewDto::from_view_with_messages(&actions, &recent))
     }
 
     #[tool(description = "Record a private thought in the seat journal; tokens are rejected")]
@@ -342,7 +373,19 @@ impl AgentKnightsMcpServer {
         } else {
             None
         };
-        to_toon(&UpdateBatchDto::from_batch(&batch, seat_state.as_ref()))
+        let recent = batch
+            .events
+            .iter()
+            .find_map(|event| match event {
+                UpdateEvent::MessagePriority(round) => Some(recent_message_context(&game, round)),
+                _ => None,
+            })
+            .unwrap_or_default();
+        to_toon(&UpdateBatchDto::from_batch_with_messages(
+            &batch,
+            seat_state.as_ref(),
+            &recent,
+        ))
     }
 
     #[tool(description = SUBMIT_GAME_ACTION_DESCRIPTION)]
