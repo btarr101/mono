@@ -89,6 +89,8 @@ impl EngineSession {
 
     pub fn stop(&self) { self.stop.store(true, Ordering::SeqCst); }
 
+    pub fn stop_flag(&self) -> Arc<AtomicBool> { self.stop.clone() }
+
     pub fn shutdown(mut self) {
         self.stop();
         if let Some(join) = self.join.take() {

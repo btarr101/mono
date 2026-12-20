@@ -1,0 +1,169 @@
+use std::sync::Arc;
+
+use agent_knights_core::{
+    CoreError, GameActionId, GameActionPayload, GameActionsView, GameMessage, GameMetadata, GameStateView, HistoryPage,
+    HistoryPageRequest, MessagePage, MessagePageRequest, MessageRoundView, SeatId, SeatToken, SubmissionOutcome, Token,
+    TokenRole, UpdateCursor, ViewerRole,
+};
+
+use crate::{
+    error::GameResult,
+    game::{Game, UpdateStream},
+};
+
+#[derive(Clone)]
+pub struct GameHandle {
+    pub game: Arc<Game>,
+}
+
+impl GameHandle {
+    pub fn new(game: Arc<Game>) -> Self { Self { game } }
+
+    pub fn game_id(&self) -> agent_knights_core::GameId { self.game.id }
+
+    pub fn metadata(&self) -> GameResult<GameMetadata> { Ok(self.game.metadata()) }
+
+    pub fn viewer(&self, token: Option<&Token>) -> GameResult<Viewer> {
+        match token {
+            None => Ok(Viewer::Public(PublicHandle { game: self.clone() })),
+            Some(token) => {
+                let claims = self.game.verify_token(token)?;
+                match claims.role {
+                    TokenRole::Seat => {
+                        let seat = claims.seat.ok_or(CoreError::InvalidToken)?;
+                        if !self.game.has_seat(seat) {
+                            return Err(CoreError::WrongTokenScope.into());
+                        }
+                        Ok(Viewer::Seat(SeatHandle {
+                            game: self.clone(),
+                            seat,
+                        }))
+                    }
+                    TokenRole::Spectator => Ok(Viewer::Spectator(SpectatorHandle { game: self.clone() })),
+                    TokenRole::Admin => Ok(Viewer::Admin(AdminHandle { game: self.clone() })),
+                }
+            }
+        }
+    }
+
+    pub fn seat(&self, token: &SeatToken) -> GameResult<SeatHandle> {
+        let seat = self.game.verify_seat_token(token)?;
+        Ok(SeatHandle {
+            game: self.clone(),
+            seat,
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct PublicHandle {
+    game: GameHandle,
+}
+
+impl PublicHandle {
+    pub fn state(&self) -> GameResult<GameStateView> { self.game.game.public_state_view() }
+
+    pub fn history(&self, page: HistoryPageRequest) -> GameResult<HistoryPage> {
+        self.game.game.history_page(ViewerRole::Public, None, &page)
+    }
+
+    pub fn messages(&self, page: MessagePageRequest) -> GameResult<MessagePage> { self.game.game.messages_page(&page) }
+}
+
+#[derive(Clone)]
+pub struct SeatHandle {
+    game: GameHandle,
+    seat: SeatId,
+}
+
+impl SeatHandle {
+    pub fn seat(&self) -> SeatId { self.seat }
+
+    pub fn state(&self) -> GameResult<GameStateView> { self.game.game.seat_state_view(self.seat) }
+
+    pub fn get_game_actions(&self) -> GameResult<GameActionsView> { self.game.game.get_game_actions(self.seat) }
+
+    pub fn subscribe_updates(&self, after: Option<UpdateCursor>) -> GameResult<UpdateStream> {
+        self.game.game.subscribe_updates(self.seat, after)
+    }
+
+    pub fn send_message(&self, text: String) -> GameResult<GameMessage> { self.game.game.send_message(self.seat, text) }
+
+    pub fn pass_message_priority(&self) -> GameResult<Option<MessageRoundView>> {
+        self.game.game.pass_message_priority(self.seat)
+    }
+
+    pub fn submit_game_action(&self, action_id: GameActionId, action: GameActionPayload) -> GameResult<SubmissionOutcome> {
+        self.game.game.submit_game_action(self.seat, action_id, action)
+    }
+}
+
+#[derive(Clone)]
+pub struct SpectatorHandle {
+    game: GameHandle,
+}
+
+impl SpectatorHandle {
+    pub fn state(&self) -> GameResult<GameStateView> { self.game.game.full_state_view() }
+}
+
+#[derive(Clone)]
+pub struct AdminHandle {
+    game: GameHandle,
+}
+
+impl AdminHandle {
+    pub fn state(&self) -> GameResult<GameStateView> { self.game.game.full_state_view() }
+}
+
+#[derive(Clone)]
+pub enum Viewer {
+    Public(PublicHandle),
+    Seat(SeatHandle),
+    Spectator(SpectatorHandle),
+    Admin(AdminHandle),
+}
+
+impl Viewer {
+    pub fn role(&self) -> ViewerRole {
+        match self {
+            Viewer::Public(_) => ViewerRole::Public,
+            Viewer::Seat(_) => ViewerRole::Seat,
+            Viewer::Spectator(_) => ViewerRole::Spectator,
+            Viewer::Admin(_) => ViewerRole::Admin,
+        }
+    }
+
+    fn viewer_seat(&self) -> Option<SeatId> {
+        match self {
+            Viewer::Public(_) => None,
+            Viewer::Seat(handle) => Some(handle.seat),
+            Viewer::Spectator(_) => None,
+            Viewer::Admin(_) => None,
+        }
+    }
+
+    fn game_handle(&self) -> &GameHandle {
+        match self {
+            Viewer::Public(handle) => &handle.game,
+            Viewer::Seat(handle) => &handle.game,
+            Viewer::Spectator(handle) => &handle.game,
+            Viewer::Admin(handle) => &handle.game,
+        }
+    }
+
+    pub fn state(&self) -> GameResult<GameStateView> {
+        match self {
+            Viewer::Public(handle) => handle.state(),
+            Viewer::Seat(handle) => handle.state(),
+            Viewer::Spectator(handle) => handle.state(),
+            Viewer::Admin(handle) => handle.state(),
+        }
+    }
+
+    pub fn history(&self, page: HistoryPageRequest) -> GameResult<HistoryPage> {
+        self.game_handle().game.history_page(self.role(), self.viewer_seat(), &page)
+    }
+
+    pub fn messages(&self, page: MessagePageRequest) -> GameResult<MessagePage> { self.game_handle().game.messages_page(&page) }
+}

@@ -20,6 +20,7 @@ Primary v1 target: a playable, controller-driven Commander game over local MCP s
 | P9        | Producer stages                                      | `agent-knights-producer`, stage crates                                         | P8         |
 | P10       | Renderer and backends                                | `agent-knights-renderer`, blender/ffmpeg crates                                | P9         |
 | P11       | Deferred hardening and hosted transport              | follow-ups                                                                     | P6+        |
+| P12       | Multi-node sticky single-owner deployment (deferred) | hosted adapter, shared store/index                                             | P5, P11    |
 
 ```mermaid
 graph TD
@@ -183,80 +184,80 @@ Goal: implement `GameService`, handles, engine lifecycle, game actions, messagin
 
 ### P3.1 Game runtime and lifecycle
 
-- [ ] Create a `Game` runtime object owned by an `Arc`: setup, metadata, status, engine handle, pending action slot, message state, update log, timeline reference.
-- [ ] Status transitions: running -> finished/aborted -> terminal; record winner/reason/error.
-- [ ] Spawn engine session on `create_game`; capture panics and propagate as terminal failure.
-- [ ] On finish: clear/close pending game action and active message round; emit `GameFinished` to all watchers.
-- [ ] Shutdown path for all live games on process exit.
+- [x] Create an Arc-owned `Game` runtime object: metadata, status, engine task, pending action slot, message state, update log, timeline reference.
+- [x] Status transitions: running -> finished/aborted -> terminal; record winner/reason/error.
+- [x] Spawn engine session on `create_game`; propagate engine failures as terminal aborted games.
+- [x] On finish: clear pending action, close active message round, emit `GameFinished` to all watchers.
+- [x] Shutdown path stops engines and clears pending/round state for live games.
 
 ### P3.2 `GameService` and lookups
 
-- [ ] `create_game(setup)`:
+- [x] `create_game(setup)`:
     - validate/resolve decks via `agent-knights-mtg`;
-    - create/start game, persist setup, issue seat/spectator/admin tokens;
-    - return `{ game: GameHandle, seat_tokens, spectator_token, admin_token }` plus public metadata.
-- [ ] `games(page)` returns paginated public metadata sorted newest-first with stable game-id tie-break.
-- [ ] `game(game_id)` returns a handle.
-- [ ] Include config defaults: `max_turns`, `message_timeout_ms` default 30000, signing TTLs.
+    - create/start game, persist setup when a store is configured, issue seat/spectator/admin tokens;
+    - return `{ game: GameHandle, metadata, seat_tokens, spectator_token, admin_token }`.
+- [x] `games(page)` returns paginated public metadata sorted newest-first with stable game-id tie-break.
+- [x] `game(game_id)` returns a handle or `GameNotFound`.
+- [x] Config defaults include `default_max_turns` and `default_message_timeout`; signing TTL comes from `TokenSigner` config.
 
 ### P3.3 Handles, privacy, and views
 
-- [ ] Implement cheap-clone handles: `GameHandle`, `Viewer` (`Public | Seat | Spectator | Admin`), `SeatHandle`, `SpectatorHandle`, `AdminHandle`.
-- [ ] `GameHandle::viewer(Option<&Token>)` verifies and resolves role handles; no public `authenticate` method.
-- [ ] `GameHandle::seat(&SeatToken)` rejects non-seat/wrong-game tokens.
-- [ ] `GameHandle::metadata()` returns public metadata only.
-- [ ] `Viewer::state()` role filtering:
-    - public: public zones/life/board, no hands/libraries;
+- [x] Implement cheap-clone handles: `GameHandle`, `Viewer` (`Public | Seat | Spectator | Admin`), `SeatHandle`, `SpectatorHandle`, `AdminHandle`, `PublicHandle`.
+- [x] `GameHandle::viewer(Option<&Token>)` verifies and resolves role handles; no public `authenticate` method.
+- [x] `GameHandle::seat(&SeatToken)` rejects non-seat/wrong-game tokens.
+- [x] `GameHandle::metadata()` returns public metadata only.
+- [x] `Viewer::state()` role filtering:
+    - public: public zones/life/board, no hands/libraries, face-down names redacted;
     - seat: own hand, scoped state, own pending action, no other hidden info;
     - spectator/admin: full unredacted state.
-- [ ] `Viewer::history(page)` reads the shared timeline with role filtering; includes allowed `ThoughtRecorded` entries.
-- [ ] `Viewer::messages(page)` returns the public board page and current message round view.
-- [ ] Tests: privacy matrix, cross-game token rejection, wrong-role handle rejection, metadata never leaks hidden state.
+- [x] `Viewer::history(page)` reads the shared timeline with role filtering; includes allowed `ThoughtRecorded` entries.
+- [x] `Viewer::messages(page)` returns the public board page and current message round view.
+- [x] Tests: privacy matrix, cross-game token rejection, wrong-role handle rejection, metadata never leaks hidden state.
 
 ### P3.4 Pending game actions
 
-- [ ] Map engine decision requests into `PendingGameAction`; assign unique `action_id`; set pending seat.
-- [ ] Emit `GameActionPending` only to the pending seat's update stream.
-- [ ] `SeatHandle::get_game_actions()` returns `Pending` / `Waiting` / terminal immediately.
-- [ ] `SeatHandle::submit_game_action(action_id, payload)`:
+- [x] Map engine decision requests into `PendingGameAction`; set pending seat.
+- [x] Emit `GameActionPending` only to the pending seat's update stream.
+- [x] `SeatHandle::get_game_actions()` returns `Pending` / `Waiting` / terminal immediately.
+- [x] `SeatHandle::submit_game_action(action_id, payload)`:
     - reject no pending action, stale `action_id`, another seat's pending action, wrong payload kind;
     - convert via mtg bridge, reply to engine, clear pending;
-    - persist committed action record;
+    - persist committed action record when a store is configured;
     - return `SubmissionOutcome`.
-- [ ] Tests: stale action id, cross-seat submission, payload kind mismatch, pass priority via action index, concurrent submit race resolves to one winner.
+- [x] Tests: stale action id, cross-seat submission, payload kind mismatch, pass priority via action index, duplicate submit rejection.
 
 ### P3.5 Message board and message priority rounds
 
-- [ ] Implement append-only per-game public message log with monotonic `message_id` and pagination (`after`/`limit`).
-- [ ] Implement message-round state machine independently from the engine:
+- [x] Implement append-only per-game public message log with monotonic `message_id` and pagination (`after`/`limit`).
+- [x] Implement message-round state machine independently from the engine:
     - idle board: any seat `send_message` appends and creates a round whose responder is the next seat after the sender;
     - only current responder may send or pass;
     - send resets consecutive-pass count and advances responder;
     - round closes after all seats pass consecutively since the last message;
-    - core-owned deadline `expires_at = now + message_timeout_ms`;
+    - core-owned deadline `expires_at = now + message_timeout`;
     - timeout auto-passes responder, emits `MessagePriorityExpired`, advances normally, and late calls return `MessagePriorityExpired`;
-    - non-responder send returns `NotYourMessagePriority` / round busy as appropriate;
+    - non-responder send returns `NotYourMessagePriority`;
     - game finish closes active round and rejects new sends with `GameFinished`.
-- [ ] Ensure message actions never touch engine state or pending game actions; a seat can hold a pending game action and message priority simultaneously.
-- [ ] Make deadline behavior testable deterministically (Tokio paused time or injected clock).
-- [ ] Tests: idle start, responder rotation, all-pass close, timeout auto-pass, late reply, non-responder rejection, simultaneous action + message prompt, finish closure.
+- [x] Message actions never touch engine state or pending game actions; a seat can hold a pending game action and message priority simultaneously.
+- [x] Deadline behavior tested deterministically with Tokio paused time.
+- [x] Tests: idle start, responder rotation, all-pass close, timeout auto-pass, late reply, non-responder rejection, simultaneous action + message prompt, finish closure.
 
 ### P3.6 Update stream and cursors
 
-- [ ] Implement per-game event sequencing and per-seat filtered update buffers/log.
-- [ ] `SeatHandle::subscribe_updates(after: Option<UpdateCursor>)`:
-    - cancellation-driven stream with no `timeout_ms` in core;
-    - `None` returns initial batch with current status/state plus current pending action/message priority for that seat, without replaying old chat;
+- [x] Implement per-game event sequencing and per-seat filtered update buffers/log.
+- [x] `SeatHandle::subscribe_updates(after: Option<UpdateCursor>)`:
+    - cancellation-driven stream with no `timeout_ms` in core (drop cancels);
+    - `None` returns initial batch with current pending action/message priority for that seat, without replaying old chat;
     - `Some(cursor)` replays only events after the cursor, filtered to that seat;
     - events: public `MessagePosted`, seat-only `MessagePriority`, `MessagePriorityExpired`, `MessageRoundClosed`, seat-only `GameActionPending`, `GameFinished`;
-    - no missed events between cursor creation and subscription (replay from stored event sequence).
-- [ ] Tests: cursor continuity, filtering per seat, bootstrap semantics, subscriber cancellation/drop, multiple concurrent seats.
+    - event sequencing prevents missed events between cursor creation and subscription.
+- [x] Tests: cursor continuity, filtering per seat, bootstrap semantics, stream drop, multiple concurrent seats.
 
 ### P3.7 History wiring
 
-- [ ] Map engine events to `HistoryEvent` with proper visibility and append to the shared timeline.
-- [ ] Ensure `Viewer::history` pages game events and `ThoughtRecorded` entries consistently.
-- [ ] Tests: public/seat/full history filtering, pagination, ordering.
+- [x] Map engine raw events to `HistoryEvent` with visibility (draws seat-scoped, other events public) and append to the shared timeline.
+- [x] Ensure `Viewer::history` pages game events and `ThoughtRecorded` entries consistently.
+- [x] Tests: public/seat/full history filtering, pagination, ordering.
 
 ## P4 — `agent-knights-thoughts`
 
@@ -445,11 +446,24 @@ Tracked follow-ups once v1 is playable:
 - [ ] `end_game` and admin operations over `AdminHandle` (end game, state edits, moderation, round clearing).
 - [ ] Admin token mint/revoke/denylist and signing key rotation.
 - [ ] `resume_game` / `get_resume_job` from persisted setup + action log; define replay semantics.
-- [ ] Hosted HTTPS/Streamable HTTP transport; SSE/WebSocket push bridging `UpdateStream`.
+- [ ] Hosted HTTPS/Streamable HTTP transport; SSE/WebSocket push bridging `UpdateStream`. See P12 for multi-node sticky single-owner routing.
 - [ ] Private messages/whispers, editing/deletion/moderation, rate limiting, attachments.
 - [ ] Message-round timeout tuning beyond per-game `message_timeout_ms`; optional message attachment to actions.
 - [ ] `validate_deck` convenience tool only if clients need preflight validation independent of `create_game`.
 - [ ] Diagnostics/observability tooling if needed.
+
+## P12 — Multi-node hosted deployment (deferred)
+
+Goal: scale a hosted deployment past one node without replicating live game state. Design is fixed in the PRD as **sticky single-owner routing**; implementation waits until the HTTPS adapter and shared store exist.
+
+- [ ] Prerequisite: shared/networked storage backend implementing game setup, action log, thoughts, history/timeline, and the game index traits (Postgres or equivalent); keep SQLite for local/single-host.
+- [ ] Add a shared game index (`game_id -> owner_node, status, public metadata`) and route `list_games`/`get_game` metadata from it.
+- [ ] Add ownership claim/lease with heartbeat and node draining; owner-only serving of live `Game`s; non-owner nodes return redirect/owner hint or proxy.
+- [ ] Route all game-scoped operations by `game_id` to the owner (state, history, messages, game actions, updates, thoughts); share the JWT signing secret across nodes.
+- [ ] Make `submit_game_action` and message posts idempotent per submitter/action for route retries and lease handoff.
+- [ ] Scope update cursors by owner generation/epoch; define suspended/interrupted status on lease loss; tie live-game recovery to `resume_game` replay on a new owner (no live migration).
+- [ ] Keep local stdio MCP single-process; multi-node applies only to the hosted HTTPS adapter.
+- [ ] Non-goals: live-state replication, distributed game loop/consensus, sharding one game across nodes.
 
 ## Implementation notes and decisions to normalize
 
