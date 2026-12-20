@@ -323,20 +323,21 @@ pub fn choices_targets(game: &GameState, ctx: &TargetsContext) -> GameActionChoi
 }
 
 pub fn auto_mana_payment_response(plan: &ironsmith::mana_payment::ManaPaymentPlan) -> ManaPaymentResponse {
+    if plan.payable {
+        // Confirm executes the whole proposed plan (including its activations).
+        // Activating steps one at a time can derail multi-source/color-choice payments.
+        return ManaPaymentResponse::Confirm {
+            plan_id: plan.id,
+            request_hash: plan.request_hash,
+        };
+    }
     if let Some(step) = plan.mana_ability_steps.first() {
         return ManaPaymentResponse::Activate {
             source: step.source,
             ability_index: step.ability_index,
         };
     }
-    if plan.payable {
-        ManaPaymentResponse::Confirm {
-            plan_id: plan.id,
-            request_hash: plan.request_hash,
-        }
-    } else {
-        ManaPaymentResponse::Cancel
-    }
+    ManaPaymentResponse::Cancel
 }
 
 pub fn is_unambiguous_mana_plan(plan: &ironsmith::mana_payment::ManaPaymentPlan) -> bool {
