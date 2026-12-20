@@ -400,6 +400,7 @@ impl From<&CommanderDamageView> for CommanderDamageViewDto {
 pub struct PublicPlayerStateDto {
     pub seat: usize,
     pub player_name: String,
+    pub eliminated: bool,
     pub life: i32,
     pub hand_size: usize,
     pub library_size: usize,
@@ -415,6 +416,7 @@ impl From<&PublicPlayerState> for PublicPlayerStateDto {
         Self {
             seat: seat_index(player.seat),
             player_name: player.player_name.clone(),
+            eliminated: player.eliminated,
             life: player.life,
             hand_size: player.hand_size,
             library_size: player.library_size,

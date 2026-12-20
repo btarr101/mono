@@ -68,11 +68,15 @@ export const SeatMat = ({
   const thoughtVisible = bubble?.visible === true
   const talkVisible = !thoughtVisible && talkBubble?.visible === true
   const hasBoard = grouped.nonLands.length > 0 || grouped.lands.length > 0
+  const handState: 'cards' | 'hidden' | 'empty' =
+    hand.length > 0 ? 'cards' : hidden === undefined && player.hand_size > 0 ? 'hidden' : 'empty'
+  const openCommandZone = () =>
+    onOpenZone(seat, 'command', player.command_zone, `${player.player_name} · Command zone`)
 
   return (
     <section
-      aria-label={`${player.player_name}'s board`}
-      className={`mat mat-${seat}${isActiveTurn ? ' active' : ''}`}
+      aria-label={`${player.player_name}'s board${player.eliminated ? ' (defeated)' : ''}`}
+      className={`mat mat-${seat}${isActiveTurn ? ' active' : ''}${player.eliminated ? ' eliminated' : ''}`}
       style={{ '--accent': seatColorVar(seat) } as CSSProperties}
     >
       <div className="mat-rail">
@@ -121,6 +125,7 @@ export const SeatMat = ({
             </Tooltip>
           )}
           <div className="mat-stats">
+            {player.eliminated && <span className="defeated-tag">Defeated</span>}
             {player.poison_counters > 0 && (
               <Tooltip
                 multiline
@@ -262,7 +267,7 @@ export const SeatMat = ({
               })}
             </div>
           )}
-          {hand.length > 0 && (
+          {handState === 'cards' && (
             <div
               className="hand"
               style={{ '--hand-fan': hand.length > 1 ? handSpread / 42 : 0 } as CSSProperties}
@@ -288,32 +293,35 @@ export const SeatMat = ({
               ))}
             </div>
           )}
-          {hidden === undefined && player.hand_size > 0 && (
+          {handState === 'hidden' && (
             <div className="hand">
               <span className="label">Hand</span>
               <span className="more">{player.hand_size} hidden</span>
+            </div>
+          )}
+          {handState === 'empty' && (
+            <div className="hand hand-empty">
+              <span className="label">Hand</span>
+              <span className="more">Empty</span>
             </div>
           )}
         </div>
       </div>
 
       <div className="mat-rail right">
-        {player.command_zone.map(card => (
-          <ZonePile
-            cards={[card]}
-            key={card.object_id}
-            kind="command"
-            tax={card.command_tax > 0 ? card.command_tax : undefined}
-            onOpen={() =>
-              onOpenZone(
-                seat,
-                'command',
-                player.command_zone,
-                `${player.player_name} · Command zone`,
-              )
-            }
-          />
-        ))}
+        {player.command_zone.length === 0 ? (
+          <ZonePile cards={player.command_zone} kind="command" onOpen={openCommandZone} />
+        ) : (
+          player.command_zone.map(card => (
+            <ZonePile
+              cards={[card]}
+              key={card.object_id}
+              kind="command"
+              tax={card.command_tax > 0 ? card.command_tax : undefined}
+              onOpen={openCommandZone}
+            />
+          ))
+        )}
       </div>
     </section>
   )

@@ -108,6 +108,7 @@ export interface CommanderDamageView {
 export interface PublicPlayerState {
   seat: number
   player_name: string
+  eliminated: boolean
   life: number
   hand_size: number
   library_size: number

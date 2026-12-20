@@ -60,6 +60,7 @@ fn snapshot_with_hands(seats: usize) -> EngineSnapshot {
                     public: agent_knights_core::PublicPlayerState {
                         seat,
                         player_name: format!("Player {}", index + 1),
+                        eliminated: false,
                         life: 40,
                         hand_size: 1,
                         library_size: 1,

@@ -77,6 +77,7 @@ pub struct CommanderDamageView {
 pub struct PublicPlayerState {
     pub seat: SeatId,
     pub player_name: String,
+    pub eliminated: bool,
     pub life: i32,
     pub hand_size: usize,
     pub library_size: usize,

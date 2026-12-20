@@ -116,39 +116,41 @@ export const GameTable = ({
           </div>
         )}
 
-        {stackTop ? (
-          <button
-            aria-label={`Stack — ${publicState.stack.length} items`}
-            className="stack-btn"
-            title={`Stack — ${publicState.stack.length} items`}
-            type="button"
-            onClick={onOpenStack}
-          >
-            {publicState.stack.slice(-3).map((item, index, visible) => (
-              <span
-                className={`stack-card ${
-                  index === visible.length - 1 ? 'front' : index === 0 ? 'back2' : 'back1'
-                }`}
-                key={item.object_id}
-              >
-                <CardArt name={item.name} />
+        <div className="shared-center">
+          {stackTop ? (
+            <button
+              aria-label={`Stack — ${publicState.stack.length} items`}
+              className="stack-btn"
+              title={`Stack — ${publicState.stack.length} items`}
+              type="button"
+              onClick={onOpenStack}
+            >
+              {publicState.stack.slice(-3).map((item, index, visible) => (
+                <span
+                  className={`stack-card ${
+                    index === visible.length - 1 ? 'front' : index === 0 ? 'back2' : 'back1'
+                  }`}
+                  key={item.object_id}
+                >
+                  <CardArt name={item.name} />
+                </span>
+              ))}
+              <span className="stack-count">{publicState.stack.length}</span>
+            </button>
+          ) : (
+            <div className="phase-dial">
+              <b>{phaseLabel(publicState.phase, publicState.step)}</b>
+              <span className="priority-ring">
+                <i />
+                {priorityName ? (
+                  <ProseText players={players} text={`Priority: ${priorityName}`} />
+                ) : (
+                  'No priority'
+                )}
               </span>
-            ))}
-            <span className="stack-count">{publicState.stack.length}</span>
-          </button>
-        ) : (
-          <div className="phase-dial">
-            <b>{phaseLabel(publicState.phase, publicState.step)}</b>
-            <span className="priority-ring">
-              <i />
-              {priorityName ? (
-                <ProseText players={players} text={`Priority: ${priorityName}`} />
-              ) : (
-                'No priority'
-              )}
-            </span>
-          </div>
-        )}
+            </div>
+          )}
+        </div>
 
         {combatSummary ? (
           <div className="zone combat">

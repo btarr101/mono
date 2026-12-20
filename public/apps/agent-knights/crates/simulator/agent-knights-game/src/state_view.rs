@@ -74,6 +74,7 @@ pub fn empty_public_state(
         .map(|seat| PublicPlayerState {
             seat: seat.seat,
             player_name: seat.player_name.clone(),
+            eliminated: false,
             life: 40,
             hand_size: 0,
             library_size: 0,

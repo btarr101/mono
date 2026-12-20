@@ -659,6 +659,12 @@ h2.section {
 .seat-chip.active .life {
   color: var(--text);
 }
+.seat-chip.eliminated img,
+.seat-chip.eliminated .nm,
+.seat-chip.eliminated .life {
+  opacity: 0.55;
+  filter: grayscale(0.8);
+}
 .seat-chip .extra {
   display: none;
 }
@@ -667,6 +673,30 @@ h2.section {
   color: var(--dim);
   font-size: 12px;
   margin: 6px 0 10px;
+}
+
+.zone-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 16px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--dim);
+  font-size: 12px;
+  text-align: center;
+}
+.zone-empty p {
+  margin: 0;
+}
+.zone-empty-mark {
+  width: 34px;
+  height: 48px;
+  border: 1px dashed var(--line);
+  border-radius: 4px;
+  background: var(--surface-2);
 }
 
 .empty-slot {
@@ -699,12 +729,18 @@ h2.section {
   gap: 8px;
 }
 
+.shared-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+}
+
 .stack-btn {
   position: relative;
   width: 34px;
   height: 42px;
   flex: none;
-  align-self: center;
 }
 .stack-btn .stack-card {
   position: absolute;
@@ -974,6 +1010,18 @@ h2.section {
   border-top-color: transparent;
   border-radius: 10px;
 }
+.mat.eliminated {
+  border-top-color: var(--dim);
+}
+.mat.eliminated .board,
+.mat.eliminated .hand,
+.mat.eliminated .mat-rail,
+.mat.eliminated .mat-head .avatar-btn,
+.mat.eliminated .mat-head .nm,
+.mat.eliminated .mat-head .life {
+  opacity: 0.5;
+  filter: grayscale(0.8);
+}
 
 .mat-main {
   position: relative;
@@ -1019,9 +1067,9 @@ h2.section {
   grid-auto-columns: max-content;
   justify-content: start;
   align-content: start;
-  gap: 14px 12px;
-  padding-top: 2px;
-  padding-right: 8px;
+  gap: 18px 16px;
+  padding-top: 4px;
+  padding-right: 12px;
   min-height: 0;
 }
 .mat-rail.right {
@@ -1029,8 +1077,7 @@ h2.section {
   flex-direction: column;
   align-items: flex-end;
   justify-content: flex-start;
-  padding-right: 0;
-  padding-left: 8px;
+  padding: 4px 2px 0 12px;
 }
 .mat-rail .pile {
   width: var(--tile-w);
@@ -1109,6 +1156,19 @@ h2.section {
   border-radius: 50%;
   display: inline-block;
 }
+.defeated-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
 
 .pile {
   position: relative;
@@ -1140,6 +1200,26 @@ h2.section {
     4px 4px 0 1px var(--line),
     8px 8px 0 0 var(--surface-2),
     8px 8px 0 1px var(--line);
+}
+.pile .empty-mark {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--line);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--dim);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.pile.empty:hover .empty-mark,
+.pile.empty:focus-visible .empty-mark {
+  border-color: var(--accent);
+  color: var(--muted);
+  outline: none;
 }
 .pile .cnt {
   position: absolute;
@@ -1193,7 +1273,7 @@ h2.section {
 }
 .pile .zlab {
   position: absolute;
-  top: calc(100% + 3px);
+  top: calc(100% + 4px);
   left: 50%;
   transform: translateX(-50%);
   font-size: 9.5px;
@@ -1281,6 +1361,19 @@ h2.section {
 }
 .hand .mini + .mini {
   margin-left: var(--tile-overlap);
+}
+.hand-empty {
+  align-items: center;
+}
+.hand-empty .more {
+  border: 1px dashed var(--line);
+  border-radius: 999px;
+  padding: 1px 8px;
+  color: var(--dim);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 /* ---------- cards ---------- */
@@ -2587,6 +2680,12 @@ details pre {
   .seat-card.active .life {
     color: var(--accent);
   }
+  .seat-card.eliminated img,
+  .seat-card.eliminated .who,
+  .seat-card.eliminated .life {
+    opacity: 0.55;
+    filter: grayscale(0.8);
+  }
   .seat-turn-timer {
     font-size: 10px;
     font-weight: 700;
@@ -2638,7 +2737,7 @@ details pre {
     border-radius: 10px;
     padding: 4px 12px;
   }
-  .stack-btn {
+  .shared-center {
     grid-area: stack;
     justify-self: center;
   }
@@ -2693,7 +2792,7 @@ details pre {
   }
   .mat-rail {
     align-content: start;
-    gap: 14px 12px;
+    gap: 18px 16px;
     padding-bottom: 0;
   }
   .mat-rail.right {

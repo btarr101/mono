@@ -30,7 +30,7 @@ export const SeatRail = ({
       return (
         <button
           aria-label={`${player.player_name}'s thoughts`}
-          className={`seat-card ${player.seat === activeSeat ? 'active' : ''}`}
+          className={`seat-card ${player.seat === activeSeat ? 'active' : ''}${player.eliminated ? ' eliminated' : ''}`}
           key={player.seat}
           style={{ '--accent': `var(--seat-${player.seat % 4})` } as CSSProperties}
           title={`View ${player.player_name}'s thoughts`}
@@ -46,6 +46,7 @@ export const SeatRail = ({
             </span>
           </div>
           <div className="seat-meta">
+            {player.eliminated && <span className="defeated-tag">Defeated</span>}
             <span className="life">{player.life}</span>
             {player.seat === activeSeat && turnStartedAt !== null && (
               <TurnTimer className="seat-turn-timer" startedAt={turnStartedAt} />

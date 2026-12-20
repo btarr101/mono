@@ -1,17 +1,17 @@
 use std::collections::BTreeMap;
 
 use agent_knights_core::{
-    AttachmentTargetView, CommanderDamageView, GameObjectId, GameObjectView, PublicPlayerState, SeatId, ZoneKind, turn_position,
+    turn_position, AttachmentTargetView, CommanderDamageView, GameObjectId, GameObjectView, PublicPlayerState, SeatId, ZoneKind,
 };
 use ironsmith::{
-    Ability, AbilityKind, ObjectId, PlayerId, StackEntry,
     game_state::{GameState, Target},
     mana::ManaSymbol,
     object::AttachmentTarget,
     runtime_display,
     snapshot::ObjectSnapshot,
-    triggers::{TriggerIdentity, compute_trigger_identity},
+    triggers::{compute_trigger_identity, TriggerIdentity},
     zone::Zone,
+    Ability, AbilityKind, ObjectId, PlayerId, StackEntry,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -264,6 +264,7 @@ fn public_player_state(game: &GameState, player: &ironsmith::player::Player) -> 
     PublicPlayerState {
         seat,
         player_name: player.name.clone(),
+        eliminated: player.has_lost || player.has_left_game,
         life: player.life,
         hand_size: player.hand.len(),
         library_size: player.library.len(),
@@ -433,7 +434,11 @@ fn format_mana_pips(pips: &[Vec<ManaSymbol>]) -> String {
             parts.push(format!("({alts})"));
         }
     }
-    if parts.is_empty() { "0".to_owned() } else { parts.join("") }
+    if parts.is_empty() {
+        "0".to_owned()
+    } else {
+        parts.join("")
+    }
 }
 
 fn format_symbol(symbol: &ManaSymbol) -> String {
@@ -535,6 +540,16 @@ mod tests {
                 seat: SeatId::from_index(0)
             })
         );
+    }
+
+    #[test]
+    fn snapshot_marks_eliminated_players() {
+        let mut game = GameState::new(vec!["Alice".to_owned(), "Bob".to_owned()], 40);
+        game.mark_player_lost(PlayerId(1)).expect("mark Bob lost");
+
+        let snapshot = snapshot(&game);
+        assert!(!snapshot.players[0].public.eliminated);
+        assert!(snapshot.players[1].public.eliminated);
     }
 
     #[test]
