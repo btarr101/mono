@@ -127,6 +127,7 @@ dependencies = [
  "agent-knights-story",
  "agent-knights-timeline-compiler",
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "reqwest",
  "serde",
@@ -155,6 +156,7 @@ dependencies = [
  "agent-knights-blender",
  "agent-knights-ffmpeg",
  "anyhow",
+ "base64 0.22.1",
  "serde_json",
 ]
 

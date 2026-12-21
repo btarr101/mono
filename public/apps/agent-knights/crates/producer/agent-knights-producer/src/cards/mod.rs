@@ -25,6 +25,8 @@ const SCRYFALL_REQUEST_GAP: Duration = Duration::from_millis(180);
 
 /// Known Universes Beyond / crossover set codes so the offline heuristic can
 /// avoid marking those printings as in-universe.
+const NON_PLAYABLE_LAYOUTS: &[&str] = &["token", "art_series", "emblem", "planar", "scheme", "vanguard"];
+
 const UNIVERSES_BEYOND_SETS: &[&str] = &[
     "40k", "ltr", "ltc", "who", "pip", "acr", "fin", "fic", "fca", "fdc", "tmt", "tmc", "tla", "tle", "trc", "msc", "hoc",
 ];
@@ -156,18 +158,21 @@ impl Candidate {
 
 /// Resolve unique canon card/commander names into actual Magic card art
 /// references, preferring in-universe printings when available.
-pub fn resolve_card_references(canon: &CanonLedger, options: &CardReferenceOptions) -> Vec<CardArtReference> {
+pub fn resolve_card_references(canon: &CanonLedger, options: &CardReferenceOptions) -> Result<Vec<CardArtReference>> {
     let wanted = collect_wanted_names(canon);
     if wanted.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let local = match options.cards_json.as_deref() {
-        Some(path) => load_local_candidates(path, &wanted).unwrap_or_default(),
+        Some(path) => {
+            load_local_candidates(path, &wanted).with_context(|| format!("load local card catalog {}", path.display()))?
+        }
         None => BTreeMap::new(),
     };
 
     let mut resolved = Vec::new();
+    let mut online_attempted = false;
     if options.fetch_in_universe {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok();
         let client = reqwest::Client::builder()
@@ -176,6 +181,7 @@ pub fn resolve_card_references(canon: &CanonLedger, options: &CardReferenceOptio
             .build()
             .ok();
         if let (Some(runtime), Some(client)) = (runtime, client) {
+            online_attempted = true;
             resolved = runtime.block_on(async {
                 let mut out = Vec::new();
                 for (normalized, display_name) in &wanted {
@@ -195,16 +201,17 @@ pub fn resolve_card_references(canon: &CanonLedger, options: &CardReferenceOptio
                 }
                 out
             });
-            return resolved;
         }
     }
 
-    for (normalized, display_name) in &wanted {
-        if let Some(candidates) = local.get(normalized)
-            && let Some(mut candidate) = best_candidate(candidates.clone())
-        {
-            candidate.name = display_name.clone();
-            resolved.push(candidate.into_reference());
+    if !online_attempted {
+        for (normalized, display_name) in &wanted {
+            if let Some(candidates) = local.get(normalized)
+                && let Some(mut candidate) = best_candidate(candidates.clone())
+            {
+                candidate.name = display_name.clone();
+                resolved.push(candidate.into_reference());
+            }
         }
     }
     resolved.sort_by(|a, b| {
@@ -213,7 +220,7 @@ pub fn resolve_card_references(canon: &CanonLedger, options: &CardReferenceOptio
             .cmp(&b.name.to_lowercase())
             .then_with(|| a.name.cmp(&b.name))
     });
-    resolved
+    Ok(resolved)
 }
 
 fn collect_wanted_names(canon: &CanonLedger) -> BTreeMap<String, String> {
@@ -332,10 +339,11 @@ fn candidate_score(candidate: &Candidate) -> i32 {
     if candidate.in_universe {
         score += 80;
     }
-    if matches!(
-        candidate.layout.as_deref(),
-        Some("token" | "art_series" | "emblem" | "planar" | "scheme" | "vanguard")
-    ) {
+    if candidate
+        .layout
+        .as_deref()
+        .is_some_and(|layout| NON_PLAYABLE_LAYOUTS.contains(&layout))
+    {
         score -= 200;
     }
     if SPECIAL_SET_TYPES.contains(&candidate.set_type.as_str()) {
@@ -378,11 +386,16 @@ async fn resolve_online_or_local(
             local
                 .get(normalized)
                 .and_then(|candidates| candidates.iter().find_map(|candidate| candidate.oracle_id.clone()))
-        })?;
+        });
+    let (in_universe_query, all_query) = match oracle_id {
+        Some(oracle_id) => (format!("oracleid:{oracle_id} -is:ub"), format!("oracleid:{oracle_id}")),
+        None => {
+            let escaped_name = display_name.replace('"', "\\\"");
+            (format!("!\"{escaped_name}\" -is:ub"), format!("!\"{escaped_name}\""))
+        }
+    };
 
-    let in_universe_url =
-        format!("https://api.scryfall.com/cards/search?order=released&q=oracleid%3A{oracle_id}%20-is%3Aub&unique=prints");
-    let in_universe = fetch_printings(client, &in_universe_url, Some(true)).await;
+    let in_universe = fetch_printings(client, &in_universe_query).await;
     tokio::time::sleep(SCRYFALL_REQUEST_GAP).await;
     if let Some(mut candidate) = best_candidate(
         in_universe
@@ -394,8 +407,7 @@ async fn resolve_online_or_local(
         return Some(candidate);
     }
 
-    let all_url = format!("https://api.scryfall.com/cards/search?order=released&q=oracleid%3A{oracle_id}&unique=prints");
-    let all = fetch_printings(client, &all_url, None).await;
+    let all = fetch_printings(client, &all_query).await;
     tokio::time::sleep(SCRYFALL_REQUEST_GAP).await;
     best_candidate(
         all.iter()
@@ -404,10 +416,17 @@ async fn resolve_online_or_local(
     )
 }
 
-async fn fetch_printings(client: &reqwest::Client, url: &str, _in_universe_override: Option<bool>) -> Vec<RawCard> {
+async fn fetch_printings(client: &reqwest::Client, query: &str) -> Vec<RawCard> {
+    let Ok(mut url) = reqwest::Url::parse("https://api.scryfall.com/cards/search") else {
+        return Vec::new();
+    };
+    url.query_pairs_mut()
+        .append_pair("order", "released")
+        .append_pair("q", query)
+        .append_pair("unique", "prints");
     for attempt in 0..3 {
         let response = match client
-            .get(url)
+            .get(url.clone())
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
@@ -554,13 +573,30 @@ mod tests {
                 cards_json: Some(path.clone()),
                 fetch_in_universe: false,
             },
-        );
+        )
+        .unwrap();
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(refs.len(), 1);
         assert_eq!(refs[0].name, "Blasphemous Act");
         assert_eq!(refs[0].set, "eoc");
         assert!(refs[0].in_universe);
         assert_eq!(refs[0].artist.as_deref(), Some("Daarken"));
+    }
+
+    #[test]
+    fn missing_local_catalog_is_an_error_not_zero_refs() {
+        let result = resolve_card_references(
+            &canonical_name_fixture(),
+            &CardReferenceOptions {
+                cards_json: Some(PathBuf::from("definitely-not-a-catalog.json")),
+                fetch_in_universe: false,
+            },
+        );
+        let error = match result {
+            Ok(refs) => panic!("expected error, got {} refs", refs.len()),
+            Err(error) => error,
+        };
+        assert!(format!("{error:#}").contains("load local card catalog"), "{error:#}");
     }
 
     #[test]

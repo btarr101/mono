@@ -14,43 +14,46 @@ target game rather than final crate boundaries:
 - Implement stages 0–5 as modules inside `agent-knights-producer`
   (`canon`, `story`, `storyboard`, `art`, `qa`); split into stage crates later
   if the route proves out.
-- No external LLM/image API is required for the POC. Use a deterministic,
-  rule-based treatment/script fallback that consumes only `CanonLedger`, plus a
-  `TextModel` port for later model adapters and a fixture model in tests. The
-  POC must reject deliberately conflated/invalid fixture output.
-- Render a zero-cost preview fallback: illustrated vector SVG panels (dynamic
-  slanted frames, stylized per-seat characters, speed lines/halftone, actual
-  Magic card art references when available) + expressive animated lettering.
-  SVG is the dry-run/mock path; real production needs model-generated
-  reference images and panel plates (see below).
+- Story/treatment/script stay deterministic for the POC: a rule-based
+  treatment/script fallback that consumes only `CanonLedger`, plus a `TextModel`
+  port for later model adapters and a fixture model in tests. The POC must
+  reject deliberately conflated/invalid fixture output.
+- Image generation calls an external image model provider by default, starting
+  with **Google Gemini** (`gemini-3.1-flash-image`, Nano Banana 2) through the
+  REST endpoint directly (`backends::google_image`). The provider needs
+  `GOOGLE_GEMINI_API_KEY` from the environment or a `.env` file (explicit
+  `--env-file` wins, then env, then repo-root `.env`). The deterministic
+  illustrated vector SVG preview remains available with `--image-provider mock`
+  for zero-cost dry runs/offline tests.
 - Card art references resolve against the Scryfall oracle catalog and online
   printing data, preferring in-universe printings (`-is:ub`, non-UB, non-Secret
   Lair) with local-catalog fallback. Store set/collector/artist/image URIs in
   `ArtBible.card_references` and reference images in `PanelPrompt.references`.
-- Reference-conditioned model path (capable image model required):
-    1. **Reference images:** generate style sheet + per-character reference
-       sheets from `ArtBible` (using actual in-universe card art for commanders
-       and key cards), store as `ArtReferenceSet` (`ReferenceImage` entries).
-    2. **Panel plates:** generate each textless panel image with the image model
-       conditioned on the panel prompt + relevant character reference sheets +
-       exact in-universe Magic card art references; store `PanelImages` with
-       prompt hashes/seeds/reference IDs and cache per panel.
+- Reference-conditioned model path (implemented in `artgen` + `backends`):
+    1. **Reference images:** generate a style sheet + per-character reference
+       sheets from `ArtBible` (conditioned on actual in-universe card art for
+       commanders/key cards), store as `ArtReferenceSet` (`ReferenceImage`
+       entries, with copied card art as `ReferenceKind::Card`).
+    2. **Panel plates:** generate each textless panel image conditioned on the
+       panel prompt + style sheet + relevant character sheets + exact in-universe
+       card art; store `PanelImages` with prompt hashes/seeds/reference IDs and
+       cache by prompt hash per panel/reference.
     3. **Compose:** deterministic lettering/balloons/SFX over the generated panel
-       plates (never ask the image model to draw dialogue text).
-       The POC currently ships the deterministic illustrated-SVG fallback because no
-       image-model credentials/backend are configured in this environment; the
-       artifact types (`ArtReferenceSet`, `PanelImages`) and prompt/reference fields
-       are in place, while the provider-specific reference-sheet + panel backend is
-       the next step once a capable model is chosen.
+       plates in `renderer::render_preview_with_plates` (plates embedded as
+       base64 data URIs; the image model is never asked to draw dialogue text).
 - CLI driver: `agent-knights-producer manga --archive <dir> --out <dir>` with
   Table Cut default and `--directors-cut` opt-in; `--cards <path>` / online
   Scryfall in-universe card refs (disable with `--offline-card-refs`); stop
-  after script by default, with flags for storyboard/art/SVG preview. Generated
-  manga output is an ignored build artifact (not committed).
+  after script by default, with flags for storyboard/art (`--generate-art`,
+  `--image-provider google|mock`, `--image-model`, `--force-art`, `--env-file`)
+  and composed preview. The default image provider is Google; `--image-provider
+mock` renders the deterministic vector preview with no image API calls.
+  Generated manga output is an ignored build artifact (not committed).
 - First acceptance target: run the POC on
   `docs/history/game-warlord-broker-sentinel-instigator/` and produce the
-  canon, treatment, script, storyboard, art/prompt manifest, illustrated SVG
-  preview, and QA report; regenerate locally on demand.
+  canon, treatment, script, storyboard, art/prompt manifest, generated reference
+  sheets + panel plates, composed preview, and QA report; regenerate locally on
+  demand.
 
 If the POC validates, the next pass extracts the modules into the stage crates
 and plugs in real text/image backends.
@@ -848,19 +851,19 @@ implementation can start unless you want a different call.
 1. **Manga format:** recommend **16-page black-and-white screentone one-shot,
    right-to-left, PDF + CBZ**, with configurable page count/format. Chapters
    can come later.
-2. **Image backend:** recommend starting with `MockBackend` + `ManualBackend`
-   (text/SVG previews and artist/external-tool plates) so canon/script/storyboard
-   quality is proven before image spend. Add an API/local image backend behind
-   the same trait once the prompt manifest looks right. Default visual identity:
-   original stylized cards/characters referencing catalog metadata, not
-   unmodified official card art.
+2. **Image backend:** owner decision (2026-12-20): call an external image
+   provider by default, starting with **Google Gemini**
+   (`gemini-3.1-flash-image`, Nano Banana 2) via `GOOGLE_GEMINI_API_KEY` from
+   env or `.env`. `--image-provider mock` keeps the deterministic vector
+   preview/compose path for offline/dry runs. The POC passes actual in-universe
+   Magic card art as conditioning references and copies it into the artifact
+   directory (`ReferenceKind::Card`) — treat that as POC-only and get
+   licensing/ownership sorted (or swap to original stylized art) before
+   production distribution.
 3. **Private channel:** recommend producing **both cuts**: public-only Table Cut
    as the default, and an opt-in Director's Cut using seat thoughts + hidden
    draws for inner monologue and exact reported details. Never merge the
-   channels silently. 7. **Image model/provider:** the reference-sheet + reference-conditioned panel
-   stages need a chosen capable image model/API (e.g. OpenAI `gpt-image-1`,
-   Gemini image, local ComfyUI/Stable Diffusion) and credentials. The backend is
-   provider-agnostic; tell us which provider/key to wire.
+   channels silently.
 4. **Approval gates:** recommend hard gates after `canon.md`,
    `treatment.md`, and `script.md`; image generation only runs after script
    approval (or `--yes` for unattended runs).

@@ -14,6 +14,7 @@ agent-knights-story = { path = "../stages/agent-knights-story" }
 agent-knights-director = { path = "../stages/agent-knights-director" }
 agent-knights-timeline-compiler = { path = "../stages/agent-knights-timeline-compiler" }
 anyhow = { workspace = true }
+base64 = { workspace = true }
 chrono = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }

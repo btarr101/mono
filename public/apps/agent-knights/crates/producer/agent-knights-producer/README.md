@@ -12,13 +12,15 @@ Orchestrates recording-only production stages. The POC branch keeps the manga ro
 
 ## Modules (POC manga route)
 
-- `canon` — deterministic ingest of a recorded legacy game archive into a `CanonLedger`: Table Cut by default, `directors_cut` opt-in adds private thoughts and hidden-draw facts with `private_commentary` channel attribution.
-- `story` — deterministic rule-based treatment and manga script builders over the canon ledger, behind the `TextModel` port (`DeterministicTextModel` default, `FixtureTextModel` for tests).
-- `storyboard` — deterministic panel-to-page packing and frame layout.
-- `cards` — resolves actual Magic card art references for canon cards from the local Scryfall oracle catalog, preferring in-universe printings via online Scryfall `-is:ub` queries with local fallback (`CardArtReference` in `ArtBible`).
-- `art` — art bible and per-panel prompt compilation (visual-only prompts; no dialogue or lettering text; actual card art reference metadata/URIs included).
-- `qa` — continuity, privacy, grounding, storyboard, and prompt checks producing a `QaReport`.
-- `pipeline` — `run_manga_stages` composes canon → treatment → script → optional storyboard/art → QA; `write_stage_artifacts` writes pretty JSON + markdown into the run directory.
+- `canon/` — deterministic ingest of a recorded legacy game archive into a `CanonLedger`: Table Cut by default, `directors_cut` opt-in adds private thoughts and hidden-draw facts with `private_commentary` channel attribution.
+- `story/` — deterministic rule-based treatment and manga script builders over the canon ledger, behind the `TextModel` port (`DeterministicTextModel` default, `FixtureTextModel` for tests).
+- `storyboard/` — deterministic panel-to-page packing and frame layout.
+- `cards/` — resolves actual Magic card art references for canon cards from the local Scryfall oracle catalog, preferring in-universe printings via online Scryfall `-is:ub` queries with local or name-based fallback (`CardArtReference` in `ArtBible`). Missing/malformed catalogs are errors rather than silent zero-ref runs.
+- `art/` — art bible and per-panel prompt compilation (visual-only prompts; no dialogue or lettering text; typed `PanelReference`s with actual card art metadata/URIs).
+- `artgen/` — model-backed reference sheets and textless panel plates: `prompts.rs` composes visual-only prompts, `cache.rs` handles prompt-hash manifests, `parallel.rs` runs order-preserving concurrent requests. Card art is copied into the artifact directory as `ReferenceKind::Card` references. Writes `art-references.json`, `panel-images.json`, and `art/{references,panels}/` itself before returning.
+- `qa/` — continuity, privacy, grounding, storyboard, and prompt checks producing a `QaReport`.
+- `pipeline/` — `run_manga_stages` composes canon → treatment → script → optional storyboard/art → QA; `generate_model_art_stage` runs the Google image stage over built prompts; `write_stage_artifacts` writes pretty JSON + markdown into the run directory.
+- `backends/` — the only network/provider adapters. `backends::google_image` calls the Google Generative Language `generateContent` REST endpoint directly (default model `gemini-3.1-flash-image`) with `GOOGLE_GEMINI_API_KEY` from an explicit `--env-file`, the environment, or the enclosing repo-root `.env`; the key is sent in the `x-goog-api-key` header.
 
 `run_manga_stages` and `write_stage_artifacts` do not fail on QA failure: the report rides along in `MangaStageOutput::qa` so artifacts remain inspectable, and the CLI decides the exit status.
 
@@ -31,12 +33,15 @@ Orchestrates recording-only production stages. The POC branch keeps the manga ro
 - `script.json`, `script.md`
 - `storyboard.json` (when storyboard is built)
 - `art-bible.json` (includes `card_references`), `prompts.json` (when art is built)
+- `art-references.json` — style/character generated reference sheets plus copied in-universe card art (`ReferenceKind::Card`)
+- `panel-images.json` — per-panel plate paths, prompt hashes, seeds, reference IDs, model, backend
+- `art/references/`, `art/panels/` — generated/saved image files (JPEG/PNG)
 - `qa-report.json`
 - `run.json` (cut, page budget, flags, beats/selected-beats/panels/pages counts, QA pass flag)
 
 ## Status
 
-POC manga pipeline implemented and fixture-tested against `docs/history/game-warlord-broker-sentinel-instigator/`. See `docs/history/manga-production-pipeline.md` for the POC scope and the planned crate split.
+POC manga pipeline implemented and fixture-tested against `docs/history/game-warlord-broker-sentinel-instigator/`. Image generation defaults to Google `gemini-3.1-flash-image` and requires `GOOGLE_GEMINI_API_KEY`; `--image-provider mock` keeps the deterministic vector preview. See `docs/history/manga-production-pipeline.md` for the POC scope and the planned crate split.
 
 ## Tests
 

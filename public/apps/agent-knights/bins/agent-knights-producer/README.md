@@ -12,6 +12,8 @@ cargo run -p agent-knights-producer-cli -- manga \
   --out /tmp/ak-manga-poc
 ```
 
+Image generation is on by default using the Google provider. Provide `GOOGLE_GEMINI_API_KEY` in the environment, in a `.env` file at the repo root (searched upward from cwd to the git root), or via `--env-file`. Set `--image-provider mock` for the deterministic vector preview with no API calls.
+
 ### `manga` flags
 
 - `--archive <dir>` — recorded game archive directory.
@@ -20,9 +22,14 @@ cargo run -p agent-knights-producer-cli -- manga \
 - `--page-budget <n>` — target page budget for the treatment (default `16`).
 - `--storyboard` — build the storyboard page plan.
 - `--art` — build the art bible and per-panel prompts (implies `--storyboard`).
-- `--preview` — render the deterministic SVG/HTML comic preview into `<out>/preview` (implies `--storyboard` and `--art`).
-- `--all` — run every stage and render the preview (implies `--storyboard`, `--art`, `--preview`).
-- `--cards <path>` — local Scryfall oracle card catalog for actual Magic card art references (default `data/cards.json`).
+- `--generate-art` — generate reference sheets and panel plates with the image provider without rendering a preview (implies `--storyboard` and `--art`).
+- `--preview` — render the composed SVG/HTML preview (implies `--storyboard`, `--art`; with the default Google provider it also generates art/cache hits first).
+- `--all` — run every stage, generate art, and render the preview (implies `--storyboard`, `--art`, `--generate-art`, `--preview`).
+- `--image-provider <google|mock>` — image backend (default `google`; `mock` uses the deterministic vector preview and makes no image API calls).
+- `--image-model <id>` — Google image model id (default `gemini-3.1-flash-image`, i.e. Nano Banana 2).
+- `--force-art` — regenerate reference sheets/panels even when cached images match prompt hashes.
+- `--env-file <path>` — explicit `.env` file containing `GOOGLE_GEMINI_API_KEY` (wins over environment/repo `.env`).
+- `--cards <path>` — local Scryfall oracle card catalog for actual Magic card art references (default: `data/cards.json` from cwd, else the app root; missing catalogs are errors).
 - `--offline-card-refs` — skip online Scryfall printing lookup; use the local catalog only instead of preferring in-universe printings.
 
 By default (no stage flags) the CLI stops after the script: it runs canon, treatment, script, and QA, writes those artifacts, and exits.
@@ -36,9 +43,11 @@ Stage artifacts are written into `--out`:
 - `script.json`, `script.md`
 - `storyboard.json` (with `--storyboard`, `--art`, `--preview`, or `--all`)
 - `art-bible.json`, `prompts.json` (with `--art`, `--preview`, or `--all`)
+- `art-references.json`, `panel-images.json` and `art/references/`, `art/panels/` (with Google art generation)
+- `preview/pages/page-NN.svg`, `preview/index.html`, `preview/render-manifest.json` (with `--preview`/`--all` or Google `--generate-art --preview`; note `--all` includes preview)
 - `qa-report.json`, `run.json`
 
-With `--preview`/`--all`, the renderer adds `preview/pages/page-NN.svg`, `preview/index.html`, and `preview/render-manifest.json`. The preview uses dynamic multi-panel pages, illustrated vector characters/effects, actual in-universe Magic card art when available (online card image URLs), and expressive/animated lettering. Output is an ignored build artifact under `docs/history/game-*/manga-poc/` when generated there; do not commit it.
+With the Google provider, preview pages embed model-generated panel plates as base64 data URIs inside each clipped panel frame, then overlay borders, balloons, narration, and SFX; pages grow with the plate image size. With `--image-provider mock`, preview pages use the illustrated vector fallback (including remote card image URLs). Output is an ignored build artifact under `docs/history/game-*/manga-poc/` when generated there; do not commit it.
 
 Artifacts are always written before the QA verdict is enforced. If QA fails, the CLI prints the failed check ids/messages to stderr and exits nonzero.
 

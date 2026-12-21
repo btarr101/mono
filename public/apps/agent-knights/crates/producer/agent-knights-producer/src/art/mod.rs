@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use agent_knights_artifacts::{
-    ArtBible, CanonLedger, CardArtReference, CharacterBible, MangaPanel, MangaScript, PanelPrompt, PanelPrompts, SCHEMA_VERSION,
-    SeatInfo, Storyboard, StoryboardFrame,
+    ArtBible, CanonLedger, CardArtReference, CharacterBible, MangaPanel, MangaScript, PanelPrompt, PanelPrompts, PanelReference,
+    SCHEMA_VERSION, SeatInfo, Storyboard, StoryboardFrame,
 };
 use sha2::{Digest, Sha256};
 
@@ -268,14 +268,14 @@ fn normalize_card_name(name: &str) -> String {
         .to_lowercase()
 }
 
-fn build_references(canon: &CanonLedger, panel: &MangaPanel, art_bible: &ArtBible) -> Vec<String> {
+fn build_references(canon: &CanonLedger, panel: &MangaPanel, art_bible: &ArtBible) -> Vec<PanelReference> {
     let mut references = Vec::new();
     for depiction in &panel.cards_depicted {
         let card = depiction.card.trim();
         if card.is_empty() {
             continue;
         }
-        for reference in card_reference_strings(art_bible, card) {
+        for reference in card_references(art_bible, card) {
             if !references.contains(&reference) {
                 references.push(reference);
             }
@@ -288,7 +288,10 @@ fn build_references(canon: &CanonLedger, panel: &MangaPanel, art_bible: &ArtBibl
             .find(|seat| seat.seat == character.seat)
             .map(|seat| seat.player_name.as_str())
             .unwrap_or("");
-        let reference = format!("seat:{}:{player_name}", character.seat);
+        let reference = PanelReference::Seat {
+            seat: character.seat,
+            player_name: player_name.to_owned(),
+        };
         if !references.contains(&reference) {
             references.push(reference);
         }
@@ -296,20 +299,19 @@ fn build_references(canon: &CanonLedger, panel: &MangaPanel, art_bible: &ArtBibl
     references
 }
 
-fn card_reference_strings(art_bible: &ArtBible, card: &str) -> Vec<String> {
-    let mut out = vec![format!("card:{card}")];
+fn card_references(art_bible: &ArtBible, card: &str) -> Vec<PanelReference> {
+    let mut out = vec![PanelReference::Card { card: card.to_owned() }];
     if let Some(reference) = card_reference_for(art_bible, card) {
-        out.push(format!(
-            "card_ref:{}:{}:{}",
-            reference.set,
-            reference.collector_number.as_deref().unwrap_or("?"),
-            reference.in_universe
-        ));
+        out.push(PanelReference::CardRef {
+            set: reference.set.clone(),
+            collector_number: reference.collector_number.clone().unwrap_or_else(|| "?".to_owned()),
+            in_universe: reference.in_universe,
+        });
         if let Some(uri) = &reference.image_uri_art_crop {
-            out.push(format!("card_art:{uri}"));
+            out.push(PanelReference::CardArt { uri: uri.clone() });
         }
         if let Some(uri) = &reference.image_uri_normal {
-            out.push(format!("card_image:{uri}"));
+            out.push(PanelReference::CardImage { uri: uri.clone() });
         }
     }
     out
@@ -468,8 +470,13 @@ mod tests {
             assert!(prompt.positive.contains("Bold speed lines"));
             assert!(prompt.negative.contains("text"));
             assert!(prompt.negative.contains("lettering"));
-            assert!(prompt.references.contains(&"card:Blasphemous Act".to_owned()));
-            assert!(prompt.references.contains(&"seat:0:Warlord".to_owned()));
+            assert!(prompt.references.contains(&PanelReference::Card {
+                card: "Blasphemous Act".to_owned(),
+            }));
+            assert!(prompt.references.contains(&PanelReference::Seat {
+                seat: 0,
+                player_name: "Warlord".to_owned(),
+            }));
             assert_eq!(prompt.prompt_hash.len(), 64);
             assert!(prompt.prompt_hash.chars().all(|ch| ch.is_ascii_hexdigit()));
         }

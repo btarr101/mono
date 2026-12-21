@@ -6,9 +6,10 @@ use std::{
 
 use agent_knights_artifacts::{
     ArtBible, CardArtReference, CardDepiction, CharacterBible, DialogueKind, DialogueLine, MangaPanel, MangaScene, MangaScript,
-    PanelCharacter, PanelPrompt, PanelPrompts, PanelWeight, RenderManifest, Storyboard, StoryboardFrame, StoryboardPage,
+    PanelCharacter, PanelImage, PanelImages, PanelPrompt, PanelPrompts, PanelWeight, RenderManifest, Storyboard, StoryboardFrame,
+    StoryboardPage,
 };
-use agent_knights_renderer::render_preview;
+use agent_knights_renderer::{render_preview, render_preview_with_plates};
 
 struct TempDir(PathBuf);
 
@@ -607,4 +608,83 @@ fn every_script_panel_and_prompt_is_accounted_for_without_prompt_leakage() {
     let manifest = fs::read_to_string(output_dir.path().join("render-manifest.json")).unwrap();
     assert!(!manifest.contains("VISUAL_ONLY_PROMPT"));
     assert!(manifest.contains("hash-panel-7"));
+}
+
+#[test]
+fn composed_preview_embeds_model_plates_and_falls_back_for_missing_panels() {
+    let (storyboard, script, prompts, art_bible) = fixture();
+    let root = TempDir::new("plates");
+    fs::create_dir_all(root.path().join("art/panels")).unwrap();
+    fs::write(
+        root.path().join("art/panels/panel-1.png"),
+        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4],
+    )
+    .unwrap();
+    let panel_images = PanelImages {
+        schema: "ak.panel_images.v1".to_owned(),
+        game_id: "game-comic-test".to_owned(),
+        backend: "fake:test-model".to_owned(),
+        panels: vec![PanelImage {
+            panel_id: "panel-1".to_owned(),
+            image_path: "art/panels/panel-1.png".to_owned(),
+            prompt_hash: "hash-panel-1".to_owned(),
+            seed: Some(101),
+            reference_ids: vec!["style".to_owned()],
+            model: Some("test-model".to_owned()),
+        }],
+    };
+    let preview_dir = root.path().join("preview");
+
+    let output = render_preview_with_plates(
+        &storyboard,
+        &script,
+        &prompts,
+        &art_bible,
+        &panel_images,
+        root.path(),
+        &preview_dir,
+    )
+    .unwrap();
+    assert_eq!(output.render_manifest.backend, "model-panel-plates-svg-lettering");
+    assert_eq!(output.page_paths.len(), 3);
+
+    let page_one = fs::read_to_string(preview_dir.join("pages/page-01.svg")).unwrap();
+    assert!(page_one.contains("class=\"panel-plate\""));
+    assert!(page_one.contains("preserveAspectRatio=\"xMidYMid slice\""));
+    assert!(page_one.contains("href=\"data:image/png;base64,iVBORw0KGgo"));
+    assert!(!page_one.contains("class=\"character\""));
+    assert!(page_one.contains("class=\"panel-border\""));
+    assert!(page_one.contains("class=\"balloon balloon-speech\""));
+    assert!(page_one.contains("class=\"sfx\""));
+    assert!(visible_text(&page_one).contains("You think that's enough?"));
+
+    let page_two = fs::read_to_string(preview_dir.join("pages/page-02.svg")).unwrap();
+    assert!(!page_two.contains("class=\"panel-plate\""));
+    assert!(page_two.contains("class=\"character\""));
+
+    let missing = PanelImages {
+        schema: "ak.panel_images.v1".to_owned(),
+        game_id: "game-comic-test".to_owned(),
+        backend: "fake:test-model".to_owned(),
+        panels: vec![PanelImage {
+            panel_id: "panel-1".to_owned(),
+            image_path: "art/panels/missing.png".to_owned(),
+            prompt_hash: "hash-panel-1".to_owned(),
+            seed: Some(101),
+            reference_ids: Vec::new(),
+            model: Some("test-model".to_owned()),
+        }],
+    };
+    assert!(
+        render_preview_with_plates(
+            &storyboard,
+            &script,
+            &prompts,
+            &art_bible,
+            &missing,
+            root.path(),
+            &preview_dir,
+        )
+        .is_err()
+    );
 }

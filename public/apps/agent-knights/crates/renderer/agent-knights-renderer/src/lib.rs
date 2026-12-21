@@ -7,4 +7,4 @@
 
 pub mod comic;
 
-pub use comic::{ComicRenderOutput, render_preview};
+pub use comic::{ComicRenderOutput, render_preview, render_preview_with_plates};

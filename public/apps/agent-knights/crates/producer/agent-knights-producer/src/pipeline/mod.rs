@@ -16,8 +16,10 @@ use serde_json::json;
 
 use crate::{
     art,
+    artgen::{self, DEFAULT_IMAGE_PARALLELISM, ModelArtOptions, ModelArtOutput},
     canon::{self, CanonOptions},
     cards::{self, CardReferenceOptions},
+    google_image::GoogleImageClient,
     qa::{self, QaInputs},
     story, storyboard,
 };
@@ -49,6 +51,32 @@ pub struct MangaStageOutput {
     pub qa: QaReport,
 }
 
+/// Optional model-art stage options (writes manifests/images inside `out_dir`).
+#[derive(Clone, Debug)]
+pub struct ModelArtStageOptions {
+    pub out_dir: PathBuf,
+    pub force: bool,
+}
+
+/// Run the Google image stage over already-built art prompts and persist images
+/// plus manifests. Kept here so the CLI stays a thin flag/exit-code shell.
+pub fn generate_model_art_stage(
+    output: &MangaStageOutput,
+    api_key: &str,
+    image_model: &str,
+    options: &ModelArtStageOptions,
+) -> Result<ModelArtOutput> {
+    let art_bible = output.art_bible.as_ref().context("image generation requires an art bible")?;
+    let prompts = output.prompts.as_ref().context("image generation requires panel prompts")?;
+    let client = GoogleImageClient::new(api_key, image_model)?;
+    let art_options = ModelArtOptions {
+        out_dir: options.out_dir.clone(),
+        force: options.force,
+        parallel: DEFAULT_IMAGE_PARALLELISM,
+    };
+    artgen::generate_manga_art(art_bible, prompts, &client, &art_options)
+}
+
 /// Run the POC manga stages and return every intermediate artifact.
 ///
 /// QA failures are not treated as errors here: the report rides along in
@@ -78,7 +106,7 @@ pub fn run_manga_stages(options: &MangaStageOptions) -> Result<MangaStageOutput>
                 cards_json: options.cards_json.clone(),
                 fetch_in_universe: options.fetch_in_universe_card_refs,
             },
-        );
+        )?;
         let art_bible = art::build_art_bible_with_card_references(&canon, card_references);
         let prompts = art::build_panel_prompts(
             &canon,

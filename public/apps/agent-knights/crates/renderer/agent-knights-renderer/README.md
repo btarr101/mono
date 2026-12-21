@@ -12,7 +12,11 @@ Executes animation timelines and produces video through the Blender and FFmpeg b
 
 ## Comic preview (POC)
 
-`comic::render_preview(storyboard, script, prompts, art_bible, out_dir)` renders a deterministic, zero-dependency SVG/HTML preview of the storyboard. It is a **mock illustrated preview**, not a real image-model backend:
+`comic::render_preview(storyboard, script, prompts, art_bible, out_dir)` renders a deterministic, zero-dependency SVG/HTML preview of the storyboard. It is a **mock illustrated preview**, not a real image-model backend.
+
+`comic::render_preview_with_plates(storyboard, script, prompts, art_bible, panel_images, art_root, out_dir)` composes model-generated panel plates from `PanelImages` (paths relative to `art_root`) into each clipped panel frame as base64 data URIs, keeps decorative borders, and overlays the same deterministic lettering/balloons/SFX; panels missing from `panel_images` fall back to the illustrated vector art. Embedded plates are why preview SVGs can grow to several MB per page. Its manifest backend is `model-panel-plates-svg-lettering` (vs `mock-illustrated-svg-preview`).
+
+The vector fallback path:
 
 - `pages/page-NN.svg` — one portrait SVG per storyboard page.
     - **Illustrated vector art**: screentone halftone backgrounds, setting-driven weather/table/arena/dungeon motifs, converging speed lines for `Climax`/`Splash` and action panels, energy swirls/sparks/spell orbs, ink splatters, impact flashes, and a vignette.
@@ -24,7 +28,7 @@ Executes animation timelines and produces video through the Blender and FFmpeg b
 - `index.html` — gallery embedding each page SVG with fade-in and hover styling.
 - `render-manifest.json` — `ak.render_manifest.v1` manifest (`backend: mock-illustrated-svg-preview`) with one `RenderedPanel` per script panel, carrying the page path and matching prompt hash/seed.
 
-No external image API, PNG generation, or external fonts/images are required to render. Remote card `href`s are references only; rendering remains deterministic and identical inputs produce byte-identical output. Real image-model generation is a future production stage, not part of this POC.
+No external image API, PNG generation, or external fonts/images are required for the vector fallback. Remote card `href`s are references only; rendering remains deterministic and identical inputs produce byte-identical output. Model image generation lives in the producer (`artgen` + `backends::google_image`), not here.
 
 ## Status
 

@@ -3,7 +3,9 @@
 //!
 //! This crate must not depend on subsystem crates.
 
-use serde::{Deserialize, Serialize};
+use std::fmt;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub const SCHEMA_VERSION: &str = "1";
 
@@ -399,6 +401,93 @@ pub struct ArtBible {
     pub card_references: Vec<CardArtReference>,
 }
 
+/// Typed conditioning reference for a panel prompt. Serializes to the legacy
+/// colon-delimited wire strings (`seat:0:Warlord`, `card_art:https://...`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PanelReference {
+    Seat {
+        seat: usize,
+        player_name: String,
+    },
+    Card {
+        card: String,
+    },
+    CardRef {
+        set: String,
+        collector_number: String,
+        in_universe: bool,
+    },
+    CardArt {
+        uri: String,
+    },
+    CardImage {
+        uri: String,
+    },
+}
+
+impl PanelReference {
+    pub fn parse_wire(text: &str) -> Option<Self> {
+        if let Some(rest) = text.strip_prefix("seat:") {
+            let (seat, player_name) = rest.split_once(':')?;
+            return Some(PanelReference::Seat {
+                seat: seat.parse().ok()?,
+                player_name: player_name.to_owned(),
+            });
+        }
+        if let Some(card) = text.strip_prefix("card:") {
+            return Some(PanelReference::Card { card: card.to_owned() });
+        }
+        if let Some(rest) = text.strip_prefix("card_ref:") {
+            let (set, rest) = rest.split_once(':')?;
+            let (collector_number, in_universe) = rest.split_once(':')?;
+            let in_universe = match in_universe {
+                "true" => true,
+                "false" => false,
+                _ => return None,
+            };
+            return Some(PanelReference::CardRef {
+                set: set.to_owned(),
+                collector_number: collector_number.to_owned(),
+                in_universe,
+            });
+        }
+        if let Some(uri) = text.strip_prefix("card_art:") {
+            return Some(PanelReference::CardArt { uri: uri.to_owned() });
+        }
+        if let Some(uri) = text.strip_prefix("card_image:") {
+            return Some(PanelReference::CardImage { uri: uri.to_owned() });
+        }
+        None
+    }
+}
+
+impl fmt::Display for PanelReference {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PanelReference::Seat { seat, player_name } => write!(formatter, "seat:{seat}:{player_name}"),
+            PanelReference::Card { card } => write!(formatter, "card:{card}"),
+            PanelReference::CardRef {
+                set,
+                collector_number,
+                in_universe,
+            } => write!(formatter, "card_ref:{set}:{collector_number}:{in_universe}"),
+            PanelReference::CardArt { uri } => write!(formatter, "card_art:{uri}"),
+            PanelReference::CardImage { uri } => write!(formatter, "card_image:{uri}"),
+        }
+    }
+}
+
+impl Serialize for PanelReference {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> { serializer.collect_str(self) }
+}
+
+impl<'de> Deserialize<'de> for PanelReference {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        PanelReference::parse_wire(&text).ok_or_else(|| serde::de::Error::custom(format!("invalid panel reference `{text}`")))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PanelPrompt {
     pub panel_id: String,
@@ -407,7 +496,7 @@ pub struct PanelPrompt {
     pub seed: u64,
     pub aspect_ratio: String,
     #[serde(default)]
-    pub references: Vec<String>,
+    pub references: Vec<PanelReference>,
     pub prompt_hash: String,
 }
 
@@ -450,6 +539,32 @@ pub struct QaReport {
     pub game_id: String,
     pub passed: bool,
     pub checks: Vec<QaCheck>,
+}
+
+/// Best-effort image MIME sniff from magic bytes, shared by provider and renderer.
+pub fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else {
+        None
+    }
+}
+
+/// File extension for a supported image MIME type.
+pub fn image_extension_for_mime(mime_type: &str) -> &'static str {
+    match mime_type {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => "png",
+    }
 }
 
 impl QaReport {
@@ -515,6 +630,47 @@ mod tests {
         let json = serde_json::to_string(&ledger).unwrap();
         let decoded: CanonLedger = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded, ledger);
+    }
+
+    #[test]
+    fn panel_reference_round_trips_legacy_wire_strings() {
+        let references = [
+            PanelReference::Seat {
+                seat: 2,
+                player_name: "Sentinel".to_owned(),
+            },
+            PanelReference::Card {
+                card: "Delney, Streetwise Lookout".to_owned(),
+            },
+            PanelReference::CardRef {
+                set: "mkm".to_owned(),
+                collector_number: "12".to_owned(),
+                in_universe: true,
+            },
+            PanelReference::CardArt {
+                uri: "https://cards.scryfall.io/art.jpg".to_owned(),
+            },
+            PanelReference::CardImage {
+                uri: "https://cards.scryfall.io/normal.jpg".to_owned(),
+            },
+        ];
+        let wires = [
+            "seat:2:Sentinel",
+            "card:Delney, Streetwise Lookout",
+            "card_ref:mkm:12:true",
+            "card_art:https://cards.scryfall.io/art.jpg",
+            "card_image:https://cards.scryfall.io/normal.jpg",
+        ];
+        for (reference, wire) in references.iter().zip(wires) {
+            assert_eq!(reference.to_string(), wire);
+            assert_eq!(PanelReference::parse_wire(wire).as_ref(), Some(reference));
+            let json = serde_json::to_string(reference).unwrap();
+            assert_eq!(json, format!("\"{wire}\""));
+            let decoded: PanelReference = serde_json::from_str(&json).unwrap();
+            assert_eq!(decoded, *reference);
+        }
+        assert_eq!(PanelReference::parse_wire("bogus"), None);
+        assert!(serde_json::from_str::<PanelReference>("\"bogus\"").is_err());
     }
 
     #[test]

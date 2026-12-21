@@ -1,9 +1,9 @@
-//! Deterministic, dependency-free comic preview renderer.
+//! Deterministic comic preview renderer.
 //!
 //! Turns a validated storyboard + manga script + panel prompts + art bible into
-//! standalone SVG pages (illustrative vector art and expressive lettering), an
-//! `index.html` gallery, and a render manifest. No external image backend, no
-//! randomness, no timestamps.
+//! standalone SVG pages (illustrative vector art or model-generated panel plates,
+//! plus expressive lettering), an `index.html` gallery, and a render manifest.
+//! No randomness, no timestamps.
 
 use std::{
     collections::HashMap,
@@ -14,10 +14,11 @@ use std::{
 };
 
 use agent_knights_artifacts::{
-    ArtBible, CardArtReference, DialogueKind, DialogueLine, MangaPanel, MangaScript, PanelPrompt, PanelPrompts, PanelWeight,
-    RenderManifest, RenderedPanel, SCHEMA_VERSION, Storyboard, StoryboardFrame, StoryboardPage,
+    ArtBible, CardArtReference, DialogueKind, DialogueLine, MangaPanel, MangaScript, PanelImages, PanelPrompt, PanelPrompts,
+    PanelWeight, RenderManifest, RenderedPanel, SCHEMA_VERSION, Storyboard, StoryboardFrame, StoryboardPage, sniff_image_mime,
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 const PAGE_WIDTH: f32 = 1000.0;
 const PAGE_HEIGHT: f32 = 1400.0;
@@ -111,6 +112,64 @@ pub fn render_preview(
     art_bible: &ArtBible,
     out_dir: &Path,
 ) -> Result<ComicRenderOutput> {
+    render_preview_internal(storyboard, script, prompts, art_bible, &HashMap::new(), out_dir)
+}
+
+/// Render the storyboard with model-generated panel plates embedded into each
+/// frame (base64 data URIs so the SVGs stay standalone), then overlay the same
+/// deterministic borders and lettering. Panels missing from `panel_images`
+/// fall back to the illustrated vector art.
+pub fn render_preview_with_plates(
+    storyboard: &Storyboard,
+    script: &MangaScript,
+    prompts: &PanelPrompts,
+    art_bible: &ArtBible,
+    panel_images: &PanelImages,
+    art_root: &Path,
+    out_dir: &Path,
+) -> Result<ComicRenderOutput> {
+    let plates = load_plates(panel_images, art_root)?;
+    render_preview_internal(storyboard, script, prompts, art_bible, &plates, out_dir)
+}
+
+fn load_plates(panel_images: &PanelImages, art_root: &Path) -> Result<HashMap<String, String>> {
+    let mut plates = HashMap::with_capacity(panel_images.panels.len());
+    for panel in &panel_images.panels {
+        let path = art_root.join(&panel.image_path);
+        let bytes = fs::read(&path).with_context(|| format!("read panel plate {}", path.display()))?;
+        if bytes.is_empty() {
+            bail!("panel plate {} is empty", path.display());
+        }
+        let mime_type = plate_mime_type(&bytes, &panel.image_path);
+        plates.insert(
+            panel.panel_id.clone(),
+            format!("data:{mime_type};base64,{}", STANDARD.encode(bytes)),
+        );
+    }
+    Ok(plates)
+}
+
+fn plate_mime_type(bytes: &[u8], source_path: &str) -> &'static str {
+    if let Some(mime_type) = sniff_image_mime(bytes) {
+        return mime_type;
+    }
+    match Path::new(source_path).extension().and_then(|extension| extension.to_str()) {
+        Some("jpg") => "image/jpeg",
+        Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ => "image/png",
+    }
+}
+
+fn render_preview_internal(
+    storyboard: &Storyboard,
+    script: &MangaScript,
+    prompts: &PanelPrompts,
+    art_bible: &ArtBible,
+    plates: &HashMap<String, String>,
+    out_dir: &Path,
+) -> Result<ComicRenderOutput> {
     let panels_by_id: HashMap<&str, &MangaPanel> = script
         .scenes
         .iter()
@@ -135,7 +194,7 @@ pub fn render_preview(
     for page in &storyboard.pages {
         let file_name = format!("page-{:02}.svg", page.page_number);
         let relative_path = format!("pages/{file_name}");
-        let svg = render_page_svg(page, &panels_by_id, art_bible)?;
+        let svg = render_page_svg(page, &panels_by_id, art_bible, plates)?;
         let page_file = pages_dir.join(&file_name);
         fs::write(&page_file, svg).with_context(|| format!("write {}", page_file.display()))?;
 
@@ -168,10 +227,15 @@ pub fn render_preview(
         })
         .collect::<Result<Vec<_>>>()?;
 
+    let backend = if plates.is_empty() {
+        "mock-illustrated-svg-preview"
+    } else {
+        "model-panel-plates-svg-lettering"
+    };
     let render_manifest = RenderManifest {
         schema: format!("ak.render_manifest.v{SCHEMA_VERSION}"),
         game_id: storyboard.game_id.clone(),
-        backend: "mock-illustrated-svg-preview".to_owned(),
+        backend: backend.to_owned(),
         panels: rendered_panels,
     };
     let manifest_file = out_dir.join("render-manifest.json");
@@ -307,7 +371,12 @@ struct CardDepictionView<'a> {
     art_bible: &'a ArtBible,
 }
 
-fn render_page_svg(page: &StoryboardPage, panels_by_id: &HashMap<&str, &MangaPanel>, art_bible: &ArtBible) -> Result<String> {
+fn render_page_svg(
+    page: &StoryboardPage,
+    panels_by_id: &HashMap<&str, &MangaPanel>,
+    art_bible: &ArtBible,
+    plates: &HashMap<String, String>,
+) -> Result<String> {
     let mut svg = String::new();
     writeln!(svg, r#"<?xml version="1.0" encoding="UTF-8"?>"#)?;
     writeln!(
@@ -339,7 +408,7 @@ fn render_page_svg(page: &StoryboardPage, panels_by_id: &HashMap<&str, &MangaPan
         let panel = panels_by_id
             .get(frame.panel_id.as_str())
             .with_context(|| format!("storyboard references unknown panel `{}`", frame.panel_id))?;
-        render_panel(&mut svg, frame, panel, index, art_bible)?;
+        render_panel(&mut svg, frame, panel, index, art_bible, plates)?;
     }
 
     render_page_decor(&mut svg, page.page_number)?;
@@ -374,7 +443,14 @@ fn render_page_decor(out: &mut String, page_number: u32) -> Result<()> {
     Ok(())
 }
 
-fn render_panel(out: &mut String, frame: &StoryboardFrame, panel: &MangaPanel, index: usize, art_bible: &ArtBible) -> Result<()> {
+fn render_panel(
+    out: &mut String,
+    frame: &StoryboardFrame,
+    panel: &MangaPanel,
+    index: usize,
+    art_bible: &ArtBible,
+    plates: &HashMap<String, String>,
+) -> Result<()> {
     let shape = build_frame_shape(frame, index, panel.weight, &panel.panel_id);
     let seed = panel_seed(panel, index);
     let descriptor = panel_descriptor(panel);
@@ -395,10 +471,17 @@ fn render_panel(out: &mut String, frame: &StoryboardFrame, panel: &MangaPanel, i
     writeln!(out, "  </defs>")?;
 
     writeln!(out, r##"  <g class="panel-art" clip-path="url(#{})">"##, shape.clip_id)?;
-    render_background(out, &art)?;
-    let anchors = render_characters(out, &art)?;
-    render_card_props(out, &CardDepictionView { art: &art, art_bible })?;
-    render_vignette(out, &shape)?;
+    let anchors = if let Some(data_uri) = plates.get(&panel.panel_id) {
+        render_panel_plate(out, &shape, data_uri)?;
+        render_vignette(out, &shape)?;
+        synthetic_anchors(panel, &shape)
+    } else {
+        render_background(out, &art)?;
+        let anchors = render_characters(out, &art)?;
+        render_card_props(out, &CardDepictionView { art: &art, art_bible })?;
+        render_vignette(out, &shape)?;
+        anchors
+    };
     writeln!(out, "  </g>")?;
 
     writeln!(
@@ -412,6 +495,43 @@ fn render_panel(out: &mut String, frame: &StoryboardFrame, panel: &MangaPanel, i
     render_lettering(out, panel, &shape, seed, &anchors)?;
     writeln!(out, "  </g>")?;
     Ok(())
+}
+
+fn render_panel_plate(out: &mut String, shape: &FrameShape, data_uri: &str) -> Result<()> {
+    let rect = shape.rect;
+    writeln!(
+        out,
+        r##"    <image class="panel-plate" x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" preserveAspectRatio="xMidYMid slice" href="{}"/>"##,
+        rect.x,
+        rect.y,
+        rect.width,
+        rect.height,
+        escape_xml(data_uri)
+    )?;
+    Ok(())
+}
+
+fn synthetic_anchors(panel: &MangaPanel, shape: &FrameShape) -> Vec<CharacterAnchor> {
+    let rect = shape.rect;
+    let count = panel.characters.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    panel
+        .characters
+        .iter()
+        .enumerate()
+        .map(|(index, character)| {
+            let t = if count == 1 { 0.5 } else { index as f32 / (count - 1) as f32 };
+            CharacterAnchor {
+                seat: character.seat,
+                head: Point {
+                    x: rect.x + rect.width * (0.18 + t * 0.64),
+                    y: rect.y + rect.height * (0.42 + (index % 2) as f32 * 0.06),
+                },
+            }
+        })
+        .collect()
 }
 
 fn build_frame_shape(frame: &StoryboardFrame, index: usize, weight: PanelWeight, panel_id: &str) -> FrameShape {
