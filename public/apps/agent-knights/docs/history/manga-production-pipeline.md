@@ -1,9 +1,37 @@
 # Manga production pipeline — design
 
 Date: 2026-12-20
-Branch: `design/manga-production-pipeline` (from `docs/history-game-reports`)
-Status: design draft, no implementation yet
+Branch: `design/manga-production-pipeline` (from `docs/history-game-reports`) — **POC branch**
+Status: design draft + POC implementation in progress (MVP speed over crate purity)
 Target fixture: `docs/history/game-warlord-broker-sentinel-instigator/`
+
+## POC scope and implementation strategy
+
+This branch is a proof-of-concept. Optimize for a working end-to-end slice on the
+target game rather than final crate boundaries:
+
+- Put the shared serde schemas in `agent-knights-artifacts` (route-neutral names).
+- Implement stages 0–5 as modules inside `agent-knights-producer`
+  (`canon`, `story`, `storyboard`, `art`, `qa`); split into stage crates later
+  if the route proves out.
+- No external LLM/image API is required for the POC. Use a deterministic,
+  rule-based treatment/script fallback that consumes only `CanonLedger`, plus a
+  `TextModel` port for later model adapters and a fixture model in tests. The
+  POC must reject deliberately conflated/invalid fixture output.
+- Render a zero-cost preview: placeholder/manual panel plates, deterministic
+  SVG/HTML page preview with balloon/text placement, and a render manifest. Do
+  not bake dialogue into image prompts.
+- CLI driver: `agent-knights-producer manga --archive <dir> --out <dir>` with
+  Table Cut default and `--directors-cut` opt-in; stop after script by default,
+  with a flag to produce storyboard/SVG preview.
+- First acceptance target: run the POC on
+  `docs/history/game-warlord-broker-sentinel-instigator/` and produce the
+  canon, treatment, script, storyboard, art/prompt manifest, SVG preview, and
+  QA report. Keep generated output small enough to inspect (placeholders, not
+  generated art).
+
+If the POC validates, the next pass extracts the modules into the stage crates
+and plugs in real text/image backends.
 
 ## Problem
 
