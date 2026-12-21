@@ -179,7 +179,8 @@ pub struct GameSetup {
     /// change how later prompts are shown (another player's turn with an empty stack, or the
     /// seat's own object on top of the stack), the engine passes for the seat without building
     /// its action menu, which is the costly part of a window. That needs a build with the
-    /// `ironsmith-menu-skip` feature; other builds ignore this field and ask as usual.
+    /// `ironsmith-menu-skip` feature; other builds ignore this field and ask as usual. Lazy
+    /// seats require a revision with auto passes (`SimulatorRevision::uses_auto_passes`).
     pub lazy_priority_seats: Option<Vec<usize>>,
 }
 

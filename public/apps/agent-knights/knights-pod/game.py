@@ -57,13 +57,14 @@ def fallback(pa):
     if k == 'order':
         return {'kind': 'objects', 'object_ids': [i['object_id'] for i in ch['items']]}
     if k == 'colors':
-        avail = ch['available_colors']
-        if not avail:
+        avail = list(dict.fromkeys(ch['available_colors']))
+        count = ch['count']
+        if not avail or not count:
             colors = []
-        elif ch.get('same_color') or len(avail) < ch['count']:
-            colors = [avail[0]] * ch['count']
+        elif ch.get('same_color'):
+            colors = [avail[0]] * count
         else:
-            colors = avail[: ch['count']]
+            colors = [avail[i % len(avail)] for i in range(count)]
         return {'kind': 'colors', 'colors': colors}
     if k == 'counters':
         left = ch['min_total']
@@ -76,12 +77,15 @@ def fallback(pa):
         return {'kind': 'counters', 'counters': alloc}
     if k == 'distribution':
         targets = ch['targets']
-        if not targets or not ch['total']:
-            return {'kind': 'distribution', 'distribution': []}
-        return {
-            'kind': 'distribution',
-            'distribution': [{'target': target_wire(targets[0]['target']), 'amount': ch['total']}],
-        }
+        remaining = ch['total']
+        dist = []
+        for i, target in enumerate(targets):
+            reserved = ch['min_per_target'] * (len(targets) - i - 1)
+            amount = min(max(remaining - reserved, 0), remaining)
+            if amount:
+                dist.append({'target': target_wire(target['target']), 'amount': amount})
+            remaining -= amount
+        return {'kind': 'distribution', 'distribution': dist}
     if k == 'partition':
         return {'kind': 'partition', 'object_ids': []}
     if k == 'proliferate':

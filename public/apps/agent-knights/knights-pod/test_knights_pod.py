@@ -93,10 +93,34 @@ class GameTests(unittest.TestCase):
             {'kind': 'mana_payment', 'action': 'cancel'},
         )
         self.assertEqual(
-            game.fallback(
-                {'choices': {'kind': 'colors', 'available_colors': ['white', 'blue'], 'count': 2, 'same_color': True}}
-            ),
+            game.fallback({'choices': {'kind': 'colors', 'available_colors': ['white', 'blue'], 'count': 2, 'same_color': True}}),
             {'kind': 'colors', 'colors': ['white', 'white']},
+        )
+        self.assertEqual(
+            game.fallback(
+                {
+                    'choices': {
+                        'kind': 'colors',
+                        'available_colors': ['white', 'blue', 'red'],
+                        'count': 2,
+                        'distinct_colors': True,
+                    }
+                }
+            ),
+            {'kind': 'colors', 'colors': ['white', 'blue']},
+        )
+        self.assertEqual(
+            game.fallback(
+                {
+                    'choices': {
+                        'kind': 'colors',
+                        'available_colors': ['white', 'blue'],
+                        'count': 3,
+                        'distinct_colors': True,
+                    }
+                }
+            ),
+            {'kind': 'colors', 'colors': ['white', 'blue', 'white']},
         )
         self.assertEqual(
             game.fallback(
@@ -122,6 +146,28 @@ class GameTests(unittest.TestCase):
                 }
             ),
             {'kind': 'distribution', 'distribution': [{'target': {'kind': 'player', 'seat': 1}, 'amount': 4}]},
+        )
+        self.assertEqual(
+            game.fallback(
+                {
+                    'choices': {
+                        'kind': 'distribution',
+                        'total': 5,
+                        'min_per_target': 1,
+                        'targets': [
+                            {'target': {'kind': 'player', 'seat': 1}},
+                            {'target': {'kind': 'player', 'seat': 2}},
+                        ],
+                    }
+                }
+            ),
+            {
+                'kind': 'distribution',
+                'distribution': [
+                    {'target': {'kind': 'player', 'seat': 1}, 'amount': 4},
+                    {'target': {'kind': 'player', 'seat': 2}, 'amount': 1},
+                ],
+            },
         )
         self.assertEqual(game.fallback({'choices': {'kind': 'partition'}}), {'kind': 'partition', 'object_ids': []})
         self.assertEqual(
