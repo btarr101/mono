@@ -171,6 +171,62 @@ a text model through a schema-constrained port. Stage 5 uses a model only for
 design choices captured in a curated ArtBible; prompt compilation is
 deterministic.
 
+## Shared spine with the video/animation pipeline
+
+The first stages are game-to-story work, not manga-specific. Structure the
+pipeline as a shared **story core** with route-specific adaptations after the
+scene script, so manga and video production reuse the hard/expensive grounding
+work:
+
+### Shared across routes
+
+- **Ingest / normalize** (`SourcePackage`, capabilities, visibility channels).
+- **Canon ledger** (`CanonLedger`: beats, fact classes, evidence IDs, quotes,
+  eliminations, card/entity catalog, significance ranking). This is the most
+  valuable shared asset — every route must get the same facts and gaps.
+- **Story treatment** (`StoryTreatment`: selected/ordered beats, arcs, themes,
+  character focus). Only the budget constraints differ (page/panel budget for
+  manga, runtime/shot budget for video).
+- **Scene script** (`SceneScript`: scenes, ordered beat refs, dialogue/SFX
+  lines with stable line IDs and `quote`/`dramatized`/`inner_monologue`/`narration`
+  kinds, character action descriptions). Manga balloons and future video
+  subtitles/TTS/voice tracks should both reference these same line IDs.
+- **Art / character bible** (`ArtBible`: character identities, palette,
+  silhouettes, props, lore, visual motifs). Manga derives drawing refs/prompts
+  from it; video derives model/rig/style references from the same identity
+  intent.
+- **Shared hard QA** (fact/entity/number/quote/elimination/privacy/order checks)
+  runs before the route split; no route may bypass it.
+
+### Route-specific layers
+
+- **Manga:** `MangaPanels` (panel breakdown over scene/dialogue IDs), page
+  layout templates, `PanelPrompts`/`ImageBackend`, deterministic lettering and
+  PDF/CBZ compose, layout/text-fit QA.
+- **Video/animation:** `ShotPlan`/semantic animation procedures, camera/gesture/
+  timing direction, `AnimationTimeline` compiler, Blender/FFmpeg backends,
+  audio/voice/SFX assembly, duration/camera continuity QA.
+
+### Schema and crate implications
+
+- Keep route-neutral artifact names in `agent-knights-artifacts`:
+  `CanonLedger`, `StoryTreatment`, `SceneScript`/`DialogueLine`, `ArtBible`,
+  shared `QAReport` sections. Use route suffixes for route artifacts:
+  `MangaPanels`, `MangaRenderPlan`, `AnimationTimeline`, `AnimationRenderPlan`.
+- `agent-knights-story` owns `StoryTreatment` + `SceneScript` (shared). The
+  manga route adds panel breakdown as a route layer over that script (the
+  `script.json`/panel examples in this doc describe that manga route view; its
+  scene/dialogue fields are the shared subset). `agent-knights-director` and
+  `agent-knights-timeline-compiler` host route modules (`manga` today,
+  `animation` later) and can split into separate crates if their internals
+  diverge.
+- Route config changes only selection budgets and presentation constraints, not
+  facts. A game should produce the same canon regardless of route; changing
+  route should not re-derive game truth.
+- Shared `DialogueLine` IDs prevent drift if both a manga and a video are
+  produced from the same treatment/script; route artifacts reference rather
+  than duplicate the line text.
+
 ## Fact model (the key to avoiding conflation)
 
 Every statement in the canon ledger and later artifacts is one of five classes:
@@ -505,16 +561,16 @@ serde + JSON Schema/schemars, round-trip tests):
 Proposed crate mapping (reuse placeholder stage crates rather than creating a
 parallel production stack):
 
-| Stage                    | Owning crate                                                              | Notes                                                                                                     |
-| ------------------------ | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| 0–1 ingest + canon       | `agent-knights-narrative` (`canon` module)                                | Stage A becomes deterministic recording analysis first; optional narrative insight after canon            |
-| 2–3 treatment + script   | `agent-knights-story` (`manga` module)                                    | Wire a `TextModel` trait; fixture model for tests; route selects manga vs episode output                  |
-| 4–5 storyboard + prompts | `agent-knights-director` (`manga` module)                                 | Semantic panel/camera/art direction; deterministic layout templates and prompt compiler                   |
-| compile render plan      | `agent-knights-timeline-compiler` (`manga` module)                        | Compile storyboard/prompts into deterministic `MangaRenderPlan` (page/frame/text/layer plan)              |
-| 6 image generation       | new `agent-knights-image` backend crate under `crates/renderer/backends/` | `ImageBackend` trait + mock/manual/API impls                                                              |
-| 7 lettering/compose      | `agent-knights-renderer` (`comic` module)                                 | Deterministic SVG/text compositing and PDF/CBZ packaging; no editorial logic                              |
-| facade + CLI             | `agent-knights-producer` + `bins/agent-knights-producer`                  | `produce manga --archive ... --out ... --until-stage ... --approve ...`; stage selection and resumability |
-| parent workflow          | `bins/agent-knights`                                                      | Optional end-to-end `produce` + `render` composition                                                      |
+| Stage                    | Owning crate                                                              | Notes                                                                                                                |
+| ------------------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| 0–1 ingest + canon       | `agent-knights-narrative` (shared `canon` module)                         | Stage A becomes deterministic recording analysis first; optional narrative insight after canon; reused by all routes |
+| 2–3 treatment + script   | `agent-knights-story` (shared `SceneScript` + route budgets)              | Wire a `TextModel` trait; fixture model for tests; treatment/script shared, manga adds panel breakdown               |
+| 4–5 storyboard + prompts | `agent-knights-director` (route modules: `manga` now, `animation` later)  | Semantic panel/camera/art direction; deterministic layout templates and prompt compiler; route-specific              |
+| compile render plan      | `agent-knights-timeline-compiler` (route modules)                         | Compile manga storyboard/prompts into `MangaRenderPlan`; later compile animation directions into timeline            |
+| 6 image generation       | new `agent-knights-image` backend crate under `crates/renderer/backends/` | `ImageBackend` trait + mock/manual/API impls                                                                         |
+| 7 lettering/compose      | `agent-knights-renderer` (`comic` module)                                 | Deterministic SVG/text compositing and PDF/CBZ packaging; no editorial logic                                         |
+| facade + CLI             | `agent-knights-producer` + `bins/agent-knights-producer`                  | `produce manga --archive ... --out ... --until-stage ... --approve ...`; stage selection and resumability            |
+| parent workflow          | `bins/agent-knights`                                                      | Optional end-to-end `produce` + `render` composition                                                                 |
 
 Alternative for MVP speed: implement stages 0–5 as modules inside
 `agent-knights-producer` behind the same artifact schemas and split into stage
