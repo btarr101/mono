@@ -43,10 +43,15 @@ Flags override environment variables (`.env` is also loaded when present):
 | `--web-addr`           | `AGENT_KNIGHTS_WEB_ADDR`           | `127.0.0.1:8787` (used by `web`/`all` modes)                                                                  |
 | `--mcp-allowed-hosts`  | `AGENT_KNIGHTS_MCP_ALLOWED_HOSTS`  | `localhost,127.0.0.1,::1,agentknights.btarr.xyz` (comma-separated Host allowlist for `/mcp`)                  |
 | `--mcp-api-key`        | `AGENT_KNIGHTS_MCP_API_KEY`        | unset → required for `web`/`all` modes; admin MCP tools require `Authorization: Bearer <key>`                 |
+| `--result-format`      | `AGENT_KNIGHTS_RESULT_FORMAT`      | `toon` (MCP tool results; `json` for scripted clients)                                                        |
 
 Admin MCP tools (`create_game`, `get_create_status`, `resume_game`, `get_resume_status`) require `Authorization: Bearer <AGENT_KNIGHTS_MCP_API_KEY>` on Streamable HTTP requests; `web`/`all` modes refuse to start without the configured key. Non-admin tools do not require the shared key (they keep the existing per-game token rules), and local stdio transports treat admin calls as trusted local callers. Every seat-tool call passes `seat_token` (and `game_id`); viewer tool calls pass an optional `token` (or omit it for the public view).
 
 Persistent storage selection is `--database-url` (Postgres) > `--store-path` (SQLite) > in-memory. With a persistent store and an explicit signing secret, tokens stay valid across restarts. After a restart, `list_games`/`get_game` show persisted games, and `resume_game` starts restoring a `Running` game (or a pre-fix aborted game recoverable from a trailing engine-rejected response) in the background by replaying its committed action log under the matching simulator revision profile to the pending decision; it returns progress immediately (`state`, `phase`, `replayed_actions`/`total_actions`, `progress_percent`) and `get_resume_status` polls it (with fresh tokens once ready). Without a configured signing secret, the ephemeral secret changes on restart and old tokens are rejected (so the CLI refuses a persistent store without a secret). Message rounds, their timers, and the update log are intentionally dropped on restart; clients resync via state/history/updates, and pre-restart update cursors bootstrap-resync automatically.
+
+### Cargo features
+
+- `ironsmith-menu-skip` (forwards to `agent-knights-mtg`): lets `create_game`'s `lazy_priority_seats` skip building priority menus. It needs an Ironsmith build with `patches/ironsmith-payment-speedups.patch` applied; see [`patches/README.md`](../../patches/README.md). Without it the field is accepted and ignored. Lazy seats are only valid on auto-pass simulator revisions (`AutoResolveV1` or newer).
 
 ## Local Zed multi-agent setup
 

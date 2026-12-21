@@ -1,5 +1,7 @@
 use std::{
+    cell::RefCell,
     collections::HashMap,
+    rc::Rc,
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -221,6 +223,12 @@ pub trait EngineDriver: Send + Sync {
     fn spawn_replay(&self, setup: EngineSetup, actions: Vec<ReplayAction>) -> MtgResult<EngineSession>;
 }
 
+/// Ironsmith guards deep recursion with `stacker::maybe_grow` red zones of up to 32 MiB (8 MiB on every
+/// `StaticAbility` clone). Below a red zone, each guarded call maps a fresh 16-64 MiB stack and unmaps it
+/// again, and on the default 2 MiB thread that ate most of the engine's time (5.6x slower). The reservation
+/// is virtual: pages are only committed as the stack actually gets used.
+pub const ENGINE_STACK_SIZE: usize = 256 * 1024 * 1024;
+
 #[derive(Clone)]
 pub struct IronsmithEngine {
     catalog: Arc<CardCatalog>,
@@ -230,12 +238,22 @@ impl IronsmithEngine {
     pub fn new(catalog: Arc<CardCatalog>) -> Self { Self { catalog } }
 
     fn spawn_with_replay(&self, setup: EngineSetup, replay: Option<Vec<ReplayAction>>) -> MtgResult<EngineSession> {
+        if !setup.lazy_priority_seats.is_empty()
+            && replay
+                .as_ref()
+                .is_some_and(|actions| actions.iter().any(|action| !action.simulator_revision.uses_auto_passes()))
+        {
+            return Err(MtgError::InvalidSetup(
+                "lazy priority seats require replay actions on a simulator revision with auto passes".to_owned(),
+            ));
+        }
         let (tx, rx) = mpsc::unbounded_channel();
         let stop = Arc::new(AtomicBool::new(false));
         let catalog = self.catalog.clone();
         let stop_thread = stop.clone();
         let join = thread::Builder::new()
             .name("agent-knights-engine".to_owned())
+            .stack_size(ENGINE_STACK_SIZE)
             .spawn(move || run_ironsmith_engine(catalog, setup, tx, stop_thread, replay))
             .map_err(|error| MtgError::Engine(format!("spawn engine thread: {error}")))?;
         Ok(EngineSession {
@@ -475,6 +493,16 @@ fn run_ironsmith_engine(
         replay,
         setup.priority_prompt_policy,
     );
+    #[cfg(feature = "ironsmith-menu-skip")]
+    if !setup.lazy_priority_seats.is_empty() {
+        let lazy_seats = setup.lazy_priority_seats.clone();
+        let pass_memory = bridge.pass_memory.clone();
+        // Ironsmith keeps the hook thread-local, so games on other engine threads never see it.
+        ironsmith::game_loop::set_priority_menu_skip(Some(Box::new(move |game: &GameState, player: PlayerId| {
+            let seat = SeatId::from_index(player.index());
+            lazy_seats.contains(&seat) && pass_memory.borrow_mut().skip_lazy_priority(game, seat)
+        })));
+    }
     configure_priority_analysis(bridge.active_simulator_revision());
     let mut combat = CombatState::default();
     let mut trigger_queue = TriggerQueue::new();
@@ -894,6 +922,57 @@ impl AutoPassState {
     }
 }
 
+/// What the bridge remembers about priority passes during a turn. The lazy-priority hook shares it, so a
+/// pass the engine makes on a seat's behalf lands in the same memory the bridge reads.
+#[derive(Default)]
+struct PriorityPassMemory {
+    last_passes: HashMap<SeatId, PriorityPassSignature>,
+    auto_passes: HashMap<SeatId, AutoPassState>,
+}
+
+impl PriorityPassMemory {
+    fn clear(&mut self) {
+        self.last_passes.clear();
+        self.auto_passes.clear();
+    }
+
+    /// Whether the engine may pass for a lazy-priority seat without building its menu
+    /// (`GameSetup::lazy_priority_seats`). Such a seat passes everywhere except its own main phase with
+    /// an empty stack and windows where another player controls the top of the stack, but only the
+    /// windows where skipping the bridge can't change what it would remember are skipped:
+    /// - another player's turn with an empty stack: a pass remembered there only collapses later
+    ///   empty-stack prompts in the same turn, and this seat passes those too;
+    /// - the seat's own object on top of the stack: the bridge would forget the seat's last empty-stack
+    ///   pass, so that happens here instead.
+    /// The active player's empty-stack windows always go to the bridge, because a pass there is
+    /// remembered and can collapse that player's next identical prompt.
+    #[cfg(any(feature = "ironsmith-menu-skip", test))]
+    fn skip_lazy_priority_for(&mut self, top_controller: Option<SeatId>, active_player: SeatId, seat: SeatId) -> bool {
+        // A seat with a `pass_until` in force is the bridge's to answer, including expiring it.
+        if self.auto_passes.contains_key(&seat) {
+            return false;
+        }
+        match top_controller {
+            Some(controller) if controller == seat => {
+                // Lazy seats are validated to run on auto-pass revisions, where the bridge forgets this.
+                self.last_passes.remove(&seat);
+                true
+            }
+            Some(_) => false,
+            None => active_player != seat,
+        }
+    }
+
+    #[cfg(feature = "ironsmith-menu-skip")]
+    fn skip_lazy_priority(&mut self, game: &GameState, seat: SeatId) -> bool {
+        self.skip_lazy_priority_for(
+            game.stack.last().map(|top| SeatId::from_index(top.controller.index())),
+            SeatId::from_index(game.turn.active_player.index()),
+            seat,
+        )
+    }
+}
+
 fn build_game_state(catalog: &CardCatalog, setup: &EngineSetup) -> MtgResult<GameState> {
     let player_names: Vec<String> = setup.seats.iter().map(|seat| seat.player_name.clone()).collect();
     catalog.with_registry(|registry| {
@@ -1031,8 +1110,7 @@ struct IronsmithDecisionBridge {
     replay_total: usize,
     replaying: bool,
     priority_policy: PriorityPromptPolicy,
-    last_priority_passes: HashMap<SeatId, PriorityPassSignature>,
-    auto_passes: HashMap<SeatId, AutoPassState>,
+    pass_memory: Rc<RefCell<PriorityPassMemory>>,
     optional_trigger_answer: Option<(OptionalTriggerKey, bool)>,
 }
 
@@ -1056,8 +1134,7 @@ impl IronsmithDecisionBridge {
             replay,
             replay_total,
             priority_policy,
-            last_priority_passes: HashMap::new(),
-            auto_passes: HashMap::new(),
+            pass_memory: Rc::default(),
             optional_trigger_answer: None,
         }
     }
@@ -1114,8 +1191,7 @@ impl IronsmithDecisionBridge {
     fn start_turn(&mut self, turn: u32) {
         self.current_turn = turn;
         self.event_cursor = 0;
-        self.last_priority_passes.clear();
-        self.auto_passes.clear();
+        self.pass_memory.borrow_mut().clear();
         self.optional_trigger_answer = None;
     }
 
@@ -1522,22 +1598,20 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
         let active_policy = self.active_priority_prompt_policy();
         let skip_empty_stack =
             revision != SimulatorRevision::LegacyV1 && active_policy == PriorityPromptPolicy::SkipEmptyStackPasses;
-        let auto_passes_enabled = match revision {
-            SimulatorRevision::LegacyV1 | SimulatorRevision::SkipPolicyV1 => false,
-            SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 | SimulatorRevision::QaFixesV1 => true,
-        };
+        let auto_passes_enabled = revision.uses_auto_passes();
         let seat = SeatId::from_index(ctx.player.index());
         if auto_passes_enabled {
-            if let Some(auto) = self.auto_passes.get(&seat) {
+            let mut memory = self.pass_memory.borrow_mut();
+            if let Some(auto) = memory.auto_passes.get(&seat) {
                 if auto.is_expired(game, revision.uses_qa_fixes()) {
-                    self.auto_passes.remove(&seat);
+                    memory.auto_passes.remove(&seat);
                 } else {
                     return LegalAction::PassPriority;
                 }
             }
         }
         if auto_passes_enabled && !game.stack.is_empty() {
-            self.last_priority_passes.remove(&seat);
+            self.pass_memory.borrow_mut().last_passes.remove(&seat);
         }
         let filtered_ctx = skip_empty_stack.then(|| filter_proven_priority_context(game, ctx)).flatten();
         let ctx = filtered_ctx.as_ref().unwrap_or(ctx);
@@ -1570,7 +1644,7 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
             }
             if skip_empty_stack && game.stack.is_empty() {
                 let current = priority_pass_signature(revision, game, actions);
-                if self.last_priority_passes.get(&seat) == Some(&current) {
+                if self.pass_memory.borrow().last_passes.get(&seat) == Some(&current) {
                     return LegalAction::PassPriority;
                 }
                 signature = Some(current);
@@ -1587,7 +1661,10 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
             Some(EngineReply::PassUntil(until)) => {
                 if auto_passes_enabled {
                     passed_until = true;
-                    self.auto_passes.insert(seat, AutoPassState::capture(until, game));
+                    self.pass_memory
+                        .borrow_mut()
+                        .auto_passes
+                        .insert(seat, AutoPassState::capture(until, game));
                 }
                 LegalAction::PassPriority
             }
@@ -1595,10 +1672,10 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
         };
         match (&signature, matches!(action, LegalAction::PassPriority), passed_until) {
             (Some(signature), true, false) => {
-                self.last_priority_passes.insert(seat, signature.clone());
+                self.pass_memory.borrow_mut().last_passes.insert(seat, signature.clone());
             }
             _ => {
-                self.last_priority_passes.remove(&seat);
+                self.pass_memory.borrow_mut().last_passes.remove(&seat);
             }
         }
         action
@@ -2005,5 +2082,39 @@ mod tests {
             !bridge.decide_boolean(&game, &other),
             "a different source must not reuse the cached answer"
         );
+    }
+
+    #[test]
+    fn lazy_priority_skip_truth_table_matches_knights_pod_client() {
+        let seat = SeatId::from_index(0);
+        let other = SeatId::from_index(1);
+        let mut memory = PriorityPassMemory::default();
+
+        memory.last_passes.insert(
+            seat,
+            PriorityPassSignature::AutoResolveV1 {
+                active_player: seat,
+                turn_number: 1,
+                stack_empty: true,
+                actions: Vec::new(),
+            },
+        );
+        assert!(memory.skip_lazy_priority_for(Some(seat), other, seat));
+        assert!(!memory.last_passes.contains_key(&seat));
+        assert!(!memory.skip_lazy_priority_for(Some(other), other, seat));
+        assert!(memory.skip_lazy_priority_for(None, other, seat));
+        assert!(!memory.skip_lazy_priority_for(None, seat, seat));
+
+        memory.auto_passes.insert(
+            seat,
+            AutoPassState {
+                until: PassUntil::TurnEnd,
+                turn_number: 1,
+                phase: Phase::FirstMain,
+                stack: Vec::new(),
+            },
+        );
+        assert!(!memory.skip_lazy_priority_for(Some(seat), other, seat));
+        assert!(!memory.skip_lazy_priority_for(None, other, seat));
     }
 }

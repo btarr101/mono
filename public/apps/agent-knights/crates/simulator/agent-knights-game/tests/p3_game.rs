@@ -75,6 +75,7 @@ async fn create_game(service: &GameService, message_timeout: Option<Duration>) -
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
+            lazy_priority_seats: None,
         })
         .await
         .expect("create game")
@@ -909,6 +910,7 @@ async fn greetings_seed_the_board_and_silent_seats_are_skipped_in_message_rounds
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
+            lazy_priority_seats: None,
         })
         .await
         .unwrap();
@@ -1022,6 +1024,7 @@ async fn table_talk_round_boundary_opens_a_message_window_with_message_pending_s
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
+            lazy_priority_seats: None,
         })
         .await
         .unwrap();
@@ -1088,6 +1091,7 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
+            lazy_priority_seats: None,
         })
         .await
         .unwrap();
@@ -1132,6 +1136,7 @@ fn setup_two_seats() -> GameSetup {
         priority_prompt_policy: None,
         simulator_revision: None,
         simulator_revision_segments: None,
+        lazy_priority_seats: None,
     }
 }
 

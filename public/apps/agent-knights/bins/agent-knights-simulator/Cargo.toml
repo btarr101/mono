@@ -7,6 +7,10 @@ repository.workspace = true
 publish = false
 description = "Standalone Agent Knights simulator CLI."
 
+[features]
+# See agent-knights-mtg's feature of the same name.
+ironsmith-menu-skip = ["agent-knights-mtg/ironsmith-menu-skip"]
+
 [[bin]]
 name = "agent-knights-simulator"
 path = "src/main.rs"

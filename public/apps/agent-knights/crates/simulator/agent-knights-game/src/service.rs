@@ -649,6 +649,7 @@ fn resolved_setup(
         priority_prompt_policy: Some(engine_setup.priority_prompt_policy),
         simulator_revision: Some(setup.resolved_simulator_revision()),
         simulator_revision_segments: setup.simulator_revision_segments.clone(),
+        lazy_priority_seats: setup.lazy_priority_seats.clone(),
     }
 }
 

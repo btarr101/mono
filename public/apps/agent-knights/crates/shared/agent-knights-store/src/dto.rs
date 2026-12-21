@@ -184,6 +184,8 @@ pub struct GameSetupDto {
     pub simulator_revision: Option<SimulatorRevisionDto>,
     #[serde(default)]
     pub simulator_revision_segments: Option<Vec<SimulatorRevisionSegmentDto>>,
+    #[serde(default)]
+    pub lazy_priority_seats: Option<Vec<usize>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -323,6 +325,7 @@ impl From<&GameSetup> for GameSetupDto {
                 .simulator_revision_segments
                 .as_ref()
                 .map(|segments| segments.iter().map(SimulatorRevisionSegmentDto::from).collect()),
+            lazy_priority_seats: setup.lazy_priority_seats.clone(),
         }
     }
 }
@@ -345,6 +348,7 @@ impl From<GameSetupDto> for GameSetup {
             simulator_revision_segments: setup
                 .simulator_revision_segments
                 .map(|segments| segments.into_iter().map(SimulatorRevisionSegment::from).collect()),
+            lazy_priority_seats: setup.lazy_priority_seats,
         }
     }
 }
@@ -932,6 +936,7 @@ mod tests {
             priority_prompt_policy: Some(PriorityPromptPolicy::SkipEmptyStackPasses),
             simulator_revision: Some(SimulatorRevision::BoundedMenuV1),
             simulator_revision_segments: None,
+            lazy_priority_seats: None,
         };
         let setup_json = serde_json::to_string(&GameSetupDto::from(&setup)).unwrap();
         let setup_dto: GameSetupDto = serde_json::from_str(&setup_json).unwrap();

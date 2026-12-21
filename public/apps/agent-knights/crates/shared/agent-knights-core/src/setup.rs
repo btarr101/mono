@@ -123,6 +123,15 @@ impl SimulatorRevision {
             | SimulatorRevision::BoundedMenuV1 => false,
         }
     }
+
+    /// Revisions whose bridge keeps per-seat `pass_until` auto-pass memory and
+    /// clears empty-stack pass signatures on a non-empty stack.
+    pub const fn uses_auto_passes(self) -> bool {
+        match self {
+            SimulatorRevision::LegacyV1 | SimulatorRevision::SkipPolicyV1 => false,
+            SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 | SimulatorRevision::QaFixesV1 => true,
+        }
+    }
 }
 
 impl std::fmt::Display for SimulatorRevision {
@@ -165,6 +174,14 @@ pub struct GameSetup {
     /// Each segment applies from `from_action_index` (0-based committed action
     /// index) until the next segment.
     pub simulator_revision_segments: Option<Vec<SimulatorRevisionSegment>>,
+    /// Seats whose client passes priority unless it is that seat's own main phase with an empty
+    /// stack or another player controls the top of the stack. In windows where that pass cannot
+    /// change how later prompts are shown (another player's turn with an empty stack, or the
+    /// seat's own object on top of the stack), the engine passes for the seat without building
+    /// its action menu, which is the costly part of a window. That needs a build with the
+    /// `ironsmith-menu-skip` feature; other builds ignore this field and ask as usual. Lazy
+    /// seats require a revision with auto passes (`SimulatorRevision::uses_auto_passes`).
+    pub lazy_priority_seats: Option<Vec<usize>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -250,6 +267,7 @@ mod tests {
             priority_prompt_policy: policy,
             simulator_revision: None,
             simulator_revision_segments: None,
+            lazy_priority_seats: None,
         }
     }
 
@@ -290,6 +308,11 @@ mod tests {
         assert!(SimulatorRevision::QaFixesV1.uses_qa_fixes());
         assert!(!SimulatorRevision::BoundedMenuV1.uses_qa_fixes());
         assert!(!SimulatorRevision::AutoResolveV1.uses_bounded_menu());
+        assert!(!SimulatorRevision::LegacyV1.uses_auto_passes());
+        assert!(!SimulatorRevision::SkipPolicyV1.uses_auto_passes());
+        assert!(SimulatorRevision::AutoResolveV1.uses_auto_passes());
+        assert!(SimulatorRevision::BoundedMenuV1.uses_auto_passes());
+        assert!(SimulatorRevision::QaFixesV1.uses_auto_passes());
 
         let setup = legacy_setup(Some(PriorityPromptPolicy::SkipEmptyStackPasses));
         assert_eq!(setup.resolved_simulator_revision(), SimulatorRevision::AutoResolveV1);

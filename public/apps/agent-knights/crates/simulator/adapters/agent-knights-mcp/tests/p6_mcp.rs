@@ -193,6 +193,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
             greetings: None,
             silent_seats: None,
             table_talk: None,
+            lazy_priority_seats: None,
         },
     )
     .await;
@@ -593,6 +594,7 @@ async fn significant_thoughts_and_redaction() {
             greetings: None,
             silent_seats: None,
             table_talk: None,
+            lazy_priority_seats: None,
             deck_names: None,
         },
     )
@@ -856,6 +858,7 @@ async fn pass_until_and_mechanical_cost_thoughts() {
             greetings: None,
             silent_seats: None,
             table_talk: None,
+            lazy_priority_seats: None,
         },
     )
     .await;
@@ -955,6 +958,7 @@ async fn rejected_action_returns_retry_choices_without_journaling_thought() {
             greetings: None,
             silent_seats: None,
             table_talk: None,
+            lazy_priority_seats: None,
         },
     )
     .await;
@@ -1032,6 +1036,7 @@ async fn seat_handles_are_compact_scoped_and_leak_checked() {
             greetings: None,
             silent_seats: None,
             table_talk: None,
+            lazy_priority_seats: None,
         },
     )
     .await;
@@ -1117,6 +1122,7 @@ async fn seat_handles_are_compact_scoped_and_leak_checked() {
             greetings: None,
             silent_seats: None,
             table_talk: None,
+            lazy_priority_seats: None,
         },
     )
     .await;
