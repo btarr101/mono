@@ -54,26 +54,43 @@ fn main() -> Result<()> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MangaModes {
+    include_storyboard: bool,
+    include_art: bool,
+    render_preview: bool,
+}
+
+fn resolve_modes(storyboard: bool, art: bool, preview: bool, all: bool) -> MangaModes {
+    let render_preview = all || preview;
+    let include_art = render_preview || art;
+    let include_storyboard = include_art || storyboard;
+    MangaModes {
+        include_storyboard,
+        include_art,
+        render_preview,
+    }
+}
+
 fn run_manga(args: MangaArgs) -> Result<()> {
-    let include_art = args.all || args.preview || args.art;
-    let include_storyboard = include_art || args.storyboard;
-    let render_preview = args.all || args.preview;
+    let modes = resolve_modes(args.storyboard, args.art, args.preview, args.all);
 
     let options = MangaStageOptions {
         archive_dir: args.archive,
         out_dir: args.out,
         directors_cut: args.directors_cut,
         page_budget: args.page_budget,
-        include_storyboard,
-        include_art,
+        include_storyboard: modes.include_storyboard,
+        include_art: modes.include_art,
+        render_preview: modes.render_preview,
     };
 
     let output = run_manga_stages(&options)?;
-    write_stage_artifacts(&options, &output)?;
+    let written_files = write_stage_artifacts(&options, &output)?;
 
-    print_summary(&options, &output);
+    print_summary(&options, &output, &written_files);
 
-    if render_preview {
+    if modes.render_preview {
         let storyboard = output.storyboard.as_ref().context("preview requires a storyboard")?;
         let prompts = output.prompts.as_ref().context("preview requires panel prompts")?;
         let preview_dir = options.out_dir.join("preview");
@@ -96,7 +113,7 @@ fn run_manga(args: MangaArgs) -> Result<()> {
     Ok(())
 }
 
-fn print_summary(options: &MangaStageOptions, output: &MangaStageOutput) {
+fn print_summary(options: &MangaStageOptions, output: &MangaStageOutput, written_files: &[String]) {
     let cut = match output.canon.cut {
         CutMode::Table => "table",
         CutMode::DirectorsCut => "directors_cut",
@@ -114,30 +131,56 @@ fn print_summary(options: &MangaStageOptions, output: &MangaStageOutput) {
     }
     println!("QA: {}", if output.qa.passed { "passed" } else { "FAILED" });
     println!("Artifacts: {}", options.out_dir.display());
-    for file_name in artifact_files(output) {
+    for file_name in written_files {
         println!("  {file_name}");
     }
 }
 
-fn artifact_files(output: &MangaStageOutput) -> Vec<&'static str> {
-    let mut files = vec![
-        "canon.json",
-        "canon.md",
-        "treatment.json",
-        "treatment.md",
-        "script.json",
-        "script.md",
-    ];
-    if output.storyboard.is_some() {
-        files.push("storyboard.json");
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_mode_implications_are_resolved() {
+        assert_eq!(
+            resolve_modes(false, false, false, false),
+            MangaModes {
+                include_storyboard: false,
+                include_art: false,
+                render_preview: false,
+            }
+        );
+        assert_eq!(
+            resolve_modes(true, false, false, false),
+            MangaModes {
+                include_storyboard: true,
+                include_art: false,
+                render_preview: false,
+            }
+        );
+        assert_eq!(
+            resolve_modes(false, true, false, false),
+            MangaModes {
+                include_storyboard: true,
+                include_art: true,
+                render_preview: false,
+            }
+        );
+        assert_eq!(
+            resolve_modes(false, false, true, false),
+            MangaModes {
+                include_storyboard: true,
+                include_art: true,
+                render_preview: true,
+            }
+        );
+        assert_eq!(
+            resolve_modes(false, false, false, true),
+            MangaModes {
+                include_storyboard: true,
+                include_art: true,
+                render_preview: true,
+            }
+        );
     }
-    if output.art_bible.is_some() {
-        files.push("art-bible.json");
-    }
-    if output.prompts.is_some() {
-        files.push("prompts.json");
-    }
-    files.push("qa-report.json");
-    files.push("run.json");
-    files
 }

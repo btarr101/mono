@@ -29,6 +29,9 @@ pub struct MangaStageOptions {
     pub page_budget: u32,
     pub include_storyboard: bool,
     pub include_art: bool,
+    /// Recorded in `run.json` for a reproducible run summary; preview rendering
+    /// itself is executed by the CLI composition root after the stages.
+    pub render_preview: bool,
 }
 
 pub struct MangaStageOutput {
@@ -47,8 +50,6 @@ pub struct MangaStageOutput {
 /// [`MangaStageOutput::qa`] so callers can still write and inspect the
 /// artifacts. The CLI is responsible for exiting nonzero on a failed QA.
 pub fn run_manga_stages(options: &MangaStageOptions) -> Result<MangaStageOutput> {
-    fs::create_dir_all(&options.out_dir).with_context(|| format!("create output directory {}", options.out_dir.display()))?;
-
     let canon = canon::load_archive_canon(
         &options.archive_dir,
         &CanonOptions {
@@ -97,29 +98,36 @@ pub fn run_manga_stages(options: &MangaStageOptions) -> Result<MangaStageOutput>
     })
 }
 
-/// Write all stage artifacts into `options.out_dir`, regardless of QA outcome.
-pub fn write_stage_artifacts(options: &MangaStageOptions, output: &MangaStageOutput) -> Result<()> {
+/// Write all stage artifacts into `options.out_dir`, regardless of QA outcome,
+/// returning the written file names (relative to `out_dir`).
+pub fn write_stage_artifacts(options: &MangaStageOptions, output: &MangaStageOutput) -> Result<Vec<String>> {
     let out_dir = &options.out_dir;
     fs::create_dir_all(out_dir).with_context(|| format!("create output directory {}", out_dir.display()))?;
+    let mut written = Vec::new();
 
-    write_json(out_dir, "canon.json", &output.canon)?;
-    write_text(out_dir, "canon.md", &canon::canon_markdown(&output.canon))?;
-    write_json(out_dir, "treatment.json", &output.treatment)?;
-    write_text(out_dir, "treatment.md", &story::treatment_markdown(&output.treatment))?;
-    write_json(out_dir, "script.json", &output.script)?;
-    write_text(out_dir, "script.md", &story::script_markdown(&output.script))?;
+    write_json(out_dir, "canon.json", &output.canon, &mut written)?;
+    write_text(out_dir, "canon.md", &canon::canon_markdown(&output.canon), &mut written)?;
+    write_json(out_dir, "treatment.json", &output.treatment, &mut written)?;
+    write_text(
+        out_dir,
+        "treatment.md",
+        &story::treatment_markdown(&output.treatment),
+        &mut written,
+    )?;
+    write_json(out_dir, "script.json", &output.script, &mut written)?;
+    write_text(out_dir, "script.md", &story::script_markdown(&output.script), &mut written)?;
 
     if let Some(storyboard) = &output.storyboard {
-        write_json(out_dir, "storyboard.json", storyboard)?;
+        write_json(out_dir, "storyboard.json", storyboard, &mut written)?;
     }
     if let Some(art_bible) = &output.art_bible {
-        write_json(out_dir, "art-bible.json", art_bible)?;
+        write_json(out_dir, "art-bible.json", art_bible, &mut written)?;
     }
     if let Some(prompts) = &output.prompts {
-        write_json(out_dir, "prompts.json", prompts)?;
+        write_json(out_dir, "prompts.json", prompts, &mut written)?;
     }
 
-    write_json(out_dir, "qa-report.json", &output.qa)?;
+    write_json(out_dir, "qa-report.json", &output.qa, &mut written)?;
 
     let panel_count: usize = output.script.scenes.iter().map(|scene| scene.panels.len()).sum();
     let page_count = output.storyboard.as_ref().map(|storyboard| storyboard.pages.len());
@@ -131,6 +139,7 @@ pub fn write_stage_artifacts(options: &MangaStageOptions, output: &MangaStageOut
             "directors_cut": options.directors_cut,
             "include_storyboard": options.include_storyboard,
             "include_art": options.include_art,
+            "render_preview": options.render_preview,
         },
         "counts": {
             "beats": output.canon.beats.len(),
@@ -140,17 +149,19 @@ pub fn write_stage_artifacts(options: &MangaStageOptions, output: &MangaStageOut
         },
         "qa_passed": output.qa.passed,
     });
-    write_json(out_dir, "run.json", &run_summary)?;
+    write_json(out_dir, "run.json", &run_summary, &mut written)?;
 
-    Ok(())
+    Ok(written)
 }
 
-fn write_json<T: Serialize>(out_dir: &Path, file_name: &str, value: &T) -> Result<()> {
+fn write_json<T: Serialize>(out_dir: &Path, file_name: &str, value: &T, written: &mut Vec<String>) -> Result<()> {
     let json = serde_json::to_string_pretty(value).with_context(|| format!("serialize {file_name}"))?;
-    write_text(out_dir, file_name, &format!("{json}\n"))
+    write_text(out_dir, file_name, &format!("{json}\n"), written)
 }
 
-fn write_text(out_dir: &Path, file_name: &str, text: &str) -> Result<()> {
+fn write_text(out_dir: &Path, file_name: &str, text: &str, written: &mut Vec<String>) -> Result<()> {
     let path = out_dir.join(file_name);
-    fs::write(&path, text).with_context(|| format!("write {}", path.display()))
+    fs::write(&path, text).with_context(|| format!("write {}", path.display()))?;
+    written.push(file_name.to_owned());
+    Ok(())
 }

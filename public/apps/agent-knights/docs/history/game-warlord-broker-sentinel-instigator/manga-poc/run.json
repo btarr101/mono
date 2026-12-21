@@ -9,7 +9,8 @@
   "flags": {
     "directors_cut": false,
     "include_art": true,
-    "include_storyboard": true
+    "include_storyboard": true,
+    "render_preview": true
   },
   "game_id": "6ebc60d2-6922-49a2-98a4-4d9ed283449f",
   "page_budget": 16,

@@ -40,6 +40,7 @@ fn options(out_dir: &Path, directors_cut: bool, include_storyboard: bool, includ
         page_budget: 16,
         include_storyboard,
         include_art,
+        render_preview: include_art,
     }
 }
 
@@ -128,6 +129,7 @@ fn table_cut_pipeline_writes_inspectable_artifacts() {
     assert_eq!(run["flags"]["directors_cut"], false);
     assert_eq!(run["flags"]["include_storyboard"], true);
     assert_eq!(run["flags"]["include_art"], true);
+    assert_eq!(run["flags"]["render_preview"], true);
     assert_eq!(run["counts"]["beats"], canon.beats.len());
     assert_eq!(run["counts"]["panels"], panel_count(&script));
     assert_eq!(run["counts"]["pages"], storyboard.pages.len());
@@ -174,6 +176,7 @@ fn default_pipeline_stops_after_script_and_skips_optional_files() {
     assert_eq!(run["counts"]["pages"], Value::Null);
     assert_eq!(run["flags"]["include_storyboard"], false);
     assert_eq!(run["flags"]["include_art"], false);
+    assert_eq!(run["flags"]["render_preview"], false);
     assert_eq!(run["qa_passed"], true);
 }
 
