@@ -48,10 +48,14 @@ target game rather than final crate boundaries:
        export at 3000×4200 PNG under `preview/final/` (via `rsvg-convert`).
        All pages are black-and-white except bold per-seat colored player names
        in speaker tags. Story selection expands to up to 4× `page_budget` beats
-       (all 58 target beats) with a derived board-state caption on every panel;
+       (all 58 target beats) with a derived `Board:` caption strip on every panel;
        storyboard packs dense 5–9 panel pages with smaller panels/gutters and
        lettering is static/expressive (no SMIL/CSS animation) placed via a
-       plate edge-energy detail map to avoid covering characters.
+       plate edge-energy detail map to avoid covering characters. Action and
+       board-state captions own reserved full-width strips at panel top/bottom,
+       bubbles pack into the space between with shrinking non-overlap retries,
+       and SFX draw underneath the white caption boxes; story quotes are
+       deduplicated across panels and export-only text/emoji are stripped.
 - CLI driver: `agent-knights-producer manga --archive <dir> --out <dir>` with
   Table Cut default and `--directors-cut` opt-in; `--cards <path>` / online
   Scryfall in-universe card refs (disable with `--offline-card-refs`); stop

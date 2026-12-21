@@ -29,8 +29,9 @@ pub const HIGH_RES_PAGE_WIDTH: u32 = 3000;
 pub const HIGH_RES_PAGE_HEIGHT: u32 = 4200;
 const PAGE_MARGIN: f32 = 40.0;
 const BOX_PADDING: f32 = 7.0;
-const NARRATION_FONT_SIZE: f32 = 12.5;
-const DIALOGUE_FONT_SIZE: f32 = 13.5;
+const BOARD_STATE_FONT_SIZE: f32 = 6.2;
+const NARRATION_FONT_SIZE: f32 = 8.8;
+const DIALOGUE_FONT_SIZE: f32 = 9.2;
 const SPEAKER_FONT_SIZE: f32 = 8.0;
 const FONT_FAMILY: &str = "Arial, Helvetica, sans-serif";
 const SFX_FONT_FAMILY: &str = "Impact, 'Arial Black', Arial, sans-serif";
@@ -2101,6 +2102,35 @@ struct PlacementContext<'a> {
     seed: u64,
 }
 
+fn is_board_state_line(line: &DialogueLine) -> bool {
+    line.evidence_refs
+        .iter()
+        .any(|entry| entry.starts_with("derived:board_state:"))
+}
+
+/// Shrink font until wrapped text fits the max height; truncate as a last resort.
+fn fit_text_block(text: &str, wrap_width: f32, max_height: f32, initial_font: f32, min_font: f32) -> (Vec<String>, f32, f32) {
+    let max_height = max_height.max(BOX_PADDING * 2.0 + line_height(min_font));
+    let mut font = initial_font.max(min_font);
+    loop {
+        let wrapped = wrap_text(text, wrap_width.max(10.0), font);
+        let height = BOX_PADDING * 2.0 + wrapped.len() as f32 * line_height(font);
+        if height <= max_height || font <= min_font + f32::EPSILON {
+            if height <= max_height {
+                return (wrapped, font, height);
+            }
+            let max_lines = (((max_height - BOX_PADDING * 2.0) / line_height(font)).floor().max(1.0)) as usize;
+            let mut truncated = wrapped[..wrapped.len().min(max_lines)].to_vec();
+            if let Some(last) = truncated.last_mut() {
+                last.push('…');
+            }
+            let height = BOX_PADDING * 2.0 + truncated.len() as f32 * line_height(font);
+            return (truncated, font, height);
+        }
+        font = (font - 0.25).max(min_font);
+    }
+}
+
 fn render_lettering(
     out: &mut String,
     panel: &MangaPanel,
@@ -2110,12 +2140,19 @@ fn render_lettering(
     art_bible: &ArtBible,
     detail: Option<&DetailMap>,
 ) -> Result<()> {
-    let mut narration: Vec<&DialogueLine> = Vec::new();
+    let mut board_state: Vec<&DialogueLine> = Vec::new();
+    let mut action_narration: Vec<&DialogueLine> = Vec::new();
     let mut balloons: Vec<(&DialogueLine, BalloonKind)> = Vec::new();
     let mut sfx: Vec<&DialogueLine> = Vec::new();
     for line in panel.narration.iter().chain(panel.dialogue.iter()).chain(panel.sfx.iter()) {
         match line.kind {
-            DialogueKind::Narration => narration.push(line),
+            DialogueKind::Narration => {
+                if is_board_state_line(line) {
+                    board_state.push(line);
+                } else {
+                    action_narration.push(line);
+                }
+            }
             DialogueKind::Quote | DialogueKind::DramatizedDialogue => {
                 let kind = if is_shouted(&line.text) {
                     BalloonKind::Shout
@@ -2133,9 +2170,10 @@ fn render_lettering(
     let sfx_zone_h = if sfx.is_empty() {
         0.0
     } else {
-        (safe.height * 0.18).clamp(28.0, 96.0).min(safe.height * 0.28)
+        (safe.height * 0.13).clamp(20.0, 56.0).min(safe.height * 0.20)
     };
-    let letter_bottom = safe.y + safe.height - sfx_zone_h;
+    let sfx_gap = if sfx.is_empty() { 0.0 } else { 5.0 };
+    let letter_bottom = safe.y + safe.height - sfx_zone_h - sfx_gap;
     let content = Rect {
         x: safe.x,
         y: safe.y,
@@ -2143,85 +2181,137 @@ fn render_lettering(
         height: (letter_bottom - safe.y).max(24.0),
     };
     let panel_scale = ((safe.height / 380.0).min(safe.width / 320.0)).clamp(0.58, 1.0);
-    let narration_font_base = NARRATION_FONT_SIZE * panel_scale;
-    let dialogue_font_base = DIALOGUE_FONT_SIZE * panel_scale;
-    let min_font = 7.0_f32;
+    let readable_scale = panel_scale.max(0.72);
 
-    let balloon_w = (safe.width * 0.34).clamp(48.0, 210.0).min(safe.width * 0.46);
-    let narration_w = (safe.width * 0.36).clamp(52.0, 220.0).min(safe.width * 0.48);
+    // SFX go down before the captions so the white caption boxes cover any
+    // burst spill instead of the other way around.
+    if !sfx.is_empty() {
+        let zone = Rect {
+            x: safe.x,
+            y: letter_bottom + sfx_gap,
+            width: safe.width,
+            height: sfx_zone_h.max(1.0),
+        };
+        render_sfx(out, &sfx, zone, seed, panel.weight)?;
+    }
+
+    let mut occupied: Vec<Rect> = Vec::new();
+    let mut block_index = 0usize;
+    let mut pack_bounds = content;
+
+    // Caption strips own full-width bands at the top and bottom of the panel,
+    // which keeps them off the art and guarantees bubbles have a clean middle.
+    if !action_narration.is_empty() {
+        let text = action_narration
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let (wrapped, font_size, height) = fit_text_block(
+            &text,
+            content.width - BOX_PADDING * 2.0 - 8.0,
+            content.height * 0.22,
+            NARRATION_FONT_SIZE * readable_scale,
+            4.2,
+        );
+        let rect = Rect {
+            x: content.x,
+            y: content.y,
+            width: content.width,
+            height,
+        };
+        draw_narration_box(out, rect, &wrapped, font_size)?;
+        occupied.push(rect);
+        pack_bounds.y = rect.bottom() + 4.0;
+        pack_bounds.height = (pack_bounds.height - height - 4.0).max(16.0);
+        block_index += 1;
+    }
+
+    if !board_state.is_empty() {
+        let text = board_state
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let (wrapped, font_size, height) = fit_text_block(
+            &text,
+            content.width - BOX_PADDING * 2.0 - 8.0,
+            content.height * 0.24,
+            BOARD_STATE_FONT_SIZE * readable_scale,
+            3.6,
+        );
+        let rect = Rect {
+            x: content.x,
+            y: content.y + content.height - height,
+            width: content.width,
+            height,
+        };
+        draw_narration_box(out, rect, &wrapped, font_size)?;
+        occupied.push(rect);
+        pack_bounds.height = (rect.y - pack_bounds.y - 4.0).max(16.0);
+        block_index += 1;
+    }
 
     let placement = PlacementContext {
-        bounds: content,
+        bounds: pack_bounds,
         detail,
         shape,
         anchors,
         seed,
     };
-    let mut occupied: Vec<Rect> = Vec::new();
-    let mut block_index = 0usize;
 
-    for line in narration {
-        let mut font_size = narration_font_base;
-        let wrapped;
-        let box_h;
-        loop {
-            let wrapped_lines = wrap_text(&line.text, (narration_w - BOX_PADDING * 2.0 - 8.0).max(10.0), font_size);
-            let height = BOX_PADDING * 2.0 + wrapped_lines.len() as f32 * line_height(font_size);
-            if height <= content.height || font_size <= min_font {
-                wrapped = wrapped_lines;
-                box_h = height;
-                break;
-            }
-            font_size -= 0.75;
-        }
-        let rect = place_text_box(
-            &placement,
-            narration_w,
-            box_h.min(content.height),
-            &occupied,
-            block_index,
-            true,
-        );
-        draw_narration_box(out, rect, &wrapped, font_size)?;
-        occupied.push(rect);
-        block_index += 1;
-    }
-
+    let balloon_w = (pack_bounds.width * 0.58).clamp(48.0, 220.0).min(pack_bounds.width * 0.85);
     for (index, (line, kind)) in balloons.iter().enumerate() {
-        let mut font_size = dialogue_font_base;
-        let wrapped;
-        let bubble_h;
-        let speaker_h;
+        let has_speaker = line.speaker_seat.is_some();
+        let speaker_font_size = SPEAKER_FONT_SIZE * readable_scale;
+        let speaker_h = if has_speaker { speaker_font_size * 1.2 } else { 0.0 };
+        let min_bubble_ratio = match kind {
+            BalloonKind::Speech | BalloonKind::Thought => 0.34,
+            BalloonKind::Shout => 0.50,
+        };
+        let text_wrap_width = balloon_w - BOX_PADDING * 2.0;
+        let max_text_height = (pack_bounds.height * 0.42 - speaker_h).max(BOX_PADDING * 2.0 + line_height(4.6));
+        let mut font = DIALOGUE_FONT_SIZE * readable_scale;
+        let mut placed: Option<(Rect, Rect, Vec<String>, f32)> = None;
         loop {
-            let wrapped_lines = wrap_text(&line.text, (balloon_w - BOX_PADDING * 2.0).max(10.0), font_size);
-            let has_speaker = line.speaker_seat.is_some();
-            let sp_h = if has_speaker { SPEAKER_FONT_SIZE * 1.2 } else { 0.0 };
-            let height = BOX_PADDING * 2.0 + sp_h + wrapped_lines.len() as f32 * line_height(font_size);
-            if height <= content.height || font_size <= min_font {
-                wrapped = wrapped_lines;
-                bubble_h = height;
-                speaker_h = sp_h;
+            let (wrapped, font_size, text_height) = fit_text_block(&line.text, text_wrap_width, max_text_height, font, 4.6);
+            let max_line_w = wrapped
+                .iter()
+                .map(|wrapped_line| line_width_estimate(wrapped_line, font_size))
+                .fold(0.0_f32, f32::max);
+            let min_bubble_w = balloon_w * min_bubble_ratio;
+            let bubble_w = (max_line_w + BOX_PADDING * 2.0 + 8.0).clamp(min_bubble_w, balloon_w);
+            let bubble_h = text_height + speaker_h;
+            let (footprint_w, footprint_h) = bubble_footprint(*kind, bubble_w, bubble_h);
+            if let Some(placed_rect) =
+                try_place_clean(&placement, footprint_w, footprint_h, &occupied, block_index + index, false)
+            {
+                let bubble = bubble_inside(*kind, placed_rect, bubble_w, bubble_h);
+                placed = Some((placed_rect, bubble, wrapped, font_size));
                 break;
             }
-            font_size -= 0.75;
+            if font <= 4.8 {
+                break;
+            }
+            font = (font - 0.5).max(4.8);
         }
-        let max_line_w = wrapped
-            .iter()
-            .map(|wrapped_line| line_width_estimate(wrapped_line, font_size))
-            .fold(0.0_f32, f32::max);
-        let min_bubble_w = match kind {
-            BalloonKind::Speech | BalloonKind::Thought => balloon_w * 0.42,
-            BalloonKind::Shout => balloon_w * 0.58,
+        let (footprint, bubble, wrapped, font_size) = match placed {
+            Some(found) => found,
+            None => {
+                let (wrapped, font_size, text_height) = fit_text_block(&line.text, text_wrap_width, max_text_height, 4.8, 4.6);
+                let max_line_w = wrapped
+                    .iter()
+                    .map(|wrapped_line| line_width_estimate(wrapped_line, font_size))
+                    .fold(0.0_f32, f32::max);
+                let min_bubble_w = balloon_w * min_bubble_ratio;
+                let bubble_w = (max_line_w + BOX_PADDING * 2.0 + 8.0).clamp(min_bubble_w, balloon_w);
+                let bubble_h = text_height + speaker_h;
+                let (footprint_w, footprint_h) = bubble_footprint(*kind, bubble_w, bubble_h);
+                let footprint = place_text_box(&placement, footprint_w, footprint_h, &occupied, block_index + index, false);
+                let bubble = bubble_inside(*kind, footprint, bubble_w, bubble_h);
+                (footprint, bubble, wrapped, font_size)
+            }
         };
-        let bubble_w = (max_line_w + BOX_PADDING * 2.0 + 8.0).clamp(min_bubble_w, balloon_w);
-        let bubble = place_text_box(
-            &placement,
-            bubble_w,
-            bubble_h.min(content.height),
-            &occupied,
-            block_index + index,
-            false,
-        );
         let target = balloon_target(anchors, line.speaker_seat, bubble.center(), shape.rect);
         let render = BalloonRender {
             line,
@@ -2229,6 +2319,7 @@ fn render_lettering(
             wrapped: &wrapped,
             font_size,
             speaker_h,
+            speaker_font_size,
             bubble,
             target,
             bounds: shape.rect,
@@ -2236,53 +2327,120 @@ fn render_lettering(
             index,
         };
         draw_balloon(out, &render, art_bible)?;
-        occupied.push(bubble);
+        occupied.push(footprint);
         block_index += 1;
-    }
-
-    if !sfx.is_empty() {
-        let zone = Rect {
-            x: safe.x,
-            y: letter_bottom,
-            width: safe.width,
-            height: sfx_zone_h.max(1.0),
-        };
-        render_sfx(out, &sfx, zone, seed, panel.weight)?;
     }
     Ok(())
 }
 
-fn place_text_box(
+const PLACEMENT_GAP: f32 = 2.0;
+
+fn expand_rect(rect: Rect, pad: f32) -> Rect {
+    Rect {
+        x: rect.x - pad,
+        y: rect.y - pad,
+        width: rect.width + pad * 2.0,
+        height: rect.height + pad * 2.0,
+    }
+}
+
+/// Footprint reserved on the page; shout balloons draw spikes outside their text rect.
+fn bubble_footprint(kind: BalloonKind, bubble_w: f32, bubble_h: f32) -> (f32, f32) {
+    match kind {
+        BalloonKind::Shout => (bubble_w * 1.22 + 24.0, bubble_h * 1.30 + 24.0),
+        BalloonKind::Speech | BalloonKind::Thought => (bubble_w, bubble_h),
+    }
+}
+
+fn bubble_inside(kind: BalloonKind, footprint: Rect, bubble_w: f32, bubble_h: f32) -> Rect {
+    match kind {
+        BalloonKind::Shout => Rect {
+            x: footprint.x + (footprint.width - bubble_w).max(0.0) * 0.5,
+            y: footprint.y + (footprint.height - bubble_h).max(0.0) * 0.5,
+            width: bubble_w.min(footprint.width),
+            height: bubble_h.min(footprint.height),
+        },
+        BalloonKind::Speech | BalloonKind::Thought => Rect {
+            width: bubble_w,
+            height: bubble_h,
+            ..footprint
+        },
+    }
+}
+
+fn place_with_clearance(
     placement: &PlacementContext<'_>,
     width: f32,
     height: f32,
     occupied: &[Rect],
     block_index: usize,
     prefer_top: bool,
-) -> Rect {
+    clean_only: bool,
+) -> Option<Rect> {
     let bounds = placement.bounds;
     let box_w = width.min(bounds.width).max(8.0);
     let box_h = height.min(bounds.height).max(8.0);
-    let cols = 5usize;
-    let rows = 7usize;
-    let mut best: Option<(f32, Rect)> = None;
+    let max_x = (bounds.width - box_w).max(0.0);
+    let max_y = (bounds.height - box_h).max(0.0);
+    let mut xs: Vec<f32> = if max_x <= 0.5 {
+        vec![0.0]
+    } else {
+        (0..=12).map(|index| max_x * index as f32 / 12.0).collect()
+    };
+    let mut ys: Vec<f32> = if max_y <= 0.5 {
+        vec![0.0]
+    } else {
+        (0..=24).map(|index| max_y * index as f32 / 24.0).collect()
+    };
+    for used in occupied {
+        for y in [
+            used.y - bounds.y - box_h - PLACEMENT_GAP,
+            used.bottom() - bounds.y + PLACEMENT_GAP,
+        ] {
+            if y >= -0.5 && y <= max_y + 0.5 {
+                ys.push(y.clamp(0.0, max_y));
+            }
+        }
+        for x in [
+            used.x - bounds.x - box_w - PLACEMENT_GAP,
+            used.right() - bounds.x + PLACEMENT_GAP,
+        ] {
+            if x >= -0.5 && x <= max_x + 0.5 {
+                xs.push(x.clamp(0.0, max_x));
+            }
+        }
+    }
+    xs.sort_by(f32::total_cmp);
+    xs.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+    ys.sort_by(f32::total_cmp);
+    ys.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+    let mut best_clean: Option<(f32, Rect)> = None;
+    let mut best_overlap: Option<(f32, Rect)> = None;
     let area = (box_w * box_h).max(1.0);
-    for row in 0..rows {
-        let ty = row as f32 / (rows - 1) as f32;
-        for col in 0..cols {
-            let tx = col as f32 / (cols - 1) as f32;
+    for (row_index, &ny) in ys.iter().enumerate() {
+        let ty = if max_y > 0.0 { ny / max_y } else { 0.0 };
+        for (col_index, &nx) in xs.iter().enumerate() {
             let rect = Rect {
-                x: bounds.x + (bounds.width - box_w).max(0.0) * tx,
-                y: bounds.y + (bounds.height - box_h).max(0.0) * ty,
+                x: bounds.x + nx,
+                y: bounds.y + ny,
                 width: box_w,
                 height: box_h,
             };
             let mut score = 0.0;
+            let mut overlaps_existing = false;
+            let cleared = expand_rect(rect, PLACEMENT_GAP);
             for used in occupied {
-                score += rect_overlap(rect, *used) / area * 140.0;
+                let overlap = rect_overlap(cleared, *used);
+                if overlap > 0.5 {
+                    overlaps_existing = true;
+                    score += 5000.0 + overlap / area * 400.0;
+                }
+            }
+            if overlaps_existing && clean_only {
+                continue;
             }
             if let Some(detail) = placement.detail {
-                score += detail.rect_density(rect, placement.shape.rect) * 48.0;
+                score += detail.rect_density(rect, placement.shape.rect) * 36.0;
             } else {
                 let central = Rect {
                     x: bounds.x + bounds.width * 0.22,
@@ -2300,24 +2458,52 @@ fn place_text_box(
                     height: rect.height + 20.0,
                 };
                 if point_in_rect(anchor.head, expanded) {
-                    score += 35.0;
+                    score += 32.0;
                 }
             }
-            score += ty * if prefer_top { 6.0 } else { 3.0 };
+            score += ty * if prefer_top { 4.0 } else { 2.0 };
             score += hash_unit(
                 placement.seed ^ (block_index as u64).wrapping_mul(7919),
-                9100 + (row * cols + col) as u64,
-            ) * 0.5;
-            if best.as_ref().is_none_or(|(best_score, _)| score < *best_score) {
-                best = Some((score, rect));
+                9100 + (row_index * 25 + col_index) as u64,
+            ) * 0.35;
+            let target = if overlaps_existing {
+                &mut best_overlap
+            } else {
+                &mut best_clean
+            };
+            if target.as_ref().is_none_or(|(best_score, _)| score < *best_score) {
+                *target = Some((score, rect));
             }
         }
     }
-    best.map(|(_, rect)| rect).unwrap_or(Rect {
+    best_clean.or(best_overlap).map(|(_, rect)| rect)
+}
+
+fn try_place_clean(
+    placement: &PlacementContext<'_>,
+    width: f32,
+    height: f32,
+    occupied: &[Rect],
+    block_index: usize,
+    prefer_top: bool,
+) -> Option<Rect> {
+    place_with_clearance(placement, width, height, occupied, block_index, prefer_top, true)
+}
+
+fn place_text_box(
+    placement: &PlacementContext<'_>,
+    width: f32,
+    height: f32,
+    occupied: &[Rect],
+    block_index: usize,
+    prefer_top: bool,
+) -> Rect {
+    let bounds = placement.bounds;
+    place_with_clearance(placement, width, height, occupied, block_index, prefer_top, false).unwrap_or(Rect {
         x: bounds.x,
         y: bounds.y,
-        width: box_w,
-        height: box_h,
+        width: width.min(bounds.width).max(8.0),
+        height: height.min(bounds.height).max(8.0),
     })
 }
 
@@ -2337,6 +2523,7 @@ struct BalloonRender<'a> {
     wrapped: &'a [String],
     font_size: f32,
     speaker_h: f32,
+    speaker_font_size: f32,
     bubble: Rect,
     target: Point,
     bounds: Rect,
@@ -2403,9 +2590,10 @@ fn draw_balloon(out: &mut String, balloon: &BalloonRender<'_>, art_bible: &ArtBi
             .unwrap_or_else(|| format!("SEAT {seat}"));
         writeln!(
             out,
-            r##"    <text class="speaker-tag" x="{:.2}" y="{:.2}" font-family="{FONT_FAMILY}" font-size="{SPEAKER_FONT_SIZE}" font-weight="800" fill="{}">{}</text>"##,
+            r##"    <text class="speaker-tag" x="{:.2}" y="{:.2}" font-family="{FONT_FAMILY}" font-size="{:.2}" font-weight="800" fill="{}">{}</text>"##,
             bubble.x + BOX_PADDING,
-            line_top + SPEAKER_FONT_SIZE,
+            line_top + balloon.speaker_font_size,
+            balloon.speaker_font_size,
             palette.primary,
             escape_xml(&speaker_name)
         )?;
@@ -2493,7 +2681,7 @@ fn draw_narration_box(out: &mut String, boxed: Rect, wrapped: &[String], font_si
     writeln!(out, r##"    <g class="narration-box">"##)?;
     writeln!(
         out,
-        r##"      <polygon points="{}" fill="#fff6c9" stroke="{INK}" stroke-width="2.5" stroke-linejoin="miter"/>"##,
+        r##"      <polygon points="{}" fill="#ffffff" stroke="{INK}" stroke-width="2.5" stroke-linejoin="miter"/>"##,
         points_attr(&points)
     )?;
     writeln!(
@@ -2525,22 +2713,22 @@ fn render_sfx(out: &mut String, lines: &[&DialogueLine], zone: Rect, seed: u64, 
         let segments = sfx_segments(&line.text);
         let longest = segments.iter().map(|segment| segment.chars().count()).max().unwrap_or(1) as f32;
         let weight_boost = match weight {
-            PanelWeight::Low => 0.88,
-            PanelWeight::Normal => 1.0,
-            PanelWeight::Climax => 1.08,
-            PanelWeight::Splash => 1.16,
+            PanelWeight::Low => 0.82,
+            PanelWeight::Normal => 0.90,
+            PanelWeight::Climax => 0.98,
+            PanelWeight::Splash => 1.05,
         };
         let font_by_width = zone.width * 0.82 / (longest * 0.62);
-        let font_by_height = slot_h / (segments.len() as f32 * 1.05);
-        let font_size = (font_by_width.min(font_by_height) * weight_boost).clamp(12.0, 52.0);
+        let font_by_height = slot_h / (segments.len() as f32 * 1.15);
+        let font_size = (font_by_width.min(font_by_height) * weight_boost).clamp(9.0, 26.0);
         let cx = zone.x + zone.width * if index % 2 == 0 { 0.64 } else { 0.36 };
         let cy = zone.y + slot_h * (index as f32 + 0.5);
         let sign = if index % 2 == 0 { -1.0 } else { 1.0 };
-        let angle = sign * (6.0 + hash_unit(seed, 5000 + index as u64) * 8.0);
-        let text_span = longest * font_size * 0.62;
+        let angle = sign * (4.0 + hash_unit(seed, 5000 + index as u64) * 6.0);
+        let text_span = (longest * font_size * 0.62).min(zone.width * 0.72);
         let block_h = segments.len() as f32 * font_size * 0.98;
-        let burst_rx = (text_span * 0.62 + 12.0).max(34.0);
-        let burst_ry = (block_h * 0.68 + 10.0).max(26.0);
+        let burst_rx = (text_span * 0.55 + 8.0).min(zone.width * 0.45).max(20.0);
+        let burst_ry = (block_h * 0.52 + 6.0).min(zone.height * 0.92).max(14.0);
         let burst = star_polygon(
             Point { x: 0.0, y: 0.0 },
             burst_rx,
@@ -3187,9 +3375,21 @@ fn line_height(font_size: f32) -> f32 { font_size * 1.28 }
 
 fn char_width(font_size: f32) -> f32 { font_size * 0.56 }
 
+fn glyph_width_ratio(ch: char) -> f32 {
+    match ch {
+        ' ' => 0.28,
+        'i' | 'l' | 'I' | 'j' | '!' | '.' | ',' | ':' | ';' | '\'' | '"' | '|' | '(' | ')' | '[' | ']' => 0.30,
+        'f' | 't' | 'r' | 'J' | '1' => 0.38,
+        'm' | 'w' | 'M' | 'W' => 0.86,
+        'A'..='Z' => 0.66,
+        '0'..='9' => 0.56,
+        _ => 0.52,
+    }
+}
+
 fn measure_word(word: &str, font_size: f32) -> f32 {
     let emphasis = if is_emphasis_word(word) { 1.12 } else { 1.0 };
-    word.chars().count() as f32 * char_width(font_size) * emphasis
+    word.chars().map(glyph_width_ratio).sum::<f32>() * font_size * emphasis
 }
 
 fn line_width_estimate(line: &str, font_size: f32) -> f32 {

@@ -265,6 +265,21 @@ pub fn build_manga_script(canon: &CanonLedger, treatment: &StoryTreatment) -> Ma
         });
     }
 
+    // Adjacent beats share message-id windows, so the same quote can be picked
+    // twice; keep only the first appearance in reading order.
+    let mut seen_quotes = BTreeSet::new();
+    for scene in &mut scenes {
+        for panel in &mut scene.panels {
+            panel.dialogue.retain(|line| match line.message_ref {
+                Some(message_id) => seen_quotes.insert(message_id),
+                None => true,
+            });
+            for (index, line) in panel.dialogue.iter_mut().enumerate() {
+                line.id = format!("d-{}-{}", panel.panel_id, index + 1);
+            }
+        }
+    }
+
     MangaScript {
         schema: format!("ak.script.v{SCHEMA_VERSION}"),
         game_id: canon.game_id.clone(),
@@ -442,11 +457,39 @@ fn is_grounded_fact(class: FactClass) -> bool {
 
 fn is_board_state_fact(fact: &Fact) -> bool { fact.evidence.iter().any(|entry| entry.starts_with("derived:board_state:")) }
 
+/// Strip exporter/debug parentheticals that are not for readers.
+fn reader_statement(statement: &str) -> String {
+    let cleaned = statement
+        .replace(" (amount not present in this export)", "")
+        .replace("creature(s)", "creatures")
+        .replace(" (owner unknown)", "");
+    reader_safe_text(&cleaned)
+}
+
+fn is_unrenderable(ch: char) -> bool {
+    let code = ch as u32;
+    matches!(code, 0x200D | 0xFE0E | 0xFE0F | 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF)
+}
+
+/// Emoji and symbol pictographs render as tofu boxes in the page fonts.
+fn reader_safe_text(text: &str) -> String {
+    if !text.chars().any(is_unrenderable) {
+        return text.to_owned();
+    }
+    let cleaned = text.chars().filter(|ch| !is_unrenderable(*ch)).collect::<String>();
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn build_narration(beat: &Beat, panel_id: &str) -> Vec<DialogueLine> {
     let grounded = beat
         .facts
         .iter()
-        .filter(|fact| is_grounded_fact(fact.class) && !is_board_state_fact(fact))
+        .filter(|fact| {
+            is_grounded_fact(fact.class)
+                && !is_board_state_fact(fact)
+                // Full seat personality blurbs are reference material, not panel copy.
+                && !fact.statement.contains("table personality:")
+        })
         .collect::<Vec<_>>();
     let board_state = beat
         .facts
@@ -460,13 +503,13 @@ fn build_narration(beat: &Beat, panel_id: &str) -> Vec<DialogueLine> {
     let mut texts = Vec::new();
     if grounded.len() <= 2 {
         for fact in &grounded {
-            texts.push((fact.statement.clone(), fact.evidence.clone()));
+            texts.push((reader_statement(&fact.statement), fact.evidence.clone()));
         }
     } else {
-        texts.push((grounded[0].statement.clone(), grounded[0].evidence.clone()));
+        texts.push((reader_statement(&grounded[0].statement), grounded[0].evidence.clone()));
         let statement = grounded[1..]
             .iter()
-            .map(|fact| fact.statement.as_str())
+            .map(|fact| reader_statement(&fact.statement))
             .collect::<Vec<_>>()
             .join(" ");
         let mut evidence = Vec::new();
@@ -480,7 +523,7 @@ fn build_narration(beat: &Beat, panel_id: &str) -> Vec<DialogueLine> {
         texts.push((statement, evidence));
     }
     for fact in &board_state {
-        texts.push((fact.statement.clone(), fact.evidence.clone()));
+        texts.push((fact.statement.replacen("Board state — ", "Board: ", 1), fact.evidence.clone()));
     }
 
     texts
@@ -614,7 +657,7 @@ fn build_quote_dialogue(
             id: format!("d-{panel_id}-{}", index + 1),
             speaker_seat: Some(message.seat),
             kind: DialogueKind::Quote,
-            text: message.text.clone(),
+            text: reader_safe_text(&message.text),
             message_ref: Some(message.message_id),
             beat_refs: vec![beat.id.clone()],
             evidence_refs: vec![format!("message:{}", message.message_id)],
@@ -690,6 +733,8 @@ const ELIMINATION_SFX: [&str; 6] = ["K.O.!!", "GAAAH!", "KA-BOOM!", "THUD!", "CR
 
 fn sfx_for(beat: &Beat, panel_number: usize) -> Option<&'static str> {
     let pool: &[&'static str] = match beat.kind {
+        // Keep SFX for big spells only; every small cast shouting gets old fast.
+        BeatKind::Spell if beat.significance < 119 => return None,
         BeatKind::Spell => &SPELL_SFX,
         BeatKind::Combat => &COMBAT_SFX,
         BeatKind::Elimination => &ELIMINATION_SFX,

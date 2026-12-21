@@ -1170,14 +1170,15 @@ fn build_combat_beats(data: &ArchiveData, used: &mut BTreeSet<String>) -> Vec<Be
             .map(|event| format!("event:{}", event.seq))
             .collect::<Vec<_>>();
         let attacker_count = attack_events.len();
+        let unblocked = unblocked_creature_phrase(attacker_count);
+        let attack_verb = if attacker_count == 1 { "attacks" } else { "attack" };
 
         let attack_statement = match (&attacker_name, &defender_name) {
-            (Some(attacker_name), Some(defender_name)) => format!(
-                "{} attacks {} with {} unblocked creature(s).",
-                attacker_name, defender_name, attacker_count
-            ),
-            (None, Some(defender_name)) => format!("{} is attacked by {} unblocked creature(s).", defender_name, attacker_count),
-            _ => format!("{} unblocked creature(s) attack.", attacker_count),
+            (Some(attacker_name), Some(defender_name)) => {
+                format!("{} attacks {} with {}.", attacker_name, defender_name, unblocked)
+            }
+            (None, Some(defender_name)) => format!("{} is attacked by {}.", defender_name, unblocked),
+            _ => format!("{} {}", unblocked, attack_verb),
         };
         push_fact(
             &beat_id,
@@ -1251,11 +1252,11 @@ fn build_combat_beats(data: &ArchiveData, used: &mut BTreeSet<String>) -> Vec<Be
         };
         let summary = match &defender_name {
             Some(defender_name) if !loss_events.is_empty() => format!(
-                "{} unblocked creature(s) attack {}; {} loses the game.",
-                attacker_count, defender_name, defender_name
+                "{} {} {}; {} loses the game.",
+                unblocked, attack_verb, defender_name, defender_name
             ),
-            Some(defender_name) => format!("{} unblocked creature(s) attack {} in combat.", attacker_count, defender_name),
-            None => format!("{} unblocked creature(s) attack in combat.", attacker_count),
+            Some(defender_name) => format!("{} {} {} in combat.", unblocked, attack_verb, defender_name),
+            None => format!("{} {} in combat.", unblocked, attack_verb),
         };
 
         beats.push(Beat {
@@ -1340,10 +1341,7 @@ fn build_elimination_beats(data: &ArchiveData, used: &mut BTreeSet<String>) -> V
             &beat_id,
             &mut facts,
             FactClass::Derived,
-            format!(
-                "{} elimination of the game (derived from PlayerLosesGame order).",
-                ordinal_word(loss_index + 1)
-            ),
+            format!("{} player eliminated from the game.", ordinal_word(loss_index + 1)),
             vec![format!("event:{}", loss.seq)],
             None,
         );
@@ -1383,6 +1381,11 @@ fn build_elimination_beats(data: &ArchiveData, used: &mut BTreeSet<String>) -> V
     }
 
     beats
+}
+
+fn unblocked_creature_phrase(count: usize) -> String {
+    let noun = if count == 1 { "creature" } else { "creatures" };
+    format!("{count} unblocked {noun}")
 }
 
 fn ordinal_word(ordinal: usize) -> &'static str {
