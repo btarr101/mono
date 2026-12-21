@@ -2,7 +2,7 @@
 
 > Versioned artifact schemas shared across Agent Knights subsystems.
 
-Defines recording, episode script, snapshot, render, and manga pipeline schemas with explicit visibility flags so simulator, producer, and renderer communicate through versioned artifacts. Every schema carries a `schema` string of the form `ak.<name>.v<SCHEMA_VERSION>`.
+Defines recording, episode script, snapshot, and manga pipeline schemas with explicit visibility flags so simulator, producer, and renderer communicate through versioned artifacts. Every schema carries a `schema` string of the form `ak.<name>.v<SCHEMA_VERSION>`.
 
 ## Schemas
 
@@ -10,9 +10,6 @@ Defines recording, episode script, snapshot, render, and manga pipeline schemas 
 - **Treatment**: `StoryTreatment`, `TreatmentChapter`.
 - **Manga script**: `MangaScript`, `MangaScene`, `MangaPanel`, `DialogueLine`, `DialogueKind`, `PanelWeight`, `PanelCharacter`, `CardDepiction`.
 - **Storyboard**: `Storyboard`, `StoryboardPage`, `StoryboardFrame`.
-- **Art**: `ArtBible`, `CharacterBible`, `CardArtReference` (actual Magic card set/collector/artist/image URIs + in-universe flag), `PanelPrompts`, `PanelPrompt`.
-- **Reference/panel images (model stages)**: `ReferenceKind`, `ReferenceImage`, `ArtReferenceSet`, `PanelImage`, `PanelImages`.
-- **Render**: `RenderManifest`, `RenderedPanel`.
 - **QA**: `QaReport`, `QaCheck`.
 
 ## Boundaries

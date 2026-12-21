@@ -2,7 +2,7 @@
 
 Date: 2026-12-20
 Branch: `design/manga-production-pipeline` (from `docs/history-game-reports`) — **POC branch**
-Status: design draft + POC implementation in progress (MVP speed over crate purity)
+Status: design draft + POC story pipeline implemented through storyboard (MVP speed over crate purity)
 Target fixture: `docs/history/game-warlord-broker-sentinel-instigator/`
 
 ## POC scope and implementation strategy
@@ -11,68 +11,30 @@ This branch is a proof-of-concept. Optimize for a working end-to-end slice on th
 target game rather than final crate boundaries:
 
 - Put the shared serde schemas in `agent-knights-artifacts` (route-neutral names).
-- Implement stages 0–5 as modules inside `agent-knights-producer`
-  (`canon`, `story`, `storyboard`, `art`, `qa`); split into stage crates later
-  if the route proves out.
+- Implement story stages 0–4 as modules inside `agent-knights-producer`
+  (`canon`, `story`, `storyboard`, `qa`, `pipeline`); split into stage crates
+  later if the route proves out.
 - Story/treatment/script stay deterministic for the POC: a rule-based
   treatment/script fallback that consumes only `CanonLedger`, plus a `TextModel`
   port for later model adapters and a fixture model in tests. The POC must
   reject deliberately conflated/invalid fixture output.
-- Image generation calls an external image model provider by default, starting
-  with **Google Gemini** (`gemini-3.1-flash-image`, Nano Banana 2) through the
-  REST endpoint directly (`backends::google_image`). The provider needs
-  `GOOGLE_GEMINI_API_KEY` from the environment or a `.env` file (explicit
-  `--env-file` wins, then env, then the app `.env` at
-  `public/apps/agent-knights/.env`, then cwd ancestors up to the git root). The deterministic
-  illustrated vector SVG preview remains available with `--image-provider mock`
-  for zero-cost dry runs/offline tests.
-- Card art references resolve against the Scryfall oracle catalog and online
-  printing data, preferring in-universe printings (`-is:ub`, non-UB, non-Secret
-  Lair) with local-catalog fallback. Store set/collector/artist/image URIs in
-  `ArtBible.card_references` and reference images in `PanelPrompt.references`.
-- Reference-conditioned model path (implemented in `artgen` + `backends`):
-    1. **Reference images:** generate a style sheet + per-character reference
-       sheets from `ArtBible` (conditioned on actual in-universe card art for
-       commanders/key cards), store as `ArtReferenceSet` (`ReferenceImage`
-       entries, with copied card art as `ReferenceKind::Card`).
-    2. **Panel plates:** generate each textless panel image conditioned on the
-       panel prompt + style sheet + relevant character sheets + exact in-universe
-       card art; store `PanelImages` with prompt hashes/seeds/reference IDs and
-       cache by prompt hash per panel/reference.
-    3. **Compose:** deterministic lettering/balloons/SFX over the generated panel
-       plates in `renderer::render_preview_with_plates` (plates embedded as
-       base64 data URIs; the image model is never asked to draw dialogue text).
-       Panel prompts stage the Commander card game as an in-world magical battle;
-       generated sheets/panels and copied card art are forced to grayscale
-       (`artgen::monochrome`), requests 2K outputs, and the final raster pages
-       export at 3000×4200 PNG under `preview/final/` (via `rsvg-convert`).
-       All pages are black-and-white except bold per-seat colored player names
-       in speaker tags. Story selection expands to up to 4× `page_budget` beats
-       (all 58 target beats) with a derived `Board:` caption strip on every panel;
-       storyboard packs dense 5–9 panel pages with smaller panels/gutters and
-       lettering is static/expressive (no SMIL/CSS animation) placed via a
-       plate edge-energy detail map to avoid covering characters. Action and
-       board-state captions own reserved full-width strips at panel top/bottom,
-       bubbles pack into the space between with shrinking non-overlap retries,
-       and SFX draw underneath the white caption boxes; story quotes are
-       deduplicated across panels and export-only text/emoji are stripped.
+- Story selection expands to up to 4× `page_budget` beats (all 58 target beats)
+  with a derived `Board:` caption strip on every panel; storyboard packs dense
+  5–9 panel pages with smaller panels/gutters. Story quotes are deduplicated
+  across panels and export-only text/emoji are stripped from reader-facing copy.
+- Image generation is out of scope: the pipeline ends at the organized story
+  artifacts (canon, treatment, script, storyboard) for handoff to an external
+  image tool such as ChatGPT.
 - CLI driver: `agent-knights-producer manga --archive <dir> --out <dir>` with
-  Table Cut default and `--directors-cut` opt-in; `--cards <path>` / online
-  Scryfall in-universe card refs (disable with `--offline-card-refs`); stop
-  after script by default, with flags for storyboard/art (`--generate-art`,
-  `--image-provider google|mock`, `--image-model`, `--force-art`, `--env-file`)
-  and composed preview. The default image provider is Google; `--image-provider
-mock` renders the deterministic vector preview with no image API calls.
-  Generated manga output is an ignored build artifact (not committed).
+  Table Cut default and `--directors-cut` opt-in; stop after script by default,
+  with `--storyboard` to build the storyboard page plan. Generated output is an
+  ignored build artifact (not committed).
 - First acceptance target: run the POC on
-  `docs/history/game-warlord-broker-sentinel-instigator/` and produce the
-  canon, treatment, script, storyboard, art/prompt manifest, generated reference
-  sheets + 2K grayscale panel plates, composed SVG preview + 3000×4200 final PNG
-  pages, and QA report; regenerate locally on demand.
-  demand.
+  `docs/history/game-warlord-broker-sentinel-instigator/` and produce the canon,
+  treatment, script, storyboard, and QA report; regenerate locally on demand.
 
 If the POC validates, the next pass extracts the modules into the stage crates
-and plugs in real text/image backends.
+and plugs in real text backends.
 
 ## Problem
 
@@ -95,21 +57,18 @@ conflates events:
 The existing production plan (P11/P12) is shaped around 3D animation
 (narrative → story → director → timeline compiler → Blender/FFmpeg). Manga needs
 a parallel route that shares the artifact-first boundaries but has its own
-grounding and rendering stages.
+grounding and story/panel stages.
 
 ### Failure modes → pipeline controls
 
-| One-shot failure                                         | Control in this design                                                                     |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Long-context event conflation                            | Deterministic canon ledger; per-scene model calls receive only that scene's beats/quotes   |
-| Hallucinated cards, targets, life totals                 | Card/entity catalog validation; numeric and named-entity guards against cited facts        |
-| Mixing table-talk claims with objective truth            | `observed` / `reported` / `derived` / `unknown` fact classes with evidence IDs             |
-| Players acting after elimination / wrong event order     | Beat seq windows + causal-order and elimination-lock validators                            |
-| Pacing mistakes / covering too much                      | Treatment stage selects ranked beats within a page/panel budget before scripting           |
-| Character and card look drift                            | Curated art bible + deterministic prompt compiler with seeds/reference tags                |
-| Garbled speech bubbles / unwanted text in art            | Image prompts exclude lettering; deterministic balloon/SFX overlays in compose stage       |
-| Costly, irreproducible re-prompts                        | Content-addressed stage artifacts; per-panel prompt hashes; regenerate only changed panels |
-| Private thoughts/hidden draws leaking into public output | Explicit visibility policy at ingest; opt-in channel separated from public canon           |
+| One-shot failure                                         | Control in this design                                                                   |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Long-context event conflation                            | Deterministic canon ledger; per-scene model calls receive only that scene's beats/quotes |
+| Hallucinated cards, targets, life totals                 | Card/entity catalog validation; numeric and named-entity guards against cited facts      |
+| Mixing table-talk claims with objective truth            | `observed` / `reported` / `derived` / `unknown` fact classes with evidence IDs           |
+| Players acting after elimination / wrong event order     | Beat seq windows + causal-order and elimination-lock validators                          |
+| Pacing mistakes / covering too much                      | Treatment stage selects ranked beats within a page/panel budget before scripting         |
+| Private thoughts/hidden draws leaking into public output | Explicit visibility policy at ingest; opt-in channel separated from public canon         |
 
 ## Design goals
 
@@ -119,24 +78,23 @@ grounding and rendering stages.
 2. **Every stage is discrete and inspectable.** Each stage has a typed input,
    typed output artifact, a validator, and a run manifest. Stages can be run
    individually, cached, diffed, and re-run without redoing the whole game.
-3. **Every claim has provenance.** Panels, narration, dialogue, and art prompts
-   reference beat IDs, event seqs, message IDs, or explicitly labeled
-   dramatization/author notes.
+3. **Every claim has provenance.** Panels, narration, and dialogue reference
+   beat IDs, event seqs, message IDs, or explicitly labeled dramatization/author
+   notes.
 4. **Small, grounded model contexts.** No model call ever sees the full raw
    event log or full transcript. It sees the specific canon beats and quotes for
    the scene it is writing.
-5. **Hard validation before expensive steps.** Structural and fact checks run
-   after every LLM stage and again after storyboard generation, before image
-   generation.
+5. **Hard validation before handoff.** Structural and fact checks run after
+   every model stage and again after storyboard generation, before the story is
+   handed to external image generation.
 6. **Legacy archives are supported honestly.** The current archives lack a
    committed action log and some numeric fields. The pipeline represents unknown
    facts as unknown instead of guessing. New games can export a richer recording
    artifact so the same pipeline gets exact state and amounts.
 
 Non-goals for the first pass: live game state reads, changing the simulator or
-gameplay, full 3D animation parity, automatic image-model text rendering
-(lettering is composed deterministically), and automatic publication of private
-seat thoughts.
+gameplay, full 3D animation parity, image generation/lettering, and automatic
+publication of private seat thoughts.
 
 ## Source data reality
 
@@ -217,28 +175,18 @@ archive / recording
         │  MangaScript (scenes, panels, dialogue, SFX, narration)
         ▼
 [4] storyboard + page plan      deterministic layout templates + optional LLM
-        │  Storyboard (pages, frames, balloons, reading order)
+        │  Storyboard (pages, frames, reading order)
         ▼
-[5] art bible + prompt compile  LLM (once, curated) + deterministic compiler
-        │  ArtBible + PanelPrompts (seeds, refs, continuity state)
+[5] continuity QA                deterministic hard gate + optional LLM critic
+        │  QAReport (hand off only when hard checks pass)
         ▼
-[6] image generation            pluggable backend (mock / manual / API)
-        │  PanelImages manifest
-        ▼
-[7] lettering + page compose    deterministic
-        │  Rendered pages (SVG/PNG/PDF/CBZ)
-        ▼
-[8] continuity QA                deterministic hard gate + optional LLM critic
-        │  QAReport (publish only when hard checks pass)
-        ▼
-   published manga + provenance bundle
+   organized story/storyboard bundle + provenance
 ```
 
-Each arrow writes an artifact directory. Stages 0, 1, 4, 7, and hard checks in 8
-are deterministic Rust code. Stages 2, 3, and the optional soft critic in 8 use
-a text model through a schema-constrained port. Stage 5 uses a model only for
-design choices captured in a curated ArtBible; prompt compilation is
-deterministic.
+Each arrow writes an artifact directory. Stages 0, 1, 4, and hard checks in 5
+are deterministic Rust code. Stages 2, 3, and the optional soft critic in 5 use
+a text model through a schema-constrained port. Image generation and lettering
+are handled outside this pipeline.
 
 ## Shared spine with the video/animation pipeline
 
@@ -258,20 +206,15 @@ work:
   manga, runtime/shot budget for video).
 - **Scene script** (`SceneScript`: scenes, ordered beat refs, dialogue/SFX
   lines with stable line IDs and `quote`/`dramatized`/`inner_monologue`/`narration`
-  kinds, character action descriptions). Manga balloons and future video
+  kinds, character action descriptions). Manga panels and future video
   subtitles/TTS/voice tracks should both reference these same line IDs.
-- **Art / character bible** (`ArtBible`: character identities, palette,
-  silhouettes, props, lore, visual motifs). Manga derives drawing refs/prompts
-  from it; video derives model/rig/style references from the same identity
-  intent.
 - **Shared hard QA** (fact/entity/number/quote/elimination/privacy/order checks)
   runs before the route split; no route may bypass it.
 
 ### Route-specific layers
 
-- **Manga:** `MangaPanels` (panel breakdown over scene/dialogue IDs), page
-  layout templates, `PanelPrompts`/`ImageBackend`, deterministic lettering and
-  PDF/CBZ compose, layout/text-fit QA.
+- **Manga:** `MangaPanels` (panel breakdown over scene/dialogue IDs),
+  storyboard page layout templates, layout/text-fit QA.
 - **Video/animation:** `ShotPlan`/semantic animation procedures, camera/gesture/
   timing direction, `AnimationTimeline` compiler, Blender/FFmpeg backends,
   audio/voice/SFX assembly, duration/camera continuity QA.
@@ -279,9 +222,9 @@ work:
 ### Schema and crate implications
 
 - Keep route-neutral artifact names in `agent-knights-artifacts`:
-  `CanonLedger`, `StoryTreatment`, `SceneScript`/`DialogueLine`, `ArtBible`,
-  shared `QAReport` sections. Use route suffixes for route artifacts:
-  `MangaPanels`, `MangaRenderPlan`, `AnimationTimeline`, `AnimationRenderPlan`.
+  `CanonLedger`, `StoryTreatment`, `SceneScript`/`DialogueLine`, shared
+  `QAReport` sections. Use route suffixes for route artifacts: `MangaScript`,
+  `Storyboard`, `AnimationTimeline`.
 - `agent-knights-story` owns `StoryTreatment` + `SceneScript` (shared). The
   manga route adds panel breakdown as a route layer over that script (the
   `script.json`/panel examples in this doc describe that manga route view; its
@@ -306,7 +249,7 @@ Every statement in the canon ledger and later artifacts is one of five classes:
 | `derived`   | Deterministically computed from observed facts (elimination order, seq ranges, counts from state snapshots)            | Yes, with derivation rule + evidence IDs                           |
 | `reported`  | Claim made by a player in public table talk or opted-in private notes (life totals, damage estimates, "I hold Swords") | Only attributed to that speaker; not objective unless corroborated |
 | `editorial` | Chosen framing/theme/invented dialogue/SFX by the treatment/script stage                                               | Clearly marked dramatized; must not contradict canon               |
-| `unknown`   | Missing in the source (legacy gap)                                                                                     | Never invented; render around it or attribute it                   |
+| `unknown`   | Missing in the source (legacy gap)                                                                                     | Never invented; work around it or attribute it                     |
 
 ### Structured enforcement, not prose trust
 
@@ -342,8 +285,8 @@ A quick concrete example from the target game:
   committed action payload captures the chosen creature type; the public events
   show the cast/resolution but not the named type.
 
-The validator rejects any script line, prompt, or layout description that
-asserts an `unknown`/`reported` detail as `observed`.
+The validator rejects any script line or layout description that asserts an
+`unknown`/`reported` detail as `observed`.
 
 ## Stage specifications
 
@@ -369,9 +312,8 @@ Work:
       panels; never silently merged into public canon).
 - Sort messages and attach message IDs; normalize text, timestamps, seat
   identity, and round/turn/phase when available.
-- Load or fetch a read-only card metadata snapshot (name, type line, oracle
-  text, optional art reference) for all cards/commanders mentioned; cache as
-  `cards.json`. Do not depend on live simulator state.
+- Load a read-only card metadata snapshot (name, type line, oracle text) for
+  all cards/commanders mentioned. Do not depend on live simulator state.
 - Run structural checks: duplicate seqs, non-monotonic time, unknown seat IDs,
   event kinds outside the known set. Emit warnings; fail on unparseable files.
 - Write a capability report: `has_committed_actions`, `has_life_amounts`,
@@ -507,8 +449,7 @@ weakening checks.
 
 **Input:** validated script + style/layout config.
 
-**Output:** `04-storyboard/storyboard.json`, `04-storyboard/page-preview.svg`
-(text-only placeholders for cheap review).
+**Output:** `04-storyboard/storyboard.json`.
 
 Work:
 
@@ -518,78 +459,15 @@ Work:
 - Assign normalized frame rects, gutters, bleed, balloon anchor regions, SFX
   placement, and reading-order indices.
 - Respect page turn/cliffhanger hints from treatment; keep text byte/character
-  budgets per balloon, and check fit before image generation.
+  budgets per balloon, and check fit before handoff.
 - LLM may choose among enumerated template IDs / camera intents if desired, but
   all geometry comes from deterministic templates. No free-form coordinates.
 - Validator: every script panel appears exactly once; page reading order is
   consistent; balloon/frame bounds do not overflow; visible text estimates fit.
 
-### Stage 5 — Art bible and prompt compilation (`LLM once + deterministic`)
+### Stage 5 — Continuity QA (`deterministic gate + optional LLM critic`)
 
-**Input:** setup personalities, commanders/decks, script/storyboard, style
-config, card metadata snapshot, optional artist references.
-
-**Outputs:** `05-art/art-bible.json`, `05-art/prompts.json`.
-
-Work:
-
-- **Character bible:** one sheet per seat/personality: visible design cues,
-  palette, silhouette, signature props, expressions, and consistent seed/ref
-  tags. This is curated once per series/game; user edits are preserved.
-- **Style bible:** line weight, screentone, panel text rules, color vs B&W,
-  lettering font stack, SFX style.
-- **Card visual references:** map observed card names to catalog art/metadata
-  references when available; otherwise a stylized description derived from card
-  type/oracle text. Mark the source. Never let the image model invent oracle
-  text or lettering.
-- **Prompt compiler (deterministic):** for each panel, assemble a structured
-  prompt from: style bible + panel visual notes + character sheet tags +
-  card/ref image references + previous/next panel continuity notes (costume,
-  damage, board state only as canon allows) + fixed parameters (seed, aspect
-  ratio, negative prompt). Prompt hash = cache key.
-- Validator: every panel prompt references valid character IDs and only card
-  names allowed by its beat; no text-to-render instructions for dialogue
-  balloons; reference assets exist.
-
-### Stage 6 — Image generation (`pluggable backend`)
-
-**Input:** `prompts.json`, optional manual panel image folder.
-
-**Output:** `06-images/panels/<panel_id>.png` + `render-manifest.json` (model,
-version, seed, prompt hash, timestamps, retries, source/reference hashes).
-
-Work:
-
-- `ImageBackend` trait: `MockBackend` (deterministic placeholder plates for
-  tests/dry runs), `ManualBackend` (consume externally generated images matched
-  by panel ID), `ApiBackend` (external image model). Backend is configured per
-  run, never hardcoded in pipeline logic.
-- Each panel request is independent and cached; regenerate only failed/changed
-  panels. Keep prompt and seed so a panel can be reproduced.
-- No text/dialogue is generated by the image model; panels reserve balloon/SFX
-  regions. This avoids garbled lettering and unwanted speech bubbles.
-
-### Stage 7 — Lettering and page composition (`deterministic`)
-
-**Input:** storyboard + panel images + art bible fonts + page config.
-
-**Output:** page images and `manga.pdf` / `manga.cbz` + `manifest.json`.
-
-Work:
-
-- Render speech balloons, narration boxes, thought bubbles (for opted-in inner
-  monologue), and SFX as vector/text layers over panel plates.
-- Enforce reading order, tail direction, font sizing, line breaking, and
-  balloon collision checks. If text does not fit, fail back to script/storyboard
-  with a concrete overflow list rather than shrinking text below minimum.
-- Compose pages in deterministic order, with cover/title page and optional
-  cast/personality page.
-- Embed provenance metadata (game ID, archive hash, beat IDs, model/backend
-  versions, opt-in flags) in output manifest.
-
-### Stage 8 — Continuity QA (`deterministic gate + optional LLM critic`)
-
-**Hard checks (fail the run, no publish):**
+**Hard checks (fail the run, no handoff):**
 
 - Schema/version validity for every artifact; stage chain hashes match.
 - Every panel maps to a treatment beat; no orphan/missing beats or panels.
@@ -601,7 +479,8 @@ Work:
 - Transcript quotes match message IDs exactly; invented dialogue is marked.
 - Visibility/privacy: no seat-private thoughts/hidden draws in a public
   artifact unless the config explicitly opted in; opt-in is recorded.
-- Lettering fit/layout checks and missing panel images.
+- Storyboard checks: every script panel appears once, frames stay in bounds and
+  do not overlap, reading order is unique and positive.
 - Optional deterministic spot checks against source archive (e.g., beat seqs
   exist and fall in claimed round/turn).
 
@@ -613,9 +492,8 @@ Work:
 
 ## Artifacts and crate layout
 
-Keep the existing producer boundary: producer stages consume artifacts only;
-renderer consumes compiled plans and owns backends. No simulator runtime
-dependency.
+Keep the existing producer boundary: producer stages consume artifacts only. No
+simulator runtime dependency.
 
 Proposed artifact schemas live in `agent-knights-artifacts` (versioned,
 serde + JSON Schema/schemars, round-trip tests):
@@ -624,24 +502,21 @@ serde + JSON Schema/schemars, round-trip tests):
 - `CanonLedger` (`Beat`, `Fact`, `QuoteRef`, `Entity`, capabilities)
 - `StoryTreatment`
 - `MangaScript` (`Scene`, `Panel`, `DialogueLine`, `Narration`)
-- `Storyboard` (`PagePlan`, `Frame`, `BalloonPlan`)
-- `ArtBible`, `PanelPrompts`, `RenderManifest`, `QAReport`
+- `Storyboard` (`Page`, `Frame`)
+- `QAReport`
 
 Proposed crate mapping (reuse placeholder stage crates rather than creating a
 parallel production stack):
 
-| Stage                    | Owning crate                                                              | Notes                                                                                                                |
-| ------------------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| 0–1 ingest + canon       | `agent-knights-narrative` (shared `canon` module)                         | Stage A becomes deterministic recording analysis first; optional narrative insight after canon; reused by all routes |
-| 2–3 treatment + script   | `agent-knights-story` (shared `SceneScript` + route budgets)              | Wire a `TextModel` trait; fixture model for tests; treatment/script shared, manga adds panel breakdown               |
-| 4–5 storyboard + prompts | `agent-knights-director` (route modules: `manga` now, `animation` later)  | Semantic panel/camera/art direction; deterministic layout templates and prompt compiler; route-specific              |
-| compile render plan      | `agent-knights-timeline-compiler` (route modules)                         | Compile manga storyboard/prompts into `MangaRenderPlan`; later compile animation directions into timeline            |
-| 6 image generation       | new `agent-knights-image` backend crate under `crates/renderer/backends/` | `ImageBackend` trait + mock/manual/API impls                                                                         |
-| 7 lettering/compose      | `agent-knights-renderer` (`comic` module)                                 | Deterministic SVG/text compositing and PDF/CBZ packaging; no editorial logic                                         |
-| facade + CLI             | `agent-knights-producer` + `bins/agent-knights-producer`                  | `produce manga --archive ... --out ... --until-stage ... --approve ...`; stage selection and resumability            |
-| parent workflow          | `bins/agent-knights`                                                      | Optional end-to-end `produce` + `render` composition                                                                 |
+| Stage                  | Owning crate                                                             | Notes                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| 0–1 ingest + canon     | `agent-knights-narrative` (shared `canon` module)                        | Stage A becomes deterministic recording analysis first; optional narrative insight after canon; reused by all routes |
+| 2–3 treatment + script | `agent-knights-story` (shared `SceneScript` + route budgets)             | Wire a `TextModel` trait; fixture model for tests; treatment/script shared, manga adds panel breakdown               |
+| 4 storyboard           | `agent-knights-director` (route modules: `manga` now, `animation` later) | Semantic panel/camera direction; deterministic layout templates; route-specific                                      |
+| facade + CLI           | `agent-knights-producer` + `bins/agent-knights-producer`                 | `manga --archive ... --out ... [--storyboard]`; stage selection and resumability                                     |
+| parent workflow        | `bins/agent-knights`                                                     | Optional end-to-end `produce` composition                                                                            |
 
-Alternative for MVP speed: implement stages 0–5 as modules inside
+Alternative for MVP speed: implement the story stages as modules inside
 `agent-knights-producer` behind the same artifact schemas and split into stage
 crates once the workflow stabilizes. The artifact boundaries matter more than
 the crate count.
@@ -654,11 +529,8 @@ the crate count.
   01-canon/{canon.json,canon.md,validation.json}
   02-treatment/{treatment.json,treatment.md,model-call.json}
   03-script/{script.json,script.md,model-calls/*.json}
-  04-storyboard/{storyboard.json,page-preview.svg}
-  05-art/{art-bible.json,prompts.json}
-  06-images/{panels/*.png,render-manifest.json}
-  07-compose/{pages/*.png,manga.pdf,manga.cbz,manifest.json}
-  08-qa/qa-report.json
+  04-storyboard/storyboard.json
+  05-qa/qa-report.json
   run.json (config, versions, input hashes, stage statuses, approvals)
 ```
 
@@ -667,8 +539,8 @@ the crate count.
 - Model calls store raw request/response JSON (redacting secrets) for audit;
   prompts are assembled deterministically and versioned.
 - Human approval gates are optional flags (e.g., approve canon/treatment/script
-  before spending image calls). Default: run through storyboard + text preview,
-  stop before image generation unless `--render`.
+  before handoff). Default: run through storyboard + QA and hand off the
+  organized story artifacts.
 
 ## Privacy and visibility
 
@@ -845,17 +717,9 @@ Suggested panel shape (validated before storyboard):
    model adapter at runtime. Acceptance: schema validation, quote/fact/entity
    checks pass, and deliberately seeded bad model output is rejected with clear
    paths.
-3. **Storyboard + preview:** deterministic layout templates and a text/SVG page
-   preview (no image spend). Acceptance: every panel placed, reading order and
-   text fit validated.
-4. **Render MVP:** `MockBackend`/`ManualBackend` + deterministic lettering and
-   PDF/CBZ compose. Acceptance: golden page composition test, manifest
-   provenance, no text baked into image prompts.
-5. **Image backend + art bible:** add real image backend behind config, one
-   curated character sheet per seat, cached per-panel regeneration. Acceptance:
-   re-running unchanged stages reuses hashes; changed panel regenerates only
-   that panel.
-6. **Future recording upgrade:** add richer recording/export artifact fields
+3. **Storyboard:** deterministic layout templates and frame packing.
+   Acceptance: every panel placed, reading order and frame bounds validated.
+4. **Future recording upgrade:** add richer recording/export artifact fields
    (committed actions with targets/choices, life/damage amounts, snapshots) so
    new games automatically produce exact canon without legacy `unknown`s.
 
@@ -864,44 +728,33 @@ Suggested panel shape (validated before storyboard):
 These are the remaining owner choices. Recommended defaults are stated so
 implementation can start unless you want a different call.
 
-1. **Manga format:** recommend **16-page black-and-white screentone one-shot,
-   right-to-left, PDF + CBZ**, with configurable page count/format. Chapters
-   can come later.
-2. **Image backend:** owner decision (2026-12-20): call an external image
-   provider by default, starting with **Google Gemini**
-   (`gemini-3.1-flash-image`, Nano Banana 2) via `GOOGLE_GEMINI_API_KEY` from
-   env or `.env`. `--image-provider mock` keeps the deterministic vector
-   preview/compose path for offline/dry runs. The POC passes actual in-universe
-   Magic card art as conditioning references and copies it into the artifact
-   directory (`ReferenceKind::Card`) — treat that as POC-only and get
-   licensing/ownership sorted (or swap to original stylized art) before
-   production distribution.
+1. **Manga format:** recommend **16-page black-and-white right-to-left
+   one-shot**, with configurable page count/format. Chapters can come later.
+2. **Image generation:** out of scope for this pipeline. The organized
+   storyboard and script are handed to an external image tool (e.g. ChatGPT).
 3. **Private channel:** recommend producing **both cuts**: public-only Table Cut
    as the default, and an opt-in Director's Cut using seat thoughts + hidden
    draws for inner monologue and exact reported details. Never merge the
    channels silently.
 4. **Approval gates:** recommend hard gates after `canon.md`,
-   `treatment.md`, and `script.md`; image generation only runs after script
-   approval (or `--yes` for unattended runs).
+   `treatment.md`, and `script.md` before handoff.
 5. **Legacy vs future:** recommend landing the legacy archive adapter first so
    the target game can be produced now, while designing future richer recording
    fields (committed actions with targets/choices, life/damage amounts,
    snapshots) so new games need fewer `unknown` placeholders.
 6. **Tone/rating:** recommend PG-13 shonen-style dramatization: invented pose/
    SFX/flavor dialogue is allowed as `dramatized`, but invented dialogue cannot
-   state new game mechanics, cards, numbers, or eliminations. Card art can be
-   stylized originals with recognizable motifs.
-7. **Model transport & budget:** recommend a `TextModel`/`ImageBackend` port
-   with local fixture/model adapters and an optional API adapter; limit each
-   script call to one scene (typically 2–6 beats), with bounded schema-retry
-   count (e.g. 2) and stored raw calls for audit.
+   state new game mechanics, cards, numbers, or eliminations.
+7. **Model transport & budget:** recommend a `TextModel` port with local
+   fixture/model adapters and an optional API adapter; limit each script call
+   to one scene (typically 2–6 beats), with bounded schema-retry count (e.g. 2)
+   and stored raw calls for audit.
 
 ## Next implementation slice (proposed)
 
 1. Define versioned artifact types in `agent-knights-artifacts` (`SourceManifest`,
    `CanonLedger`/`Beat`/`Fact`, `StoryTreatment`, `MangaScript`, `Storyboard`,
-   `ArtBible`/`PanelPrompts`, `MangaRenderPlan`, `QAReport`) with JSON Schema and
-   round-trip tests.
+   `QAReport`) with JSON Schema and round-trip tests.
 2. Implement deterministic legacy ingest + canon builder in
    `agent-knights-narrative` and run it on
    `docs/history/game-warlord-broker-sentinel-instigator/`; check the 8 beat
@@ -910,6 +763,5 @@ implementation can start unless you want a different call.
 3. Add fixture-based validators for treatment/script panels (schema, entity,
    numeric, quote, elimination, privacy) and a fake `TextModel` that emits both
    valid and deliberately conflated output.
-4. Add storyboard templates + SVG text preview, then `ManualBackend` + page
-   compositor to produce a no-cost PDF/CBZ from placeholder/manual art before
-   any image API integration.
+4. Add storyboard templates and frame packing checks, then hand the organized
+   story artifacts to an external image tool.

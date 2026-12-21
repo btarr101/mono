@@ -14,7 +14,5 @@ path = "src/main.rs"
 [dependencies]
 agent-knights-artifacts = { path = "../../crates/shared/agent-knights-artifacts" }
 agent-knights-producer = { path = "../../crates/producer/agent-knights-producer" }
-agent-knights-renderer = { path = "../../crates/renderer/agent-knights-renderer" }
 anyhow = { workspace = true }
 clap = { workspace = true }
-serde_json = { workspace = true }

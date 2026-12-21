@@ -9,9 +9,5 @@ description = "Renderer facade executing animation timelines through the Blender
 
 [dependencies]
 agent-knights-artifacts = { path = "../../shared/agent-knights-artifacts" }
-anyhow = { workspace = true }
-base64 = { workspace = true }
-image = { workspace = true }
-serde_json = { workspace = true }
 agent-knights-blender = { path = "../backends/agent-knights-blender" }
 agent-knights-ffmpeg = { path = "../backends/agent-knights-ffmpeg" }

@@ -5,7 +5,7 @@ use std::{
 };
 
 use agent_knights_artifacts::{
-    ArtBible, CanonLedger, CutMode, FactClass, MangaScript, PanelPrompts, QaReport, StoryTreatment, Storyboard, VisibilityChannel,
+    CanonLedger, CutMode, FactClass, MangaScript, QaReport, StoryTreatment, Storyboard, VisibilityChannel,
 };
 use agent_knights_producer::pipeline::{MangaStageOptions, MangaStageOutput, run_manga_stages, write_stage_artifacts};
 use serde_json::Value;
@@ -32,21 +32,13 @@ fn archive_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/history/game-warlord-broker-sentinel-instigator")
 }
 
-fn options(out_dir: &Path, directors_cut: bool, include_storyboard: bool, include_art: bool) -> MangaStageOptions {
+fn options(out_dir: &Path, directors_cut: bool, include_storyboard: bool) -> MangaStageOptions {
     MangaStageOptions {
         archive_dir: archive_dir(),
         out_dir: out_dir.to_path_buf(),
         directors_cut,
         page_budget: 16,
         include_storyboard,
-        include_art,
-        render_preview: include_art,
-        cards_json: None,
-        fetch_in_universe_card_refs: false,
-        generate_art: false,
-        image_provider: "google".to_owned(),
-        image_model: "gemini-3.1-flash-image".to_owned(),
-        force_art: false,
     }
 }
 
@@ -71,7 +63,7 @@ fn panel_count(script: &MangaScript) -> usize { script.scenes.iter().map(|scene|
 #[test]
 fn table_cut_pipeline_writes_inspectable_artifacts() {
     let out_dir = TempDir::new("table");
-    let options = options(out_dir.path(), false, true, true);
+    let options = options(out_dir.path(), false, true);
 
     let output = run_manga_stages(&options).unwrap();
     assert_qa_passed(&output);
@@ -96,8 +88,6 @@ fn table_cut_pipeline_writes_inspectable_artifacts() {
         "script.json",
         "script.md",
         "storyboard.json",
-        "art-bible.json",
-        "prompts.json",
         "qa-report.json",
         "run.json",
     ] {
@@ -116,17 +106,11 @@ fn table_cut_pipeline_writes_inspectable_artifacts() {
     let storyboard: Storyboard = read_json(out_dir.path(), "storyboard.json");
     assert_eq!(storyboard, output.storyboard.clone().unwrap());
     assert!(!storyboard.pages.is_empty());
-    let art_bible: ArtBible = read_json(out_dir.path(), "art-bible.json");
-    assert_eq!(art_bible, output.art_bible.clone().unwrap());
-    let prompts: PanelPrompts = read_json(out_dir.path(), "prompts.json");
-    assert_eq!(prompts, output.prompts.clone().unwrap());
-    assert_eq!(prompts.panels.len(), panel_count(&script));
 
     let qa_report: QaReport = read_json(out_dir.path(), "qa-report.json");
     assert_eq!(qa_report, output.qa);
     assert!(qa_report.passed);
     assert!(qa_report.checks.iter().any(|check| check.id == "storyboard.pages_nonempty"));
-    assert!(qa_report.checks.iter().any(|check| check.id == "prompts.panel_coverage"));
 
     let run: Value = read_json(out_dir.path(), "run.json");
     assert_eq!(run["game_id"], canon.game_id);
@@ -134,12 +118,6 @@ fn table_cut_pipeline_writes_inspectable_artifacts() {
     assert_eq!(run["page_budget"], 16);
     assert_eq!(run["flags"]["directors_cut"], false);
     assert_eq!(run["flags"]["include_storyboard"], true);
-    assert_eq!(run["flags"]["include_art"], true);
-    assert_eq!(run["flags"]["render_preview"], true);
-    assert_eq!(run["flags"]["generate_art"], false);
-    assert_eq!(run["flags"]["image_provider"], "google");
-    assert_eq!(run["flags"]["image_model"], "gemini-3.1-flash-image");
-    assert_eq!(run["flags"]["force_art"], false);
     assert_eq!(run["counts"]["beats"], canon.beats.len());
     assert_eq!(run["counts"]["panels"], panel_count(&script));
     assert_eq!(run["counts"]["pages"], storyboard.pages.len());
@@ -156,13 +134,11 @@ fn table_cut_pipeline_writes_inspectable_artifacts() {
 #[test]
 fn default_pipeline_stops_after_script_and_skips_optional_files() {
     let out_dir = TempDir::new("default");
-    let options = options(out_dir.path(), false, false, false);
+    let options = options(out_dir.path(), false, false);
 
     let output = run_manga_stages(&options).unwrap();
     assert_qa_passed(&output);
     assert!(output.storyboard.is_none());
-    assert!(output.art_bible.is_none());
-    assert!(output.prompts.is_none());
 
     write_stage_artifacts(&options, &output).unwrap();
 
@@ -178,34 +154,20 @@ fn default_pipeline_stops_after_script_and_skips_optional_files() {
     ] {
         assert!(out_dir.path().join(file_name).is_file(), "missing {file_name}");
     }
-    for file_name in ["storyboard.json", "art-bible.json", "prompts.json"] {
+    for file_name in ["storyboard.json"] {
         assert!(!out_dir.path().join(file_name).exists(), "{file_name} should not be written");
     }
 
     let run: Value = read_json(out_dir.path(), "run.json");
     assert_eq!(run["counts"]["pages"], Value::Null);
     assert_eq!(run["flags"]["include_storyboard"], false);
-    assert_eq!(run["flags"]["include_art"], false);
-    assert_eq!(run["flags"]["render_preview"], false);
     assert_eq!(run["qa_passed"], true);
-}
-
-#[test]
-fn art_flag_builds_storyboard_when_storyboard_flag_is_off() {
-    let out_dir = TempDir::new("art-only");
-    let options = options(out_dir.path(), false, false, true);
-
-    let output = run_manga_stages(&options).unwrap();
-    assert_qa_passed(&output);
-    assert!(output.storyboard.is_some());
-    assert!(output.art_bible.is_some());
-    assert!(output.prompts.is_some());
 }
 
 #[test]
 fn directors_cut_pipeline_carries_private_commentary() {
     let out_dir = TempDir::new("directors");
-    let options = options(out_dir.path(), true, true, true);
+    let options = options(out_dir.path(), true, true);
 
     let output = run_manga_stages(&options).unwrap();
     assert_qa_passed(&output);

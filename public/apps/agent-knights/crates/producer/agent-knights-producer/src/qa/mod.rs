@@ -1,19 +1,17 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use agent_knights_artifacts::{
-    Beat, BeatKind, CanonLedger, CutMode, DialogueKind, DialogueLine, FactClass, MangaPanel, MangaScene, MangaScript,
-    PanelPrompts, QaCheck, QaReport, QuoteMessage, StoryTreatment, Storyboard, StoryboardFrame, VisibilityChannel,
+    Beat, BeatKind, CanonLedger, CutMode, DialogueKind, DialogueLine, FactClass, MangaPanel, MangaScene, MangaScript, QaCheck,
+    QaReport, QuoteMessage, StoryTreatment, Storyboard, StoryboardFrame, VisibilityChannel,
 };
 
 const FRAME_EPSILON: f32 = 1e-6;
-const MIN_LETTERING_TEXT_LEN: usize = 8;
 
 pub struct QaInputs<'a> {
     pub canon: &'a CanonLedger,
     pub treatment: &'a StoryTreatment,
     pub script: &'a MangaScript,
     pub storyboard: Option<&'a Storyboard>,
-    pub prompts: Option<&'a PanelPrompts>,
 }
 
 pub fn run_qa(inputs: &QaInputs<'_>) -> QaReport {
@@ -23,9 +21,6 @@ pub fn run_qa(inputs: &QaInputs<'_>) -> QaReport {
     checks.extend(script_checks(inputs.canon, inputs.treatment, inputs.script));
     if let Some(storyboard) = inputs.storyboard {
         checks.extend(storyboard_checks(inputs.script, storyboard));
-    }
-    if let Some(prompts) = inputs.prompts {
-        checks.extend(prompt_checks(inputs.script, prompts));
     }
 
     QaReport::from_checks(inputs.script.game_id.clone(), checks)
@@ -937,113 +932,6 @@ fn rects_overlap(a: &StoryboardFrame, b: &StoryboardFrame) -> bool {
     a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
 }
 
-fn prompt_checks(script: &MangaScript, prompts: &PanelPrompts) -> Vec<QaCheck> {
-    let script_panel_ids: Vec<&str> = script
-        .scenes
-        .iter()
-        .flat_map(|scene| scene.panels.iter().map(|panel| panel.panel_id.as_str()))
-        .collect();
-    let script_panel_set: HashSet<&str> = script_panel_ids.iter().copied().collect();
-
-    let mut checks = vec![schema_check("prompts.schema", &prompts.schema, "ak.panel_prompts.v")];
-
-    let mut counts: HashMap<&str, usize> = HashMap::new();
-    let mut coverage_violations = Vec::new();
-    for prompt in &prompts.panels {
-        if !script_panel_set.contains(prompt.panel_id.as_str()) {
-            coverage_violations.push(format!("prompt for unknown panel {}", prompt.panel_id));
-        }
-        *counts.entry(prompt.panel_id.as_str()).or_insert(0) += 1;
-    }
-    for panel_id in &script_panel_ids {
-        let count = counts.get(panel_id).copied().unwrap_or(0);
-        if count != 1 {
-            coverage_violations.push(format!("panel {panel_id} has {count} prompts"));
-        }
-    }
-    checks.push(outcome(
-        "prompts.panel_coverage",
-        coverage_violations,
-        "one prompt per script panel",
-    ));
-
-    let dialogue_texts = collect_dialogue_texts(script);
-    let mut field_violations = Vec::new();
-    let mut hash_violations = Vec::new();
-    let mut negative_violations = Vec::new();
-    let mut dialogue_violations = Vec::new();
-    for prompt in &prompts.panels {
-        if prompt.positive.trim().is_empty() || prompt.negative.trim().is_empty() || prompt.prompt_hash.trim().is_empty() {
-            field_violations.push(format!(
-                "prompt {} has an empty positive, negative, or hash field",
-                prompt.panel_id
-            ));
-        }
-        if !is_sha256_hex(&prompt.prompt_hash) {
-            hash_violations.push(format!(
-                "prompt {} hash is not a 64-character hex digest: {:?}",
-                prompt.panel_id, prompt.prompt_hash
-            ));
-        }
-        let negative_lower = prompt.negative.to_lowercase();
-        if !negative_lower.contains("text") && !negative_lower.contains("lettering") {
-            negative_violations.push(format!(
-                "prompt {} negative does not forbid text or lettering",
-                prompt.panel_id
-            ));
-        }
-
-        let positive_normalized = normalize_whitespace(&prompt.positive);
-        for (source_panel, line_id, text) in &dialogue_texts {
-            if positive_normalized.contains(text.as_str()) {
-                dialogue_violations.push(format!(
-                    "prompt {} positive contains dialogue line {line_id} from panel {source_panel}",
-                    prompt.panel_id
-                ));
-            }
-        }
-    }
-    checks.push(outcome(
-        "prompts.prompt_fields",
-        field_violations,
-        "prompt fields are non-empty",
-    ));
-    checks.push(outcome(
-        "prompts.prompt_hash_format",
-        hash_violations,
-        "prompt hashes are sha256 hex digests",
-    ));
-    checks.push(outcome(
-        "prompts.negative_excludes_text",
-        negative_violations,
-        "negative prompts forbid text and lettering",
-    ));
-    checks.push(outcome(
-        "prompts.no_dialogue_text",
-        dialogue_violations,
-        "positive prompts contain no dialogue text",
-    ));
-
-    checks
-}
-
-fn collect_dialogue_texts(script: &MangaScript) -> Vec<(String, String, String)> {
-    let mut texts = Vec::new();
-    for scene in &script.scenes {
-        for panel in &scene.panels {
-            for line in panel_lines(panel) {
-                let normalized = normalize_whitespace(&line.text);
-                if normalized.chars().count() >= MIN_LETTERING_TEXT_LEN {
-                    texts.push((panel.panel_id.clone(), line.id.clone(), normalized));
-                }
-            }
-        }
-    }
-    texts
-}
-
-fn is_sha256_hex(value: &str) -> bool { value.len() == 64 && value.chars().all(|character| character.is_ascii_hexdigit()) }
-
 #[cfg(test)]
 mod tests {
     use agent_knights_artifacts::{
@@ -1060,7 +948,6 @@ mod tests {
         treatment: StoryTreatment,
         script: MangaScript,
         storyboard: Storyboard,
-        prompts: PanelPrompts,
     }
 
     fn dialogue_line(
@@ -1414,14 +1301,11 @@ mod tests {
         let treatment = treatment_fixture();
         let script = script_fixture();
         let storyboard = crate::storyboard::build_storyboard(&script);
-        let art_bible = crate::art::build_art_bible(&canon);
-        let prompts = crate::art::build_panel_prompts(&canon, &script, &storyboard, &art_bible);
         Fixture {
             canon,
             treatment,
             script,
             storyboard,
-            prompts,
         }
     }
 
@@ -1431,7 +1315,6 @@ mod tests {
             treatment: &fixture.treatment,
             script: &fixture.script,
             storyboard: Some(&fixture.storyboard),
-            prompts: Some(&fixture.prompts),
         })
     }
 
@@ -1551,15 +1434,6 @@ mod tests {
         fixture.storyboard.pages[0].frames[1].y = 0.04;
         let report = run(&fixture);
         assert_fails(&report, "storyboard.no_overlap");
-    }
-
-    #[test]
-    fn prompt_containing_dialogue_text_fails() {
-        let mut fixture = fixture();
-        let quote = fixture.script.scenes[0].panels[1].dialogue[0].text.clone();
-        fixture.prompts.panels[1].positive.push_str(&format!(" {quote}"));
-        let report = run(&fixture);
-        assert_fails(&report, "prompts.no_dialogue_text");
     }
 
     #[test]
