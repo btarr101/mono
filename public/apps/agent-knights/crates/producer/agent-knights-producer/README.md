@@ -15,7 +15,8 @@ Orchestrates recording-only production stages. The POC branch keeps the manga ro
 - `canon` — deterministic ingest of a recorded legacy game archive into a `CanonLedger`: Table Cut by default, `directors_cut` opt-in adds private thoughts and hidden-draw facts with `private_commentary` channel attribution.
 - `story` — deterministic rule-based treatment and manga script builders over the canon ledger, behind the `TextModel` port (`DeterministicTextModel` default, `FixtureTextModel` for tests).
 - `storyboard` — deterministic panel-to-page packing and frame layout.
-- `art` — art bible and per-panel prompt compilation (visual-only prompts; no dialogue or lettering text).
+- `cards` — resolves actual Magic card art references for canon cards from the local Scryfall oracle catalog, preferring in-universe printings via online Scryfall `-is:ub` queries with local fallback (`CardArtReference` in `ArtBible`).
+- `art` — art bible and per-panel prompt compilation (visual-only prompts; no dialogue or lettering text; actual card art reference metadata/URIs included).
 - `qa` — continuity, privacy, grounding, storyboard, and prompt checks producing a `QaReport`.
 - `pipeline` — `run_manga_stages` composes canon → treatment → script → optional storyboard/art → QA; `write_stage_artifacts` writes pretty JSON + markdown into the run directory.
 
@@ -29,7 +30,7 @@ Orchestrates recording-only production stages. The POC branch keeps the manga ro
 - `treatment.json`, `treatment.md`
 - `script.json`, `script.md`
 - `storyboard.json` (when storyboard is built)
-- `art-bible.json`, `prompts.json` (when art is built)
+- `art-bible.json` (includes `card_references`), `prompts.json` (when art is built)
 - `qa-report.json`
 - `run.json` (cut, page budget, flags, beats/selected-beats/panels/pages counts, QA pass flag)
 

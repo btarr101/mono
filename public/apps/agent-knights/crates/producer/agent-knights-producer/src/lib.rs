@@ -6,6 +6,7 @@
 
 pub mod art;
 pub mod canon;
+pub mod cards;
 pub mod pipeline;
 pub mod qa;
 pub mod story;

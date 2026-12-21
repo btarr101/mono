@@ -18,17 +18,39 @@ target game rather than final crate boundaries:
   rule-based treatment/script fallback that consumes only `CanonLedger`, plus a
   `TextModel` port for later model adapters and a fixture model in tests. The
   POC must reject deliberately conflated/invalid fixture output.
-- Render a zero-cost preview: placeholder/manual panel plates, deterministic
-  SVG/HTML page preview with balloon/text placement, and a render manifest. Do
-  not bake dialogue into image prompts.
+- Render a zero-cost preview fallback: illustrated vector SVG panels (dynamic
+  slanted frames, stylized per-seat characters, speed lines/halftone, actual
+  Magic card art references when available) + expressive animated lettering.
+  SVG is the dry-run/mock path; real production needs model-generated
+  reference images and panel plates (see below).
+- Card art references resolve against the Scryfall oracle catalog and online
+  printing data, preferring in-universe printings (`-is:ub`, non-UB, non-Secret
+  Lair) with local-catalog fallback. Store set/collector/artist/image URIs in
+  `ArtBible.card_references` and reference images in `PanelPrompt.references`.
+- Reference-conditioned model path (capable image model required):
+    1. **Reference images:** generate style sheet + per-character reference
+       sheets from `ArtBible` (using actual in-universe card art for commanders
+       and key cards), store as `ArtReferenceSet` (`ReferenceImage` entries).
+    2. **Panel plates:** generate each textless panel image with the image model
+       conditioned on the panel prompt + relevant character reference sheets +
+       exact in-universe Magic card art references; store `PanelImages` with
+       prompt hashes/seeds/reference IDs and cache per panel.
+    3. **Compose:** deterministic lettering/balloons/SFX over the generated panel
+       plates (never ask the image model to draw dialogue text).
+       The POC currently ships the deterministic illustrated-SVG fallback because no
+       image-model credentials/backend are configured in this environment; the
+       artifact types (`ArtReferenceSet`, `PanelImages`) and prompt/reference fields
+       are in place, while the provider-specific reference-sheet + panel backend is
+       the next step once a capable model is chosen.
 - CLI driver: `agent-knights-producer manga --archive <dir> --out <dir>` with
-  Table Cut default and `--directors-cut` opt-in; stop after script by default,
-  with a flag to produce storyboard/SVG preview.
+  Table Cut default and `--directors-cut` opt-in; `--cards <path>` / online
+  Scryfall in-universe card refs (disable with `--offline-card-refs`); stop
+  after script by default, with flags for storyboard/art/SVG preview. Generated
+  manga output is an ignored build artifact (not committed).
 - First acceptance target: run the POC on
   `docs/history/game-warlord-broker-sentinel-instigator/` and produce the
-  canon, treatment, script, storyboard, art/prompt manifest, SVG preview, and
-  QA report. Keep generated output small enough to inspect (placeholders, not
-  generated art).
+  canon, treatment, script, storyboard, art/prompt manifest, illustrated SVG
+  preview, and QA report; regenerate locally on demand.
 
 If the POC validates, the next pass extracts the modules into the stage crates
 and plugs in real text/image backends.
@@ -835,7 +857,10 @@ implementation can start unless you want a different call.
 3. **Private channel:** recommend producing **both cuts**: public-only Table Cut
    as the default, and an opt-in Director's Cut using seat thoughts + hidden
    draws for inner monologue and exact reported details. Never merge the
-   channels silently.
+   channels silently. 7. **Image model/provider:** the reference-sheet + reference-conditioned panel
+   stages need a chosen capable image model/API (e.g. OpenAI `gpt-image-1`,
+   Gemini image, local ComfyUI/Stable Diffusion) and credentials. The backend is
+   provider-agnostic; tell us which provider/key to wire.
 4. **Approval gates:** recommend hard gates after `canon.md`,
    `treatment.md`, and `script.md`; image generation only runs after script
    approval (or `--yes` for unattended runs).

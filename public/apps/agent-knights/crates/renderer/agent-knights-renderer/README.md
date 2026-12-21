@@ -12,13 +12,19 @@ Executes animation timelines and produces video through the Blender and FFmpeg b
 
 ## Comic preview (POC)
 
-`comic::render_preview(storyboard, script, prompts, out_dir)` renders a deterministic, zero-dependency SVG/HTML preview of the storyboard using placeholder art:
+`comic::render_preview(storyboard, script, prompts, art_bible, out_dir)` renders a deterministic, zero-dependency SVG/HTML preview of the storyboard. It is a **mock illustrated preview**, not a real image-model backend:
 
-- `pages/page-NN.svg` — one portrait SVG per storyboard page with panel frames, placeholder labels, and lettering (narration boxes, dialogue and inner-monologue balloons, SFX).
-- `index.html` — simple gallery embedding each page SVG.
-- `render-manifest.json` — `ak.render_manifest.v1` manifest (`backend: mock-svg-preview`) with one `RenderedPanel` per script panel, carrying the page path and matching prompt hash/seed.
+- `pages/page-NN.svg` — one portrait SVG per storyboard page.
+    - **Illustrated vector art**: screentone halftone backgrounds, setting-driven weather/table/arena/dungeon motifs, converging speed lines for `Climax`/`Splash` and action panels, energy swirls/sparks/spell orbs, ink splatters, impact flashes, and a vignette.
+    - **Characters**: stylized manga figures for each `panel.characters` entry with deterministic per-seat palettes (seat 0 Warlord red/orange, seat 1 Broker gold/black, seat 2 Sentinel blue/white, seat 3 Instigator purple/green, plus fallbacks), expression-driven eyes/brows/mouth, and action-driven poses (cast, attack/swing, defend, stagger/collapse, point, sit/speak, flee).
+    - **Dynamic panel framing**: slanted/cut-corner polygonal panels with thick ink borders and `<clipPath>` art clipping, varied deterministically per panel; lettering is placed inside an inner safe area so it is never clipped.
+    - **Card art references**: `panel.cards_depicted` is matched against `art_bible.card_references` (case-insensitive, front face before `//`). Matched cards render as floating rotated Magic-card props using `image_uri_normal` (or `image_uri_art_crop` inside a styled frame) with an "IN-UNIVERSE · SET" tag when available; missing URIs and unmatched cards fall back to a styled vector card frame built from `color_identity`, name, mana cost, and type line.
+    - **Expressive lettering**: bold rotated SFX with black stroke/colored fill, red offset shadow, burst/star backdrop, stacked multi-word segments, and subtle SMIL pulse; rounded speech balloons with tails toward the speaker, jagged starburst balloons for shouted/ALL-CAPS lines, dashed cloud balloons with thought tails for inner monologue, and angular narration caption boxes with an accent bar. ALL-CAPS and `!`/`?` words inside narration and dialogue are emphasized with bolder italic accent `<tspan>` runs. Text is wrapped and preserved, with font shrinking to fit safe areas.
+    - **Page decor**: diagonal ink slashes, halftone corners, and a page number; CSS page-reveal/fade animation.
+- `index.html` — gallery embedding each page SVG with fade-in and hover styling.
+- `render-manifest.json` — `ak.render_manifest.v1` manifest (`backend: mock-illustrated-svg-preview`) with one `RenderedPanel` per script panel, carrying the page path and matching prompt hash/seed.
 
-No external image API or PNG generation; identical inputs produce byte-identical output.
+No external image API, PNG generation, or external fonts/images are required to render. Remote card `href`s are references only; rendering remains deterministic and identical inputs produce byte-identical output. Real image-model generation is a future production stage, not part of this POC.
 
 ## Status
 

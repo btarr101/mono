@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use agent_knights_artifacts::{
-    ArtBible, CanonLedger, CharacterBible, MangaPanel, MangaScript, PanelPrompt, PanelPrompts, SCHEMA_VERSION, SeatInfo,
-    Storyboard, StoryboardFrame,
+    ArtBible, CanonLedger, CardArtReference, CharacterBible, MangaPanel, MangaScript, PanelPrompt, PanelPrompts, SCHEMA_VERSION,
+    SeatInfo, Storyboard, StoryboardFrame,
 };
 use sha2::{Digest, Sha256};
 
@@ -12,7 +12,9 @@ const INK_PALETTE: [&str; 3] = ["ink black", "paper white", "screentone grey"];
 const BIBLE_ACCENT: &str = "accent crimson";
 const CHARACTER_ACCENTS: [&str; 4] = ["crimson accent", "cobalt accent", "emerald accent", "amber accent"];
 
-pub fn build_art_bible(canon: &CanonLedger) -> ArtBible {
+pub fn build_art_bible(canon: &CanonLedger) -> ArtBible { build_art_bible_with_card_references(canon, Vec::new()) }
+
+pub fn build_art_bible_with_card_references(canon: &CanonLedger, card_references: Vec<CardArtReference>) -> ArtBible {
     let characters = canon.seats.iter().map(build_character_bible).collect();
     let palette = INK_PALETTE
         .iter()
@@ -27,6 +29,7 @@ pub fn build_art_bible(canon: &CanonLedger) -> ArtBible {
         style: ART_STYLE.to_owned(),
         palette,
         characters,
+        card_references,
     }
 }
 
@@ -135,7 +138,7 @@ fn build_panel_prompt(
     let aspect_ratio = aspect_ratio_for(frame);
     let seed = prompt_seed(game_id, &panel.panel_id, &positive, &negative, &aspect_ratio);
     let prompt_hash = prompt_hash(&positive, &negative, &aspect_ratio, seed);
-    let references = build_references(canon, panel);
+    let references = build_references(canon, panel, art_bible);
 
     PanelPrompt {
         panel_id: panel.panel_id.clone(),
@@ -180,7 +183,27 @@ fn build_positive_prompt(canon: &CanonLedger, panel: &MangaPanel, art_bible: &Ar
         let cards = panel
             .cards_depicted
             .iter()
-            .map(|depiction| format!("{} ({})", depiction.card.trim(), depiction.role.trim()))
+            .map(|depiction| {
+                let role = depiction.role.trim();
+                match card_reference_for(art_bible, &depiction.card) {
+                    Some(reference) => {
+                        let kind = if reference.in_universe {
+                            "in-universe Magic card"
+                        } else {
+                            "Magic card"
+                        };
+                        let artist = reference.artist.as_deref().unwrap_or("unknown artist");
+                        let collector = reference.collector_number.as_deref().unwrap_or("?");
+                        format!(
+                            "{} ({role}) — visual reference: actual {kind} illustration for {} from {} #{collector} by {artist}",
+                            depiction.card.trim(),
+                            depiction.card.trim(),
+                            reference.set_name,
+                        )
+                    }
+                    None => format!("{} ({role})", depiction.card.trim()),
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ");
         parts.push(format!("Cards depicted: {cards}"));
@@ -227,11 +250,35 @@ fn prompt_hash(positive: &str, negative: &str, aspect_ratio: &str, seed: u64) ->
         .collect()
 }
 
-fn build_references(canon: &CanonLedger, panel: &MangaPanel) -> Vec<String> {
+fn card_reference_for<'a>(art_bible: &'a ArtBible, card_name: &str) -> Option<&'a CardArtReference> {
+    let wanted = normalize_card_name(card_name);
+    art_bible
+        .card_references
+        .iter()
+        .find(|reference| normalize_card_name(&reference.name) == wanted)
+}
+
+fn normalize_card_name(name: &str) -> String {
+    name.split("//")
+        .next()
+        .unwrap_or(name)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn build_references(canon: &CanonLedger, panel: &MangaPanel, art_bible: &ArtBible) -> Vec<String> {
     let mut references = Vec::new();
     for depiction in &panel.cards_depicted {
-        if !depiction.card.trim().is_empty() && !references.contains(&depiction.card) {
-            references.push(depiction.card.clone());
+        let card = depiction.card.trim();
+        if card.is_empty() {
+            continue;
+        }
+        for reference in card_reference_strings(art_bible, card) {
+            if !references.contains(&reference) {
+                references.push(reference);
+            }
         }
     }
     for character in &panel.characters {
@@ -247,6 +294,25 @@ fn build_references(canon: &CanonLedger, panel: &MangaPanel) -> Vec<String> {
         }
     }
     references
+}
+
+fn card_reference_strings(art_bible: &ArtBible, card: &str) -> Vec<String> {
+    let mut out = vec![format!("card:{card}")];
+    if let Some(reference) = card_reference_for(art_bible, card) {
+        out.push(format!(
+            "card_ref:{}:{}:{}",
+            reference.set,
+            reference.collector_number.as_deref().unwrap_or("?"),
+            reference.in_universe
+        ));
+        if let Some(uri) = &reference.image_uri_art_crop {
+            out.push(format!("card_art:{uri}"));
+        }
+        if let Some(uri) = &reference.image_uri_normal {
+            out.push(format!("card_image:{uri}"));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -402,7 +468,7 @@ mod tests {
             assert!(prompt.positive.contains("Bold speed lines"));
             assert!(prompt.negative.contains("text"));
             assert!(prompt.negative.contains("lettering"));
-            assert!(prompt.references.contains(&"Blasphemous Act".to_owned()));
+            assert!(prompt.references.contains(&"card:Blasphemous Act".to_owned()));
             assert!(prompt.references.contains(&"seat:0:Warlord".to_owned()));
             assert_eq!(prompt.prompt_hash.len(), 64);
             assert!(prompt.prompt_hash.chars().all(|ch| ch.is_ascii_hexdigit()));

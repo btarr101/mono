@@ -128,9 +128,11 @@ dependencies = [
  "agent-knights-timeline-compiler",
  "anyhow",
  "chrono",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tokio",
 ]
 
 [[package]]

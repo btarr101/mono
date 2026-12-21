@@ -17,6 +17,7 @@ use serde_json::json;
 use crate::{
     art,
     canon::{self, CanonOptions},
+    cards::{self, CardReferenceOptions},
     qa::{self, QaInputs},
     story, storyboard,
 };
@@ -32,6 +33,10 @@ pub struct MangaStageOptions {
     /// Recorded in `run.json` for a reproducible run summary; preview rendering
     /// itself is executed by the CLI composition root after the stages.
     pub render_preview: bool,
+    /// Optional local Scryfall oracle-cards catalog for card art references.
+    pub cards_json: Option<PathBuf>,
+    /// Query Scryfall printings preferring in-universe versions when online.
+    pub fetch_in_universe_card_refs: bool,
 }
 
 pub struct MangaStageOutput {
@@ -67,7 +72,14 @@ pub fn run_manga_stages(options: &MangaStageOptions) -> Result<MangaStageOutput>
     };
 
     let (art_bible, prompts) = if options.include_art {
-        let art_bible = art::build_art_bible(&canon);
+        let card_references = cards::resolve_card_references(
+            &canon,
+            &CardReferenceOptions {
+                cards_json: options.cards_json.clone(),
+                fetch_in_universe: options.fetch_in_universe_card_refs,
+            },
+        );
+        let art_bible = art::build_art_bible_with_card_references(&canon, card_references);
         let prompts = art::build_panel_prompts(
             &canon,
             &script,
@@ -140,6 +152,7 @@ pub fn write_stage_artifacts(options: &MangaStageOptions, output: &MangaStageOut
             "include_storyboard": options.include_storyboard,
             "include_art": options.include_art,
             "render_preview": options.render_preview,
+            "fetch_in_universe_card_refs": options.fetch_in_universe_card_refs,
         },
         "counts": {
             "beats": output.canon.beats.len(),

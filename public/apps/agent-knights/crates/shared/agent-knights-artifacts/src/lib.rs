@@ -298,6 +298,96 @@ pub struct CharacterBible {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardArtReference {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oracle_id: Option<String>,
+    pub set: String,
+    pub set_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collector_number: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artist: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_cost: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_line: Option<String>,
+    #[serde(default)]
+    pub color_identity: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_uri_normal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_uri_art_crop: Option<String>,
+    /// True when chosen from in-universe printing data (prefers `-is:ub`
+    /// Scryfall printings when available, otherwise non-promo/non-Secret-Lair).
+    pub in_universe: bool,
+}
+
+/// Reference image request/output for model-backed production stages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReferenceKind {
+    Character,
+    Style,
+    Card,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReferenceImage {
+    pub reference_id: String,
+    pub kind: ReferenceKind,
+    pub subject: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub negative_prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_uri: Option<String>,
+    #[serde(default)]
+    pub source_refs: Vec<String>,
+    pub prompt_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtReferenceSet {
+    pub schema: String,
+    pub game_id: String,
+    pub style: String,
+    #[serde(default)]
+    pub card_references: Vec<CardArtReference>,
+    #[serde(default)]
+    pub images: Vec<ReferenceImage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelImage {
+    pub panel_id: String,
+    pub image_path: String,
+    pub prompt_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
+    #[serde(default)]
+    pub reference_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelImages {
+    pub schema: String,
+    pub game_id: String,
+    pub backend: String,
+    pub panels: Vec<PanelImage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtBible {
     pub schema: String,
     pub game_id: String,
@@ -305,6 +395,8 @@ pub struct ArtBible {
     #[serde(default)]
     pub palette: Vec<String>,
     pub characters: Vec<CharacterBible>,
+    #[serde(default)]
+    pub card_references: Vec<CardArtReference>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -318,7 +318,7 @@ fn build_panel(
 
     let mut sfx = Vec::new();
     let mut dramatized = Vec::new();
-    if let Some(text) = sfx_for(beat.kind) {
+    if let Some(text) = sfx_for(beat, panel_number) {
         sfx.push(DialogueLine {
             id: format!("s-{panel_id}-1"),
             speaker_seat: None,
@@ -350,21 +350,28 @@ fn build_panel(
 }
 
 fn panel_weight(beat: &Beat, is_final: bool) -> PanelWeight {
+    // Only the final beat gets a full-page splash; splitting every elimination
+    // into its own page turned the storyboard into a stack of full-page panels.
+    if is_final {
+        return PanelWeight::Splash;
+    }
     match beat.kind {
-        BeatKind::Elimination => PanelWeight::Splash,
-        BeatKind::Opening
-        | BeatKind::Spell
-        | BeatKind::Combat
-        | BeatKind::Talk
-        | BeatKind::Setup
-        | BeatKind::Background
-        | BeatKind::Other => {
-            if is_final || beat.significance >= 125 {
-                PanelWeight::Splash
-            } else if beat.significance >= 85 {
+        BeatKind::Elimination => PanelWeight::Climax,
+        BeatKind::Opening => PanelWeight::Low,
+        BeatKind::Spell | BeatKind::Combat => {
+            if beat.significance >= 125 {
                 PanelWeight::Climax
             } else {
                 PanelWeight::Normal
+            }
+        }
+        BeatKind::Talk | BeatKind::Setup | BeatKind::Background | BeatKind::Other => {
+            if beat.significance >= 125 {
+                PanelWeight::Climax
+            } else if beat.significance >= 85 {
+                PanelWeight::Normal
+            } else {
+                PanelWeight::Low
             }
         }
     }
@@ -655,13 +662,34 @@ fn message_score(kind: BeatKind, speaker_actor: bool, mentions_actor: bool, ment
     score
 }
 
-fn sfx_for(kind: BeatKind) -> Option<&'static str> {
-    match kind {
-        BeatKind::Spell => Some("WHOOSH"),
-        BeatKind::Combat => Some("KRAKA-BOOM"),
-        BeatKind::Elimination => Some("K.O."),
-        BeatKind::Opening | BeatKind::Talk | BeatKind::Setup | BeatKind::Background | BeatKind::Other => None,
-    }
+const SPELL_SFX: [&str; 8] = [
+    "FWOOSH!", "WHOOSH!", "SHWOOM!", "KRAKA!", "FWOOM!", "ZAP!", "SHING!", "BZWOOM!",
+];
+const COMBAT_SFX: [&str; 8] = [
+    "KRAKA-BOOM!",
+    "THWACK!",
+    "SLASH!",
+    "CRUNCH!",
+    "BAM!",
+    "WHAM!",
+    "BOOM!",
+    "SMASH!",
+];
+const ELIMINATION_SFX: [&str; 6] = ["K.O.!!", "GAAAH!", "KA-BOOM!", "THUD!", "CRASH!", "DOOM!"];
+
+fn sfx_for(beat: &Beat, panel_number: usize) -> Option<&'static str> {
+    let pool: &[&'static str] = match beat.kind {
+        BeatKind::Spell => &SPELL_SFX,
+        BeatKind::Combat => &COMBAT_SFX,
+        BeatKind::Elimination => &ELIMINATION_SFX,
+        BeatKind::Opening | BeatKind::Talk | BeatKind::Setup | BeatKind::Background | BeatKind::Other => return None,
+    };
+    let seed = (beat.seq_start as usize)
+        .wrapping_add((beat.significance as usize).wrapping_mul(7))
+        .wrapping_add(beat.cards.len().wrapping_mul(13))
+        .wrapping_add((beat.round as usize).wrapping_mul(5))
+        .wrapping_add(panel_number.wrapping_mul(3));
+    Some(pool[seed % pool.len()])
 }
 
 fn build_visual_notes(beat: &Beat) -> String {
@@ -960,6 +988,64 @@ mod tests {
         let markdown = script_markdown(&script);
         assert!(markdown.contains("Manga script"));
         assert!(markdown.contains("Setting:"));
+    }
+
+    #[test]
+    fn manga_script_uses_one_final_splash_and_varied_sfx() {
+        let canon = table_canon();
+        let treatment = build_treatment(&canon, 16);
+        let script = build_manga_script(&canon, &treatment);
+        let beat_map = canon
+            .beats
+            .iter()
+            .map(|beat| (beat.id.as_str(), beat))
+            .collect::<HashMap<_, _>>();
+        let panels = script.scenes.iter().flat_map(|scene| scene.panels.iter()).collect::<Vec<_>>();
+        assert_eq!(panels.len(), 16);
+
+        let final_beat_id = treatment.selected_beat_ids.last().map(String::as_str);
+        let mut low = 0usize;
+        let mut normal = 0usize;
+        let mut climax = 0usize;
+        let mut splash = 0usize;
+        for panel in &panels {
+            match panel.weight {
+                PanelWeight::Low => low += 1,
+                PanelWeight::Normal => normal += 1,
+                PanelWeight::Climax => climax += 1,
+                PanelWeight::Splash => splash += 1,
+            }
+            let beat = beat_map[panel.beat_refs[0].as_str()];
+            if beat.kind == BeatKind::Elimination && Some(beat.id.as_str()) != final_beat_id {
+                assert_eq!(
+                    panel.weight,
+                    PanelWeight::Climax,
+                    "elimination {} should be a climax beat",
+                    panel.panel_id
+                );
+            }
+        }
+        assert_eq!(splash, 1);
+        assert_eq!(panels.last().expect("target script has panels").weight, PanelWeight::Splash);
+        assert_eq!((low, normal, climax, splash), (1, 6, 8, 1));
+
+        let sfx_texts = panels
+            .iter()
+            .flat_map(|panel| panel.sfx.iter())
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(sfx_texts.len(), 15);
+        let distinct = sfx_texts.iter().collect::<BTreeSet<_>>();
+        assert!(distinct.len() >= 8, "sfx should be varied, got {distinct:?}");
+        for text in &sfx_texts {
+            assert!(!text.is_empty());
+            assert!(!text.chars().any(|character| character.is_ascii_digit()));
+            assert_ne!(*text, "WHOOSH");
+        }
+        for panel in &panels {
+            let tagged = panel.dramatized.iter().any(|entry| entry == "sfx");
+            assert_eq!(tagged, !panel.sfx.is_empty(), "panel {} sfx tag mismatch", panel.panel_id);
+        }
     }
 
     #[test]

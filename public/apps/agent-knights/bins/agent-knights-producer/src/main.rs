@@ -46,6 +46,12 @@ struct MangaArgs {
     /// Run every stage and render the preview (implies --storyboard, --art, --preview).
     #[arg(long)]
     all: bool,
+    /// Local Scryfall card catalog for actual Magic card art references.
+    #[arg(long, default_value = "data/cards.json")]
+    cards: PathBuf,
+    /// Skip Scryfall online queries for in-universe printings (offline/local only).
+    #[arg(long)]
+    offline_card_refs: bool,
 }
 
 fn main() -> Result<()> {
@@ -83,6 +89,8 @@ fn run_manga(args: MangaArgs) -> Result<()> {
         include_storyboard: modes.include_storyboard,
         include_art: modes.include_art,
         render_preview: modes.render_preview,
+        cards_json: Some(args.cards),
+        fetch_in_universe_card_refs: !args.offline_card_refs,
     };
 
     let output = run_manga_stages(&options)?;
@@ -94,7 +102,8 @@ fn run_manga(args: MangaArgs) -> Result<()> {
         let storyboard = output.storyboard.as_ref().context("preview requires a storyboard")?;
         let prompts = output.prompts.as_ref().context("preview requires panel prompts")?;
         let preview_dir = options.out_dir.join("preview");
-        let rendered = agent_knights_renderer::render_preview(storyboard, &output.script, prompts, &preview_dir)?;
+        let art_bible = output.art_bible.as_ref().context("preview requires an art bible")?;
+        let rendered = agent_knights_renderer::render_preview(storyboard, &output.script, prompts, art_bible, &preview_dir)?;
         println!("Preview: {} page(s) in {}", rendered.page_paths.len(), preview_dir.display());
         for path in &rendered.page_paths {
             println!("  {}", preview_dir.join(path).display());

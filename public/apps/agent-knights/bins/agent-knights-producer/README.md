@@ -22,6 +22,8 @@ cargo run -p agent-knights-producer-cli -- manga \
 - `--art` — build the art bible and per-panel prompts (implies `--storyboard`).
 - `--preview` — render the deterministic SVG/HTML comic preview into `<out>/preview` (implies `--storyboard` and `--art`).
 - `--all` — run every stage and render the preview (implies `--storyboard`, `--art`, `--preview`).
+- `--cards <path>` — local Scryfall oracle card catalog for actual Magic card art references (default `data/cards.json`).
+- `--offline-card-refs` — skip online Scryfall printing lookup; use the local catalog only instead of preferring in-universe printings.
 
 By default (no stage flags) the CLI stops after the script: it runs canon, treatment, script, and QA, writes those artifacts, and exits.
 
@@ -36,7 +38,7 @@ Stage artifacts are written into `--out`:
 - `art-bible.json`, `prompts.json` (with `--art`, `--preview`, or `--all`)
 - `qa-report.json`, `run.json`
 
-With `--preview`/`--all`, the renderer adds `preview/pages/page-NN.svg`, `preview/index.html`, and `preview/render-manifest.json`.
+With `--preview`/`--all`, the renderer adds `preview/pages/page-NN.svg`, `preview/index.html`, and `preview/render-manifest.json`. The preview uses dynamic multi-panel pages, illustrated vector characters/effects, actual in-universe Magic card art when available (online card image URLs), and expressive/animated lettering. Output is an ignored build artifact under `docs/history/game-*/manga-poc/` when generated there; do not commit it.
 
 Artifacts are always written before the QA verdict is enforced. If QA fails, the CLI prints the failed check ids/messages to stderr and exits nonzero.
 

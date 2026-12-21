@@ -10,7 +10,8 @@ Defines recording, episode script, snapshot, render, and manga pipeline schemas 
 - **Treatment**: `StoryTreatment`, `TreatmentChapter`.
 - **Manga script**: `MangaScript`, `MangaScene`, `MangaPanel`, `DialogueLine`, `DialogueKind`, `PanelWeight`, `PanelCharacter`, `CardDepiction`.
 - **Storyboard**: `Storyboard`, `StoryboardPage`, `StoryboardFrame`.
-- **Art**: `ArtBible`, `CharacterBible`, `PanelPrompts`, `PanelPrompt`.
+- **Art**: `ArtBible`, `CharacterBible`, `CardArtReference` (actual Magic card set/collector/artist/image URIs + in-universe flag), `PanelPrompts`, `PanelPrompt`.
+- **Reference/panel images (model stages)**: `ReferenceKind`, `ReferenceImage`, `ArtReferenceSet`, `PanelImage`, `PanelImages`.
 - **Render**: `RenderManifest`, `RenderedPanel`.
 - **QA**: `QaReport`, `QaCheck`.
 

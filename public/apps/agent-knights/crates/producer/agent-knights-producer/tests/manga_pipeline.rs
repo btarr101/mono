@@ -41,6 +41,8 @@ fn options(out_dir: &Path, directors_cut: bool, include_storyboard: bool, includ
         include_storyboard,
         include_art,
         render_preview: include_art,
+        cards_json: None,
+        fetch_in_universe_card_refs: false,
     }
 }
 
