@@ -46,9 +46,9 @@ use crate::{
         auto_text_choice, choices_attackers, choices_blockers, choices_boolean, choices_colors, choices_counters,
         choices_distribution, choices_mana_payment, choices_number, choices_objects, choices_options, choices_order,
         choices_partition, choices_priority, choices_proliferate, choices_targets, choices_text, filter_live_object_candidates,
-        is_pass_priority, is_unambiguous_mana_plan, to_engine_reply, to_engine_reply_accepted,
+        is_pass_priority, is_unambiguous_mana_plan, to_engine_reply_accepted, to_engine_reply_reason,
     },
-    error::MtgError,
+    error::{MtgError, ReplayDivergenceReason},
     event::{RawGameEvent, extract_new_events},
     state::snapshot,
 };
@@ -503,14 +503,15 @@ impl IronsmithDecisionBridge {
                 if recorded.seat != expected_seat {
                     self.fail_replay(MtgError::ReplayDivergence {
                         index,
-                        reason: format!(
-                            "recorded seat {} does not match decision seat {expected_seat} under simulator revision {}",
-                            recorded.seat, recorded.simulator_revision
-                        ),
+                        reason: ReplayDivergenceReason::SeatMismatchUnderRevision {
+                            recorded: recorded.seat,
+                            expected: expected_seat,
+                            revision: recorded.simulator_revision,
+                        },
                     });
                     return None;
                 }
-                return match to_engine_reply(recorded.payload, reply_context) {
+                return match to_engine_reply_reason(recorded.payload, reply_context) {
                     Ok(reply) => match validate_reply(game, player, validation, &reply) {
                         Ok(()) => {
                             configure_priority_analysis(self.active_simulator_revision());
@@ -523,15 +524,15 @@ impl IronsmithDecisionBridge {
                         Err(rejection) => {
                             self.fail_replay(MtgError::ReplayDivergence {
                                 index,
-                                reason: rejection.to_string(),
+                                reason: ReplayDivergenceReason::Rejected(rejection),
                             });
                             None
                         }
                     },
-                    Err(error) => {
+                    Err(reason) => {
                         self.fail_replay(MtgError::ReplayDivergence {
                             index,
-                            reason: error.to_string(),
+                            reason: ReplayDivergenceReason::InvalidAction(reason),
                         });
                         None
                     }

@@ -9,7 +9,7 @@ use std::{
 use agent_knights_core::{
     CoreError, GameId, GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, InMemoryGameTimeline,
     NewHistoryEvent, PaginationError, SeatId, SeatScope, SeatToken, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest,
-    ThoughtRecorded, ThoughtStore, TokenConfig, TokenSigner, ViewerRole,
+    ThoughtRecordOutcome, ThoughtRecorded, ThoughtStore, TokenConfig, TokenSigner, ViewerRole,
 };
 use agent_knights_thoughts::{ThoughtService, ThoughtServiceConfig};
 use async_trait::async_trait;
@@ -421,6 +421,59 @@ async fn concurrent_records_serialize_ids_and_dedupe_same_seat() {
     assert_eq!(first.unwrap().thought_id, second.unwrap().thought_id);
     let page = journal.entries(ThoughtPageRequest::first(20).unwrap()).await.unwrap();
     assert_eq!(page.thoughts.len(), 9);
+}
+
+#[derive(Default)]
+struct CombinedThoughtStore {
+    thoughts: Mutex<Vec<Thought>>,
+}
+
+#[async_trait]
+impl ThoughtStore for CombinedThoughtStore {
+    async fn append_thought(&self, thought: &Thought) -> Result<(), CoreError> {
+        self.thoughts.lock().unwrap().push(thought.clone());
+        Ok(())
+    }
+
+    async fn record_thought(&self, thought: &Thought) -> Result<ThoughtRecordOutcome, CoreError> {
+        self.thoughts.lock().unwrap().push(thought.clone());
+        Ok(ThoughtRecordOutcome::Recorded)
+    }
+
+    async fn thought_page(&self, scope: SeatScope, page: ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
+        let _ = ThoughtPageRequest::new(page.after, page.limit)?;
+        let thoughts = self
+            .thoughts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|thought| thought.game_id == scope.game_id && thought.seat == scope.seat)
+            .cloned()
+            .collect();
+        Ok(ThoughtPage { thoughts, next: None })
+    }
+}
+
+#[tokio::test]
+async fn combined_store_record_thought_skips_separate_timeline_append() {
+    let store = Arc::new(CombinedThoughtStore::default());
+    let env = setup_with_store(Some(store.clone() as Arc<dyn ThoughtStore>));
+    let game_id = GameId::new();
+    let journal = env.service.journal(&seat_token(&env.signer, game_id, 0)).unwrap();
+    let thought = journal.record("atomic note".to_owned()).await.unwrap();
+    assert_eq!(store.thoughts.lock().unwrap().as_slice(), &[thought]);
+    let timeline_page = env
+        .timeline
+        .thoughts_page(
+            SeatScope::new(game_id, SeatId::from_index(0)),
+            &ThoughtPageRequest::first(10).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        timeline_page.thoughts.is_empty(),
+        "combined store owns the timeline write; service must not append a duplicate"
+    );
 }
 
 #[tokio::test]

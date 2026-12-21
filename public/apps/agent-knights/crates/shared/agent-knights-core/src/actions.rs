@@ -7,7 +7,7 @@ use crate::{
     error::CoreError,
     ids::{GameActionId, GameObjectId, SeatId},
     messaging::MessageRoundView,
-    metadata::GameOutcome,
+    metadata::GameTerminal,
     state::{AttackTargetView, TargetView},
 };
 
@@ -1222,10 +1222,7 @@ pub enum GameActionsView {
     Pending(PendingGameAction),
     MessagePending(MessageRoundView),
     Waiting,
-    Terminal {
-        outcome: Option<GameOutcome>,
-        error: Option<String>,
-    },
+    Terminal(GameTerminal),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

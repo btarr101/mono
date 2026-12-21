@@ -1,10 +1,6 @@
-use agent_knights_core::{GameActionChoices, GameMessage, MessageRoundTrigger, MessageRoundView, PendingGameAction};
-
-/// Core's priority action kind string for passing; kept in one place until core
-/// exposes a typed predicate.
-pub const PASS_PRIORITY_KIND: &str = "pass_priority";
-
-fn is_pass_priority(action: &agent_knights_core::PriorityActionView) -> bool { action.kind == PASS_PRIORITY_KIND }
+use agent_knights_core::{
+    GameActionChoices, GameMessage, MessageRoundTrigger, MessageRoundView, PendingGameAction, PriorityActionView,
+};
 
 /// Whether a pending action deserves a journal thought.
 pub fn significant_hint(choices: &GameActionChoices) -> bool {
@@ -13,7 +9,7 @@ pub fn significant_hint(choices: &GameActionChoices) -> bool {
     }
     match choices {
         GameActionChoices::ManaPayment { .. } => false,
-        GameActionChoices::Priority { actions } => !actions.iter().all(is_pass_priority),
+        GameActionChoices::Priority { actions } => !actions.iter().all(PriorityActionView::is_pass_priority),
         GameActionChoices::Boolean { .. }
         | GameActionChoices::Number { .. }
         | GameActionChoices::Text { .. }
@@ -81,7 +77,7 @@ pub fn next_step(choices: &GameActionChoices, significant: bool) -> String {
         GameActionChoices::ManaPayment { .. } => {
             "Mana is auto-paid when unambiguous; if prompted this is a real choice. Submit action auto or confirm/cancel/activate.".to_owned()
         }
-        GameActionChoices::Priority { actions } if actions.iter().any(is_pass_priority) => {
+        GameActionChoices::Priority { actions } if actions.iter().any(PriorityActionView::is_pass_priority) => {
             if significant {
                 "Choose the best option, then call submit_game_action with action_id, action, and a short thought. To auto-pass empty-stack priority windows only (never mandatory declarations), submit {\"kind\":\"pass_until\",\"until\":\"phase_end|turn_end|next_stack_change\"} instead of action_index; next_stack_change waits for a new stack object or turn end.".to_owned()
             } else {
@@ -146,16 +142,18 @@ pub fn message_priority_template() -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use agent_knights_core::{GameActionId, PriorityActionView, SeatId};
+    use agent_knights_core::{GameActionId, SeatId};
 
     use super::*;
+
+    const PASS_PRIORITY_FIXTURE_KIND: &str = "pass_priority";
 
     #[test]
     fn pass_only_priority_is_not_significant_and_mentions_pass_until() {
         let choices = GameActionChoices::Priority {
             actions: vec![PriorityActionView {
                 index: 0,
-                kind: PASS_PRIORITY_KIND.to_owned(),
+                kind: PASS_PRIORITY_FIXTURE_KIND.to_owned(),
                 label: "Pass priority".to_owned(),
             }],
         };
@@ -172,7 +170,7 @@ mod tests {
             actions: vec![
                 PriorityActionView {
                     index: 0,
-                    kind: PASS_PRIORITY_KIND.to_owned(),
+                    kind: PASS_PRIORITY_FIXTURE_KIND.to_owned(),
                     label: "Pass priority".to_owned(),
                 },
                 PriorityActionView {

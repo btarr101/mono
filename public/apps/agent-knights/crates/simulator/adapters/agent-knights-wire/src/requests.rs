@@ -1,6 +1,6 @@
 use std::fmt::{self, Display, Formatter};
 
-use agent_knights_core::{GameSetup, TableTalkMode};
+use agent_knights_core::{GameSetup, SeatSetup, TableTalkMode};
 use chrono::Duration;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -62,6 +62,15 @@ impl From<TableTalkModeRequest> for TableTalkMode {
 pub enum CreateGameRequestError {
     MessageTimeoutTooLarge,
     ActionTimeoutTooLarge,
+    SeatFieldLengthMismatch {
+        field: &'static str,
+        expected: usize,
+        got: usize,
+    },
+    SilentSeatOutOfRange {
+        seat: usize,
+        seat_count: usize,
+    },
 }
 
 impl Display for CreateGameRequestError {
@@ -69,6 +78,12 @@ impl Display for CreateGameRequestError {
         match self {
             CreateGameRequestError::MessageTimeoutTooLarge => formatter.write_str("message_timeout_ms is too large"),
             CreateGameRequestError::ActionTimeoutTooLarge => formatter.write_str("action_timeout_ms is too large"),
+            CreateGameRequestError::SeatFieldLengthMismatch { field, expected, got } => {
+                write!(formatter, "{field} must have one entry per seat ({expected}), got {got}")
+            }
+            CreateGameRequestError::SilentSeatOutOfRange { seat, seat_count } => {
+                write!(formatter, "silent seat {seat} is out of range for {seat_count} seats")
+            }
         }
     }
 }
@@ -87,16 +102,53 @@ impl CreateGameRequest {
             .map(milliseconds)
             .transpose()
             .map_err(|_| CreateGameRequestError::ActionTimeoutTooLarge)?;
+        let seat_count = self.decks.len();
+        let per_seat =
+            |field: &'static str, values: Option<Vec<String>>| -> Result<Vec<Option<String>>, CreateGameRequestError> {
+                match values {
+                    None => Ok(vec![None; seat_count]),
+                    Some(values) if values.len() == seat_count => Ok(values.into_iter().map(Some).collect()),
+                    Some(values) => Err(CreateGameRequestError::SeatFieldLengthMismatch {
+                        field,
+                        expected: seat_count,
+                        got: values.len(),
+                    }),
+                }
+            };
+        let deck_names = per_seat("deck_names", self.deck_names)?;
+        let player_names = per_seat("player_names", self.player_names)?;
+        let greetings = per_seat("greetings", self.greetings)?;
+        let mut silent = vec![false; seat_count];
+        if let Some(indices) = self.silent_seats {
+            for index in indices {
+                let Some(slot) = silent.get_mut(index) else {
+                    return Err(CreateGameRequestError::SilentSeatOutOfRange { seat: index, seat_count });
+                };
+                *slot = true;
+            }
+        }
+        let seats = self
+            .decks
+            .into_iter()
+            .zip(deck_names)
+            .zip(player_names)
+            .zip(greetings)
+            .zip(silent)
+            .map(|((((deck, deck_name), player_name), greeting), silent)| SeatSetup {
+                deck,
+                deck_name,
+                player_name,
+                greeting,
+                silent,
+                deck_source: None,
+            })
+            .collect();
         Ok(GameSetup {
-            decks: self.decks,
-            deck_names: self.deck_names,
-            player_names: self.player_names,
+            seats,
             base_seed: self.base_seed,
             max_turns: self.max_turns,
             message_timeout,
             action_timeout,
-            greetings: self.greetings,
-            silent_seats: self.silent_seats,
             table_talk: Some(
                 self.table_talk
                     .map(TableTalkMode::from)
@@ -104,7 +156,6 @@ impl CreateGameRequest {
             ),
             priority_prompt_policy: None,
             simulator_revision: None,
-            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: self.lazy_priority_seats,
         })
@@ -139,5 +190,46 @@ mod tests {
         assert_eq!(setup.table_talk, Some(TableTalkMode::Off));
         assert_eq!(setup.message_timeout, Some(Duration::milliseconds(1500)));
         assert_eq!(setup.action_timeout, Some(Duration::zero()));
+    }
+
+    #[test]
+    fn seat_fields_map_per_seat_and_reject_bad_shapes() {
+        let request: CreateGameRequest = serde_json::from_value(json!({
+            "decks": ["a", "b"],
+            "player_names": ["Alice"]
+        }))
+        .unwrap();
+        assert_eq!(
+            request.into_setup().unwrap_err(),
+            CreateGameRequestError::SeatFieldLengthMismatch {
+                field: "player_names",
+                expected: 2,
+                got: 1,
+            }
+        );
+
+        let request: CreateGameRequest = serde_json::from_value(json!({
+            "decks": ["a", "b"],
+            "silent_seats": [2]
+        }))
+        .unwrap();
+        assert_eq!(
+            request.into_setup().unwrap_err(),
+            CreateGameRequestError::SilentSeatOutOfRange { seat: 2, seat_count: 2 }
+        );
+
+        let request: CreateGameRequest = serde_json::from_value(json!({
+            "decks": ["a", "b"],
+            "deck_names": ["A", "B"],
+            "greetings": ["hi", ""],
+            "silent_seats": [1]
+        }))
+        .unwrap();
+        let setup = request.into_setup().unwrap();
+        assert_eq!(setup.seats.len(), 2);
+        assert_eq!(setup.seats[0].deck_name.as_deref(), Some("A"));
+        assert_eq!(setup.seats[1].greeting.as_deref(), Some(""));
+        assert!(!setup.seats[0].silent);
+        assert!(setup.seats[1].silent);
     }
 }

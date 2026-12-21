@@ -1,3 +1,4 @@
+import { Skeleton } from '@mantine/core'
 import { useState } from 'react'
 
 import { matchCardFace } from '../api/cards'
@@ -27,7 +28,7 @@ export const CardArt = ({
   }
 
   if (query.isPending) {
-    return <div className={`skeleton skeleton-fill ${className ?? ''}`.trim()} />
+    return <Skeleton className={className} h="100%" inset={0} pos="absolute" radius={0} w="100%" />
   }
 
   const face = matchCardFace(query.data?.card_faces ?? [], faceName ?? name)
@@ -51,7 +52,7 @@ export const CardArt = ({
   const loaded = loadedSrc === src
   return (
     <>
-      {!loaded && <div className="skeleton skeleton-fill" />}
+      {!loaded && <Skeleton h="100%" inset={0} pos="absolute" radius={0} w="100%" />}
       <img
         alt={name}
         className={[className, loaded ? null : 'card-art-loading'].filter(Boolean).join(' ')}

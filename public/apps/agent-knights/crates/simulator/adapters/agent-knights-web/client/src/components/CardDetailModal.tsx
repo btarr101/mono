@@ -1,3 +1,16 @@
+import {
+  Badge,
+  Box,
+  Button,
+  Flex,
+  Group,
+  Paper,
+  SegmentedControl,
+  Skeleton,
+  Stack,
+  Text,
+  Title,
+} from '@mantine/core'
 import { useState } from 'react'
 
 import { cardFaceIndex } from '../api/cards'
@@ -21,19 +34,23 @@ const AttachmentItem = ({ attachment }: { attachment: GameObjectView }) => {
   const query = useCardDetails(attachment.name)
   const effect = query.data?.oracle_text ?? query.data?.type_line ?? attachment.type_line
   return (
-    <div className="ca-item">
-      <span className="zone-thumb">
-        <CardArt faceDown={attachment.face_down} name={attachment.name} />
-      </span>
-      <div>
-        <div className="ca-name">{attachment.name}</div>
-        {effect && (
-          <div className="ca-eff">
-            <ManaText text={effect} />
-          </div>
-        )}
-      </div>
-    </div>
+    <Paper bg="var(--mantine-color-dark-7)" p="xs" radius="sm">
+      <Group gap={9} wrap="nowrap">
+        <Box className="card-thumb" h={42} w={30}>
+          <CardArt faceDown={attachment.face_down} name={attachment.name} />
+        </Box>
+        <Box miw={0}>
+          <Text fw={700} size="xs">
+            {attachment.name}
+          </Text>
+          {effect && (
+            <Text c="dimmed" fz={11} lh={1.35} lineClamp={2}>
+              <ManaText text={effect} />
+            </Text>
+          )}
+        </Box>
+      </Group>
+    </Paper>
   )
 }
 
@@ -91,89 +108,143 @@ export const CardDetailModal = ({
 
   return (
     <GameSheet opened title="Card" onClose={onClose}>
-      <div className="card-sheet">
-        <div className="art">
+      <Flex align="flex-start" direction={{ base: 'column', lg: 'row' }} gap="md">
+        <Box className="card-art">
           <CardArt faceName={name} name={card.name} variant="normal" />
-        </div>
-        <div className="info">
+        </Box>
+        <Box flex={1} miw={0}>
           {faces.length > 1 && (
-            <div aria-label="Card faces" className="face-switch" role="group">
-              {faces.map((candidate, index) => (
-                <button
-                  aria-pressed={faceIndex === index}
-                  className={`chipbtn ${faceIndex === index ? 'on' : ''}`}
-                  key={candidate.name}
-                  type="button"
-                  onClick={() => setFaceChoice(index)}
-                >
-                  {candidate.name}
-                </button>
-              ))}
-            </div>
+            <Flex justify={{ base: 'center', lg: 'flex-start' }} mb="sm">
+              <SegmentedControl
+                aria-label="Card faces"
+                data={faces.map((candidate, index) => ({
+                  value: String(index),
+                  label: candidate.name,
+                }))}
+                size="xs"
+                value={String(faceIndex)}
+                onChange={value => setFaceChoice(Number(value))}
+              />
+            </Flex>
           )}
-          <h3>{name}</h3>
-          <div className="type">{typeLine || 'Card'}</div>
+          <Title order={3} size="h4" ta={{ base: 'center', lg: 'left' }}>
+            {name}
+          </Title>
+          <Text c="dimmed" fz="xs" mt={2} ta={{ base: 'center', lg: 'left' }}>
+            {typeLine || 'Card'}
+          </Text>
           {manaCost && (
-            <div aria-label={`Mana cost ${manaCost}`} className="mana-cost">
+            <Flex
+              align="center"
+              gap={3}
+              justify={{ base: 'center', lg: 'flex-start' }}
+              mt={8}
+              wrap="wrap"
+            >
               <ManaText text={manaCost} />
-            </div>
+            </Flex>
           )}
-          <div className="facts">
+          <Flex gap={6} justify={{ base: 'center', lg: 'flex-start' }} my="sm" wrap="wrap">
             {cardFacts.map((fact, index) => (
-              <span className="pill" key={`${fact}-${index}`}>
+              <Badge
+                color="gray"
+                key={`${fact}-${index}`}
+                radius="xl"
+                size="sm"
+                tt="none"
+                variant="light"
+              >
                 {fact}
-              </span>
+              </Badge>
             ))}
             {(details?.color_identity ?? []).map(color => (
-              <span className="pill color-pill" key={color} title={`Color identity: ${color}`}>
+              <Badge
+                color="gray"
+                key={color}
+                px={5}
+                radius="xl"
+                title={`Color identity: ${color}`}
+                variant="light"
+              >
                 <ManaSymbol symbol={color} />
-              </span>
+              </Badge>
             ))}
-          </div>
-          <div className="oracle">
+          </Flex>
+          <Paper bg="var(--mantine-color-dark-7)" mt="sm" p="sm" radius="md">
             {query.isPending ? (
-              <div className="skeleton card-oracle-skeleton" />
+              <Skeleton h={70} radius="sm" />
             ) : oracleText ? (
-              <ManaText text={oracleText} />
-            ) : query.isError ? (
-              'Card details are unavailable from the catalog for this name.'
+              <Text className="oracle-text" lh={1.5} size="sm" style={{ whiteSpace: 'pre-wrap' }}>
+                <ManaText text={oracleText} />
+              </Text>
             ) : (
-              'No oracle text.'
+              <Text c="dimmed" size="sm">
+                {query.isError
+                  ? 'Card details are unavailable from the catalog for this name.'
+                  : 'No oracle text.'}
+              </Text>
             )}
-          </div>
+          </Paper>
           {attachmentCards.length > 0 && (
-            <div className="card-attach">
-              <div className="ca-title">Attached</div>
+            <Stack gap="xs" mt="sm">
+              <Text c="dimmed" fw={700} fz={10} lts="0.08em" tt="uppercase">
+                Attached
+              </Text>
               {attachmentCards.map(attachment => (
                 <AttachmentItem attachment={attachment} key={attachment.object_id} />
               ))}
-            </div>
+            </Stack>
           )}
-          <div className="card-attach">
-            <div className="ca-title">Buffs &amp; state</div>
-            <div className="ca-buffs">
+          <Stack gap="xs" mt="sm">
+            <Text c="dimmed" fw={700} fz={10} lts="0.08em" tt="uppercase">
+              Buffs &amp; state
+            </Text>
+            <Flex gap={5} wrap="wrap">
               {buffs.length === 0 && stateFacts.length === 0 && (
-                <span className="pill">No special state</span>
+                <Badge color="gray" radius="xl" size="sm" tt="none" variant="light">
+                  No special state
+                </Badge>
               )}
               {buffs.map((buff, index) => (
-                <span className="pill" key={`buff-${buff}-${index}`}>
+                <Badge
+                  color="gray"
+                  key={`buff-${buff}-${index}`}
+                  radius="xl"
+                  size="sm"
+                  tt="none"
+                  variant="light"
+                >
                   {buff}
-                </span>
+                </Badge>
               ))}
               {stateFacts.map((fact, index) => (
-                <span className="pill" key={`state-${fact}-${index}`}>
+                <Badge
+                  color="gray"
+                  key={`state-${fact}-${index}`}
+                  radius="xl"
+                  size="sm"
+                  tt="none"
+                  variant="light"
+                >
                   {fact}
-                </span>
+                </Badge>
               ))}
-            </div>
-          </div>
-          <div className="card-actions">
-            <a className="btn" href={scryfallUrl} rel="noreferrer" target="_blank">
+            </Flex>
+          </Stack>
+          <Group gap="xs" mt="sm">
+            <Button
+              component="a"
+              href={scryfallUrl}
+              rel="noreferrer"
+              size="compact-sm"
+              target="_blank"
+              variant="default"
+            >
               View on Scryfall
-            </a>
-          </div>
-        </div>
-      </div>
+            </Button>
+          </Group>
+        </Box>
+      </Flex>
     </GameSheet>
   )
 }

@@ -1,3 +1,5 @@
+import { Badge, Group, Progress, Stack } from '@mantine/core'
+
 export interface ProgressPhase<T extends string> {
   phase: T
   label: string
@@ -20,21 +22,33 @@ export const PhaseProgress = <T extends string>({
     currentPhase === null ? -1 : phases.findIndex(candidate => candidate.phase === currentPhase)
 
   return (
-    <>
-      <div className="progress">
-        <i style={{ width: `${progressPercent}%` }} />
-      </div>
-      <div className="admin-row">
+    <Stack gap={6} my="xs">
+      <Progress
+        aria-label="Progress"
+        color="accent"
+        size="sm"
+        transitionDuration={300}
+        value={progressPercent}
+      />
+      <Group gap="xs">
         {phases.map((step, index) => (
-          <span
-            className={`pill${!failed && index === currentIndex ? ' active' : ''}`}
+          <Badge
+            color={!failed && index === currentIndex ? 'accent' : 'gray'}
             key={step.phase}
+            radius="xl"
+            size="sm"
+            tt="none"
+            variant={!failed && index === currentIndex ? 'light' : 'default'}
           >
             {step.label}
-          </span>
+          </Badge>
         ))}
-        {failed && <span className="pill danger">Failed</span>}
-      </div>
-    </>
+        {failed && (
+          <Badge color="danger" radius="xl" size="sm" tt="none" variant="light">
+            Failed
+          </Badge>
+        )}
+      </Group>
+    </Stack>
   )
 }

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use agent_knights_core::{
     AttackTargetView, AttackerView, BlockerView, CombatView, CommanderDamageView, FullGameState, FullPlayerHiddenState, GameId,
     GameObjectView, GameStateView, GameStatus, PendingGameAction, PublicGameState, PublicPlayerState, SeatGameState, SeatId,
@@ -46,8 +48,8 @@ pub fn seat_state(
         .players
         .iter()
         .find(|player| player.public.seat == seat)
-        .map(|player| player.hand.clone())
-        .unwrap_or_default();
+        .map(|player| Arc::clone(&player.hand))
+        .unwrap_or_else(|| Arc::from([]));
     SeatGameState {
         seat,
         public: public_state_for_seat(game_id, status, snapshot, seat),
@@ -68,8 +70,8 @@ pub fn full_state(
         .iter()
         .map(|player| FullPlayerHiddenState {
             seat: player.public.seat,
-            hand: player.hand.clone(),
-            library: player.library.clone(),
+            hand: Arc::clone(&player.hand),
+            library: Arc::clone(&player.library),
         })
         .collect();
     FullGameState {
@@ -281,5 +283,72 @@ pub fn state_view_for_public(game_id: GameId, status: GameStatus, snapshot: Opti
             stack: Vec::new(),
             combat: None,
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use agent_knights_core::{GameObjectId, GameObjectView, PublicPlayerState, ZoneKind};
+    use agent_knights_mtg::EnginePlayer;
+
+    use super::*;
+
+    fn object(object_id: u64, name: &str, zone: ZoneKind) -> GameObjectView {
+        GameObjectView {
+            object_id: GameObjectId::from_raw(object_id),
+            name: name.to_owned(),
+            zone,
+            owner: SeatId::from_index(0),
+            controller: SeatId::from_index(0),
+            tapped: false,
+            face_down: false,
+            is_commander: false,
+            mana_cost: None,
+            type_line: "Card".to_owned(),
+            power: None,
+            toughness: None,
+            counters: Default::default(),
+            attached_to: None,
+            attachments: Vec::new(),
+            buffs: Vec::new(),
+            command_tax: 0,
+        }
+    }
+
+    fn snapshot() -> EngineSnapshot {
+        EngineSnapshot {
+            players: vec![EnginePlayer {
+                public: PublicPlayerState {
+                    seat: SeatId::from_index(0),
+                    player_name: "Alice".to_owned(),
+                    eliminated: false,
+                    life: 40,
+                    hand_size: 1,
+                    library_size: 1,
+                    graveyard: Vec::new(),
+                    exile: Vec::new(),
+                    command_zone: Vec::new(),
+                    poison_counters: 0,
+                    commander_damage: Vec::new(),
+                },
+                hand: vec![object(1, "hand card", ZoneKind::Hand)].into(),
+                library: vec![object(2, "library card", ZoneKind::Library)].into(),
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn state_views_share_snapshot_hand_and_library_slices() {
+        let snapshot = snapshot();
+        let hand = Arc::clone(&snapshot.players[0].hand);
+        let library = Arc::clone(&snapshot.players[0].library);
+
+        let seat = seat_state(GameId::new(), GameStatus::Running, &snapshot, SeatId::from_index(0), None);
+        assert!(Arc::ptr_eq(&seat.hand, &hand));
+
+        let full = full_state(GameId::new(), GameStatus::Running, &snapshot, None, None);
+        assert!(Arc::ptr_eq(&full.hidden[0].hand, &hand));
+        assert!(Arc::ptr_eq(&full.hidden[0].library, &library));
     }
 }

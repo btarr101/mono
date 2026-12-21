@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use agent_knights_core::{
     CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameStore, GameTimeline,
     HistoryEvent, HistoryPage, HistoryPageRequest, InMemoryGameTimeline, ListGamesRequest, MessagePage, MessagePageRequest,
-    MessageStore, NewHistoryEvent, SeatId, SeatScope, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtStore,
-    ViewerRole, pagination::next_offset,
+    MessageStore, NewHistoryEvent, SeatId, SeatScope, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecordOutcome,
+    ThoughtStore, ViewerRole, pagination::next_offset,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -180,6 +180,12 @@ impl ThoughtStore for MemoryStore {
             .or_default()
             .push(thought.clone());
         Ok(())
+    }
+
+    async fn record_thought(&self, thought: &Thought) -> Result<ThoughtRecordOutcome, CoreError> {
+        self.append_thought(thought).await?;
+        self.timeline.append(thought.game_id, thought.timeline_event()).await?;
+        Ok(ThoughtRecordOutcome::Recorded)
     }
 
     async fn thought_page(&self, scope: SeatScope, page: ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {

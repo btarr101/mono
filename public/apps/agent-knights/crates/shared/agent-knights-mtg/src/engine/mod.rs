@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 use crate::{
     catalog::CardCatalog,
     deck::EngineSetup,
-    error::{MtgError, MtgResult},
+    error::{EngineError, InvalidSetupReason, MtgError, MtgResult},
     event::RawGameEvent,
     state::{EngineSnapshot, snapshot},
 };
@@ -88,11 +88,7 @@ fn wait_for_commit_ack(ready: &std_mpsc::Receiver<()>, stop: &AtomicBool) {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EngineOutcome {
-    pub outcome: Option<GameOutcome>,
-    pub error: Option<String>,
-}
+pub use agent_knights_core::GameTerminal as EngineOutcome;
 
 /// Result of engine-side validation for a submitted decision response.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -263,9 +259,7 @@ impl IronsmithEngine {
                 .as_ref()
                 .is_some_and(|actions| actions.iter().any(|action| !action.simulator_revision.uses_auto_passes()))
         {
-            return Err(MtgError::InvalidSetup(
-                "lazy priority seats require replay actions on a simulator revision with auto passes".to_owned(),
-            ));
+            return Err(MtgError::InvalidSetup(InvalidSetupReason::LazySeatsReplayRequireAutoPasses));
         }
         let (tx, rx) = mpsc::unbounded_channel();
         let stop = Arc::new(AtomicBool::new(false));
@@ -275,7 +269,7 @@ impl IronsmithEngine {
             .name("agent-knights-engine".to_owned())
             .stack_size(ENGINE_STACK_SIZE)
             .spawn(move || run_ironsmith_engine(catalog, setup, tx, stop_thread, replay))
-            .map_err(|error| MtgError::Engine(format!("spawn engine thread: {error}")))?;
+            .map_err(|error| MtgError::Engine(EngineError::SpawnThread(error)))?;
         Ok(EngineSession {
             events: rx,
             stop,
@@ -351,9 +345,8 @@ fn run_ironsmith_engine(
                 bridge.drain_events(&game)
             };
             let _ = tx.send(EngineEvent::Finished {
-                outcome: EngineOutcome {
-                    outcome: None,
-                    error: Some(format!("turn limit reached ({max_turns})")),
+                outcome: EngineOutcome::Aborted {
+                    error: format!("turn limit reached ({max_turns})"),
                 },
                 snapshot: snapshot(&game),
                 events,
@@ -418,7 +411,7 @@ fn run_ironsmith_engine(
 
 fn engine_player(seat: SeatId) -> MtgResult<PlayerId> {
     let index = u8::try_from(seat.index())
-        .map_err(|_| MtgError::InvalidSetup(format!("seat {} exceeds engine player range", seat.index())))?;
+        .map_err(|_| MtgError::InvalidSetup(InvalidSetupReason::SeatExceedsEnginePlayerRange(seat.index())))?;
     Ok(PlayerId::from_index(index))
 }
 
@@ -467,31 +460,27 @@ fn build_game_state(catalog: &CardCatalog, setup: &EngineSetup) -> MtgResult<Gam
 
 fn map_game_result(result: GameResult) -> EngineOutcome {
     match result {
-        GameResult::Winner(player) => EngineOutcome {
-            outcome: Some(GameOutcome::Winner {
+        GameResult::Winner(player) => EngineOutcome::Finished {
+            outcome: GameOutcome::Winner {
                 seat: SeatId::from_index(player.index()),
                 reason: "last player remaining".to_owned(),
-            }),
-            error: None,
+            },
         },
-        GameResult::Remaining(players) if players.len() == 1 => EngineOutcome {
-            outcome: Some(GameOutcome::Winner {
+        GameResult::Remaining(players) if players.len() == 1 => EngineOutcome::Finished {
+            outcome: GameOutcome::Winner {
                 seat: SeatId::from_index(players[0].index()),
                 reason: "last player remaining".to_owned(),
-            }),
-            error: None,
+            },
         },
-        GameResult::Remaining(players) => EngineOutcome {
-            outcome: Some(GameOutcome::Draw {
+        GameResult::Remaining(players) => EngineOutcome::Finished {
+            outcome: GameOutcome::Draw {
                 reason: format!("multiple players remaining: {}", players.len()),
-            }),
-            error: None,
+            },
         },
-        GameResult::Draw => EngineOutcome {
-            outcome: Some(GameOutcome::Draw {
+        GameResult::Draw => EngineOutcome::Finished {
+            outcome: GameOutcome::Draw {
                 reason: "draw".to_owned(),
-            }),
-            error: None,
+            },
         },
     }
 }

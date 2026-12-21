@@ -2,7 +2,8 @@ use agent_knights_core::{
     CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameSetup, GameStore,
     GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest, MessagePage,
     MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope, SimulatorRevision, Thought,
-    ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtStore, TimelineSeq, ViewerRole, pagination::next_offset,
+    ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecordOutcome, ThoughtStore, TimelineSeq, ViewerRole,
+    pagination::next_offset,
 };
 use async_trait::async_trait;
 use chrono::Utc;
@@ -521,16 +522,28 @@ async fn append_postgres_timeline_events(
     if events.is_empty() {
         return Ok(Vec::new());
     }
-    let game_id_text = game_id.to_string();
-    let batch_len = i64::try_from(events.len()).map_err(|error| storage_error("timeline batch size", error))?;
     let mut tx = store
         .pool
         .begin()
         .await
         .map_err(|error| storage_error("begin timeline append", error))?;
+    let stored = append_postgres_timeline_events_in_tx(&mut tx, game_id, events).await?;
+    tx.commit()
+        .await
+        .map_err(|error| storage_error("commit timeline append", error))?;
+    Ok(stored)
+}
+
+async fn append_postgres_timeline_events_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    game_id: GameId,
+    events: Vec<NewHistoryEvent>,
+) -> Result<Vec<HistoryEvent>, CoreError> {
+    let game_id_text = game_id.to_string();
+    let batch_len = i64::try_from(events.len()).map_err(|error| storage_error("timeline batch size", error))?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)")
         .bind(&game_id_text)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(|error| storage_error("lock timeline game", error))?;
     let final_seq: i64 = col(
@@ -541,7 +554,7 @@ async fn append_postgres_timeline_events(
         )
         .bind(&game_id_text)
         .bind(batch_len)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await
         .map_err(|error| storage_error("assign timeline seq", error))?,
         0,
@@ -590,7 +603,7 @@ async fn append_postgres_timeline_events(
         .bind(payload_json)
         .bind(thought_id)
         .bind(thought_seat)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(|error| storage_error("insert timeline event", error))?;
         stored.push(HistoryEvent {
@@ -600,9 +613,6 @@ async fn append_postgres_timeline_events(
             payload,
         });
     }
-    tx.commit()
-        .await
-        .map_err(|error| storage_error("commit timeline append", error))?;
     Ok(stored)
 }
 
@@ -691,6 +701,28 @@ impl ThoughtStore for PostgresStore {
             .await
             .map_err(|error| storage_error("append thought", error))?;
         Ok(())
+    }
+
+    async fn record_thought(&self, thought: &Thought) -> Result<ThoughtRecordOutcome, CoreError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|error| storage_error("begin thought record", error))?;
+        sqlx::query("INSERT INTO thoughts (game_id, seat, thought_id, text, created_at) VALUES ($1, $2, $3, $4, $5)")
+            .bind(thought.game_id.to_string())
+            .bind(to_usize_i64(thought.seat.index(), "thought seat")?)
+            .bind(to_i64(thought.thought_id.raw(), "thought id")?)
+            .bind(&thought.text)
+            .bind(format_timestamp(thought.created_at))
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| storage_error("append thought", error))?;
+        append_postgres_timeline_events_in_tx(&mut tx, thought.game_id, vec![thought.timeline_event()]).await?;
+        tx.commit()
+            .await
+            .map_err(|error| storage_error("commit thought record", error))?;
+        Ok(ThoughtRecordOutcome::Recorded)
     }
 
     async fn thought_page(&self, scope: SeatScope, page: ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {

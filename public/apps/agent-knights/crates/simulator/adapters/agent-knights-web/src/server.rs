@@ -609,7 +609,7 @@ fn live_seat_lives(game: Option<&GameHandle>) -> Result<Option<Vec<SeatLifeDto>>
         return Ok(None);
     };
     let viewer = game.viewer(None)?;
-    let state = viewer.state()?;
+    let state = viewer.state();
     let public = match &state {
         GameStateView::Public(state) => state,
         GameStateView::Seat(state) => &state.public,
@@ -636,7 +636,7 @@ async fn list_games(
     let mut games = Vec::with_capacity(page.games.len());
     for metadata in &page.games {
         let handle = state.games.game(metadata.game_id).ok();
-        let live = handle.is_some() && !metadata.status.is_terminal();
+        let live = handle.is_some() && !metadata.is_terminal();
         let seat_lives = live_seat_lives(handle.as_ref())?;
         games.push(GameListEntryDto {
             metadata: GameMetadataDto::from(metadata),
@@ -719,10 +719,10 @@ async fn get_game(State(state): State<WebState>, Path(game_id): Path<String>) ->
     let game_id = parse_game_id(&game_id)?;
     let handle = state.games.game(game_id).ok();
     let metadata = match &handle {
-        Some(handle) => handle.metadata()?,
+        Some(handle) => handle.metadata(),
         None => state.games.game_metadata(game_id).await?,
     };
-    let live = handle.is_some() && !metadata.status.is_terminal();
+    let live = handle.is_some() && !metadata.is_terminal();
     let seat_lives = live_seat_lives(handle.as_ref())?;
     let setup = state.games.game_setup(game_id).await?.as_ref().map(GameSetupSummaryDto::from);
     Ok(Json(GameDetailDto {
@@ -762,7 +762,7 @@ async fn get_state(
     let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref()).await?;
     let game = state.games.game(game_id)?;
     let viewer = game.viewer(token.as_ref())?;
-    let state_view = viewer.state()?;
+    let state_view = viewer.state();
     Ok(Json(GameStateViewDto::from(&state_view)))
 }
 
@@ -807,7 +807,7 @@ async fn get_actions(
     let game = state.games.game(game_id)?;
     match game.viewer(token.as_ref())? {
         Viewer::Seat(handle) => {
-            let actions = handle.get_game_actions()?;
+            let actions = handle.get_game_actions();
             Ok(Json(GameActionsViewDto::from(&actions)))
         }
         Viewer::Public(_) | Viewer::Spectator(_) | Viewer::Admin(_) => {
@@ -848,7 +848,7 @@ impl SseFingerprint {
         });
         Self {
             updated_at: metadata.updated_at,
-            status: metadata.status,
+            status: metadata.status(),
             round: metadata.round,
             turn: metadata.turn,
             phase: metadata.phase.clone(),
@@ -856,8 +856,12 @@ impl SseFingerprint {
             active_seat: metadata.active_seat,
             priority_seat: metadata.priority_seat,
             pending_seat: metadata.pending_seat,
-            outcome: metadata.outcome.clone(),
-            error: metadata.error.clone(),
+            outcome: metadata.terminal.as_ref().and_then(|terminal| terminal.outcome()).cloned(),
+            error: metadata
+                .terminal
+                .as_ref()
+                .and_then(|terminal| terminal.error())
+                .map(str::to_owned),
             message_count: messages.messages.len(),
             last_message_id,
             round_view,
@@ -877,9 +881,7 @@ async fn sse_tick(mut state: SseState) -> Option<(Result<Event, std::io::Error>,
     let Ok(viewer) = state.game.viewer(state.token.as_ref()) else {
         return None;
     };
-    let Ok(metadata) = state.game.metadata() else {
-        return None;
-    };
+    let metadata = state.game.metadata();
     let messages = match viewer.messages(MessagePageRequest::new(None, MAX_PAGE_LIMIT).ok()?) {
         Ok(messages) => messages,
         Err(_) => return None,
@@ -888,9 +890,7 @@ async fn sse_tick(mut state: SseState) -> Option<(Result<Event, std::io::Error>,
     if state.last.as_ref() == Some(&fingerprint) {
         return Some((Ok(Event::default().comment("keepalive")), state));
     }
-    let Ok(state_view) = viewer.state() else {
-        return None;
-    };
+    let state_view = viewer.state();
     let payload = json!({
         "metadata": GameMetadataDto::from(&metadata),
         "state": GameStateViewDto::from(&state_view),
@@ -915,7 +915,7 @@ async fn get_events(
     let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref()).await?;
     let game = state.games.game(game_id)?;
     let viewer = game.viewer(token.as_ref())?;
-    let _ = viewer.state()?;
+    let _ = viewer.state();
     let mut interval = tokio::time::interval(SSE_POLL_INTERVAL);
     interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let initial = SseState {

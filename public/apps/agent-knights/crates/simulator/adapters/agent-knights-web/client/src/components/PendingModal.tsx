@@ -1,3 +1,6 @@
+import { Accordion, Box, Code, List, Stack, Text } from '@mantine/core'
+import type { ReactNode } from 'react'
+
 import type { GameActionChoices, PendingGameAction, PublicPlayerState } from '../api/types'
 import { objectDisplayName, playerDisplayName, targetDisplayName } from '../game/game-format'
 import { ActionTimer } from './ActionTimer'
@@ -11,6 +14,27 @@ interface PendingModalProps {
   onClose: () => void
 }
 
+const PendingSection = ({ title, children }: { title: string; children: ReactNode }) => (
+  <Stack gap={4} py="sm">
+    <Text c="dimmed" component="h4" fw={700} fz={11} lts="0.06em" m={0} tt="uppercase">
+      {title}
+    </Text>
+    {children}
+  </Stack>
+)
+
+const Body = ({ children }: { children: ReactNode }) => (
+  <Text c="var(--mantine-color-dark-3)" m={0} size="xs">
+    {children}
+  </Text>
+)
+
+const ChoicesList = ({ children }: { children: ReactNode }) => (
+  <List c="var(--mantine-color-dark-3)" size="xs" spacing={2}>
+    {children}
+  </List>
+)
+
 const ChoicesView = ({
   choices,
   players,
@@ -23,125 +47,117 @@ const ChoicesView = ({
   switch (choices.kind) {
     case 'priority':
       return (
-        <div className="pending-section">
-          <h4>Priority actions</h4>
-          <ul>
+        <PendingSection title="Priority actions">
+          <ChoicesList>
             {choices.actions.map(action => (
-              <li key={action.index}>
-                <code>{action.index}</code> · {action.kind} — {action.label}
-              </li>
+              <List.Item key={action.index}>
+                <Code>{action.index}</Code> · {action.kind} — {action.label}
+              </List.Item>
             ))}
-          </ul>
-        </div>
+          </ChoicesList>
+        </PendingSection>
       )
     case 'boolean':
       return (
-        <div className="pending-section">
-          <h4>Boolean</h4>
-          <p>
+        <PendingSection title="Boolean">
+          <Body>
             <ProseText players={players} text={choices.description} />
-          </p>
-          <p>
+          </Body>
+          <Body>
             Can accept: {choices.can_accept ? 'yes' : 'no'}
             {choices.source_name ? ` · Source: ${choices.source_name}` : ''}
-          </p>
-        </div>
+          </Body>
+        </PendingSection>
       )
     case 'number':
       return (
-        <div className="pending-section">
-          <h4>Number</h4>
-          <p>
+        <PendingSection title="Number">
+          <Body>
             <ProseText players={players} text={choices.description} />
-          </p>
-          <p>
+          </Body>
+          <Body>
             Range: {choices.min}–{choices.max}
             {choices.is_x_value ? ' · X value' : ''}
-          </p>
-        </div>
+          </Body>
+        </PendingSection>
       )
     case 'text':
       return (
-        <div className="pending-section">
-          <h4>Text</h4>
-          <p>
+        <PendingSection title="Text">
+          <Body>
             <ProseText players={players} text={choices.description} />
-          </p>
-          {choices.placeholder && <p>Placeholder: {choices.placeholder}</p>}
-          {choices.initial_value && <p>Initial: {choices.initial_value}</p>}
+          </Body>
+          {choices.placeholder && <Body>Placeholder: {choices.placeholder}</Body>}
+          {choices.initial_value && <Body>Initial: {choices.initial_value}</Body>}
           {choices.allowed_names && choices.allowed_names.length > 0 && (
-            <p>Allowed: {choices.allowed_names.join(', ')}</p>
+            <Body>Allowed: {choices.allowed_names.join(', ')}</Body>
           )}
-        </div>
+        </PendingSection>
       )
     case 'objects':
       return (
-        <div className="pending-section">
-          <h4>Objects</h4>
-          <p>
+        <PendingSection title="Objects">
+          <Body>
             <ProseText players={players} text={choices.description} />
-          </p>
-          <p>
+          </Body>
+          <Body>
             Choose {choices.min}
             {choices.max !== null ? `–${choices.max}` : '+'}
             {choices.allow_partial_completion ? ' (partial completion allowed)' : ''}
-          </p>
-          <ul>
+          </Body>
+          <ChoicesList>
             {choices.candidates.map(candidate => (
-              <li key={candidate.object_id}>
+              <List.Item key={candidate.object_id}>
                 {candidate.name}
                 {candidate.legal ? '' : ' (illegal)'}
-              </li>
+              </List.Item>
             ))}
-          </ul>
-        </div>
+          </ChoicesList>
+        </PendingSection>
       )
     case 'options':
       return (
-        <div className="pending-section">
-          <h4>Options</h4>
-          <p>
+        <PendingSection title="Options">
+          <Body>
             <ProseText players={players} text={choices.description} />
-          </p>
-          <p>
+          </Body>
+          <Body>
             Choose {choices.min}–{choices.max}
-          </p>
-          <ul>
+          </Body>
+          <ChoicesList>
             {choices.options.map(option => (
-              <li key={option.index}>
-                <code>{option.index}</code> {option.description}
+              <List.Item key={option.index}>
+                <Code>{option.index}</Code> {option.description}
                 {option.legal ? '' : ' (illegal)'}
                 {option.point_cost !== null ? ` · cost ${option.point_cost}` : ''}
                 {option.repeatable ? ' · repeatable' : ''}
                 {option.max_count !== null ? ` · max ${option.max_count}` : ''}
-              </li>
+              </List.Item>
             ))}
-          </ul>
-        </div>
+          </ChoicesList>
+        </PendingSection>
       )
     case 'order':
       return (
-        <div className="pending-section">
-          <h4>Order</h4>
-          <p>
+        <PendingSection title="Order">
+          <Body>
             <ProseText players={players} text={choices.description} />
-          </p>
-          <p>{choices.private ? 'Private ordering' : 'Public ordering'}</p>
-          <ul>
+          </Body>
+          <Body>{choices.private ? 'Private ordering' : 'Public ordering'}</Body>
+          <ChoicesList>
             {choices.items.map(item => (
-              <li key={item.object_id}>{item.name}</li>
+              <List.Item key={item.object_id}>{item.name}</List.Item>
             ))}
-          </ul>
-        </div>
+          </ChoicesList>
+        </PendingSection>
       )
     case 'attackers':
       return (
-        <div className="pending-section">
-          <h4>Attackers</h4>
-          {choices.options.length === 0 && <p>No attackers offered.</p>}
-          <ul>
+        <PendingSection title="Attackers">
+          {choices.options.length === 0 && <Body>No attackers offered.</Body>}
+          <ChoicesList>
             {choices.options.map(option => (
-              <li key={option.creature}>
+              <List.Item key={option.creature}>
                 {objectDisplayName(objectNames, option.creature)} →{' '}
                 {option.valid_targets.length === 0
                   ? 'no legal targets'
@@ -149,19 +165,18 @@ const ChoicesView = ({
                       .map(target => targetDisplayName(target, players, objectNames))
                       .join(', ')}
                 {option.must_attack ? ' · must attack' : ''}
-              </li>
+              </List.Item>
             ))}
-          </ul>
-        </div>
+          </ChoicesList>
+        </PendingSection>
       )
     case 'blockers':
       return (
-        <div className="pending-section">
-          <h4>Blockers</h4>
-          {choices.options.length === 0 && <p>No blocks offered.</p>}
-          <ul>
+        <PendingSection title="Blockers">
+          {choices.options.length === 0 && <Body>No blocks offered.</Body>}
+          <ChoicesList>
             {choices.options.map(option => (
-              <li key={option.attacker}>
+              <List.Item key={option.attacker}>
                 Attacker {objectDisplayName(objectNames, option.attacker)}: block with{' '}
                 {option.valid_blockers.length === 0
                   ? 'none'
@@ -169,138 +184,135 @@ const ChoicesView = ({
                       .map(blocker => objectDisplayName(objectNames, blocker))
                       .join(', ')}
                 {option.min_blockers > 0 ? ` · min ${option.min_blockers}` : ''}
-              </li>
+              </List.Item>
             ))}
-          </ul>
-        </div>
+          </ChoicesList>
+        </PendingSection>
       )
     case 'distribution':
       return (
-        <div className="pending-section">
-          <h4>Distribution</h4>
-          <p>
+        <PendingSection title="Distribution">
+          <Body>
             <ProseText players={players} text={choices.description} />
-          </p>
-          <p>
+          </Body>
+          <Body>
             Total {choices.total} · minimum {choices.min_per_target} per target
-          </p>
-          <ul>
+          </Body>
+          <ChoicesList>
             {choices.targets.map(target => (
-              <li key={`${target.target.kind}-${target.name}`}>{target.name}</li>
+              <List.Item key={`${target.target.kind}-${target.name}`}>{target.name}</List.Item>
             ))}
-          </ul>
-        </div>
+          </ChoicesList>
+        </PendingSection>
       )
     case 'colors':
       return (
-        <div className="pending-section">
-          <h4>Colors</h4>
-          <p>
+        <PendingSection title="Colors">
+          <Body>
             <ProseText players={players} text={choices.description} />
-          </p>
-          <p>
+          </Body>
+          <Body>
             Choose {choices.count}
             {choices.same_color ? ' · same color' : ''}
             {choices.distinct_colors ? ' · distinct colors' : ''}
-          </p>
-          <p>Available: {choices.available_colors.join(', ')}</p>
-        </div>
+          </Body>
+          <Body>Available: {choices.available_colors.join(', ')}</Body>
+        </PendingSection>
       )
     case 'counters':
       return (
-        <div className="pending-section">
-          <h4>Counters</h4>
-          <p>
+        <PendingSection title="Counters">
+          <Body>
             Target: {choices.target_name} · total {choices.min_total}–{choices.max_total}
-          </p>
-          <ul>
+          </Body>
+          <ChoicesList>
             {choices.available.map(counter => (
-              <li key={counter.index}>
-                <code>{counter.index}</code> {counter.name} — {counter.description} (available{' '}
+              <List.Item key={counter.index}>
+                <Code>{counter.index}</Code> {counter.name} — {counter.description} (available{' '}
                 {counter.available})
-              </li>
+              </List.Item>
             ))}
-          </ul>
-        </div>
+          </ChoicesList>
+        </PendingSection>
       )
     case 'partition':
       return (
-        <div className="pending-section">
-          <h4>Partition</h4>
-          <p>
+        <PendingSection title="Partition">
+          <Body>
             <ProseText players={players} text={choices.description} />
-          </p>
-          <p>
+          </Body>
+          <Body>
             {choices.primary_label} / {choices.secondary_label}
-          </p>
-          <ul>
+          </Body>
+          <ChoicesList>
             {choices.cards.map(card => (
-              <li key={card.object_id}>{card.name}</li>
+              <List.Item key={card.object_id}>{card.name}</List.Item>
             ))}
-          </ul>
-        </div>
+          </ChoicesList>
+        </PendingSection>
       )
     case 'proliferate':
       return (
-        <div className="pending-section">
-          <h4>Proliferate</h4>
+        <PendingSection title="Proliferate">
           {choices.permanents.length > 0 && (
-            <p>Permanents: {choices.permanents.map(item => item.name).join(', ')}</p>
+            <Body>Permanents: {choices.permanents.map(item => item.name).join(', ')}</Body>
           )}
           {choices.players.length > 0 && (
-            <p>Players: {choices.players.map(item => item.name).join(', ')}</p>
+            <Body>Players: {choices.players.map(item => item.name).join(', ')}</Body>
           )}
-        </div>
+        </PendingSection>
       )
     case 'targets':
       return (
-        <div className="pending-section">
-          <h4>Targets</h4>
-          <p>{choices.context}</p>
+        <PendingSection title="Targets">
+          <Body>{choices.context}</Body>
           {choices.requirements.map((requirement, index) => (
-            <div key={`${requirement.description}-${index}`}>
-              <p>
+            <Box key={`${requirement.description}-${index}`}>
+              <Body>
                 {requirement.description} · {requirement.min_targets}–{requirement.max_targets}{' '}
                 targets
                 {requirement.additional_target_budget !== null
                   ? ` · extra budget ${requirement.additional_target_budget}`
                   : ''}
-              </p>
-              <ul>
+              </Body>
+              <ChoicesList>
                 {requirement.legal_targets.map((target, targetIndex) => (
-                  <li key={`${requirement.description}-${targetIndex}`}>
+                  <List.Item key={`${requirement.description}-${targetIndex}`}>
                     {targetDisplayName(target, players, objectNames)}
-                  </li>
+                  </List.Item>
                 ))}
-              </ul>
-            </div>
+              </ChoicesList>
+            </Box>
           ))}
-        </div>
+        </PendingSection>
       )
     case 'mana_payment':
       return (
-        <div className="pending-section">
-          <h4>Mana payment</h4>
-          <p>
+        <PendingSection title="Mana payment">
+          <Body>
             {choices.subject} · payable: {choices.payable ? 'yes' : 'no'}
             {choices.life_to_pay > 0 ? ` · pay ${choices.life_to_pay} life` : ''}
-          </p>
+          </Body>
           {choices.mana_ability_steps.length > 0 && (
-            <ul>
+            <ChoicesList>
               {choices.mana_ability_steps.map((step, index) => (
-                <li key={`${step.source}-${step.ability_index}-${index}`}>
+                <List.Item key={`${step.source}-${step.ability_index}-${index}`}>
                   {step.source_name ?? objectDisplayName(objectNames, step.source)} · ability{' '}
                   {step.ability_index}
-                </li>
+                </List.Item>
               ))}
-            </ul>
+            </ChoicesList>
           )}
-          {choices.warnings.length > 0 && <p>Warnings: {choices.warnings.join('; ')}</p>}
-        </div>
+          {choices.warnings.length > 0 && <Body>Warnings: {choices.warnings.join('; ')}</Body>}
+        </PendingSection>
       )
     default: {
       const exhaustive: never = choices
-      return <div className="pending-section">{String(exhaustive)}</div>
+      return (
+        <PendingSection title="Unknown">
+          <Body>{String(exhaustive)}</Body>
+        </PendingSection>
+      )
     }
   }
 }
@@ -309,37 +321,45 @@ export const PendingModal = ({ action, players, objectNames, onClose }: PendingM
   const seatName = playerDisplayName(players, action.seat)
   return (
     <GameSheet opened title="Pending decision" onClose={onClose}>
-      <div className="pending-section">
-        <h4>Decision</h4>
-        <p>
-          <span className={`pn pn-${action.seat % 4}`}>{seatName}</span>
-          {action.significant ? ' · significant' : ' · mechanical'}
-        </p>
-        {action.prompt && (
-          <p>
-            <ProseText players={players} text={action.prompt} />
-          </p>
-        )}
-        {action.expires_at && (
-          <div className="pending-decision-timer">
-            <ActionTimer expiresAt={action.expires_at} />
-          </div>
-        )}
-      </div>
-      <ChoicesView choices={action.choices} objectNames={objectNames} players={players} />
-      <div className="pending-section">
-        <h4>Next step</h4>
-        <p>{action.next_step}</p>
-      </div>
-      <div className="pending-section">
-        <details>
-          <summary>Submission template</summary>
-          <pre className="pending-template">
-            {JSON.stringify(action.submission_template, null, 2)}
-          </pre>
-        </details>
-      </div>
-      <p className="sheet-sub admin-footer">Read-only omniscient spectator view.</p>
+      <Stack gap={0}>
+        <PendingSection title="Decision">
+          <Body>
+            <Text className={`pn pn-${action.seat % 4}`} component="span">
+              {seatName}
+            </Text>
+            {action.significant ? ' · significant' : ' · mechanical'}
+          </Body>
+          {action.prompt && (
+            <Body>
+              <ProseText players={players} text={action.prompt} />
+            </Body>
+          )}
+          {action.expires_at && (
+            <Box mt="xs">
+              <ActionTimer expiresAt={action.expires_at} />
+            </Box>
+          )}
+        </PendingSection>
+        <ChoicesView choices={action.choices} objectNames={objectNames} players={players} />
+        <PendingSection title="Next step">
+          <Body>{action.next_step}</Body>
+        </PendingSection>
+        <Box py="sm">
+          <Accordion radius="sm" variant="contained">
+            <Accordion.Item value="submission-template">
+              <Accordion.Control>Submission template</Accordion.Control>
+              <Accordion.Panel>
+                <Code block fz={11}>
+                  {JSON.stringify(action.submission_template, null, 2)}
+                </Code>
+              </Accordion.Panel>
+            </Accordion.Item>
+          </Accordion>
+        </Box>
+      </Stack>
+      <Text c="dimmed" fz="xs" mt="sm">
+        Read-only omniscient spectator view.
+      </Text>
     </GameSheet>
   )
 }

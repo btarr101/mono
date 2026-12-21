@@ -302,9 +302,8 @@ async fn fake_engine_driver_records_submitted_replies() {
             snapshot: None,
         },
         FakeEngineStep::Finish {
-            outcome: EngineOutcome {
-                outcome: None,
-                error: Some("test finish".to_owned()),
+            outcome: EngineOutcome::Aborted {
+                error: "test finish".to_owned(),
             },
             snapshot: None,
             events: Vec::new(),
@@ -368,9 +367,8 @@ fn number_choices() -> GameActionChoices {
 
 fn finish_step() -> FakeEngineStep {
     FakeEngineStep::Finish {
-        outcome: EngineOutcome {
-            outcome: None,
-            error: Some("test finish".to_owned()),
+        outcome: EngineOutcome::Aborted {
+            error: "test finish".to_owned(),
         },
         snapshot: None,
         events: Vec::new(),

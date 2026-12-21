@@ -51,9 +51,29 @@ pub trait GameStore: Send + Sync {
     async fn games_page(&self, page: ListGamesRequest) -> Result<GameListPage, CoreError>;
 }
 
+/// Outcome of [`ThoughtStore::record_thought`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThoughtRecordOutcome {
+    /// The store committed both the thought row and its `ThoughtRecorded`
+    /// timeline event together.
+    Recorded,
+    /// The store persisted only the thought row; the caller must still append
+    /// the timeline event to its configured timeline.
+    ThoughtOnly,
+}
+
 #[async_trait]
 pub trait ThoughtStore: Send + Sync {
     async fn append_thought(&self, thought: &Thought) -> Result<(), CoreError>;
+
+    /// Record a thought and its `ThoughtRecorded` timeline event. Stores that
+    /// own both the thought table and the timeline override this to commit
+    /// both writes in one transaction; the default persists only the thought
+    /// row and leaves the timeline append to the caller.
+    async fn record_thought(&self, thought: &Thought) -> Result<ThoughtRecordOutcome, CoreError> {
+        self.append_thought(thought).await?;
+        Ok(ThoughtRecordOutcome::ThoughtOnly)
+    }
 
     async fn thought_page(&self, scope: SeatScope, page: ThoughtPageRequest) -> Result<ThoughtPage, CoreError>;
 }

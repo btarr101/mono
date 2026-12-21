@@ -1,6 +1,7 @@
 import { HTTPError } from 'ky'
 
-import { api } from './client'
+import { api, parseResponse } from './client'
+import { isCardDetails } from './guards'
 import type { CardDetails, CardFace } from './types'
 
 export const cardLookupName = (name: string) => {
@@ -120,7 +121,8 @@ const fetchTokenDetails = async (name: string): Promise<CardDetails> => {
 
 export const fetchCardDetails = async (name: string) => {
   try {
-    return await api.get(`cards/${encodeURIComponent(cardLookupName(name))}`).json<CardDetails>()
+    const value = await api.get(`cards/${encodeURIComponent(cardLookupName(name))}`).json<unknown>()
+    return parseResponse(value, isCardDetails, 'card details')
   } catch (error) {
     const notFound = error instanceof HTTPError && error.response.status === 404
     if (!notFound || !/\btoken\b/i.test(name)) throw error

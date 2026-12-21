@@ -17,6 +17,6 @@ export const seatNames = ['Ember', 'Tide', 'Hex', 'Thorn'] as const
 
 export const seatTone = (seat: number) => ((seat % 4) + 4) % 4
 
-export const seatColorVar = (seat: number) => `var(--seat-${seatTone(seat)})`
+export const seatColorVar = (seat: number) => `var(--mantine-color-seat${seatTone(seat)}-5)`
 
 export const seatAvatar = (seat: number) => seatAvatars[seatTone(seat)] ?? playerEmber

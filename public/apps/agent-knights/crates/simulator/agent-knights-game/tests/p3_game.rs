@@ -62,19 +62,14 @@ fn service(env: TestEnv) -> GameService { GameService::new(env.config) }
 async fn create_game(service: &GameService, message_timeout: Option<Duration>) -> CreatedGame {
     service
         .create_game(GameSetup {
-            decks: vec![DECK.to_owned(), DECK.to_owned()],
-            deck_names: None,
-            player_names: None,
+            seats: vec![SeatSetup::new(DECK), SeatSetup::new(DECK)],
             base_seed: Some(7),
             max_turns: Some(1),
             message_timeout,
             action_timeout: None,
-            greetings: None,
-            silent_seats: None,
             table_talk: None,
             priority_prompt_policy: None,
             simulator_revision: None,
-            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         })
@@ -150,8 +145,8 @@ fn secret_snapshot() -> EngineSnapshot {
                     poison_counters: 0,
                     commander_damage: Vec::new(),
                 },
-                hand: vec![alice_hand],
-                library: vec![alice_library],
+                hand: vec![alice_hand].into(),
+                library: vec![alice_library].into(),
             },
             EnginePlayer {
                 public: PublicPlayerState {
@@ -167,8 +162,8 @@ fn secret_snapshot() -> EngineSnapshot {
                     poison_counters: 0,
                     commander_damage: Vec::new(),
                 },
-                hand: vec![bob_hand],
-                library: vec![bob_library],
+                hand: vec![bob_hand].into(),
+                library: vec![bob_library].into(),
             },
         ],
         battlefield: vec![hidden_permanent, isamaru],
@@ -195,7 +190,7 @@ async fn wait_for_pending(seat: &SeatHandle) -> PendingGameAction {
         let batch = stream.next().await.expect("update stream closed");
         for event in batch.events {
             if let UpdateEvent::GameActionPending(action) = event {
-                return action;
+                return action.as_ref().clone();
             }
         }
     }
@@ -223,15 +218,8 @@ async fn wait_until_paused(mut condition: impl FnMut() -> bool, message: &str) {
 }
 
 async fn wait_for_terminal(game: &GameHandle) -> GameMetadata {
-    wait_until(
-        || match game.metadata() {
-            Ok(metadata) => metadata.status.is_terminal(),
-            Err(_) => false,
-        },
-        "game did not reach a terminal state",
-    )
-    .await;
-    game.metadata().unwrap()
+    wait_until(|| game.metadata().is_terminal(), "game did not reach a terminal state").await;
+    game.metadata()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,29 +239,29 @@ fn update_tag(event: &UpdateEvent) -> UpdateTag {
         UpdateEvent::MessagePriorityExpired { .. } => UpdateTag::Expired,
         UpdateEvent::MessageRoundClosed { .. } => UpdateTag::Closed,
         UpdateEvent::GameActionPending(_) => UpdateTag::Pending,
-        UpdateEvent::GameFinished { .. } => UpdateTag::Finished,
+        UpdateEvent::GameFinished(_) => UpdateTag::Finished,
     }
 }
 
 fn pending_action_in(events: &[UpdateEvent]) -> Option<PendingGameAction> {
     events.iter().find_map(|event| match event {
-        UpdateEvent::GameActionPending(action) => Some(action.clone()),
+        UpdateEvent::GameActionPending(action) => Some(action.as_ref().clone()),
         UpdateEvent::MessagePosted(_)
         | UpdateEvent::MessagePriority(_)
         | UpdateEvent::MessagePriorityExpired { .. }
         | UpdateEvent::MessageRoundClosed { .. }
-        | UpdateEvent::GameFinished { .. } => None,
+        | UpdateEvent::GameFinished(_) => None,
     })
 }
 
 fn message_priority_in(events: &[UpdateEvent]) -> Option<MessageRoundView> {
     events.iter().find_map(|event| match event {
-        UpdateEvent::MessagePriority(view) => Some(view.clone()),
+        UpdateEvent::MessagePriority(view) => Some(view.as_ref().clone()),
         UpdateEvent::MessagePosted(_)
         | UpdateEvent::MessagePriorityExpired { .. }
         | UpdateEvent::MessageRoundClosed { .. }
         | UpdateEvent::GameActionPending(_)
-        | UpdateEvent::GameFinished { .. } => None,
+        | UpdateEvent::GameFinished(_) => None,
     })
 }
 
@@ -284,7 +272,7 @@ fn has_posted_text(events: &[UpdateEvent], text: &str) -> bool {
         | UpdateEvent::MessagePriorityExpired { .. }
         | UpdateEvent::MessageRoundClosed { .. }
         | UpdateEvent::GameActionPending(_)
-        | UpdateEvent::GameFinished { .. } => false,
+        | UpdateEvent::GameFinished(_) => false,
     })
 }
 
@@ -383,9 +371,8 @@ async fn engine_rejected_action_keeps_pending_and_can_be_corrected() {
                 },
             },
             FakeEngineStep::Finish {
-                outcome: EngineOutcome {
-                    outcome: None,
-                    error: Some("test finish".to_owned()),
+                outcome: EngineOutcome::Aborted {
+                    error: "test finish".to_owned(),
                 },
                 snapshot: Some(secret_snapshot()),
                 events: Vec::new(),
@@ -410,8 +397,8 @@ async fn engine_rejected_action_keeps_pending_and_can_be_corrected() {
         })) => {}
         other => panic!("expected a recoverable typed rejection, got {other:?}"),
     }
-    assert_eq!(created.game.metadata().unwrap().status, GameStatus::Running);
-    expect_pending(seat0.get_game_actions().unwrap(), action.action_id);
+    assert_eq!(created.game.metadata().status(), GameStatus::Running);
+    expect_pending(seat0.get_game_actions(), action.action_id);
     assert!(
         store.actions().is_empty(),
         "rejected action must not be committed to the game action log"
@@ -439,9 +426,8 @@ async fn privacy_matrix_and_token_scopes() {
                 snapshot: Some(secret_snapshot()),
             },
             FakeEngineStep::Finish {
-                outcome: EngineOutcome {
-                    outcome: None,
-                    error: Some("test finish".to_owned()),
+                outcome: EngineOutcome::Aborted {
+                    error: "test finish".to_owned(),
                 },
                 snapshot: Some(secret_snapshot()),
                 events: Vec::new(),
@@ -455,11 +441,11 @@ async fn privacy_matrix_and_token_scopes() {
     let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
     wait_for_pending(&seat0).await;
 
-    let metadata_debug = format!("{:?}", created.game.metadata().unwrap());
+    let metadata_debug = format!("{:?}", created.game.metadata());
     assert!(!metadata_debug.contains("Alice Secret"));
     assert!(!metadata_debug.contains("Hidden Permanent"));
 
-    let public = created.game.viewer(None).unwrap().state().unwrap();
+    let public = created.game.viewer(None).unwrap().state();
     match public {
         GameStateView::Public(state) => {
             assert!(state.battlefield.iter().all(|object| object.name != "Hidden Permanent"));
@@ -468,12 +454,7 @@ async fn privacy_matrix_and_token_scopes() {
         _ => panic!("expected public view"),
     }
 
-    let seat0_state = created
-        .game
-        .viewer(Some(created.seat_tokens[0].as_token()))
-        .unwrap()
-        .state()
-        .unwrap();
+    let seat0_state = created.game.viewer(Some(created.seat_tokens[0].as_token())).unwrap().state();
     match seat0_state {
         GameStateView::Seat(state) => {
             assert_eq!(state.hand[0].name, "Alice Secret");
@@ -482,7 +463,7 @@ async fn privacy_matrix_and_token_scopes() {
         _ => panic!("expected seat view"),
     }
 
-    let seat1_state = seat1.state().unwrap();
+    let seat1_state = seat1.state();
     match seat1_state {
         GameStateView::Seat(state) => {
             assert_eq!(state.hand[0].name, "Bob Secret");
@@ -492,7 +473,7 @@ async fn privacy_matrix_and_token_scopes() {
     }
 
     for token in [created.spectator_token.as_token(), created.admin_token.as_token()] {
-        let state = created.game.viewer(Some(token)).unwrap().state().unwrap();
+        let state = created.game.viewer(Some(token)).unwrap().state();
         match state {
             GameStateView::Full(state) => {
                 let hand_names: Vec<String> = state
@@ -535,9 +516,8 @@ async fn pending_action_validation_and_submission() {
                 snapshot: Some(secret_snapshot()),
             },
             FakeEngineStep::Finish {
-                outcome: EngineOutcome {
-                    outcome: None,
-                    error: Some("test finish".to_owned()),
+                outcome: EngineOutcome::Aborted {
+                    error: "test finish".to_owned(),
                 },
                 snapshot: Some(secret_snapshot()),
                 events: Vec::new(),
@@ -552,7 +532,7 @@ async fn pending_action_validation_and_submission() {
     let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
     let pending = wait_for_pending(&seat0).await;
     assert_eq!(pending.action_id, action.action_id);
-    expect_waiting(seat1.get_game_actions().unwrap());
+    expect_waiting(seat1.get_game_actions());
 
     match seat1
         .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
@@ -578,8 +558,8 @@ async fn pending_action_validation_and_submission() {
         GameError::Core(CoreError::InvalidGameAction { .. }) => {}
         other => panic!("expected invalid game action, got {other:?}"),
     }
-    assert_eq!(created.game.metadata().unwrap().status, GameStatus::Running);
-    expect_pending(seat0.get_game_actions().unwrap(), action.action_id);
+    assert_eq!(created.game.metadata().status(), GameStatus::Running);
+    expect_pending(seat0.get_game_actions(), action.action_id);
     match seat0
         .submit_game_action(GameActionId::new(), GameActionPayload::Priority { action_index: 0 })
         .await
@@ -622,9 +602,8 @@ async fn message_round_rotation_and_finish_closure() {
                 snapshot: Some(secret_snapshot()),
             },
             FakeEngineStep::Finish {
-                outcome: EngineOutcome {
-                    outcome: None,
-                    error: Some("test finish".to_owned()),
+                outcome: EngineOutcome::Aborted {
+                    error: "test finish".to_owned(),
                 },
                 snapshot: Some(secret_snapshot()),
                 events: Vec::new(),
@@ -669,7 +648,7 @@ async fn message_round_rotation_and_finish_closure() {
         .await
         .unwrap();
     let metadata = wait_for_terminal(&created.game).await;
-    assert_ne!(metadata.status, GameStatus::Running);
+    assert_ne!(metadata.status(), GameStatus::Running);
     match seat1.send_message("too late".to_owned()).await.unwrap_err() {
         GameError::Core(CoreError::GameFinished) => {}
         other => panic!("expected game finished, got {other:?}"),
@@ -703,9 +682,8 @@ async fn action_timeout_auto_resolves_with_default() {
                 snapshot: Some(secret_snapshot()),
             },
             FakeEngineStep::Finish {
-                outcome: EngineOutcome {
-                    outcome: None,
-                    error: Some("test finish".to_owned()),
+                outcome: EngineOutcome::Aborted {
+                    error: "test finish".to_owned(),
                 },
                 snapshot: Some(secret_snapshot()),
                 events: Vec::new(),
@@ -860,9 +838,8 @@ async fn history_events_are_role_filtered_and_paginated() {
     };
     let env = test_env(
         vec![FakeEngineStep::Finish {
-            outcome: EngineOutcome {
-                outcome: None,
-                error: Some("done".to_owned()),
+            outcome: EngineOutcome::Aborted {
+                error: "done".to_owned(),
             },
             snapshot: Some(secret_snapshot()),
             events: vec![cast, draw],
@@ -979,19 +956,28 @@ async fn greetings_seed_the_board_and_silent_seats_are_skipped_in_message_rounds
     let service = service(env);
     let created = service
         .create_game(GameSetup {
-            decks: vec![DECK.to_owned(), DECK.to_owned(), DECK.to_owned()],
-            deck_names: None,
-            player_names: None,
+            seats: vec![
+                SeatSetup {
+                    greeting: Some("hello from zero".to_owned()),
+                    ..SeatSetup::new(DECK)
+                },
+                SeatSetup {
+                    greeting: Some(String::new()),
+                    silent: true,
+                    ..SeatSetup::new(DECK)
+                },
+                SeatSetup {
+                    greeting: Some("hello from two".to_owned()),
+                    ..SeatSetup::new(DECK)
+                },
+            ],
             base_seed: Some(7),
             max_turns: Some(1),
             message_timeout: None,
             action_timeout: None,
-            greetings: Some(vec!["hello from zero".to_owned(), String::new(), "hello from two".to_owned()]),
-            silent_seats: Some(vec![1]),
             table_talk: None,
             priority_prompt_policy: None,
             simulator_revision: None,
-            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         })
@@ -1096,19 +1082,14 @@ async fn table_talk_round_boundary_opens_a_message_window_with_message_pending_s
     let service = service(env);
     let created = service
         .create_game(GameSetup {
-            decks: vec![DECK.to_owned(), DECK.to_owned()],
-            deck_names: None,
-            player_names: None,
+            seats: vec![SeatSetup::new(DECK), SeatSetup::new(DECK)],
             base_seed: Some(7),
             max_turns: Some(2),
             message_timeout: None,
             action_timeout: None,
-            greetings: None,
-            silent_seats: None,
             table_talk: Some(TableTalkMode::RoundBoundary),
             priority_prompt_policy: None,
             simulator_revision: None,
-            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         })
@@ -1122,7 +1103,7 @@ async fn table_talk_round_boundary_opens_a_message_window_with_message_pending_s
     let round = page.round.expect("round boundary should open a message window");
     assert_eq!(round.current_responder, SeatId::from_index(0));
     assert_eq!(round.last_message_id, MessageId::from_raw(0));
-    expect_message_pending(seat0.get_game_actions().unwrap());
+    expect_message_pending(seat0.get_game_actions());
 }
 
 #[tokio::test]
@@ -1161,19 +1142,14 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
     let service = service(env);
     let created = service
         .create_game(GameSetup {
-            decks: vec![DECK.to_owned(), DECK.to_owned()],
-            deck_names: None,
-            player_names: None,
+            seats: vec![SeatSetup::new(DECK), SeatSetup::new(DECK)],
             base_seed: Some(7),
             max_turns: Some(1),
             message_timeout: None,
             action_timeout: None,
-            greetings: None,
-            silent_seats: None,
             table_talk: Some(TableTalkMode::SignificantEvent),
             priority_prompt_policy: None,
             simulator_revision: None,
-            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         })
@@ -1205,7 +1181,7 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
     let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
     let round = page.round.expect("significant action should open a message window");
     assert_eq!(round.current_responder, SeatId::from_index(0));
-    expect_message_pending(seat0.get_game_actions().unwrap());
+    expect_message_pending(seat0.get_game_actions());
 }
 
 fn snapshot_three_seats(eliminated: usize) -> EngineSnapshot {
@@ -1226,8 +1202,8 @@ fn snapshot_three_seats(eliminated: usize) -> EngineSnapshot {
                     poison_counters: 0,
                     commander_damage: Vec::new(),
                 },
-                hand: Vec::new(),
-                library: Vec::new(),
+                hand: Vec::new().into(),
+                library: Vec::new().into(),
             }
         })
         .collect();
@@ -1270,7 +1246,7 @@ async fn eliminated_seats_skip_message_rotation_but_keep_voluntary_talk() {
         SeatId::from_index(2),
         "eliminated seat 1 must be skipped"
     );
-    expect_waiting(seats[1].get_game_actions().unwrap());
+    expect_waiting(seats[1].get_game_actions());
 
     seats[1].send_message("dead but talking".to_owned()).await.unwrap();
     let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
@@ -1313,9 +1289,8 @@ async fn table_talk_window_pauses_pending_action_deadline() {
                 snapshot: Some(secret_snapshot()),
             },
             FakeEngineStep::Finish {
-                outcome: EngineOutcome {
-                    outcome: None,
-                    error: Some("test finish".to_owned()),
+                outcome: EngineOutcome::Aborted {
+                    error: "test finish".to_owned(),
                 },
                 snapshot: Some(secret_snapshot()),
                 events: Vec::new(),
@@ -1339,7 +1314,7 @@ async fn table_talk_window_pauses_pending_action_deadline() {
     assert!(pending_action_in(&bootstrap.events).is_some_and(|action| action.expires_at == pending.expires_at));
 
     seat1.send_message("open a long talk window".to_owned()).await.unwrap();
-    match seat0.get_game_actions().unwrap() {
+    match seat0.get_game_actions() {
         GameActionsView::Pending(action) => assert!(action.expires_at.is_none(), "deadline should pause"),
         other => panic!("expected pending action, got {other:?}"),
     }
@@ -1357,7 +1332,7 @@ async fn table_talk_window_pauses_pending_action_deadline() {
     let resumed_deadline = pending_action_in(&resumed_batch.events)
         .and_then(|action| action.expires_at)
         .expect("clients receive the resumed deadline");
-    match seat0.get_game_actions().unwrap() {
+    match seat0.get_game_actions() {
         GameActionsView::Pending(action) => assert_eq!(action.expires_at, Some(resumed_deadline), "deadline resumes"),
         other => panic!("expected pending action, got {other:?}"),
     }
@@ -1375,19 +1350,14 @@ async fn table_talk_window_pauses_pending_action_deadline() {
 
 fn setup_two_seats() -> GameSetup {
     GameSetup {
-        decks: vec![DECK.to_owned(), DECK.to_owned()],
-        deck_names: None,
-        player_names: None,
+        seats: vec![SeatSetup::new(DECK), SeatSetup::new(DECK)],
         base_seed: Some(7),
         max_turns: Some(1),
         message_timeout: None,
         action_timeout: None,
-        greetings: None,
-        silent_seats: None,
         table_talk: None,
         priority_prompt_policy: None,
         simulator_revision: None,
-        deck_sources: None,
         simulator_revision_segments: None,
         lazy_priority_seats: None,
     }
@@ -1395,7 +1365,7 @@ fn setup_two_seats() -> GameSetup {
 
 fn setup_three_seats() -> GameSetup {
     GameSetup {
-        decks: vec![DECK.to_owned(), DECK.to_owned(), DECK.to_owned()],
+        seats: vec![SeatSetup::new(DECK); 3],
         ..setup_two_seats()
     }
 }
@@ -1413,12 +1383,12 @@ async fn eliminated_seat_bootstrap_hides_pending_action() {
     let created = service.create_game(setup_three_seats()).await.unwrap();
     let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
     wait_until(
-        || created.game.metadata().unwrap().pending_seat == Some(SeatId::from_index(1)),
+        || created.game.metadata().pending_seat == Some(SeatId::from_index(1)),
         "engine never presented the decision",
     )
     .await;
 
-    expect_waiting(seat1.get_game_actions().unwrap());
+    expect_waiting(seat1.get_game_actions());
     let bootstrap = seat1.subscribe_updates(None).unwrap().next().await.unwrap();
     assert!(
         bootstrap.events.iter().all(|event| update_tag(event) != UpdateTag::Pending),
@@ -1456,7 +1426,7 @@ async fn background_creation_reports_progress_and_tokens() {
 async fn background_creation_reports_failures() {
     let service = service(test_env(Vec::new(), Duration::seconds(30)));
     let mut setup = setup_two_seats();
-    setup.decks.pop();
+    setup.seats.pop();
     let started = service.start_create_game(setup).await.unwrap();
 
     let deadline = std::time::Instant::now() + StdDuration::from_secs(2);
@@ -1535,7 +1505,7 @@ async fn shutdown_emits_terminal_update_without_persisting() {
         .expect("shutdown update timeout")
         .expect("update stream closed");
     let error = batch.events.iter().find_map(|event| match event {
-        UpdateEvent::GameFinished { error, .. } => error.clone(),
+        UpdateEvent::GameFinished(terminal) => terminal.error().map(str::to_owned),
         UpdateEvent::MessagePosted(_)
         | UpdateEvent::MessagePriority(_)
         | UpdateEvent::MessagePriorityExpired { .. }
@@ -1543,8 +1513,8 @@ async fn shutdown_emits_terminal_update_without_persisting() {
         | UpdateEvent::GameActionPending(_) => None,
     });
     assert_eq!(error.as_deref(), Some("server shutdown"));
-    let metadata = created.game.metadata().unwrap();
-    assert_eq!(metadata.status, GameStatus::Aborted);
+    let metadata = created.game.metadata();
+    assert_eq!(metadata.status(), GameStatus::Aborted);
     assert_eq!(
         store.metadata_updates().len(),
         persisted_before,
@@ -1591,14 +1561,15 @@ async fn message_persistence_failure_aborts_the_game() {
         GameError::Core(CoreError::Storage(message)) if message == "message store down" => {}
         other => panic!("expected storage error, got {other:?}"),
     }
-    let metadata = created.game.metadata().unwrap();
-    assert_eq!(metadata.status, GameStatus::Aborted);
+    let metadata = created.game.metadata();
+    assert_eq!(metadata.status(), GameStatus::Aborted);
+    let error = metadata
+        .terminal
+        .as_ref()
+        .and_then(GameTerminal::error)
+        .expect("aborted metadata should carry an error");
     assert!(
-        metadata
-            .error
-            .as_deref()
-            .is_some_and(|error| error.contains("failed to persist message")),
-        "expected persistence failure error, got {:?}",
-        metadata.error
+        error.contains("failed to persist message"),
+        "expected persistence failure error, got {error:?}"
     );
 }

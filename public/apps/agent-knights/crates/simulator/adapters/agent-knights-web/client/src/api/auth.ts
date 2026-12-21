@@ -1,9 +1,16 @@
-import { api } from './client'
+import { api, parseResponse } from './client'
+import { isAuthMe, isOkResponse } from './guards'
 import type { AuthMe } from './types'
 
-export const fetchAuthMe = () => api.get('auth/me').json<AuthMe>()
+export const fetchAuthMe = async (): Promise<AuthMe> =>
+  parseResponse(await api.get('auth/me').json<unknown>(), isAuthMe, 'auth session')
 
-export const loginAdmin = (username: string, password: string) =>
-  api.post('auth/login', { json: { username, password } }).json<AuthMe>()
+export const loginAdmin = async (username: string, password: string): Promise<AuthMe> =>
+  parseResponse(
+    await api.post('auth/login', { json: { username, password } }).json<unknown>(),
+    isAuthMe,
+    'login response',
+  )
 
-export const logoutAdmin = () => api.post('auth/logout').json<{ ok: boolean }>()
+export const logoutAdmin = async () =>
+  parseResponse(await api.post('auth/logout').json<unknown>(), isOkResponse, 'logout response')

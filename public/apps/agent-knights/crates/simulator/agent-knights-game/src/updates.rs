@@ -132,6 +132,10 @@ impl UpdateLog {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use agent_knights_core::GameTerminal;
+
     use super::*;
 
     fn event() -> UpdateEvent {
@@ -187,5 +191,27 @@ mod tests {
     #[test]
     fn fresh_epoch_is_never_zero() {
         assert_ne!(fresh_update_epoch(), 0);
+    }
+
+    #[test]
+    fn events_after_shares_arc_payloads_between_polls() {
+        let mut log = UpdateLog::with_epoch(1);
+        let seat = SeatId::from_index(0);
+        let terminal = Arc::new(GameTerminal::Aborted {
+            error: "boom".to_owned(),
+        });
+        let cursor = log.append(UpdateAudience::All, UpdateEvent::GameFinished(terminal.clone()));
+        let (first, _) = log.events_after(cursor_from_parts(1, 0), seat);
+        let (second, _) = log.events_after(cursor_from_parts(1, 0), seat);
+        assert_eq!(first.len(), 1);
+        assert_eq!(second.len(), 1);
+        match (&first[0], &second[0]) {
+            (UpdateEvent::GameFinished(left), UpdateEvent::GameFinished(right)) => {
+                assert!(Arc::ptr_eq(left, &terminal));
+                assert!(Arc::ptr_eq(left, right));
+            }
+            other => panic!("unexpected events: {other:?}"),
+        }
+        assert!(cursor.raw() > 0);
     }
 }

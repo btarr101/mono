@@ -4,7 +4,8 @@ use agent_knights_core::{
     CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameSetup, GameStore,
     GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest, MessagePage,
     MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope, SimulatorRevision, Thought,
-    ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtStore, TimelineSeq, ViewerRole, pagination::next_offset,
+    ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecordOutcome, ThoughtStore, TimelineSeq, ViewerRole,
+    pagination::next_offset,
 };
 use async_trait::async_trait;
 use chrono::Utc;
@@ -251,6 +252,86 @@ impl SqliteInner {
     }
 }
 
+fn append_timeline_events_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    game_id_text: &str,
+    events: Vec<NewHistoryEvent>,
+) -> Result<Vec<HistoryEvent>, CoreError> {
+    let last_seq: Option<i64> = tx
+        .query_row(
+            "SELECT last_seq FROM timeline_sequences WHERE game_id = ?1",
+            params![game_id_text],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| storage_error("read timeline seq", error))?;
+    let count = i64::try_from(events.len()).map_err(|error| storage_error("timeline batch size", error))?;
+    let first_seq = last_seq
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or_else(|| storage_error("assign timeline seq", "sequence overflow"))?;
+    let final_seq = first_seq
+        .checked_add(count - 1)
+        .ok_or_else(|| storage_error("assign timeline seq", "sequence overflow"))?;
+    tx.execute(
+        "INSERT INTO timeline_sequences (game_id, last_seq) VALUES (?1, ?2)
+         ON CONFLICT(game_id) DO UPDATE SET last_seq = EXCLUDED.last_seq",
+        params![game_id_text, final_seq],
+    )
+    .map_err(|error| storage_error("assign timeline seq", error))?;
+
+    let mut stored = Vec::with_capacity(events.len());
+    for (index, event) in events.into_iter().enumerate() {
+        let NewHistoryEvent {
+            occurred_at,
+            visibility,
+            payload,
+        } = event;
+        let (visibility_type, visibility_seat) = visibility_columns(&visibility)?;
+        let payload_dto = HistoryPayloadDto::from(&payload);
+        let payload_json =
+            serde_json::to_string(&payload_dto).map_err(|error| storage_error("serialize timeline payload", error))?;
+        let payload_type = match &payload {
+            HistoryPayload::Game(_) => "game",
+            HistoryPayload::ThoughtRecorded(_) => "thought",
+        };
+        let (thought_id, thought_seat) = match &payload {
+            HistoryPayload::Game(_) => (None, None),
+            HistoryPayload::ThoughtRecorded(recorded) => (
+                Some(to_i64(recorded.thought_id.raw(), "timeline thought id")?),
+                Some(to_usize_i64(recorded.seat.index(), "timeline thought seat")?),
+            ),
+        };
+        let seq = first_seq
+            .checked_add(i64::try_from(index).map_err(|error| storage_error("timeline index", error))?)
+            .ok_or_else(|| storage_error("assign timeline seq", "sequence overflow"))?;
+        tx.execute(
+            "INSERT INTO timeline_events (
+                game_id, seq, occurred_at, visibility_type, visibility_seat, payload_type, payload_json, thought_id, thought_seat
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                game_id_text,
+                seq,
+                format_timestamp(occurred_at),
+                visibility_type,
+                visibility_seat,
+                payload_type,
+                payload_json,
+                thought_id,
+                thought_seat,
+            ],
+        )
+        .map_err(|error| storage_error("insert timeline event", error))?;
+        stored.push(HistoryEvent {
+            seq: TimelineSeq::from_raw(to_u64(seq, "timeline seq")?),
+            occurred_at,
+            visibility,
+            payload,
+        });
+    }
+    Ok(stored)
+}
+
 impl SqliteInner {
     fn append(&self, game_id: GameId, event: NewHistoryEvent) -> Result<HistoryEvent, CoreError> {
         let mut stored = self.append_many(game_id, vec![event])?;
@@ -268,80 +349,32 @@ impl SqliteInner {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| storage_error("begin timeline append", error))?;
-        let last_seq: Option<i64> = tx
-            .query_row(
-                "SELECT last_seq FROM timeline_sequences WHERE game_id = ?1",
-                params![&game_id_text],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|error| storage_error("read timeline seq", error))?;
-        let count = i64::try_from(events.len()).map_err(|error| storage_error("timeline batch size", error))?;
-        let first_seq = last_seq
-            .unwrap_or(0)
-            .checked_add(1)
-            .ok_or_else(|| storage_error("assign timeline seq", "sequence overflow"))?;
-        let final_seq = first_seq
-            .checked_add(count - 1)
-            .ok_or_else(|| storage_error("assign timeline seq", "sequence overflow"))?;
-        tx.execute(
-            "INSERT INTO timeline_sequences (game_id, last_seq) VALUES (?1, ?2)
-             ON CONFLICT(game_id) DO UPDATE SET last_seq = EXCLUDED.last_seq",
-            params![&game_id_text, final_seq],
-        )
-        .map_err(|error| storage_error("assign timeline seq", error))?;
-
-        let mut stored = Vec::with_capacity(events.len());
-        for (index, event) in events.into_iter().enumerate() {
-            let NewHistoryEvent {
-                occurred_at,
-                visibility,
-                payload,
-            } = event;
-            let (visibility_type, visibility_seat) = visibility_columns(&visibility)?;
-            let payload_dto = HistoryPayloadDto::from(&payload);
-            let payload_json =
-                serde_json::to_string(&payload_dto).map_err(|error| storage_error("serialize timeline payload", error))?;
-            let payload_type = match &payload {
-                HistoryPayload::Game(_) => "game",
-                HistoryPayload::ThoughtRecorded(_) => "thought",
-            };
-            let (thought_id, thought_seat) = match &payload {
-                HistoryPayload::Game(_) => (None, None),
-                HistoryPayload::ThoughtRecorded(recorded) => (
-                    Some(to_i64(recorded.thought_id.raw(), "timeline thought id")?),
-                    Some(to_usize_i64(recorded.seat.index(), "timeline thought seat")?),
-                ),
-            };
-            let seq = first_seq
-                .checked_add(i64::try_from(index).map_err(|error| storage_error("timeline index", error))?)
-                .ok_or_else(|| storage_error("assign timeline seq", "sequence overflow"))?;
-            tx.execute(
-                "INSERT INTO timeline_events (
-                    game_id, seq, occurred_at, visibility_type, visibility_seat, payload_type, payload_json, thought_id, thought_seat
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![
-                    &game_id_text,
-                    seq,
-                    format_timestamp(occurred_at),
-                    visibility_type,
-                    visibility_seat,
-                    payload_type,
-                    payload_json,
-                    thought_id,
-                    thought_seat,
-                ],
-            )
-            .map_err(|error| storage_error("insert timeline event", error))?;
-            stored.push(HistoryEvent {
-                seq: TimelineSeq::from_raw(to_u64(seq, "timeline seq")?),
-                occurred_at,
-                visibility,
-                payload,
-            });
-        }
+        let stored = append_timeline_events_in_tx(&tx, &game_id_text, events)?;
         tx.commit().map_err(|error| storage_error("commit timeline append", error))?;
         Ok(stored)
+    }
+
+    fn record_thought(&self, thought: &Thought) -> Result<(), CoreError> {
+        let game_id = thought.game_id;
+        let game_id_text = game_id.to_string();
+        let mut conn = self.conn.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| storage_error("begin thought record", error))?;
+        tx.execute(
+            "INSERT INTO thoughts (game_id, seat, thought_id, text, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                game_id_text,
+                to_usize_i64(thought.seat.index(), "thought seat")?,
+                to_i64(thought.thought_id.raw(), "thought id")?,
+                thought.text,
+                format_timestamp(thought.created_at),
+            ],
+        )
+        .map_err(|error| storage_error("append thought", error))?;
+        append_timeline_events_in_tx(&tx, &game_id_text, vec![thought.timeline_event()])?;
+        tx.commit().map_err(|error| storage_error("commit thought record", error))?;
+        Ok(())
     }
 
     fn history_page(
@@ -759,6 +792,12 @@ impl ThoughtStore for SqliteStore {
     async fn append_thought(&self, thought: &Thought) -> Result<(), CoreError> {
         let thought = thought.clone();
         self.run(move |inner| inner.append_thought(&thought)).await
+    }
+
+    async fn record_thought(&self, thought: &Thought) -> Result<ThoughtRecordOutcome, CoreError> {
+        let thought = thought.clone();
+        self.run(move |inner| inner.record_thought(&thought)).await?;
+        Ok(ThoughtRecordOutcome::Recorded)
     }
 
     async fn thought_page(&self, scope: SeatScope, page: ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {

@@ -46,6 +46,38 @@ pub enum GameOutcome {
     Draw { reason: String },
 }
 
+/// One closed terminal state for a concluded game. A game that is still
+/// running has no `GameTerminal` at all, so `outcome` and `error` can never
+/// disagree with `status`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GameTerminal {
+    Finished { outcome: GameOutcome },
+    Aborted { error: String },
+}
+
+impl GameTerminal {
+    pub fn status(&self) -> GameStatus {
+        match self {
+            GameTerminal::Finished { .. } => GameStatus::Finished,
+            GameTerminal::Aborted { .. } => GameStatus::Aborted,
+        }
+    }
+
+    pub fn outcome(&self) -> Option<&GameOutcome> {
+        match self {
+            GameTerminal::Finished { outcome } => Some(outcome),
+            GameTerminal::Aborted { .. } => None,
+        }
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        match self {
+            GameTerminal::Finished { .. } => None,
+            GameTerminal::Aborted { error } => Some(error),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeatMetadata {
     pub seat: SeatId,
@@ -57,7 +89,8 @@ pub struct SeatMetadata {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameMetadata {
     pub game_id: GameId,
-    pub status: GameStatus,
+    /// `None` while the game is running; set exactly once when it concludes.
+    pub terminal: Option<GameTerminal>,
     pub round: u32,
     pub turn: u32,
     pub phase: String,
@@ -66,10 +99,19 @@ pub struct GameMetadata {
     pub priority_seat: Option<SeatId>,
     pub pending_seat: Option<SeatId>,
     pub seats: Vec<SeatMetadata>,
-    pub outcome: Option<GameOutcome>,
-    pub error: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+impl GameMetadata {
+    pub fn status(&self) -> GameStatus {
+        match &self.terminal {
+            None => GameStatus::Running,
+            Some(terminal) => terminal.status(),
+        }
+    }
+
+    pub fn is_terminal(&self) -> bool { self.terminal.is_some() }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,5 +140,19 @@ mod tests {
         assert!(!GameStatus::Running.is_terminal());
         assert!(GameStatus::Finished.is_terminal());
         assert!(GameStatus::Aborted.is_terminal());
+        let finished = GameTerminal::Finished {
+            outcome: GameOutcome::Draw {
+                reason: "draw".to_owned(),
+            },
+        };
+        assert_eq!(finished.status(), GameStatus::Finished);
+        assert!(finished.outcome().is_some());
+        assert_eq!(finished.error(), None);
+        let aborted = GameTerminal::Aborted {
+            error: "boom".to_owned(),
+        };
+        assert_eq!(aborted.status(), GameStatus::Aborted);
+        assert_eq!(aborted.outcome(), None);
+        assert_eq!(aborted.error(), Some("boom"));
     }
 }

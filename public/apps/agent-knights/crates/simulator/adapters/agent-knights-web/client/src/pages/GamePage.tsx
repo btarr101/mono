@@ -1,4 +1,4 @@
-import { useMediaQuery } from '@mantine/hooks'
+import { Button, Container, Group, Paper, Stack, Text, Title, useMatches } from '@mantine/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router'
@@ -32,7 +32,6 @@ import { useGameHistory } from '../hooks/useGameHistory'
 import { useGameLive } from '../hooks/useGameLive'
 import { useTalkBubbles } from '../hooks/useTalkBubbles'
 import { thoughtsFromHistory, useThoughtBubbles } from '../hooks/useThoughts'
-import { WIDE_LAYOUT_MEDIA_QUERY } from '../layout'
 
 export const GamePage = () => {
   const { gameId } = useParams()
@@ -40,7 +39,7 @@ export const GamePage = () => {
   const authQuery = useAuthMe()
   const isAdmin = authQuery.data?.admin ?? false
   const adminUsername = authQuery.data?.username ?? null
-  const isWide = Boolean(useMediaQuery(WIDE_LAYOUT_MEDIA_QUERY))
+  const isWide = useMatches({ base: false, lg: true })
 
   const [loginOpen, setLoginOpen] = useState(false)
   const [thoughtsVisible, setThoughtsVisible] = useState(true)
@@ -200,7 +199,11 @@ export const GamePage = () => {
         onAdminClick={handleAdminClick}
         onToggleThoughts={toggleThoughts}
       >
-        <div className="page-wrap muted-empty">Loading game…</div>
+        <Container pt={24} px={16} size={860}>
+          <Text c="dimmed" size="sm">
+            Loading game…
+          </Text>
+        </Container>
       </GamePageShell>
     )
   }
@@ -262,40 +265,54 @@ export const GamePage = () => {
         onAdminClick={handleAdminClick}
         onToggleThoughts={toggleThoughts}
       >
-        <div className="page-wrap">
-          <div className="auth-card game-notice">
-            <h2>
-              {metadata.status === 'running'
-                ? 'This game is not live'
-                : `Game ${statusLabel(metadata.status).toLowerCase()}`}
-            </h2>
-            {metadata.status === 'running' ? (
-              <p>The persisted action log can be replayed by an admin to reopen the table.</p>
-            ) : notLiveOutcome?.kind === 'winner' ? (
-              <p>
-                <b>Winner:</b> {notLiveWinnerName}
-                {notLiveOutcome.reason ? ` — ${notLiveOutcome.reason}` : ''}
-                {notLiveWinnerLife !== undefined ? ` · final life ${notLiveWinnerLife}` : ''}
-              </p>
-            ) : notLiveOutcome?.kind === 'draw' ? (
-              <p>
-                <b>Draw</b> — {notLiveOutcome.reason}
-              </p>
-            ) : (
-              <p>{metadata.error ?? 'This game has ended.'}</p>
-            )}
-            {isAdmin ? (
-              <ResumePanel gameId={gameId} onOpenLive={handleResumed} onReady={handleResumed} />
-            ) : (
-              <p>An admin can resume this persisted game.</p>
-            )}
-            <div className="auth-actions">
-              <Link className="btn" to="/">
-                ← Live tables
-              </Link>
-            </div>
-          </div>
-        </div>
+        <Container pb={64} pt={24} px={16} size={860}>
+          <Paper withBorder maw={520} mt="md" p="lg" radius="lg">
+            <Stack gap="sm">
+              <Title order={2} size="h4">
+                {metadata.status === 'running'
+                  ? 'This game is not live'
+                  : `Game ${statusLabel(metadata.status).toLowerCase()}`}
+              </Title>
+              {metadata.status === 'running' ? (
+                <Text c="dimmed" size="sm">
+                  The persisted action log can be replayed by an admin to reopen the table.
+                </Text>
+              ) : notLiveOutcome?.kind === 'winner' ? (
+                <Text c="dimmed" size="sm">
+                  <Text c="var(--mantine-color-dark-0)" component="b" fw={700}>
+                    Winner:
+                  </Text>{' '}
+                  {notLiveWinnerName}
+                  {notLiveOutcome.reason ? ` — ${notLiveOutcome.reason}` : ''}
+                  {notLiveWinnerLife !== undefined ? ` · final life ${notLiveWinnerLife}` : ''}
+                </Text>
+              ) : notLiveOutcome?.kind === 'draw' ? (
+                <Text c="dimmed" size="sm">
+                  <Text c="var(--mantine-color-dark-0)" component="b" fw={700}>
+                    Draw
+                  </Text>{' '}
+                  — {notLiveOutcome.reason}
+                </Text>
+              ) : (
+                <Text c="dimmed" size="sm">
+                  {metadata.error ?? 'This game has ended.'}
+                </Text>
+              )}
+              {isAdmin ? (
+                <ResumePanel gameId={gameId} onOpenLive={handleResumed} onReady={handleResumed} />
+              ) : (
+                <Text c="dimmed" size="sm">
+                  An admin can resume this persisted game.
+                </Text>
+              )}
+              <Group gap="sm" mt="xs">
+                <Button component={Link} to="/" variant="default">
+                  ← Live tables
+                </Button>
+              </Group>
+            </Stack>
+          </Paper>
+        </Container>
         {sheet?.kind === 'admin' && (
           <AdminSheet
             connection={live.connection}
@@ -327,7 +344,11 @@ export const GamePage = () => {
         onAdminClick={handleAdminClick}
         onToggleThoughts={toggleThoughts}
       >
-        <div className="page-wrap muted-empty">Loading live table…</div>
+        <Container pt={24} px={16} size={860}>
+          <Text c="dimmed" size="sm">
+            Loading live table…
+          </Text>
+        </Container>
       </GamePageShell>
     )
   }

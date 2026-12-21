@@ -1,7 +1,53 @@
-import type { GameEventUpdate, GameStateView, PublicGameState } from './types'
+import type {
+  AuthMe,
+  CardDetails,
+  CardFace,
+  CreateGameStatus,
+  CreatePhase,
+  CreateState,
+  EventVisibility,
+  GameDetail,
+  GameEventUpdate,
+  GameListEntry,
+  GameListPage,
+  GameMessage,
+  GameMetadata,
+  GameOutcome,
+  GameStateView,
+  GameStatus,
+  HandoffResponse,
+  HistoryEvent,
+  HistoryPage,
+  MessagePage,
+  MessageRoundTrigger,
+  MessageRoundView,
+  PublicGameState,
+  ResumePhase,
+  ResumeState,
+  ResumeStatus,
+  SeatLife,
+  SeatMetadata,
+} from './types'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
+
+const isString = (value: unknown): value is string => typeof value === 'string'
+
+const isNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value)
+
+const isNullableString = (value: unknown): value is string | null =>
+  value === null || isString(value)
+
+const isNullableNumber = (value: unknown): value is number | null =>
+  value === null || isNumber(value)
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(isString)
+
+const isNullableStringArray = (value: unknown): value is string[] | null =>
+  value === null || isStringArray(value)
 
 const isPublicGameState = (value: unknown): value is PublicGameState => {
   if (!isRecord(value)) return false
@@ -44,3 +90,225 @@ export const isGameEventUpdate = (value: unknown): value is GameEventUpdate => {
     Array.isArray(messages.messages)
   )
 }
+
+const isGameStatus = (value: unknown): value is GameStatus =>
+  value === 'running' || value === 'finished' || value === 'aborted'
+
+const isGameOutcome = (value: unknown): value is GameOutcome | null => {
+  if (value === null) return true
+  if (!isRecord(value)) return false
+  if (value.kind === 'winner') return isNumber(value.seat) && isString(value.reason)
+  if (value.kind === 'draw') return isString(value.reason)
+  return false
+}
+
+const isSeatMetadata = (value: unknown): value is SeatMetadata =>
+  isRecord(value) &&
+  isNumber(value.seat) &&
+  isString(value.player_name) &&
+  isString(value.deck_name) &&
+  isStringArray(value.commanders)
+
+export const isGameMetadata = (value: unknown): value is GameMetadata =>
+  isRecord(value) &&
+  isString(value.game_id) &&
+  isGameStatus(value.status) &&
+  isNumber(value.round) &&
+  isNumber(value.turn) &&
+  isString(value.phase) &&
+  isNullableString(value.step) &&
+  isNullableNumber(value.active_seat) &&
+  isNullableNumber(value.priority_seat) &&
+  isNullableNumber(value.pending_seat) &&
+  Array.isArray(value.seats) &&
+  value.seats.every(isSeatMetadata) &&
+  isGameOutcome(value.outcome) &&
+  isNullableString(value.error) &&
+  isString(value.created_at) &&
+  isString(value.updated_at)
+
+const isSeatLife = (value: unknown): value is SeatLife =>
+  isRecord(value) && isNumber(value.seat) && isNumber(value.life)
+
+const isNullableSeatLives = (value: unknown): value is SeatLife[] | null =>
+  value === null || (Array.isArray(value) && value.every(isSeatLife))
+
+export const isGameListEntry = (value: unknown): value is GameListEntry =>
+  isRecord(value) &&
+  isGameMetadata(value) &&
+  typeof value.live === 'boolean' &&
+  isNullableSeatLives(value.seat_lives)
+
+export const isGameDetail = (value: unknown): value is GameDetail =>
+  isRecord(value) &&
+  isGameMetadata(value) &&
+  typeof value.live === 'boolean' &&
+  isNullableSeatLives(value.seat_lives) &&
+  (value.setup === null || isRecord(value.setup))
+
+export const isGameListPage = (value: unknown): value is GameListPage =>
+  isRecord(value) &&
+  Array.isArray(value.games) &&
+  value.games.every(isGameListEntry) &&
+  isNumber(value.total) &&
+  (value.next_offset === null || isNumber(value.next_offset))
+
+const isGameMessage = (value: unknown): value is GameMessage =>
+  isRecord(value) &&
+  isNumber(value.message_id) &&
+  isString(value.game_id) &&
+  isNumber(value.seat) &&
+  isString(value.player_name) &&
+  isString(value.text) &&
+  isNumber(value.round) &&
+  isNumber(value.turn) &&
+  isNullableString(value.phase) &&
+  isString(value.created_at)
+
+const isMessageRoundTrigger = (value: unknown): value is MessageRoundTrigger =>
+  value === 'manual' ||
+  value === 'turn_start' ||
+  value === 'round_boundary' ||
+  value === 'significant_event'
+
+const isMessageRoundView = (value: unknown): value is MessageRoundView =>
+  isRecord(value) &&
+  isString(value.round_id) &&
+  isNumber(value.current_responder) &&
+  isNullableNumber(value.last_message_id) &&
+  isString(value.expires_at) &&
+  isMessageRoundTrigger(value.trigger)
+
+export const isMessagePage = (value: unknown): value is MessagePage =>
+  isRecord(value) &&
+  Array.isArray(value.messages) &&
+  value.messages.every(isGameMessage) &&
+  isNullableNumber(value.next) &&
+  (value.round === null || isMessageRoundView(value.round))
+
+const isEventVisibility = (value: unknown): value is EventVisibility => {
+  if (!isRecord(value)) return false
+  if (value.kind === 'public' || value.kind === 'full_only') return true
+  return value.kind === 'seat' && isNumber(value.seat)
+}
+
+const isHistoryEvent = (value: unknown): value is HistoryEvent => {
+  if (!isRecord(value)) return false
+  if (!isNumber(value.seq) || !isString(value.occurred_at)) return false
+  if (!isEventVisibility(value.visibility) || !isRecord(value.payload)) return false
+  const payload = value.payload
+  if (payload.type === 'thought_recorded') {
+    return (
+      isNumber(payload.thought_id) &&
+      isNumber(payload.seat) &&
+      isString(payload.text) &&
+      isString(payload.created_at)
+    )
+  }
+  if (payload.type === 'game') {
+    return (
+      isNumber(payload.round) &&
+      isNumber(payload.turn) &&
+      (payload.phase === null || isString(payload.phase)) &&
+      isString(payload.kind) &&
+      isNullableNumber(payload.actor) &&
+      isNullableString(payload.object) &&
+      isNullableString(payload.source) &&
+      isString(payload.summary)
+    )
+  }
+  return false
+}
+
+export const isHistoryPage = (value: unknown): value is HistoryPage =>
+  isRecord(value) &&
+  Array.isArray(value.events) &&
+  value.events.every(isHistoryEvent) &&
+  isNumber(value.total) &&
+  (value.next_offset === null || isNumber(value.next_offset))
+
+const isCreateState = (value: unknown): value is CreateState =>
+  value === 'creating' || value === 'ready' || value === 'failed'
+
+const isCreatePhase = (value: unknown): value is CreatePhase =>
+  value === 'resolving_decks' ||
+  value === 'loading_cards' ||
+  value === 'validating_decks' ||
+  value === 'starting_engine' ||
+  value === 'ready' ||
+  value === 'failed'
+
+export const isCreateGameStatus = (value: unknown): value is CreateGameStatus =>
+  isRecord(value) &&
+  isString(value.game_id) &&
+  isCreateState(value.state) &&
+  isCreatePhase(value.phase) &&
+  isNumber(value.progress_percent) &&
+  isNullableString(value.message) &&
+  isString(value.updated_at) &&
+  (value.metadata === null || isGameMetadata(value.metadata)) &&
+  isNullableStringArray(value.seat_tokens) &&
+  isNullableStringArray(value.seat_handles)
+
+const isResumeState = (value: unknown): value is ResumeState =>
+  value === 'resuming' || value === 'ready' || value === 'failed'
+
+const isResumePhase = (value: unknown): value is ResumePhase =>
+  value === 'preparing_setup' ||
+  value === 'loading_action_log' ||
+  value === 'replaying' ||
+  value === 'ready' ||
+  value === 'failed'
+
+export const isResumeStatus = (value: unknown): value is ResumeStatus =>
+  isRecord(value) &&
+  isString(value.game_id) &&
+  isResumeState(value.state) &&
+  isResumePhase(value.phase) &&
+  isNumber(value.replayed_actions) &&
+  isNumber(value.total_actions) &&
+  isNumber(value.progress_percent) &&
+  isNullableString(value.message) &&
+  isString(value.updated_at) &&
+  (value.metadata === null || isGameMetadata(value.metadata)) &&
+  isNullableStringArray(value.seat_tokens) &&
+  isNullableString(value.spectator_token) &&
+  isNullableString(value.admin_token)
+
+export const isHandoffResponse = (value: unknown): value is HandoffResponse =>
+  isRecord(value) && isString(value.game_id) && isStringArray(value.seat_tokens)
+
+export const isAuthMe = (value: unknown): value is AuthMe =>
+  isRecord(value) && typeof value.admin === 'boolean' && isNullableString(value.username)
+
+export const isOkResponse = (value: unknown): value is { ok: boolean } =>
+  isRecord(value) && typeof value.ok === 'boolean'
+
+export const isClearMessageRoundResponse = (
+  value: unknown,
+): value is { ok: boolean; cleared_round_id: string | null } =>
+  isRecord(value) && typeof value.ok === 'boolean' && isNullableString(value.cleared_round_id)
+
+const isCardFace = (value: unknown): value is CardFace =>
+  isRecord(value) &&
+  isString(value.name) &&
+  isNullableString(value.mana_cost) &&
+  isNullableString(value.type_line) &&
+  isNullableString(value.oracle_text) &&
+  isNullableString(value.image_uri_small) &&
+  isNullableString(value.image_uri_normal)
+
+export const isCardDetails = (value: unknown): value is CardDetails =>
+  isRecord(value) &&
+  isString(value.name) &&
+  isNullableString(value.oracle_id) &&
+  isNullableString(value.mana_cost) &&
+  isString(value.type_line) &&
+  isNullableString(value.oracle_text) &&
+  isStringArray(value.color_identity) &&
+  isNullableString(value.power) &&
+  isNullableString(value.toughness) &&
+  isNullableString(value.image_uri_small) &&
+  isNullableString(value.image_uri_normal) &&
+  Array.isArray(value.card_faces) &&
+  value.card_faces.every(isCardFace)

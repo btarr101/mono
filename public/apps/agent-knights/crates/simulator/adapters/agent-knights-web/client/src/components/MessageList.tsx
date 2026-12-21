@@ -1,3 +1,5 @@
+import { Avatar, Box, Group, Paper, Stack, Text } from '@mantine/core'
+
 import type { GameMessage, PublicPlayerState } from '../api/types'
 import { seatAvatar } from '../brand'
 import { formatClock, phaseLabel } from '../game/game-format'
@@ -15,30 +17,38 @@ export const MessageList = ({
   emptyText = 'No table talk yet.',
 }: MessageListProps) => {
   if (messages.length === 0) {
-    return <p className="muted-empty">{emptyText}</p>
+    return (
+      <Text c="dimmed" size="xs">
+        {emptyText}
+      </Text>
+    )
   }
 
   const ordered = messages.slice().sort((left, right) => right.message_id - left.message_id)
 
   return (
-    <div aria-live="polite" aria-relevant="additions" className="messages">
+    <Stack aria-live="polite" aria-relevant="additions" gap="md">
       {ordered.map(message => (
-        <div className={`msg msg-seat-${message.seat % 4}`} key={message.message_id}>
-          <img alt="" src={seatAvatar(message.seat)} />
-          <div className="body">
-            <div className="meta">
-              <b className={`pn pn-${message.seat % 4}`}>{message.player_name}</b>
-              <span>
+        <Group align="flex-start" gap="sm" key={message.message_id} wrap="nowrap">
+          <Avatar alt="" size={34} src={seatAvatar(message.seat)} />
+          <Box flex={1} miw={0} style={{ overflowWrap: 'anywhere' }}>
+            <Group align="baseline" gap="xs" wrap="wrap">
+              <Text className={`pn pn-${message.seat % 4}`} fw={600} size="sm">
+                {message.player_name}
+              </Text>
+              <Text c="dimmed" fz="xs">
                 Round {message.round} · Turn {message.turn} · {phaseLabel(message.phase)} ·{' '}
                 {formatClock(message.created_at)}
-              </span>
-            </div>
-            <p>
-              <ProseText players={players} text={message.text} />
-            </p>
-          </div>
-        </div>
+              </Text>
+            </Group>
+            <Paper className="msg-bubble" mt={5}>
+              <Text lh={1.5} size="sm">
+                <ProseText players={players} text={message.text} />
+              </Text>
+            </Paper>
+          </Box>
+        </Group>
       ))}
-    </div>
+    </Stack>
   )
 }

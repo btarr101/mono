@@ -1,3 +1,4 @@
+import { Badge, Box, Stack, Tabs } from '@mantine/core'
 import type { ReactElement } from 'react'
 
 export type GameTab = 'table' | 'talk' | 'history'
@@ -34,45 +35,38 @@ const icons: Record<GameTab, ReactElement> = {
   ),
 }
 
-export const BottomBar = ({ active, unreadCount, onSelect }: BottomBarProps) => {
-  const moveTab = (direction: -1 | 1) => {
-    const index = TABS.findIndex(candidate => candidate.tab === active)
-    const next = TABS[(index + direction + TABS.length) % TABS.length]
-    if (next) onSelect(next.tab)
-  }
-
-  return (
-    <nav
-      aria-label="Game sections"
-      className="bottombar narrow-only"
-      role="tablist"
-      onKeyDown={event => {
-        if (event.key === 'ArrowLeft') {
-          event.preventDefault()
-          moveTab(-1)
-        } else if (event.key === 'ArrowRight') {
-          event.preventDefault()
-          moveTab(1)
-        }
-      }}
-    >
+export const BottomBar = ({ active, unreadCount, onSelect }: BottomBarProps) => (
+  <Tabs
+    className="bottombar"
+    hiddenFrom="lg"
+    value={active}
+    variant="unstyled"
+    onChange={value => {
+      if (value === 'table' || value === 'talk' || value === 'history') onSelect(value)
+    }}
+  >
+    <Tabs.List aria-label="Game sections" className="bottombar-list">
       {TABS.map(({ tab, label }) => (
-        <button
-          aria-selected={active === tab}
-          className={`tab ${active === tab ? 'active' : ''}`}
-          key={tab}
-          role="tab"
-          tabIndex={active === tab ? 0 : -1}
-          type="button"
-          onClick={() => onSelect(tab)}
-        >
-          {icons[tab]}
-          {label}
-          {tab === 'talk' && unreadCount > 0 && (
-            <span className="badge">{unreadCount > 99 ? '99+' : unreadCount}</span>
-          )}
-        </button>
+        <Tabs.Tab aria-controls={undefined} className="bottombar-tab" key={tab} value={tab}>
+          <Stack align="center" gap={2}>
+            {icons[tab]}
+            <Box component="span">{label}</Box>
+            {tab === 'talk' && unreadCount > 0 && (
+              <Badge
+                circle
+                c="var(--mantine-color-dark-9)"
+                className="bottombar-badge"
+                color="seat3"
+                size="xs"
+                tt="none"
+                variant="filled"
+              >
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </Badge>
+            )}
+          </Stack>
+        </Tabs.Tab>
       ))}
-    </nav>
-  )
-}
+    </Tabs.List>
+  </Tabs>
+)

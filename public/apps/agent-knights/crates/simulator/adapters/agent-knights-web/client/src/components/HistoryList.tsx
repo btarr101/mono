@@ -1,5 +1,17 @@
-import { Select } from '@mantine/core'
-import { useMemo, useState } from 'react'
+import {
+  Avatar,
+  Box,
+  Button,
+  Center,
+  Divider,
+  Group,
+  Select,
+  Stack,
+  Switch,
+  Text,
+} from '@mantine/core'
+import type { ReactNode } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 
 import type { HistoryEvent, PublicPlayerState } from '../api/types'
 import { seatAvatar, seatTone } from '../brand'
@@ -89,65 +101,105 @@ export const HistoryList = ({
   )
 
   return (
-    <div className="history-list">
-      <div className="log-filters">
-        <label className="log-filter">
-          <span>Seat</span>
+    <Stack gap="sm">
+      <Group align="flex-end" gap="sm" pb="sm" wrap="wrap">
+        <Box flex="1 1 120px" miw={0}>
           <Select
             allowDeselect={false}
-            aria-label="Filter by seat"
             checkIconPosition="right"
             data={seatOptions}
+            label="Seat"
             size="xs"
             value={seatFilter === null ? 'all' : String(seatFilter)}
             onChange={value => setSeatFilter(!value || value === 'all' ? null : Number(value))}
           />
-        </label>
-        <label className="log-filter">
-          <span>Type</span>
+        </Box>
+        <Box flex="1 1 120px" miw={0}>
           <Select
             allowDeselect={false}
-            aria-label="Filter by kind"
             checkIconPosition="right"
             data={kindOptions}
+            label="Type"
             size="xs"
             value={kindFilter}
             onChange={value => setKindFilter(value ?? 'all')}
           />
-        </label>
+        </Box>
         {allowThoughtToggle && (
-          <button
-            aria-pressed={includeThoughts}
-            className={`chipbtn filter-toggle ${includeThoughts ? 'on' : ''}`}
-            type="button"
-            onClick={() => {
+          <Switch
+            checked={includeThoughts}
+            label="Show thoughts"
+            mb={6}
+            size="xs"
+            onChange={event => {
+              const next = event.currentTarget.checked
               if (includeThoughts && kindFilter === 'thoughts') setKindFilter('all')
-              setIncludeThoughts(!includeThoughts)
+              setIncludeThoughts(next)
             }}
-          >
-            {includeThoughts ? 'Hide thoughts' : 'Show thoughts'}
-          </button>
+          />
         )}
-      </div>
+      </Group>
 
-      {filtered.length === 0 && <p className="muted-empty">No events match these filters.</p>}
+      {filtered.length === 0 && (
+        <Text c="dimmed" size="xs">
+          No events match these filters.
+        </Text>
+      )}
 
-      {filtered.map(event => {
+      {filtered.map((event, index) => {
         const visibility = visibilityLabel(event)
+        const row = (content: ReactNode) => (
+          <Fragment key={event.seq}>
+            {index > 0 && <Divider />}
+            <Group align="flex-start" gap="sm" py="sm" wrap="nowrap">
+              <Text
+                c="var(--mantine-color-dark-3)"
+                ff="monospace"
+                fz={11}
+                style={{ flex: 'none', paddingTop: 2 }}
+              >
+                {formatClock(event.occurred_at)}
+              </Text>
+              {content}
+              {visibility && (
+                <Text
+                  c="var(--mantine-color-dark-3)"
+                  fw={700}
+                  fz={10}
+                  lts="0.04em"
+                  style={{ flex: 'none', marginLeft: 'auto', whiteSpace: 'nowrap' }}
+                  tt="uppercase"
+                >
+                  {visibility}
+                </Text>
+              )}
+            </Group>
+          </Fragment>
+        )
+
         if (event.payload.type === 'thought_recorded') {
           const payload = event.payload
-          return (
-            <div className="event thought" key={event.seq}>
-              <span className="t">{formatClock(event.occurred_at)}</span>
-              <span className="txt">
-                <img alt="" className="event-avatar" src={seatAvatar(payload.seat)} />
-                <b className={`pn pn-${seatTone(payload.seat)}`}>
-                  {playerDisplayName(players, payload.seat)}
-                </b>{' '}
-                <ProseText players={players} text={payload.text} />
-              </span>
-              {visibility && <span className="vis">{visibility}</span>}
-            </div>
+          return row(
+            <Box
+              c="var(--mantine-color-dark-3)"
+              flex={1}
+              fs="italic"
+              fz="sm"
+              miw={0}
+              style={{ overflowWrap: 'anywhere' }}
+            >
+              <Avatar
+                alt=""
+                mr={4}
+                size={16}
+                src={seatAvatar(payload.seat)}
+                style={{ display: 'inline-flex', verticalAlign: '-3px' }}
+              />
+              <Text className={`pn pn-${seatTone(payload.seat)}`} component="b" fw={600}>
+                {playerDisplayName(players, payload.seat)}
+              </Text>{' '}
+              <ProseText players={players} text={payload.text} />
+            </Box>,
           )
         }
 
@@ -157,34 +209,43 @@ export const HistoryList = ({
           payload.actor !== null &&
           (payload.summary.includes(actorName ?? '') || payload.summary.includes('Seat'))
         const face = payload.phase ? phaseLabel(payload.phase) : null
-        return (
-          <div className="event" key={event.seq}>
-            <span className="t">{formatClock(event.occurred_at)}</span>
-            <span className="txt">
-              {payload.actor !== null && !summaryMentionsActor && (
-                <>
-                  <b className={`pn pn-${seatTone(payload.actor)}`}>{actorName}</b>{' '}
-                </>
-              )}
-              <ProseText
-                cards={[payload.object, payload.source]}
-                players={players}
-                text={payload.summary}
-              />
-              {face && <span className="event-phase"> · {face}</span>}
-            </span>
-            {visibility && <span className="vis">{visibility}</span>}
-          </div>
+        return row(
+          <Box
+            c="var(--mantine-color-dark-3)"
+            flex={1}
+            fz="sm"
+            miw={0}
+            style={{ overflowWrap: 'anywhere' }}
+          >
+            {payload.actor !== null && !summaryMentionsActor && (
+              <>
+                <Text className={`pn pn-${seatTone(payload.actor)}`} component="b" fw={600}>
+                  {actorName}
+                </Text>{' '}
+              </>
+            )}
+            <ProseText
+              cards={[payload.object, payload.source]}
+              players={players}
+              text={payload.summary}
+            />
+            {face && (
+              <Text c="var(--mantine-color-dark-4)" component="span">
+                {' '}
+                · {face}
+              </Text>
+            )}
+          </Box>,
         )
       })}
 
       {hasOlder && onLoadOlder && (
-        <div className="load-more-row">
-          <button className="btn" disabled={loadingOlder} type="button" onClick={onLoadOlder}>
+        <Center py="sm">
+          <Button disabled={loadingOlder} size="compact-xs" variant="default" onClick={onLoadOlder}>
             {loadingOlder ? 'Loading…' : 'Load older events'}
-          </button>
-        </div>
+          </Button>
+        </Center>
       )}
-    </div>
+    </Stack>
   )
 }

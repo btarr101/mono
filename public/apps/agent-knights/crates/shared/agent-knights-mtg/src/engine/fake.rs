@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     deck::EngineSetup,
-    error::{MtgError, MtgResult},
+    error::{EngineError, MtgError, MtgResult, ReplayDivergenceReason},
     event::RawGameEvent,
     state::EngineSnapshot,
 };
@@ -72,7 +72,7 @@ impl FakeEngineDriver {
         let join = thread::Builder::new()
             .name("agent-knights-fake-engine".to_owned())
             .spawn(move || run_fake_engine(steps, replies, tx, stop_thread, replay))
-            .map_err(|error| MtgError::Engine(format!("spawn fake engine thread: {error}")))?;
+            .map_err(|error| MtgError::Engine(EngineError::SpawnFakeThread(error)))?;
         Ok(EngineSession {
             events: rx,
             stop,
@@ -126,10 +126,10 @@ fn run_fake_engine(
                             let _ = tx.send(EngineEvent::ReplayFailed {
                                 error: MtgError::ReplayDivergence {
                                     index,
-                                    reason: format!(
-                                        "recorded seat {} does not match decision seat {}",
-                                        recorded.seat, action.seat
-                                    ),
+                                    reason: ReplayDivergenceReason::SeatMismatch {
+                                        recorded: recorded.seat,
+                                        expected: action.seat,
+                                    },
                                 },
                             });
                             return;
@@ -138,7 +138,7 @@ fn run_fake_engine(
                             let _ = tx.send(EngineEvent::ReplayFailed {
                                 error: MtgError::ReplayDivergence {
                                     index,
-                                    reason: error.to_string(),
+                                    reason: ReplayDivergenceReason::InvalidSubmission(error),
                                 },
                             });
                             return;

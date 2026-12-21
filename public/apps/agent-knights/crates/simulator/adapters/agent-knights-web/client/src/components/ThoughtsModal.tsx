@@ -1,4 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Avatar,
+  Box,
+  Button,
+  Center,
+  Chip,
+  Divider,
+  Group,
+  ScrollArea,
+  Stack,
+  Text,
+} from '@mantine/core'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { HistoryEvent, PublicPlayerState, ThoughtRecord } from '../api/types'
 import { seatAvatar, seatTone } from '../brand'
@@ -57,75 +69,92 @@ export const ThoughtsModal = ({
     onLoadOlder()
   }, [seatFilter, filtered.length, hasOlder, loadingOlder, onLoadOlder])
 
-  const handleScroll = () => {
+  const handleScroll = (y: number) => {
     const list = listRef.current
     if (!list || !hasOlder || loadingOlder || !onLoadOlder) return
-    if (list.scrollHeight - list.scrollTop - list.clientHeight < 120) {
+    if (list.scrollHeight - y - list.clientHeight < 120) {
       onLoadOlder()
     }
   }
 
   return (
     <GameSheet opened title={title} onClose={onClose}>
-      <div className="sheet-sub">Private reasoning per seat — table talk lives in Talk.</div>
-      <div aria-label="Filter thoughts by seat" className="chips" role="group">
-        <button
-          aria-pressed={seatFilter === null}
-          className={`chipbtn ${seatFilter === null ? 'on' : ''}`}
-          type="button"
-          onClick={() => setSeatFilter(null)}
-        >
-          All seats
-        </button>
-        {players.map(player => (
-          <button
-            aria-pressed={seatFilter === player.seat}
-            className={`chipbtn ${seatFilter === player.seat ? 'on' : ''}`}
-            key={player.seat}
-            type="button"
-            onClick={() => setSeatFilter(player.seat)}
-          >
-            {player.player_name}
-          </button>
-        ))}
-      </div>
-      <div className="thoughts-list" ref={listRef} onScroll={handleScroll}>
-        {filtered.length === 0 && !loadingOlder && (
-          <p className="muted-empty">
-            {hasOlder
-              ? 'No thoughts in the loaded window yet — load older thoughts.'
-              : 'No thoughts recorded yet.'}
-          </p>
-        )}
-        {filtered.map(thought => {
-          const name = playerDisplayName(players, thought.seat)
-          return (
-            <div
-              className={`thought-item thought-seat-${seatTone(thought.seat)}`}
-              key={thought.thought_id}
-            >
-              <img alt="" src={seatAvatar(thought.seat)} />
-              <div>
-                <div className="meta">
-                  <b className={`pn pn-${seatTone(thought.seat)}`}>{name}</b> ·{' '}
-                  {thoughtStamp(thought, stampIndex)}
-                </div>
-                <p>
-                  <ProseText players={players} text={thought.text} />
-                </p>
-              </div>
-            </div>
-          )
-        })}
-        {loadingOlder && <p className="muted-empty">Loading older thoughts…</p>}
-        {hasOlder && onLoadOlder && (
-          <div className="load-more-row">
-            <button className="btn" disabled={loadingOlder} type="button" onClick={onLoadOlder}>
-              {loadingOlder ? 'Loading…' : 'Load older thoughts'}
-            </button>
-          </div>
-        )}
-      </div>
+      <Text c="dimmed" fz={11} mb="sm" mt={-6}>
+        Private reasoning per seat — table talk lives in Talk.
+      </Text>
+      <Chip.Group
+        multiple={false}
+        value={seatFilter === null ? 'all' : String(seatFilter)}
+        onChange={value => setSeatFilter(value === 'all' ? null : Number(value))}
+      >
+        <Group aria-label="Filter thoughts by seat" gap="xs" pb="sm" role="group">
+          <Chip color="accent" size="xs" value="all">
+            All seats
+          </Chip>
+          {players.map(player => (
+            <Chip color="accent" key={player.seat} size="xs" value={String(player.seat)}>
+              {player.player_name}
+            </Chip>
+          ))}
+        </Group>
+      </Chip.Group>
+      <ScrollArea.Autosize
+        mah="min(60vh, 520px)"
+        pr={4}
+        viewportRef={listRef}
+        onScrollPositionChange={({ y }) => handleScroll(y)}
+      >
+        <Stack gap={0}>
+          {filtered.length === 0 && !loadingOlder && (
+            <Text c="dimmed" size="xs">
+              {hasOlder
+                ? 'No thoughts in the loaded window yet — load older thoughts.'
+                : 'No thoughts recorded yet.'}
+            </Text>
+          )}
+          {filtered.map((thought, index) => {
+            const name = playerDisplayName(players, thought.seat)
+            return (
+              <Fragment key={thought.thought_id}>
+                {index > 0 && <Divider />}
+                <Group align="flex-start" gap="sm" py="sm" wrap="nowrap">
+                  <Avatar alt="" size={34} src={seatAvatar(thought.seat)} />
+                  <Box miw={0}>
+                    <Group align="baseline" gap="xs" wrap="wrap">
+                      <Text className={`pn pn-${seatTone(thought.seat)}`} fw={600} size="sm">
+                        {name}
+                      </Text>
+                      <Text c="dimmed" fz="xs">
+                        · {thoughtStamp(thought, stampIndex)}
+                      </Text>
+                    </Group>
+                    <Text c="dimmed" fs="italic" mt={2} size="sm">
+                      <ProseText players={players} text={thought.text} />
+                    </Text>
+                  </Box>
+                </Group>
+              </Fragment>
+            )
+          })}
+          {loadingOlder && (
+            <Text c="dimmed" size="xs">
+              Loading older thoughts…
+            </Text>
+          )}
+          {hasOlder && onLoadOlder && (
+            <Center py="sm">
+              <Button
+                disabled={loadingOlder}
+                size="compact-xs"
+                variant="default"
+                onClick={onLoadOlder}
+              >
+                {loadingOlder ? 'Loading…' : 'Load older thoughts'}
+              </Button>
+            </Center>
+          )}
+        </Stack>
+      </ScrollArea.Autosize>
     </GameSheet>
   )
 }

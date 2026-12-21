@@ -91,8 +91,8 @@ fn snapshot_with_players(seats: usize) -> EngineSnapshot {
                     poison_counters: 0,
                     commander_damage: Vec::new(),
                 },
-                hand: Vec::new(),
-                library: Vec::new(),
+                hand: Vec::new().into(),
+                library: Vec::new().into(),
             })
             .collect(),
         battlefield: Vec::new(),
@@ -112,12 +112,11 @@ fn test_server() -> (AgentKnightsMcpServer, Arc<FakeEngineDriver>) {
             snapshot: Some(snapshot_with_players(2)),
         },
         FakeEngineStep::Finish {
-            outcome: EngineOutcome {
-                outcome: Some(GameOutcome::Winner {
+            outcome: EngineOutcome::Finished {
+                outcome: GameOutcome::Winner {
                     seat: SeatId::from_index(0),
                     reason: "test".to_owned(),
-                }),
-                error: None,
+                },
             },
             snapshot: None,
             events: Vec::new(),
@@ -739,12 +738,11 @@ async fn significant_thoughts_and_redaction() {
             snapshot: None,
         },
         FakeEngineStep::Finish {
-            outcome: EngineOutcome {
-                outcome: Some(GameOutcome::Winner {
+            outcome: EngineOutcome::Finished {
+                outcome: GameOutcome::Winner {
                     seat: SeatId::from_index(0),
                     reason: "test".to_owned(),
-                }),
-                error: None,
+                },
             },
             snapshot: None,
             events: Vec::new(),
@@ -993,9 +991,8 @@ async fn pass_until_and_mechanical_cost_thoughts() {
             snapshot: None,
         },
         FakeEngineStep::Finish {
-            outcome: EngineOutcome {
-                outcome: None,
-                error: Some("test finish".to_owned()),
+            outcome: EngineOutcome::Aborted {
+                error: "test finish".to_owned(),
             },
             snapshot: None,
             events: Vec::new(),
@@ -1079,12 +1076,11 @@ async fn rejected_action_returns_retry_choices_without_journaling_thought() {
             },
         },
         FakeEngineStep::Finish {
-            outcome: EngineOutcome {
-                outcome: Some(GameOutcome::Winner {
+            outcome: EngineOutcome::Finished {
+                outcome: GameOutcome::Winner {
                     seat: SeatId::from_index(0),
                     reason: "test".to_owned(),
-                }),
-                error: None,
+                },
             },
             snapshot: None,
             events: Vec::new(),

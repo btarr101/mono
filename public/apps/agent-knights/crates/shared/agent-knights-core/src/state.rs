@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
     actions::PendingGameAction,
@@ -127,15 +127,15 @@ pub struct PublicGameState {
 pub struct SeatGameState {
     pub seat: SeatId,
     pub public: PublicGameState,
-    pub hand: Vec<GameObjectView>,
+    pub hand: Arc<[GameObjectView]>,
     pub pending_game_action: Option<PendingGameAction>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FullPlayerHiddenState {
     pub seat: SeatId,
-    pub hand: Vec<GameObjectView>,
-    pub library: Vec<GameObjectView>,
+    pub hand: Arc<[GameObjectView]>,
+    pub library: Arc<[GameObjectView]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

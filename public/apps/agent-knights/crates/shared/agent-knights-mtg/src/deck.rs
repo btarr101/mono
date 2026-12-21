@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, sync::Arc};
 
-use agent_knights_core::{CoreError, GameSetup, PriorityPromptPolicy, SeatId};
+use agent_knights_core::{GameSetup, PriorityPromptPolicy, SeatId};
 use ironsmith::{
     cards::CardDefinition,
     color::ColorSet,
@@ -9,7 +9,7 @@ use ironsmith::{
 
 use crate::{
     catalog::{CardCatalog, CopyLimit},
-    error::{MtgError, MtgResult},
+    error::{DeckLineParseError, DeckParseError, DeckValidationError, EngineError, InvalidSetupReason, MtgError, MtgResult},
     import::DeckImporter,
 };
 
@@ -111,8 +111,12 @@ pub fn parse_deck_text(text: &str) -> MtgResult<ParsedDeck> {
             section = next;
             continue;
         }
-        let (count, name) =
-            parse_card_line(line).map_err(|error| MtgError::DeckParse(format!("line {}: {error}", line_index + 1)))?;
+        let (count, name) = parse_card_line(line).map_err(|reason| {
+            MtgError::DeckParse(DeckParseError::Line {
+                line: line_index + 1,
+                reason,
+            })
+        })?;
         let target = match section {
             DeckSection::Commander => &mut commander,
             DeckSection::Main => &mut mainboard,
@@ -142,12 +146,8 @@ pub fn validate_parsed_deck(
     let commander_count = count_cards(&parsed.commander);
     let main_count = count_cards(&parsed.mainboard);
 
-    let valid_commander_count = match commander_count {
-        1 | 2 => true,
-        _ => false,
-    };
-    if !valid_commander_count {
-        errors.push(format!("Commander deck needs 1 or 2 commanders, found {commander_count}"));
+    if commander_count != 1 && commander_count != 2 {
+        errors.push(DeckValidationError::CommanderCount { found: commander_count });
     }
     let expected_main = match commander_count {
         1 => 99,
@@ -155,12 +155,13 @@ pub fn validate_parsed_deck(
         _ => 0,
     };
     if expected_main > 0 && main_count != expected_main {
-        errors.push(format!(
-            "Commander main deck must contain {expected_main} cards, found {main_count}"
-        ));
+        errors.push(DeckValidationError::MainboardCount {
+            expected: expected_main,
+            found: main_count,
+        });
     }
     if !parsed.sideboard.is_empty() {
-        errors.push("Commander sideboards are not supported".to_owned());
+        errors.push(DeckValidationError::SideboardsUnsupported);
     }
 
     let requested_names = parsed
@@ -171,7 +172,7 @@ pub fn validate_parsed_deck(
     match catalog.ensure_cards(requested_names) {
         Ok(()) => {}
         Err(MtgError::UnknownCards(names)) => {
-            errors.push(format!("unknown or unsupported cards: {}", names.join(", ")));
+            errors.push(DeckValidationError::UnknownCards(names));
             return Err(MtgError::InvalidDeck(errors));
         }
         Err(error) => return Err(error),
@@ -190,7 +191,7 @@ pub fn validate_parsed_deck(
             basic_land: is_basic_land(definition),
             copy_limit,
         }) else {
-            errors.push(format!("unknown or unsupported card: {}", entry.name));
+            errors.push(DeckValidationError::UnknownCard(entry.name));
             continue;
         };
         commander_entries.push(DeckEntry {
@@ -207,7 +208,7 @@ pub fn validate_parsed_deck(
             basic_land: is_basic_land(definition),
             copy_limit,
         }) else {
-            errors.push(format!("unknown or unsupported card: {}", entry.name));
+            errors.push(DeckValidationError::UnknownCard(entry.name));
             continue;
         };
         mainboard_entries.push(DeckEntry {
@@ -220,10 +221,9 @@ pub fn validate_parsed_deck(
     let mut commander_identity = ColorSet::COLORLESS;
     for (_, definition) in &commander_definitions {
         if !definition.legendary_creature {
-            errors.push(format!(
-                "{} is not a supported Commander (legendary creature required)",
-                definition.canonical
-            ));
+            errors.push(DeckValidationError::NotLegendaryCommander {
+                card: definition.canonical.clone(),
+            });
         }
         commander_identity = commander_identity.union(definition.color_identity);
     }
@@ -242,7 +242,9 @@ pub fn validate_parsed_deck(
     }
     for (count, definition) in &mainboard_definitions {
         if !commander_identity.contains_all(definition.color_identity) {
-            errors.push(format!("{} is outside the commander's color identity", definition.canonical));
+            errors.push(DeckValidationError::OutsideColorIdentity {
+                card: definition.canonical.clone(),
+            });
         }
         let limit = if definition.basic_land {
             CopyLimit::Unlimited
@@ -254,15 +256,15 @@ pub fn validate_parsed_deck(
             .and_modify(|entry| entry.count += *count)
             .or_insert(CopyCount { count: *count, limit });
     }
-    for (card_name, CopyCount { count, limit }) in counts {
+    for (card, CopyCount { count, limit }) in counts {
         match limit {
             CopyLimit::Unlimited => {}
-            CopyLimit::UpTo(max) if count > max => {
-                errors.push(format!("{card_name} appears {count} times (maximum {max})"));
+            CopyLimit::UpTo(maximum) if count > maximum => {
+                errors.push(DeckValidationError::CopyLimitExceeded { card, count, maximum });
             }
             CopyLimit::UpTo(_) => {}
             CopyLimit::Singleton if count > 1 => {
-                errors.push(format!("{card_name} appears {count} times (singleton rule)"));
+                errors.push(DeckValidationError::SingletonExceeded { card, count });
             }
             CopyLimit::Singleton => {}
         }
@@ -314,17 +316,14 @@ pub async fn prepare_engine_setup_with_progress(
     setup: &GameSetup,
     on_progress: impl Fn(SetupProgress) + Send + Sync + 'static,
 ) -> MtgResult<EngineSetup> {
-    setup.validate().map_err(|error| match error {
-        CoreError::InvalidGameSetup { reason } => MtgError::InvalidSetup(reason),
-        other => MtgError::Core(other),
-    })?;
+    setup.validate()?;
 
-    let total = setup.decks.len();
+    let total = setup.seats.len();
     on_progress(SetupProgress::ResolvingDecks { completed: 0, total });
     let mut resolved_inputs = Vec::with_capacity(total);
-    for (index, input) in setup.decks.iter().enumerate() {
+    for (index, seat) in setup.seats.iter().enumerate() {
         let fallback_name = format!("Deck {}", index + 1);
-        resolved_inputs.push(importer.resolve(input, &fallback_name).await?);
+        resolved_inputs.push(importer.resolve(&seat.deck, &fallback_name).await?);
         on_progress(SetupProgress::ResolvingDecks {
             completed: index + 1,
             total,
@@ -351,16 +350,16 @@ pub async fn prepare_engine_setup_with_progress(
 
         on_progress(SetupProgress::ValidatingDecks { completed: 0, total });
         let mut seats = Vec::with_capacity(total);
-        for (index, (resolved_input, parsed)) in resolved_inputs.into_iter().zip(parsed_decks).enumerate() {
-            let deck_name = setup_for_setup
-                .deck_names
-                .as_ref()
-                .map(|names| names[index].clone())
-                .unwrap_or(resolved_input.suggested_name);
-            let player_name = setup_for_setup
-                .player_names
-                .as_ref()
-                .map(|names| names[index].clone())
+        for (index, ((resolved_input, parsed), seat_setup)) in resolved_inputs
+            .into_iter()
+            .zip(parsed_decks)
+            .zip(&setup_for_setup.seats)
+            .enumerate()
+        {
+            let deck_name = seat_setup.deck_name.clone().unwrap_or(resolved_input.suggested_name);
+            let player_name = seat_setup
+                .player_name
+                .clone()
                 .unwrap_or_else(|| format!("Seat {}", index + 1));
             let deck = validate_parsed_deck(&catalog, parsed, deck_name, resolved_input.source)?;
             seats.push(PreparedSeat {
@@ -385,7 +384,7 @@ pub async fn prepare_engine_setup_with_progress(
         })
     })
     .await
-    .map_err(|error| MtgError::Engine(format!("deck setup task failed: {error}")))?;
+    .map_err(|error| MtgError::Engine(EngineError::SetupTask(error)))?;
     engine_setup
 }
 
@@ -400,16 +399,15 @@ fn resolve_lazy_priority_seats(setup: &GameSetup, seat_count: usize) -> MtgResul
         .flatten()
         .any(|segment| !segment.simulator_revision.uses_auto_passes());
     if !setup_revision_ok || !segments_ok {
-        return Err(MtgError::InvalidSetup(
-            "lazy priority seats require a simulator revision with auto passes".to_owned(),
-        ));
+        return Err(MtgError::InvalidSetup(InvalidSetupReason::LazySeatsRequireAutoPasses));
     }
     let mut lazy_priority_seats = Vec::with_capacity(indices.len());
     for &index in indices {
         if index >= seat_count {
-            return Err(MtgError::InvalidSetup(format!(
-                "lazy priority seat {index} is out of range for {seat_count} seats"
-            )));
+            return Err(MtgError::InvalidSetup(InvalidSetupReason::LazyPrioritySeatOutOfRange {
+                index,
+                seat_count,
+            }));
         }
         lazy_priority_seats.push(SeatId::from_index(index));
     }
@@ -447,7 +445,7 @@ fn parse_section_header(line: &str) -> Option<DeckSection> {
     }
 }
 
-fn parse_card_line(line: &str) -> Result<(u32, String), String> {
+fn parse_card_line(line: &str) -> Result<(u32, String), DeckLineParseError> {
     let line = line.strip_prefix("SB:").map(str::trim).unwrap_or(line);
     let mut parts = line.splitn(2, char::is_whitespace);
     let first = parts.next().unwrap_or_default();
@@ -456,11 +454,9 @@ fn parse_card_line(line: &str) -> Result<(u32, String), String> {
     let count_text = first.strip_suffix('x').or_else(|| first.strip_suffix('X')).unwrap_or(first);
     if !count_text.is_empty() && count_text.chars().all(|ch| ch.is_ascii_digit()) {
         if let Some(rest) = rest {
-            let count = count_text
-                .parse::<u32>()
-                .map_err(|error| format!("invalid card count: {error}"))?;
+            let count = count_text.parse::<u32>()?;
             if count == 0 {
-                return Err("card count must be positive".to_owned());
+                return Err(DeckLineParseError::ZeroCardCount);
             }
             return Ok((count, normalize_card_name(rest)));
         }
@@ -468,7 +464,7 @@ fn parse_card_line(line: &str) -> Result<(u32, String), String> {
 
     let name = normalize_card_name(line);
     if name.is_empty() {
-        return Err("empty card name".to_owned());
+        return Err(DeckLineParseError::EmptyCardName);
     }
     Ok((1, name))
 }
@@ -498,19 +494,14 @@ mod tests {
 
     fn lazy_setup(revision: Option<SimulatorRevision>, seats: Option<Vec<usize>>) -> GameSetup {
         GameSetup {
-            decks: Vec::new(),
-            deck_names: None,
-            player_names: None,
+            seats: Vec::new(),
             base_seed: None,
             max_turns: None,
             message_timeout: None,
             action_timeout: None,
-            greetings: None,
-            silent_seats: None,
             table_talk: None,
             priority_prompt_policy: None,
             simulator_revision: revision,
-            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: seats,
         }
@@ -595,8 +586,23 @@ mod tests {
     fn zero_count_is_rejected() {
         let error = parse_deck_text("Deck\n0 Forest\n").unwrap_err();
         match error {
-            MtgError::DeckParse(_) => {}
-            other => panic!("expected a deck parse error, got {other:?}"),
+            MtgError::DeckParse(DeckParseError::Line {
+                line: 2,
+                reason: DeckLineParseError::ZeroCardCount,
+            }) => {}
+            other => panic!("expected a zero-count deck parse error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn overflowing_card_count_is_rejected_with_line_context() {
+        let error = parse_deck_text("Deck\n4294967296 Forest\n").unwrap_err();
+        match error {
+            MtgError::DeckParse(DeckParseError::Line {
+                line: 2,
+                reason: DeckLineParseError::InvalidCardCount(_),
+            }) => {}
+            other => panic!("expected an invalid card count error, got {other:?}"),
         }
     }
 
@@ -799,7 +805,7 @@ mod tests {
                 Err(MtgError::InvalidDeck(errors)) => assert!(
                     errors
                         .iter()
-                        .any(|error| error.contains("outside the commander's color identity")),
+                        .any(|error| error.to_string().contains("outside the commander's color identity")),
                     "{errors:?}"
                 ),
                 other => panic!("blue-only commander must reject the black back face: {other:?}"),

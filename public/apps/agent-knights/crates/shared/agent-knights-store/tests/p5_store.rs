@@ -7,10 +7,10 @@ use std::{
 
 use agent_knights_core::{
     CommittedGameAction, CoreError, EventVisibility, GameActionId, GameActionPayload, GameHistoryEvent, GameId, GameMessage,
-    GameMetadata, GameObjectId, GameOutcome, GameRecord, GameSetup, GameStatus, GameStore, GameTimeline, HistoryEvent,
+    GameMetadata, GameObjectId, GameOutcome, GameRecord, GameSetup, GameStore, GameTerminal, GameTimeline, HistoryEvent,
     HistoryPageRequest, HistoryPayload, ListGamesRequest, ManaPaymentAction, ManaPaymentInput, MessageId, MessagePageRequest,
-    MessageStore, NewHistoryEvent, PaginationError, PriorityPromptPolicy, SeatId, SeatMetadata, SeatScope, SimulatorRevision,
-    Thought, ThoughtId, ThoughtPageRequest, ThoughtRecorded, ThoughtStore, ViewerRole,
+    MessageStore, NewHistoryEvent, PaginationError, PriorityPromptPolicy, SeatId, SeatMetadata, SeatScope, SeatSetup,
+    SimulatorRevision, Thought, ThoughtId, ThoughtPageRequest, ThoughtRecordOutcome, ThoughtRecorded, ThoughtStore, ViewerRole,
 };
 use agent_knights_store::{MemoryStore, PostgresStore, SqliteStore};
 use chrono::{DateTime, Duration, Utc};
@@ -44,18 +44,12 @@ fn thought_payload(thought_id: u64, seat: SeatId, text: &str, created_at: DateTi
     })
 }
 
-fn sample_record(
-    game_id: GameId,
-    created_at: DateTime<Utc>,
-    name: &str,
-    status: GameStatus,
-    outcome: Option<GameOutcome>,
-) -> GameRecord {
+fn sample_record(game_id: GameId, created_at: DateTime<Utc>, name: &str, terminal: Option<GameTerminal>) -> GameRecord {
     let seat = SeatId::from_index(0);
     GameRecord {
         metadata: GameMetadata {
             game_id,
-            status,
+            terminal,
             round: 2,
             turn: 7,
             phase: "main_1".to_owned(),
@@ -69,25 +63,25 @@ fn sample_record(
                 deck_name: format!("{name} deck"),
                 commanders: vec!["Isamaru, Hound of Konda".to_owned()],
             }],
-            outcome,
-            error: Some("no error".to_owned()),
             created_at,
             updated_at: created_at + Duration::seconds(5),
         },
         setup: GameSetup {
-            decks: vec!["1 Isamaru, Hound of Konda\n98 Plains".to_owned()],
-            deck_names: Some(vec!["Isamaru".to_owned()]),
-            player_names: Some(vec![name.to_owned()]),
+            seats: vec![SeatSetup {
+                deck: "1 Isamaru, Hound of Konda\n98 Plains".to_owned(),
+                deck_name: Some("Isamaru".to_owned()),
+                player_name: Some(name.to_owned()),
+                greeting: None,
+                silent: false,
+                deck_source: None,
+            }],
             base_seed: Some(42),
             max_turns: Some(50),
             message_timeout: Some(Duration::milliseconds(1500)),
             action_timeout: Some(Duration::seconds(120)),
-            greetings: None,
-            silent_seats: None,
             table_talk: None,
             priority_prompt_policy: Some(PriorityPromptPolicy::SkipEmptyStackPasses),
             simulator_revision: Some(SimulatorRevision::BoundedMenuV1),
-            deck_sources: Some(vec![None]),
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         },
@@ -129,24 +123,24 @@ async fn run_game_store_contract(store: &dyn GameStore) {
     let t0 = timestamp(1_700_000_000, 100);
     let t1 = timestamp(1_700_000_100, 200);
 
-    let record_one = sample_record(first, t0, "one", GameStatus::Running, None);
+    let record_one = sample_record(first, t0, "one", None);
     let record_two = sample_record(
         second,
         t1,
         "two",
-        GameStatus::Finished,
-        Some(GameOutcome::Winner {
-            seat: SeatId::from_index(0),
-            reason: "decked".to_owned(),
+        Some(GameTerminal::Finished {
+            outcome: GameOutcome::Winner {
+                seat: SeatId::from_index(0),
+                reason: "decked".to_owned(),
+            },
         }),
     );
     let record_three = sample_record(
         third,
         t1,
         "three",
-        GameStatus::Aborted,
-        Some(GameOutcome::Draw {
-            reason: "time".to_owned(),
+        Some(GameTerminal::Aborted {
+            error: "time".to_owned(),
         }),
     );
 
@@ -220,14 +214,21 @@ async fn run_game_store_contract(store: &dyn GameStore) {
     assert!(store.game_actions(second).await.unwrap().is_empty());
 
     let mut updated_metadata = record_one.metadata.clone();
-    updated_metadata.status = GameStatus::Finished;
+    updated_metadata.terminal = Some(GameTerminal::Finished {
+        outcome: GameOutcome::Winner {
+            seat: SeatId::from_index(0),
+            reason: "saved".to_owned(),
+        },
+    });
     store.update_game_metadata(&updated_metadata).await.unwrap();
     let updated_record = store.game_record(first).await.unwrap().unwrap();
     assert_eq!(updated_record.metadata, updated_metadata);
     assert_eq!(updated_record.setup, record_one.setup);
 
     let mut updated = updated_record;
-    updated.metadata.error = Some("saved again".to_owned());
+    updated.metadata.terminal = Some(GameTerminal::Aborted {
+        error: "saved again".to_owned(),
+    });
     store.save_game(&updated).await.unwrap();
     assert_eq!(store.game_record(first).await.unwrap(), Some(updated));
 }
@@ -548,6 +549,7 @@ async fn run_all_contracts(store: &MemoryStore) {
     run_timeline_contract(store).await;
     run_message_store_contract(store).await;
     run_thought_store_contract(store).await;
+    assert_record_thought_writes_both_tables(store).await;
 }
 
 async fn run_all_sqlite_contracts(store: &SqliteStore) {
@@ -555,6 +557,7 @@ async fn run_all_sqlite_contracts(store: &SqliteStore) {
     run_timeline_contract(store).await;
     run_message_store_contract(store).await;
     run_thought_store_contract(store).await;
+    assert_record_thought_writes_both_tables(store).await;
 }
 
 async fn run_all_postgres_contracts(store: &PostgresStore) {
@@ -562,6 +565,33 @@ async fn run_all_postgres_contracts(store: &PostgresStore) {
     run_timeline_contract(store).await;
     run_message_store_contract(store).await;
     run_thought_store_contract(store).await;
+    assert_record_thought_writes_both_tables(store).await;
+}
+
+async fn assert_record_thought_writes_both_tables<S: GameTimeline + ThoughtStore>(store: &S) {
+    let game = game_id(801);
+    let seat = SeatId::from_index(0);
+    let created_at = timestamp(1_700_008_000, 0);
+    let thought = sample_thought(game, 0, 1, "atomic note", created_at);
+    assert_eq!(store.record_thought(&thought).await.unwrap(), ThoughtRecordOutcome::Recorded);
+    let scope = SeatScope::new(game, seat);
+    assert_eq!(
+        store
+            .thought_page(scope, ThoughtPageRequest::first(10).unwrap())
+            .await
+            .unwrap()
+            .thoughts,
+        vec![thought.clone()]
+    );
+    assert_eq!(
+        store
+            .thoughts_page(scope, &ThoughtPageRequest::first(10).unwrap())
+            .await
+            .unwrap()
+            .thoughts,
+        vec![thought.clone()]
+    );
+    assert_eq!(store.latest_thought_id(scope).await.unwrap(), Some(thought.thought_id));
 }
 
 async fn assert_remove_events_after_cleans_timeline_and_thought_table<S: GameTimeline + ThoughtStore>(store: &S) {
@@ -632,7 +662,7 @@ async fn sqlite_file_persists_across_reopen_and_migrates_once() {
     let game = game_id(401);
     let seat = SeatId::from_index(0);
     let now = timestamp(1_700_004_000, 777);
-    let record = sample_record(game, now, "persisted", GameStatus::Running, None);
+    let record = sample_record(game, now, "persisted", None);
     let message = sample_message(game, 1, 0, now);
     let thought = sample_thought(game, 0, 1, "persisted thought", now);
     let event = HistoryEvent {
@@ -691,7 +721,7 @@ async fn sqlite_store_failures_are_typed_and_do_not_corrupt_other_tables() {
     let path = temp_db_path("failure");
     let game = game_id(501);
     let now = timestamp(1_700_005_000, 5);
-    let record = sample_record(game, now, "failure", GameStatus::Running, None);
+    let record = sample_record(game, now, "failure", None);
     let store = SqliteStore::open(&path).unwrap();
     store.save_game(&record).await.unwrap();
 
@@ -812,7 +842,7 @@ async fn postgres_store_migrations_are_idempotent_and_data_persists_across_recon
     };
     let game = game_id(9_901);
     let now = timestamp(1_700_009_000, 42);
-    let record = sample_record(game, now, "postgres persisted", GameStatus::Running, None);
+    let record = sample_record(game, now, "postgres persisted", None);
     {
         let store = PostgresStore::connect(&url).await.unwrap();
         store.save_game(&record).await.unwrap();

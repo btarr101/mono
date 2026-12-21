@@ -8,9 +8,10 @@ use std::{
 
 use agent_knights_core::{
     CommittedGameAction, CoreError, GameActionId, GameActionPayload, GameListPage, GameMessage, GameMetadata, GameOutcome,
-    GameRecord, GameSetup, GameStatus, GameStore, GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload,
-    ListGamesRequest, MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, SeatId, SeatMetadata, SeatScope, Thought,
-    ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecorded, ThoughtStore, TokenSigner, UpdateCursor, ViewerRole,
+    GameRecord, GameSetup, GameStatus, GameStore, GameTerminal, GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest,
+    HistoryPayload, ListGamesRequest, MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, SeatId, SeatMetadata,
+    SeatScope, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecorded, ThoughtStore, TokenSigner, UpdateCursor,
+    ViewerRole,
 };
 use agent_knights_game::{CreatedGame, GameError, GameService, GameServiceConfig, ResumePhase, ResumeState};
 use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, EngineOutcome, FakeEngineDriver, FakeEngineStep};
@@ -33,7 +34,8 @@ fn config(path: &Path) -> SimulatorConfig {
 
 fn resume_setup() -> GameSetup {
     let mut setup = setup(vec![DECK.to_owned(), DECK.to_owned()]);
-    setup.player_names = Some(vec!["Alice".to_owned(), "Bob".to_owned()]);
+    setup.seats[0].player_name = Some("Alice".to_owned());
+    setup.seats[1].player_name = Some("Bob".to_owned());
     setup.max_turns = Some(2);
     setup
 }
@@ -64,12 +66,11 @@ fn resumed_steps() -> Vec<FakeEngineStep> {
             snapshot: Some(snapshot.clone()),
         },
         FakeEngineStep::Finish {
-            outcome: EngineOutcome {
-                outcome: Some(GameOutcome::Winner {
+            outcome: EngineOutcome::Finished {
+                outcome: GameOutcome::Winner {
                     seat: SeatId::from_index(0),
                     reason: "test".to_owned(),
-                }),
-                error: None,
+                },
             },
             snapshot: Some(snapshot),
             events: vec![raw_event("Cast", SeatId::from_index(0), "Cast: Final")],
@@ -153,7 +154,7 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
         Ok(_) => panic!("resumed game should not be published yet"),
     }
     let persisted = second.game_service().game_metadata(game_id).await.unwrap();
-    assert_eq!(persisted.status, GameStatus::Running);
+    assert_eq!(persisted.status(), GameStatus::Running);
     assert_eq!(persisted.pending_seat, Some(SeatId::from_index(1)));
     let listed = second.game_service().games(Default::default()).await.unwrap();
     assert_eq!(listed.total, 1);
@@ -166,13 +167,13 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
     assert_eq!(resume_status.replayed_actions, 1);
     assert_eq!(resume_status.total_actions, 1);
     assert_eq!(resume_status.progress_percent, 100);
-    assert_eq!(resumed.metadata.status, GameStatus::Running);
+    assert_eq!(resumed.metadata.status(), GameStatus::Running);
     assert_eq!(resumed.metadata.pending_seat, Some(SeatId::from_index(1)));
     assert_eq!(resumed.seat_tokens.len(), 2);
 
     let resumed_seat0 = resumed.game.seat(&created.seat_tokens[0]).unwrap();
     let resumed_seat1 = resumed.game.seat(&created.seat_tokens[1]).unwrap();
-    let seat_state = resumed_seat1.state().unwrap();
+    let seat_state = resumed_seat1.state();
     match seat_state {
         agent_knights_core::GameStateView::Seat(state) => {
             assert_eq!(state.hand.len(), 1);
@@ -209,7 +210,7 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
     let next_thought = resumed_journal.record("second thought".to_owned()).await.unwrap();
     assert_eq!(next_thought.thought_id.raw(), 2, "thought ids continue after restart");
 
-    let pending_actions = resumed_seat1.get_game_actions().unwrap();
+    let pending_actions = resumed_seat1.get_game_actions();
     let agent_knights_core::GameActionsView::Pending(replayed_pending) = pending_actions else {
         panic!("expected replayed pending action");
     };
@@ -238,11 +239,11 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
         .await
         .unwrap();
     wait_for_terminal(&resumed.game).await;
-    let metadata = resumed.game.metadata().unwrap();
-    assert_eq!(metadata.status, GameStatus::Finished);
+    let metadata = resumed.game.metadata();
+    assert_eq!(metadata.status(), GameStatus::Finished);
     assert_eq!(
-        metadata.outcome,
-        Some(GameOutcome::Winner {
+        metadata.terminal.as_ref().and_then(GameTerminal::outcome),
+        Some(&GameOutcome::Winner {
             seat: SeatId::from_index(0),
             reason: "test".to_owned(),
         })
@@ -276,12 +277,7 @@ async fn resume_live_game_reissues_tokens_without_replaying() {
     assert_eq!(status.state, ResumeState::Ready);
     let resumed = status.created.expect("live resume returns a created game");
     assert_eq!(resumed.seat_tokens.len(), 2);
-    let action = resumed
-        .game
-        .seat(&resumed.seat_tokens[0])
-        .unwrap()
-        .get_game_actions()
-        .unwrap();
+    let action = resumed.game.seat(&resumed.seat_tokens[0]).unwrap().get_game_actions();
     match action {
         agent_knights_core::GameActionsView::Pending(action) => assert_eq!(action.action_id, pending.action_id),
         other => panic!("expected same live pending action, got {other:?}"),
@@ -301,12 +297,11 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
             snapshot: Some(snapshot_with_hands(2)),
         },
         FakeEngineStep::Finish {
-            outcome: EngineOutcome {
-                outcome: Some(GameOutcome::Winner {
+            outcome: EngineOutcome::Finished {
+                outcome: GameOutcome::Winner {
                     seat: SeatId::from_index(0),
                     reason: "done".to_owned(),
-                }),
-                error: None,
+                },
             },
             snapshot: Some(snapshot_with_hands(2)),
             events: Vec::new(),
@@ -338,7 +333,7 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
         other => panic!("expected finished game to be non-resumable, got {other:?}"),
     }
     let metadata: GameMetadata = second.game_service().game_metadata(finished_id).await.unwrap();
-    assert_eq!(metadata.status, GameStatus::Finished);
+    assert_eq!(metadata.status(), GameStatus::Finished);
     let unknown = agent_knights_core::GameId::new();
     match second.game_service().resume_game(unknown).await {
         Err(GameError::Core(CoreError::GameNotFound(id))) if id == unknown => {}
@@ -357,9 +352,8 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
             snapshot: Some(snapshot_with_hands(2)),
         },
         FakeEngineStep::Finish {
-            outcome: EngineOutcome {
-                outcome: None,
-                error: Some("done".to_owned()),
+            outcome: EngineOutcome::Aborted {
+                error: "done".to_owned(),
             },
             snapshot: Some(snapshot_with_hands(2)),
             events: Vec::new(),
@@ -386,9 +380,8 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
             snapshot: Some(snapshot_with_hands(2)),
         },
         FakeEngineStep::Finish {
-            outcome: EngineOutcome {
-                outcome: None,
-                error: Some("done".to_owned()),
+            outcome: EngineOutcome::Aborted {
+                error: "done".to_owned(),
             },
             snapshot: Some(snapshot_with_hands(2)),
             events: Vec::new(),
@@ -409,14 +402,15 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
         Ok(_) => panic!("failed replay should not leave a live game"),
     }
     let persisted = fourth.game_service().game_metadata(broken_id).await.unwrap();
-    assert_eq!(persisted.status, GameStatus::Aborted);
+    assert_eq!(persisted.status(), GameStatus::Aborted);
+    let error = persisted
+        .terminal
+        .as_ref()
+        .and_then(GameTerminal::error)
+        .expect("aborted metadata should carry an error");
     assert!(
-        persisted
-            .error
-            .as_deref()
-            .is_some_and(|error| error.contains("replay divergence")),
-        "expected persisted divergence error, got {:?}",
-        persisted.error
+        error.contains("replay divergence"),
+        "expected persisted divergence error, got {error:?}"
     );
     let retried = fourth.game_service().resume_game(broken_id).await.unwrap();
     assert_eq!(retried.state, ResumeState::Failed);
@@ -439,7 +433,9 @@ async fn resume_recovers_legacy_aborted_action_and_trims_post_abort_journal() {
     let payload = GameActionPayload::Priority { action_index: 0 };
     let metadata = GameMetadata {
         game_id,
-        status: GameStatus::Aborted,
+        terminal: Some(GameTerminal::Aborted {
+            error: "engine error: Response error: Invalid attackers: bad declaration".to_owned(),
+        }),
         round: 8,
         turn: 1,
         phase: "combat phase".to_owned(),
@@ -461,8 +457,6 @@ async fn resume_recovers_legacy_aborted_action_and_trims_post_abort_journal() {
                 commanders: vec!["Isamaru, Hound of Konda".to_owned()],
             },
         ],
-        outcome: None,
-        error: Some("engine error: Response error: Invalid attackers: bad declaration".to_owned()),
         created_at,
         updated_at: abort_time,
     };
@@ -524,9 +518,8 @@ async fn resume_recovers_legacy_aborted_action_and_trims_post_abort_journal() {
             snapshot: Some(snapshot_with_hands(2)),
         },
         FakeEngineStep::Finish {
-            outcome: EngineOutcome {
-                outcome: None,
-                error: Some("done".to_owned()),
+            outcome: EngineOutcome::Aborted {
+                error: "done".to_owned(),
             },
             snapshot: Some(snapshot_with_hands(2)),
             events: Vec::new(),
@@ -534,8 +527,8 @@ async fn resume_recovers_legacy_aborted_action_and_trims_post_abort_journal() {
     ]));
     let simulator = Simulator::with_engine_driver(config(&path), driver).await.unwrap();
     let resumed = wait_for_resume(&simulator, game_id).await;
-    assert_eq!(resumed.metadata.status, GameStatus::Running);
-    assert_eq!(resumed.metadata.error, None);
+    assert_eq!(resumed.metadata.status(), GameStatus::Running);
+    assert_eq!(resumed.metadata.terminal, None);
     simulator.shutdown();
     drop(simulator);
 
@@ -555,8 +548,8 @@ async fn resume_recovers_legacy_aborted_action_and_trims_post_abort_journal() {
         .unwrap();
     assert!(thoughts.thoughts.is_empty());
     let persisted = reopened.game_record(game_id).await.unwrap().unwrap();
-    assert_eq!(persisted.metadata.status, GameStatus::Running);
-    assert_eq!(persisted.metadata.error, None);
+    assert_eq!(persisted.metadata.status(), GameStatus::Running);
+    assert_eq!(persisted.metadata.terminal, None);
     cleanup_db(&path);
 }
 
@@ -673,7 +666,7 @@ async fn resume_job_does_not_publish_game_until_replay_is_ready() {
     let recorded_action = boolean_action(seat);
     let metadata = GameMetadata {
         game_id,
-        status: GameStatus::Running,
+        terminal: None,
         round: 0,
         turn: 0,
         phase: String::new(),
@@ -695,8 +688,6 @@ async fn resume_job_does_not_publish_game_until_replay_is_ready() {
                 commanders: vec!["Isamaru, Hound of Konda".to_owned()],
             },
         ],
-        outcome: None,
-        error: None,
         created_at: now,
         updated_at: now,
     };

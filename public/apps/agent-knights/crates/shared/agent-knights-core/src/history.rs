@@ -20,6 +20,21 @@ pub struct ThoughtPage {
     pub next: Option<ThoughtId>,
 }
 
+impl Thought {
+    pub fn recorded(&self) -> ThoughtRecorded {
+        ThoughtRecorded {
+            thought_id: self.thought_id,
+            seat: self.seat,
+            text: self.text.clone(),
+            created_at: self.created_at,
+        }
+    }
+
+    pub fn timeline_event(&self) -> NewHistoryEvent {
+        NewHistoryEvent::at_seat(self.created_at, self.seat, HistoryPayload::ThoughtRecorded(self.recorded()))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThoughtRecorded {
     pub thought_id: ThoughtId,

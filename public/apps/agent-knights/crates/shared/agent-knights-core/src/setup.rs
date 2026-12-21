@@ -258,21 +258,46 @@ impl RevisionProvenance {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeatSetup {
+    /// Deck input for this seat: raw decklist text, a file path, or a deck URL.
+    pub deck: String,
+    /// Display name override; falls back to the deck's suggested name.
+    pub deck_name: Option<String>,
+    /// Player name override; falls back to `Seat N`.
+    pub player_name: Option<String>,
+    /// Optional opening message for this seat.
+    pub greeting: Option<String>,
+    /// Seats that should never be woken for message-priority turns; the server
+    /// auto-passes them instead.
+    pub silent: bool,
+    /// Original deck input source when the deck was imported from a URL or
+    /// readable file (`None` for inline decklists). Kept for archive export
+    /// because `deck` stores the resolved canonical decklist.
+    pub deck_source: Option<String>,
+}
+
+impl SeatSetup {
+    pub fn new(deck: impl Into<String>) -> Self {
+        Self {
+            deck: deck.into(),
+            deck_name: None,
+            player_name: None,
+            greeting: None,
+            silent: false,
+            deck_source: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameSetup {
-    pub decks: Vec<String>,
-    pub deck_names: Option<Vec<String>>,
-    pub player_names: Option<Vec<String>>,
+    pub seats: Vec<SeatSetup>,
     pub base_seed: Option<u64>,
     pub max_turns: Option<u32>,
     pub message_timeout: Option<Duration>,
     /// Deadline for a seat to answer a pending game action; `None` uses the
     /// service default, and a zero duration disables the timer.
     pub action_timeout: Option<Duration>,
-    /// Optional opening message per seat (index matches seat order).
-    pub greetings: Option<Vec<String>>,
-    /// Seats that should never be woken for message-priority turns; the server
-    /// auto-passes them instead.
-    pub silent_seats: Option<Vec<usize>>,
     /// When the server opens message priority windows on its own.
     pub table_talk: Option<TableTalkMode>,
     /// Priority prompt policy for this game; `None` on old persisted setups
@@ -281,10 +306,6 @@ pub struct GameSetup {
     /// Simulator bridge revision for games created by this build; `None` on
     /// old persisted setups is inferred from `priority_prompt_policy`.
     pub simulator_revision: Option<SimulatorRevision>,
-    /// Original deck input source per seat when the deck was imported from a
-    /// URL or readable file (`None` for inline decklists). Kept for archive
-    /// export because `decks` stores the resolved canonical decklist.
-    pub deck_sources: Option<Vec<Option<String>>>,
     /// Explicit revision/profile segments for unversioned legacy action logs.
     /// Each segment applies from `from_action_index` (0-based committed action
     /// index) until the next segment.
@@ -317,12 +338,10 @@ impl GameSetup {
     /// Deck inputs safe to expose outside the admin export: only public URL
     /// sources survive; local file paths and other private values become `None`.
     pub fn public_deck_sources(&self) -> Vec<Option<String>> {
-        self.deck_sources
-            .clone()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|source| {
-                let trimmed = source?.trim().to_owned();
+        self.seats
+            .iter()
+            .map(|seat| {
+                let trimmed = seat.deck_source.clone()?.trim().to_owned();
                 let lower = trimmed.to_ascii_lowercase();
                 (lower.starts_with("http://") || lower.starts_with("https://")).then_some(trimmed)
             })
@@ -330,32 +349,11 @@ impl GameSetup {
     }
 
     pub fn validate(&self) -> Result<(), CoreError> {
-        let seat_count = self.decks.len();
+        let seat_count = self.seats.len();
         if !(2..=4).contains(&seat_count) {
             return Err(CoreError::InvalidGameSetup {
                 reason: format!("expected 2 to 4 decks, got {seat_count}"),
             });
-        }
-        for (field, value) in [
-            ("deck_names", self.deck_names.as_ref().map(Vec::len)),
-            ("player_names", self.player_names.as_ref().map(Vec::len)),
-            ("greetings", self.greetings.as_ref().map(Vec::len)),
-            ("deck_sources", self.deck_sources.as_ref().map(Vec::len)),
-        ] {
-            if let Some(len) = value {
-                if len != seat_count {
-                    return Err(CoreError::InvalidGameSetup {
-                        reason: format!("{field} must have one entry per seat ({seat_count}), got {len}"),
-                    });
-                }
-            }
-        }
-        if let Some(indices) = &self.silent_seats {
-            if let Some(index) = indices.iter().find(|index| **index >= seat_count) {
-                return Err(CoreError::InvalidGameSetup {
-                    reason: format!("silent seat {index} is out of range for {seat_count} seats"),
-                });
-            }
         }
         self.revision_provenance()?;
         Ok(())
@@ -432,19 +430,14 @@ mod tests {
 
     fn legacy_setup(policy: Option<PriorityPromptPolicy>) -> GameSetup {
         GameSetup {
-            decks: Vec::new(),
-            deck_names: None,
-            player_names: None,
+            seats: Vec::new(),
             base_seed: None,
             max_turns: None,
             message_timeout: None,
             action_timeout: None,
-            greetings: None,
-            silent_seats: None,
             table_talk: None,
             priority_prompt_policy: policy,
             simulator_revision: None,
-            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         }
@@ -520,24 +513,22 @@ mod tests {
     }
 
     #[test]
-    fn setup_validation_rejects_mismatched_parallel_fields_and_partial_provenance() {
+    fn setup_validation_rejects_wrong_seat_counts_and_partial_provenance() {
         let mut setup = legacy_setup(None);
-        setup.decks = vec!["deck".to_owned(), "deck".to_owned()];
+        setup.seats = vec![SeatSetup::new("deck"), SeatSetup::new("deck")];
         setup.revision_provenance().unwrap();
         setup.validate().unwrap();
 
-        setup.greetings = Some(vec!["only one".to_owned()]);
+        setup.seats.pop();
         match setup.validate() {
             Err(CoreError::InvalidGameSetup { .. }) => {}
             other => panic!("expected invalid setup, got {other:?}"),
         }
-        setup.greetings = None;
-        setup.silent_seats = Some(vec![2]);
+        setup.seats = vec![SeatSetup::new("deck"); 5];
         match setup.validate() {
             Err(CoreError::InvalidGameSetup { .. }) => {}
             other => panic!("expected invalid setup, got {other:?}"),
         }
-        setup.silent_seats = None;
 
         setup.simulator_revision = Some(SimulatorRevision::PacingV1);
         assert!(setup.revision_provenance().is_err());

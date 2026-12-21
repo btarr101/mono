@@ -605,29 +605,39 @@ fn mana_payment_warning_label(warning: &ironsmith::mana_payment::ManaPaymentWarn
 /// Converts a raw payload for replay paths where the payload was not checked
 /// against the pending action's offered choices.
 pub fn to_engine_reply(payload: GameActionPayload, ctx: ReplyContext<'_>) -> MtgResult<EngineReply> {
+    to_engine_reply_reason(payload, ctx).map_err(MtgError::InvalidAction)
+}
+
+/// Typed-reason variant of `to_engine_reply` for engine paths that wrap the
+/// failure in a larger error.
+pub fn to_engine_reply_reason(payload: GameActionPayload, ctx: ReplyContext<'_>) -> Result<EngineReply, InvalidActionReason> {
     convert_engine_reply(payload, ctx, false)
 }
 
 /// Converts a live submission that already passed `PendingGameAction::parse_submission`.
 /// The core proof covers offered choices, so this path skips those repeated checks.
 pub fn to_engine_reply_accepted(accepted: AcceptedGameAction, ctx: ReplyContext<'_>) -> MtgResult<EngineReply> {
-    convert_engine_reply(accepted.into_payload(), ctx, true)
+    convert_engine_reply(accepted.into_payload(), ctx, true).map_err(MtgError::InvalidAction)
 }
 
-fn convert_engine_reply(payload: GameActionPayload, ctx: ReplyContext<'_>, validated: bool) -> MtgResult<EngineReply> {
+fn convert_engine_reply(
+    payload: GameActionPayload,
+    ctx: ReplyContext<'_>,
+    validated: bool,
+) -> Result<EngineReply, InvalidActionReason> {
     match payload {
         GameActionPayload::Priority { action_index } => {
-            let priority = ctx
-                .priority
-                .ok_or(MtgError::InvalidAction(InvalidActionReason::MissingPriorityContext))?;
-            let action = priority.actions.get(action_index).cloned().ok_or(MtgError::InvalidAction(
-                InvalidActionReason::PriorityActionOutOfRange(action_index),
-            ))?;
+            let priority = ctx.priority.ok_or(InvalidActionReason::MissingPriorityContext)?;
+            let action = priority
+                .actions
+                .get(action_index)
+                .cloned()
+                .ok_or(InvalidActionReason::PriorityActionOutOfRange(action_index))?;
             Ok(EngineReply::Priority(action))
         }
         GameActionPayload::PassUntil(until) => {
             if ctx.priority.is_none() {
-                return Err(MtgError::InvalidAction(InvalidActionReason::MissingPassUntilContext));
+                return Err(InvalidActionReason::MissingPassUntilContext);
             }
             Ok(EngineReply::PassUntil(until))
         }
@@ -637,7 +647,7 @@ fn convert_engine_reply(payload: GameActionPayload, ctx: ReplyContext<'_>, valid
         GameActionPayload::Objects(ids) => Ok(EngineReply::Objects(ids.into_iter().map(object_id).collect())),
         GameActionPayload::Options(options) => Ok(EngineReply::Options(options)),
         GameActionPayload::Targets(targets) => Ok(EngineReply::Targets(
-            targets.into_iter().map(target).collect::<MtgResult<Vec<_>>>()?,
+            targets.into_iter().map(target).collect::<Result<Vec<_>, _>>()?,
         )),
         GameActionPayload::Attackers(attackers) => Ok(EngineReply::Attackers(
             attackers
@@ -653,7 +663,7 @@ fn convert_engine_reply(payload: GameActionPayload, ctx: ReplyContext<'_>, valid
                         })
                     },
                 )
-                .collect::<MtgResult<Vec<_>>>()?,
+                .collect::<Result<Vec<_>, _>>()?,
         )),
         GameActionPayload::Blockers(blockers) => Ok(EngineReply::Blockers(
             blockers
@@ -673,28 +683,26 @@ fn convert_engine_reply(payload: GameActionPayload, ctx: ReplyContext<'_>, valid
                          amount,
                      }| Ok((target(target_input)?, amount)),
                 )
-                .collect::<MtgResult<Vec<_>>>()?,
+                .collect::<Result<Vec<_>, _>>()?,
         )),
         GameActionPayload::Colors(colors) => {
             let mut converted = Vec::with_capacity(colors.len());
             for name in colors {
                 let normalized = name.to_ascii_lowercase();
-                let color = Color::from_mana_code_or_name(&normalized)
-                    .ok_or_else(|| MtgError::InvalidAction(InvalidActionReason::UnknownColor(name.clone())))?;
+                let color =
+                    Color::from_mana_code_or_name(&normalized).ok_or_else(|| InvalidActionReason::UnknownColor(name.clone()))?;
                 converted.push(color);
             }
             Ok(EngineReply::Colors(converted))
         }
         GameActionPayload::Counters(allocations) => {
-            let counters = ctx
-                .counters
-                .ok_or(MtgError::InvalidAction(InvalidActionReason::MissingCountersContext))?;
+            let counters = ctx.counters.ok_or(InvalidActionReason::MissingCountersContext)?;
             let mut converted = Vec::with_capacity(allocations.len());
             for CounterAllocationInput { index, count } in allocations {
                 let (counter, _) = counters
                     .available_counters
                     .get(index)
-                    .ok_or(MtgError::InvalidAction(InvalidActionReason::CounterIndexOutOfRange(index)))?;
+                    .ok_or(InvalidActionReason::CounterIndexOutOfRange(index))?;
                 converted.push((*counter, count));
             }
             Ok(EngineReply::Counters(converted))
@@ -703,7 +711,7 @@ fn convert_engine_reply(payload: GameActionPayload, ctx: ReplyContext<'_>, valid
         GameActionPayload::Proliferate(ProliferateInput { permanents, players }) => {
             Ok(EngineReply::Proliferate(ProliferateResponse {
                 permanents: permanents.into_iter().map(object_id).collect(),
-                players: players.into_iter().map(player_id).collect::<MtgResult<Vec<_>>>()?,
+                players: players.into_iter().map(player_id).collect::<Result<Vec<_>, _>>()?,
             }))
         }
         GameActionPayload::ManaPayment(ManaPaymentInput {
@@ -711,13 +719,11 @@ fn convert_engine_reply(payload: GameActionPayload, ctx: ReplyContext<'_>, valid
             source,
             ability_index,
         }) => {
-            let mana = ctx
-                .mana_payment
-                .ok_or(MtgError::InvalidAction(InvalidActionReason::MissingManaPaymentContext))?;
+            let mana = ctx.mana_payment.ok_or(InvalidActionReason::MissingManaPaymentContext)?;
             let response = match action {
                 ManaPaymentAction::Confirm => {
                     if !validated && !mana.plan.payable {
-                        return Err(MtgError::InvalidAction(InvalidActionReason::ManaPaymentNotPayable));
+                        return Err(InvalidActionReason::ManaPaymentNotPayable);
                     }
                     ManaPaymentResponse::Confirm {
                         plan_id: mana.plan.id,
@@ -730,7 +736,7 @@ fn convert_engine_reply(payload: GameActionPayload, ctx: ReplyContext<'_>, valid
                         source: object_id(source),
                         ability_index,
                     },
-                    _ => return Err(MtgError::InvalidAction(InvalidActionReason::MissingManaActivation)),
+                    _ => return Err(InvalidActionReason::MissingManaActivation),
                 },
                 ManaPaymentAction::Auto => auto_mana_payment_response(&mana.plan),
             };
@@ -785,20 +791,19 @@ pub fn legal_action_kind(action: &LegalAction) -> &'static str {
 
 fn object_id(id: GameObjectId) -> ObjectId { ObjectId::from_raw(id.raw()) }
 
-fn player_id(seat: SeatId) -> MtgResult<PlayerId> {
-    let index =
-        u8::try_from(seat.index()).map_err(|_| MtgError::InvalidAction(InvalidActionReason::SeatOutOfRange(seat.index())))?;
+fn player_id(seat: SeatId) -> Result<PlayerId, InvalidActionReason> {
+    let index = u8::try_from(seat.index()).map_err(|_| InvalidActionReason::SeatOutOfRange(seat.index()))?;
     Ok(PlayerId::from_index(index))
 }
 
-fn target(input: TargetInput) -> MtgResult<Target> {
+fn target(input: TargetInput) -> Result<Target, InvalidActionReason> {
     Ok(match input {
         TargetInput::Player { seat } => Target::Player(player_id(seat)?),
         TargetInput::Object { object_id: id } => Target::Object(object_id(id)),
     })
 }
 
-fn attack_target(input: AttackTargetInput) -> MtgResult<AttackTarget> {
+fn attack_target(input: AttackTargetInput) -> Result<AttackTarget, InvalidActionReason> {
     Ok(match input {
         AttackTargetInput::Player { seat } => AttackTarget::Player(player_id(seat)?),
         AttackTargetInput::Planeswalker { object_id: id } => AttackTarget::Planeswalker(object_id(id)),
