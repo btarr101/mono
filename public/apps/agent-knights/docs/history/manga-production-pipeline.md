@@ -1,0 +1,587 @@
+# Manga production pipeline — design
+
+Date: 2026-12-20
+Branch: `design/manga-production-pipeline` (from `docs/history-game-reports`)
+Status: design draft, no implementation yet
+Target fixture: `docs/history/game-warlord-broker-sentinel-instigator/`
+
+## Problem
+
+We want to turn completed Agent Knights games into readable manga, starting with
+the Warlord / Broker / Sentinel / Instigator game. Dropping the archive into a
+single general-purpose chat model (e.g. ChatGPT) produces a fun first draft but
+conflates events:
+
+- It trusts a lossy derived timeline and the prose summary as if both were raw
+  truth, then invents missing facts (targets, life totals, damage, board sizes).
+- It compresses thousands of events in one pass, so early cards and later
+  actions bleed together ("Kaalia attacked" when Kaalia was answered on the
+  stack, "Broker won on the swing" when there were three separate lethal
+  sequences, players acting after elimination, etc.).
+- It mixes canon facts, table-talk claims, narrator interpretation, and invented
+  dialogue as one undifferentiated text stream.
+- It is not reproducible or inspectable: a wrong panel means re-prompting the
+  whole game.
+
+The existing production plan (P11/P12) is shaped around 3D animation
+(narrative → story → director → timeline compiler → Blender/FFmpeg). Manga needs
+a parallel route that shares the artifact-first boundaries but has its own
+grounding and rendering stages.
+
+## Design goals
+
+1. **Model output cannot define game facts.** Facts are extracted
+   deterministically from the archive into a canon ledger. LLMs only select,
+   structure, dramatize, and describe those facts, always by ID reference.
+2. **Every stage is discrete and inspectable.** Each stage has a typed input,
+   typed output artifact, a validator, and a run manifest. Stages can be run
+   individually, cached, diffed, and re-run without redoing the whole game.
+3. **Every claim has provenance.** Panels, narration, dialogue, and art prompts
+   reference beat IDs, event seqs, message IDs, or explicitly labeled
+   dramatization/author notes.
+4. **Small, grounded model contexts.** No model call ever sees the full raw
+   event log or full transcript. It sees the specific canon beats and quotes for
+   the scene it is writing.
+5. **Hard validation before expensive steps.** Structural and fact checks run
+   after every LLM stage and again after storyboard generation, before image
+   generation.
+6. **Legacy archives are supported honestly.** The current archives lack a
+   committed action log and some numeric fields. The pipeline represents unknown
+   facts as unknown instead of guessing. New games can export a richer recording
+   artifact so the same pipeline gets exact state and amounts.
+
+Non-goals for the first pass: live game state reads, changing the simulator or
+gameplay, full 3D animation parity, automatic image-model text rendering
+(lettering is composed deterministically), and automatic publication of private
+seat thoughts.
+
+## Source data reality
+
+What the latest archive actually contains:
+
+- `logs/timeline-events.jsonl` — 3,163 events with `seq`, `occurred_at`,
+  `visibility_type/seat`, `payload_type` (`game` / `thought`), and a game or
+  thought payload. Public game events carry `round`, `turn`, `phase`, `kind`,
+  `actor`, `object`, `source`, `summary`.
+- `transcript.md` — 318 public table-talk messages with message IDs, seats,
+  timestamps, round/turn context.
+- `logs/thoughts.*` — 258 seat-private thoughts (seat-scoped visibility).
+- `logs/game.json` — metadata, setup, personalities, winner, final life totals,
+  final board count/names, provenance.
+- `game-actions.csv`/`.md` — a derived readable view of the public events, not
+  raw submissions.
+
+Important gaps in this legacy archive:
+
+- There is **no committed action log** (submission payloads, chosen targets,
+  attacker/blocker declarations, order choices, mana payment details).
+- `LifeLoss` and `Damage` events in this export omit amounts and resulting life
+  totals; final lives are only in `game.json`. Intermediate totals come from
+  agent messages/thoughts.
+- `ZoneChange` entries in the derived timeline do not carry source/destination
+  zones; full board reconstruction from this archive alone is underdetermined.
+- Some vivid details in `story.md` (e.g. "15 creatures", "53 flying damage",
+  "18 unblocked", "ten flyers") come from agent thoughts/messages or ad-hoc
+  derivation, not from structured public event fields.
+
+The design therefore has two ingestion profiles:
+
+- **Rich recording (preferred, future games):** committed actions + typed
+  history events with amounts/life/targets + visibility + period snapshots.
+  Canon can include exact state at every beat boundary.
+- **Legacy archive (current games, including the target fixture):** canon is
+  built from public events + public messages + setup/final metadata, with
+  explicit `reported` and `unknown` fact classes. Visual storytelling can use
+  silhouettes/stylization and clearly attributed dialogue for underdetermined
+  moments rather than asserting invented numbers.
+
+## Pipeline overview
+
+```
+archive / recording
+        │
+        ▼
+[0] ingest / normalize          deterministic
+        │  SourcePackage + ingest report
+        ▼
+[1] canon ledger                deterministic
+        │  CanonLedger (beats, entities, quotes, facts, evidence)
+        ▼
+[2] story treatment             LLM, constrained to beat IDs
+        │  StoryTreatment (arcs, selected/ordered beats, themes)
+        ▼
+[3] manga script                LLM, scene-scoped, schema-validated
+        │  MangaScript (scenes, panels, dialogue, SFX, narration)
+        ▼
+[4] storyboard + page plan      deterministic layout templates + optional LLM
+        │  Storyboard (pages, frames, balloons, reading order)
+        ▼
+[5] art bible + prompt compile  LLM (once, curated) + deterministic compiler
+        │  ArtBible + PanelPrompts (seeds, refs, continuity state)
+        ▼
+[6] image generation            pluggable backend (mock / manual / API)
+        │  PanelImages manifest
+        ▼
+[7] lettering + page compose    deterministic
+        │  Rendered pages (SVG/PNG/PDF/CBZ)
+        ▼
+[8] continuity QA                deterministic hard gate + optional LLM critic
+        │  QAReport (publish only when hard checks pass)
+        ▼
+   published manga + provenance bundle
+```
+
+Each arrow writes an artifact directory. Stages 0, 1, 4, 7, and hard checks in 8
+are deterministic Rust code. Stages 2, 3, and the optional soft critic in 8 use
+a text model through a schema-constrained port. Stage 5 uses a model only for
+design choices captured in a curated ArtBible; prompt compilation is
+deterministic.
+
+## Fact model (the key to avoiding conflation)
+
+Every statement in the canon ledger and later artifacts is one of five classes:
+
+| Class | Meaning | Can be asserted as objective story fact? |
+| --- | --- | --- |
+| `observed` | Direct field/event from the public source (`Cast`, `PlayerLosesGame`, etc.) | Yes, with evidence ID |
+| `derived` | Deterministically computed from observed facts (elimination order, seq ranges, counts from state snapshots) | Yes, with derivation rule + evidence IDs |
+| `reported` | Claim made by a player in public table talk or opted-in private notes (life totals, damage estimates, "I hold Swords") | Only attributed to that speaker; not objective unless corroborated |
+| `editorial` | Chosen framing/theme/invented dialogue/SFX by the treatment/script stage | Clearly marked dramatized; must not contradict canon |
+| `unknown` | Missing in the source (legacy gap) | Never invented; render around it or attribute it |
+
+A quick concrete example from the target game:
+
+- `seq 649 SpellCast, actor 3, object "Blasphemous Act", round 4, turn 4` is
+  `observed`.
+- "Kaalia landed in Round 4 and was wiped by Blasphemous Act" is a beat-level
+  grouping (spell cast + resolution/damage + later board absence) and stays
+  `observed`/`derived` only for what the events actually state.
+- "15 creatures made Blasphemous Act cost {R}" is `reported` (Instigator
+  thought T10 and the table talk around #76), not `observed` in the public event
+  stream.
+- "53 flying damage" and "100 life" are `reported` unless the recording export
+  carries exact LKI/life fields.
+- "Serra's Emissary named Creature" is `reported` in the legacy archive unless a
+  committed action payload captures the chosen creature type; the public events
+  show the cast/resolution but not the named type.
+
+The validator rejects any script line, prompt, or layout description that
+asserts an `unknown`/`reported` detail as `observed`.
+
+## Stage specifications
+
+### Stage 0 — Ingest / normalize (`deterministic`)
+
+**Input:** archive directory or future recording artifact, production config
+(route, visibility policy, page/length targets, style ID).
+
+**Outputs:** `00-ingest/source-manifest.json`, `00-ingest/events.jsonl`,
+`00-ingest/messages.jsonl`, `00-ingest/ingest-report.md`.
+
+Work:
+
+- Detect archive version/format; copy raw files into a content-addressed run
+  input manifest with SHA-256 hashes.
+- Normalize events into a typed Rust schema. Preserve `seq`, timestamps,
+  visibility, and raw payload pointer.
+- Split visible audience channels:
+  - `public` — public game events + public messages.
+  - `private` — seat-scoped hidden draws and thoughts; excluded by default.
+    An explicit per-game opt-in may include thoughts as `private_commentary`
+    with its own provenance and visibility flag (useful for inner-monologue
+    panels; never silently merged into public canon).
+- Sort messages and attach message IDs; normalize text, timestamps, seat
+  identity, and round/turn/phase when available.
+- Load or fetch a read-only card metadata snapshot (name, type line, oracle
+  text, optional art reference) for all cards/commanders mentioned; cache as
+  `cards.json`. Do not depend on live simulator state.
+- Run structural checks: duplicate seqs, non-monotonic time, unknown seat IDs,
+  event kinds outside the known set. Emit warnings; fail on unparseable files.
+- Write a capability report: `has_committed_actions`, `has_life_amounts`,
+  `has_snapshots`, `has_targets`, `has_full_zone_changes`. Downstream stages
+  branch on capabilities rather than guessing.
+
+### Stage 1 — Canon ledger (`deterministic`)
+
+**Input:** `00-ingest` artifacts + visibility policy.
+
+**Outputs:** `01-canon/canon.json`, `01-canon/canon.md` (human-readable digest),
+`01-canon/validation.json`.
+
+Work:
+
+- **Entities:** seats, players, personalities, decks, commanders, card mentions
+  with catalog refs.
+- **Beats:** group related events into causal story units with stable IDs:
+  - `spell`: cast → stack object(s) → resolution/targets → resulting events
+    within the same turn/phase window.
+  - `combat`: beginning of combat → attackers declared (if present) → damage →
+    life/elimination events.
+  - `trigger`: repeated trigger batch or notable activated ability chain.
+  - `elimination`: `PlayerLosesGame` + following cleanup events.
+  - `talk`: a message thread/round cluster, linked to nearby beats by timestamp
+    and round/turn.
+  - `background`: bookkeeping folds (untap, mana, land drops) unless requested.
+  Each beat stores `seq_start`, `seq_end`, `round`, `turn`, `phase`,
+  `actor_seats`, `card_names`, `kind`, `facts[]`, `message_ids[]`,
+  `confidence`, and `visibility`.
+- **Fact extraction:** create typed facts with evidence IDs. Never synthesize a
+  numeric value that is not present or deterministically computed. For legacy
+  archives, emit `unknown` placeholders for missing amounts/state.
+- **Quotes index:** link public messages to beats; preserve exact message text
+  and ID. Keep "reported" facts attributed to the speaker seat.
+- **Significance ranking:** deterministic score from observable signals
+  (elimination, life total crossing/lethal, board wipe / multi-object damage if
+  evidence exists, commander cast, message burst, round boundaries, human pins).
+  Model can only choose among ranked beats; it cannot create one.
+- **Canon digest:** compact human/model-readable per-round beat list with fact
+  bullets and quote previews. This is the only game context LLMs receive.
+- **Validation (hard):** every beat maps to valid source IDs; all card names
+  either appear in source or are setup metadata; all facts have a class and
+  evidence; eliminations are derived consistently from `PlayerLosesGame`; no
+  private data appears when policy excludes it.
+
+The canon ledger is the single source of truth. If something is not in it, the
+story cannot claim it.
+
+### Stage 2 — Story treatment (`LLM, constrained`)
+
+**Input:** canon digest + production config (target page count, style/genre,
+format constraints, optional human `must_include` / `must_exclude` beat IDs and
+character notes).
+
+**Output:** `02-treatment/treatment.json` (+ `treatment.md`).
+
+Work:
+
+- Model proposes act/chapter structure, which beat IDs to include (usually a
+  subset for a 12–30 page manga), the order, chapter cliffhangers, thematic
+  spines, and character arcs.
+- Model output is strictly typed; beat IDs must exist in canon and match allowed
+  chronological constraints. Flashbacks/forwards are allowed only with explicit
+  `frame` links; default order is chronological.
+- Model may propose a title, cover concept, and "dramatized flavor" notes, but
+  may not introduce cards, life totals, eliminations, or outcomes.
+- Validator:
+  - all beat refs exist and are in the canon's significance/allowed set;
+  - no eliminated seat appears in a later action beat;
+  - required config beats are included, excluded beats absent;
+  - selected beat order passes causal/order checks;
+  - no new named entities or numeric claims in prose fields.
+
+### Stage 3 — Manga script (`LLM, scene-scoped`)
+
+**Input:** treatment + only the selected beats (plus neighboring context quotes)
+for each scene, character voice cards, and a panel budget per scene.
+
+**Output:** `03-script/script.json` (+ readable `script.md` / storyboard text).
+
+Typed structure per panel:
+
+```json
+{
+  "panel_id": "p04-02",
+  "scene_id": "s04-blasphemous-act",
+  "beat_refs": ["b-r4t4-blasphemous-act"],
+  "camera": "wide_low_angle",
+  "characters": [
+    { "seat": 3, "expression": "grinning", "action": "slams hand on table" }
+  ],
+  "setting": "cluttered Commander table, battlefield swarming with creatures",
+  "narration": { "text": "...", "source": "fact:f1" },
+  "dialogue": [
+    { "speaker_seat": 3, "text": "Kaalia, meet the fireplace...", "message_ref": 76, "kind": "quote" }
+  ],
+  "sfx": ["KRAKA-BOOM"],
+  "visual_notes": "...",
+  "dramatized": ["pose", "sfx"]
+}
+```
+
+Rules enforced by the validator:
+
+- Each panel has at least one canon beat ref; every beat in the treatment is
+  covered, and panels stay within their scene's beat set.
+- Any quoted table-talk line must match a `message_id` text exactly (normalized
+  whitespace), and is labeled `quote`; modified/invented dialogue is labeled
+  `dramatized_dialogue`.
+- Non-quoted dialogue or narration may not state a game fact (card cast,
+  target, life total, elimination, damage) unless it matches a cited fact's
+  value/entity/class. This is checked with structured fact assertions, not fuzzy
+  string matching.
+- Card names mentioned in visual notes/dialogue must be in the panel's beat
+  cards or setup metadata (no hallucinated cards; unknown generic props are
+  allowed only if marked non-MTG).
+- Eliminated seats cannot perform game actions after their elimination beat,
+  though they may react in dialogue if the transcript supports it.
+- Scene calls are small: each receives only the scene's beats/quotes and a
+  compact "story so far" summary (no raw event log, no full transcript).
+
+Validation failures return structured error paths to the model for a bounded
+retry; after N retries, the stage fails for human editing rather than silently
+weakening checks.
+
+### Stage 4 — Storyboard / page plan (`deterministic + optional LLM choice`)
+
+**Input:** validated script + style/layout config.
+
+**Output:** `04-storyboard/storyboard.json`, `04-storyboard/page-preview.svg`
+(text-only placeholders for cheap review).
+
+Work:
+
+- Pack panels into pages using a fixed library of page templates (1–6 panels,
+  splash templates keyed to panel `weight`/climax beats). Right-to-left reading
+  order is the default for manga; configurable for other comic styles.
+- Assign normalized frame rects, gutters, bleed, balloon anchor regions, SFX
+  placement, and reading-order indices.
+- Respect page turn/cliffhanger hints from treatment; keep text byte/character
+  budgets per balloon, and check fit before image generation.
+- LLM may choose among enumerated template IDs / camera intents if desired, but
+  all geometry comes from deterministic templates. No free-form coordinates.
+- Validator: every script panel appears exactly once; page reading order is
+  consistent; balloon/frame bounds do not overflow; visible text estimates fit.
+
+### Stage 5 — Art bible and prompt compilation (`LLM once + deterministic`)
+
+**Input:** setup personalities, commanders/decks, script/storyboard, style
+config, card metadata snapshot, optional artist references.
+
+**Outputs:** `05-art/art-bible.json`, `05-art/prompts.json`.
+
+Work:
+
+- **Character bible:** one sheet per seat/personality: visible design cues,
+  palette, silhouette, signature props, expressions, and consistent seed/ref
+  tags. This is curated once per series/game; user edits are preserved.
+- **Style bible:** line weight, screentone, panel text rules, color vs B&W,
+  lettering font stack, SFX style.
+- **Card visual references:** map observed card names to catalog art/metadata
+  references when available; otherwise a stylized description derived from card
+  type/oracle text. Mark the source. Never let the image model invent oracle
+  text or lettering.
+- **Prompt compiler (deterministic):** for each panel, assemble a structured
+  prompt from: style bible + panel visual notes + character sheet tags +
+  card/ref image references + previous/next panel continuity notes (costume,
+  damage, board state only as canon allows) + fixed parameters (seed, aspect
+  ratio, negative prompt). Prompt hash = cache key.
+- Validator: every panel prompt references valid character IDs and only card
+  names allowed by its beat; no text-to-render instructions for dialogue
+  balloons; reference assets exist.
+
+### Stage 6 — Image generation (`pluggable backend`)
+
+**Input:** `prompts.json`, optional manual panel image folder.
+
+**Output:** `06-images/panels/<panel_id>.png` + `render-manifest.json` (model,
+version, seed, prompt hash, timestamps, retries, source/reference hashes).
+
+Work:
+
+- `ImageBackend` trait: `MockBackend` (deterministic placeholder plates for
+  tests/dry runs), `ManualBackend` (consume externally generated images matched
+  by panel ID), `ApiBackend` (external image model). Backend is configured per
+  run, never hardcoded in pipeline logic.
+- Each panel request is independent and cached; regenerate only failed/changed
+  panels. Keep prompt and seed so a panel can be reproduced.
+- No text/dialogue is generated by the image model; panels reserve balloon/SFX
+  regions. This avoids garbled lettering and unwanted speech bubbles.
+
+### Stage 7 — Lettering and page composition (`deterministic`)
+
+**Input:** storyboard + panel images + art bible fonts + page config.
+
+**Output:** page images and `manga.pdf` / `manga.cbz` + `manifest.json`.
+
+Work:
+
+- Render speech balloons, narration boxes, thought bubbles (for opted-in inner
+  monologue), and SFX as vector/text layers over panel plates.
+- Enforce reading order, tail direction, font sizing, line breaking, and
+  balloon collision checks. If text does not fit, fail back to script/storyboard
+  with a concrete overflow list rather than shrinking text below minimum.
+- Compose pages in deterministic order, with cover/title page and optional
+  cast/personality page.
+- Embed provenance metadata (game ID, archive hash, beat IDs, model/backend
+  versions, opt-in flags) in output manifest.
+
+### Stage 8 — Continuity QA (`deterministic gate + optional LLM critic`)
+
+**Hard checks (fail the run, no publish):**
+
+- Schema/version validity for every artifact; stage chain hashes match.
+- Every panel maps to a treatment beat; no orphan/missing beats or panels.
+- Every card/character/seat reference exists in setup/canon/catalog.
+- Every numeric game claim (life totals, damage, counts, round/turn) matches a
+  cited canon fact or is marked reported/unknown; no unsupported numbers.
+- Elimination ordering: no actions by eliminated seats after their elimination
+  event; final winner/life totals match `game.json`/metadata.
+- Transcript quotes match message IDs exactly; invented dialogue is marked.
+- Visibility/privacy: no seat-private thoughts/hidden draws in a public
+  artifact unless the config explicitly opted in; opt-in is recorded.
+- Lettering fit/layout checks and missing panel images.
+- Optional deterministic spot checks against source archive (e.g., beat seqs
+  exist and fall in claimed round/turn).
+
+**Soft review (reports only, never mutates canon):**
+
+- Optional LLM critic receives canon digest + final script/storyboard (no raw
+  logs) and reports continuity/readability/pacing issues as structured
+  suggestions. Human decides whether to re-run earlier stages.
+
+## Artifacts and crate layout
+
+Keep the existing producer boundary: producer stages consume artifacts only;
+renderer consumes compiled plans and owns backends. No simulator runtime
+dependency.
+
+Proposed artifact schemas live in `agent-knights-artifacts` (versioned,
+serde + JSON Schema/schemars, round-trip tests):
+
+- `SourceManifest`, `NormalizedEvent`, `NormalizedMessage`
+- `CanonLedger` (`Beat`, `Fact`, `QuoteRef`, `Entity`, capabilities)
+- `StoryTreatment`
+- `MangaScript` (`Scene`, `Panel`, `DialogueLine`, `Narration`)
+- `Storyboard` (`PagePlan`, `Frame`, `BalloonPlan`)
+- `ArtBible`, `PanelPrompts`, `RenderManifest`, `QAReport`
+
+Proposed crate mapping (reuse placeholder stage crates rather than creating a
+parallel production stack):
+
+| Stage | Owning crate | Notes |
+| --- | --- | --- |
+| 0–1 ingest + canon | `agent-knights-narrative` (`canon` module) | Stage A becomes deterministic recording analysis first; optional narrative insight after canon |
+| 2–3 treatment + script | `agent-knights-story` (`manga` module) | Wire a `TextModel` trait; fixture model for tests; route selects manga vs episode output |
+| 4–5 storyboard + prompts | `agent-knights-director` (`manga` module) | Semantic panel/camera/art direction; deterministic layout templates and prompt compiler |
+| compile render plan | `agent-knights-timeline-compiler` (`manga` module) | Compile storyboard/prompts into deterministic `MangaRenderPlan` (page/frame/text/layer plan) |
+| 6 image generation | new `agent-knights-image` backend crate under `crates/renderer/backends/` | `ImageBackend` trait + mock/manual/API impls |
+| 7 lettering/compose | `agent-knights-renderer` (`comic` module) | Deterministic SVG/text compositing and PDF/CBZ packaging; no editorial logic |
+| facade + CLI | `agent-knights-producer` + `bins/agent-knights-producer` | `produce manga --archive ... --out ... --until-stage ... --approve ...`; stage selection and resumability |
+| parent workflow | `bins/agent-knights` | Optional end-to-end `produce` + `render` composition |
+
+Alternative for MVP speed: implement stages 0–5 as modules inside
+`agent-knights-producer` behind the same artifact schemas and split into stage
+crates once the workflow stabilizes. The artifact boundaries matter more than
+the crate count.
+
+## Run layout, caching, and reproducibility
+
+```
+<out>/<game_id>/manga/<run_id>/
+  00-ingest/{source-manifest.json,events.jsonl,messages.jsonl,cards.json,ingest-report.md}
+  01-canon/{canon.json,canon.md,validation.json}
+  02-treatment/{treatment.json,treatment.md,model-call.json}
+  03-script/{script.json,script.md,model-calls/*.json}
+  04-storyboard/{storyboard.json,page-preview.svg}
+  05-art/{art-bible.json,prompts.json}
+  06-images/{panels/*.png,render-manifest.json}
+  07-compose/{pages/*.png,manga.pdf,manga.cbz,manifest.json}
+  08-qa/qa-report.json
+  run.json (config, versions, input hashes, stage statuses, approvals)
+```
+
+- Each stage writes `stage.json` with input hash + config hash + output hash;
+  rerunning skips unchanged stages unless `--force-stage`.
+- Model calls store raw request/response JSON (redacting secrets) for audit;
+  prompts are assembled deterministically and versioned.
+- Human approval gates are optional flags (e.g., approve canon/treatment/script
+  before spending image calls). Default: run through storyboard + text preview,
+  stop before image generation unless `--render`.
+
+## Privacy and visibility
+
+Per `agent-knights-arch.md` and implementation-plan P10.2, private seat thoughts
+and hidden draws are not automatically exported into episode source material.
+The manga pipeline preserves that default:
+
+- `public` canon = public events + public table talk + setup/final metadata.
+- `private_commentary` = seat thoughts/hidden draws, excluded unless explicitly
+  opted in per game (`--include-private-thoughts` or equivalent policy in
+  config). When enabled, those facts are tagged `reported:private_thought` and
+  cannot be published as objective facts without a review step; they can power
+  explicitly labeled inner-monologue panels.
+- The final manifest records which channels were used.
+
+For the target game, public canon already supports the main spine (casts,
+eliminations, winner, public table talk); the private thoughts add exact
+richness (creature counts, damage estimates, named Emissary choice). The user
+can choose whether that richness is worth an explicit opt-in for this personal
+archive.
+
+## Worked canon sketch — Warlord / Broker / Sentinel / Instigator
+
+The canon ledger should produce a small number of story beats rather than 2,877
+public events. A non-exhaustive sketch of the spine:
+
+1. **Opening / personalities** — setup personalities, decks, commanders,
+   greetings (#1–#4); Ocelot Pride / Charming Prince early; table-talk boundary
+   negotiations (#7, #9, #19).
+2. **R3 Sundering Eruption** — Instigator destroys Hall of the Bandit Lord
+   before Kaalia can gain haste (events around seq 371).
+3. **R4 Kaalia lands, Blasphemous Act wipes the board** — `SpellCast`
+   Blasphemous Act (seq 649) by Instigator, response "Kaalia, meet the
+   fireplace..." (#76). The "15 creatures / cost {R}" detail is `reported`.
+4. **R5–R7 engines** — Broker's Shilgengar + Angelic Renewal + Archangel of
+   Tithes; Sentinel's Delney-driven lifegain/tokens (reaches high life);
+   Instigator's Mogis/Crawler/Underworld Dreams bleed.
+5. **R8 Vona's Hunger / Warlord's fall** — Warlord recasts Kaalia (seq 1676),
+   Vona's Hunger forces sacrifice (seq 1721), Broker's flying attack eliminates
+   Warlord (seq 1905); public argument #253/#256/#257; `reported` 9-damage /
+   life-total details.
+6. **R9 Broker reanimates and kills Instigator** — Shilgengar Blood-token
+   reanimation, Angel of the Ruins exiles Underworld Dreams/Mogis, attack
+   eliminates Instigator (seq 2730); formal notice to Sentinel (#316–#318).
+7. **R9 Sentinel's counterpunch** — Fiend Hunter/Phelia exiles, 13-creature
+   swing leaves Broker at low life (public events + reported 18 damage).
+8. **R9 Serra's Emissary, ten flyers, Broker wins** — Serra's Emissary cast
+   (seq 2960/2994 area), lethal combat, Sentinel eliminated (seq 3132), Broker
+   wins at 51 life.
+
+Each beat carries its evidence. Where legacy data omits a number or target, the
+script must either omit it, show it as an attributed quote, or mark it
+`unknown` and stage the panel without that claim.
+
+## MVP plan
+
+1. **Canon MVP (deterministic):** ingest the target archive, produce
+   `canon.json`/`canon.md` with beat grouping, fact classes, evidence, capability
+   report, and a validation suite. Acceptance: the eight spine beats above are
+   present, all evidence IDs resolve, private thoughts excluded by default,
+   and no invented numeric/life facts.
+2. **Text pipeline MVP:** constrained treatment + scene-scoped script for a
+   short (e.g. 12–16 page) manga using a fake/fixture model in tests and a real
+   model adapter at runtime. Acceptance: schema validation, quote/fact/entity
+   checks pass, and deliberately seeded bad model output is rejected with clear
+   paths.
+3. **Storyboard + preview:** deterministic layout templates and a text/SVG page
+   preview (no image spend). Acceptance: every panel placed, reading order and
+   text fit validated.
+4. **Render MVP:** `MockBackend`/`ManualBackend` + deterministic lettering and
+   PDF/CBZ compose. Acceptance: golden page composition test, manifest
+   provenance, no text baked into image prompts.
+5. **Image backend + art bible:** add real image backend behind config, one
+   curated character sheet per seat, cached per-panel regeneration. Acceptance:
+   re-running unchanged stages reuses hashes; changed panel regenerates only
+   that panel.
+6. **Future recording upgrade:** add richer recording/export artifact fields
+   (committed actions with targets/choices, life/damage amounts, snapshots) so
+   new games automatically produce exact canon without legacy `unknown`s.
+
+## Open questions for the owner
+
+1. **Manga format:** page count, right-to-left vs left-to-right, color vs
+   black-and-white/screentone, serialized chapters vs single one-shot?
+2. **Image backend:** external image API vs local model (ComfyUI/Stable
+   Diffusion) vs human/artist-supplied plates for the first pass? What budget
+   and licensing constraints apply to card art references?
+3. **Private thoughts opt-in:** should this personal archive explicitly opt in
+   to using the 258 seat thoughts (for inner monologue / exact reported details),
+   or keep the pipeline strictly public-table-talk + public events?
+4. **Approval gates:** do you want to inspect `canon.md`, `treatment.md`, and
+   `script.md` before any image generation cost? (Recommended.)
+5. **Legacy vs future scope:** prioritize making the current game great from the
+   legacy archive, or first upgrade the simulator recorder/export so future
+   games are exact by construction? (Design supports both; the legacy adapter
+   can land first for immediate fun.)
+6. **Tone/rating:** how dramatized can invented dialogue/SFX get, and should
+   cards be depicted with recognizable card art or original stylized visuals?
