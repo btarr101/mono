@@ -5,7 +5,11 @@
 //! `GOOGLE_GEMINI_API_KEY` in the environment or a `.env` file. The key travels
 //! in the `x-goog-api-key` header so reqwest error URLs never echo it.
 
-use std::{fs, path::Path, time::Duration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use agent_knights_artifacts::sniff_image_mime;
 use anyhow::{Context, Result, bail};
@@ -18,6 +22,7 @@ pub const GOOGLE_API_KEY_ENV: &str = "GOOGLE_GEMINI_API_KEY";
 /// Default image model used by the Google provider (Nano Banana 2).
 pub const DEFAULT_GOOGLE_IMAGE_MODEL: &str = "gemini-3.1-flash-image";
 const GOOGLE_API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta/models";
+const APP_ENV_RELATIVE_TO_MANIFEST: &str = "../../../.env";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(240);
 const ERROR_MESSAGE_CHARS: usize = 600;
 
@@ -116,30 +121,49 @@ impl ImageGenerator for GoogleImageClient {
 }
 
 /// Resolve the Google API key: explicit `--env-file` first, then the
-/// environment variable, then walking up from the current directory to the
-/// enclosing git root looking for `.env`.
+/// environment variable, then the Agent Knights app `.env`, then walking up
+/// from the current directory to the enclosing git root looking for `.env`.
 pub fn resolve_google_api_key(explicit_env_file: Option<&Path>) -> Result<String> {
+    let env_value = std::env::var(GOOGLE_API_KEY_ENV).ok();
+    let cwd = std::env::current_dir().context("read current directory")?;
+    resolve_google_api_key_from(explicit_env_file, env_value.as_deref(), &app_env_file(), &cwd)
+}
+
+fn resolve_google_api_key_from(
+    explicit_env_file: Option<&Path>,
+    env_value: Option<&str>,
+    app_env_file: &Path,
+    cwd: &Path,
+) -> Result<String> {
     if let Some(path) = explicit_env_file {
         return env_file_key(path)?.with_context(|| format!("{GOOGLE_API_KEY_ENV} not found in {}", path.display()));
     }
 
-    if let Ok(value) = std::env::var(GOOGLE_API_KEY_ENV) {
+    if let Some(value) = env_value {
         let trimmed = value.trim();
         if !trimmed.is_empty() {
             return Ok(trimmed.to_owned());
         }
     }
 
-    let cwd = std::env::current_dir().context("read current directory")?;
-    if let Some(key) = find_key_in_ancestor_env_files(&cwd)? {
+    // The app-local `.env` wins over anything higher in the tree (e.g. a stale
+    // repo-root `.env`) even when the CLI is invoked from the repo root.
+    if app_env_file.is_file()
+        && let Some(key) = env_file_key(app_env_file)?
+    {
+        return Ok(key);
+    }
+
+    if let Some(key) = find_key_in_ancestor_env_files(cwd)? {
         return Ok(key);
     }
 
     bail!(
-        "{GOOGLE_API_KEY_ENV} is not set. Export it, add it to a .env file in the repo root (searched upward from {} to the git root), or pass --env-file.",
-        cwd.display()
+        "{GOOGLE_API_KEY_ENV} is not set. Export it, add it to the Agent Knights app .env, a .env in cwd ancestors up to the git root, or pass --env-file."
     )
 }
+
+fn app_env_file() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join(APP_ENV_RELATIVE_TO_MANIFEST) }
 
 fn find_key_in_ancestor_env_files(start: &Path) -> Result<Option<String>> {
     for dir in start.ancestors() {
@@ -398,6 +422,34 @@ mod tests {
         fs::write(&path, "GOOGLE_GEMINI_API_KEY=file-key\n").unwrap();
         assert_eq!(env_file_key(&path).unwrap().as_deref(), Some("file-key"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn key_resolution_prefers_explicit_then_env_then_app_then_ancestors() {
+        let root = std::env::temp_dir().join(format!("agent-knights-key-order-{}", std::process::id()));
+        let app = root.join("app");
+        let cwd = root.join("repo/src");
+        fs::create_dir_all(&app).unwrap();
+        fs::create_dir_all(root.join("repo/.git")).unwrap();
+        fs::create_dir_all(&cwd).unwrap();
+        let app_env = app.join(".env");
+        let explicit = root.join("explicit.env");
+        fs::write(&app_env, "GOOGLE_GEMINI_API_KEY=app-key\n").unwrap();
+        fs::write(&explicit, "GOOGLE_GEMINI_API_KEY=explicit-key\n").unwrap();
+        fs::write(cwd.join(".env"), "GOOGLE_GEMINI_API_KEY=cwd-key\n").unwrap();
+
+        assert_eq!(
+            resolve_google_api_key_from(Some(&explicit), Some("env-key"), &app_env, &cwd).unwrap(),
+            "explicit-key"
+        );
+        assert_eq!(
+            resolve_google_api_key_from(None, Some("env-key"), &app_env, &cwd).unwrap(),
+            "env-key"
+        );
+        assert_eq!(resolve_google_api_key_from(None, None, &app_env, &cwd).unwrap(), "app-key");
+        fs::remove_file(&app_env).unwrap();
+        assert_eq!(resolve_google_api_key_from(None, None, &app_env, &cwd).unwrap(), "cwd-key");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

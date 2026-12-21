@@ -22,7 +22,8 @@ target game rather than final crate boundaries:
   with **Google Gemini** (`gemini-3.1-flash-image`, Nano Banana 2) through the
   REST endpoint directly (`backends::google_image`). The provider needs
   `GOOGLE_GEMINI_API_KEY` from the environment or a `.env` file (explicit
-  `--env-file` wins, then env, then repo-root `.env`). The deterministic
+  `--env-file` wins, then env, then the app `.env` at
+  `public/apps/agent-knights/.env`, then cwd ancestors up to the git root). The deterministic
   illustrated vector SVG preview remains available with `--image-provider mock`
   for zero-cost dry runs/offline tests.
 - Card art references resolve against the Scryfall oracle catalog and online

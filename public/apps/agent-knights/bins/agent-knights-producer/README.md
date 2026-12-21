@@ -12,7 +12,7 @@ cargo run -p agent-knights-producer-cli -- manga \
   --out /tmp/ak-manga-poc
 ```
 
-Image generation is on by default using the Google provider. Provide `GOOGLE_GEMINI_API_KEY` in the environment, in a `.env` file at the repo root (searched upward from cwd to the git root), or via `--env-file`. Set `--image-provider mock` for the deterministic vector preview with no API calls.
+Image generation is on by default using the Google provider. Provide `GOOGLE_GEMINI_API_KEY` in the environment, in `public/apps/agent-knights/.env` (preferred over higher `.env` files), in an ancestor `.env` up to the git root, or via `--env-file`. Set `--image-provider mock` for the deterministic vector preview with no API calls.
 
 ### `manga` flags
 
