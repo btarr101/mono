@@ -34,7 +34,7 @@ Flags override environment variables (`.env` is also loaded when present):
 | `--token-issuer`       | `AGENT_KNIGHTS_TOKEN_ISSUER`       | `agent-knights`                                                                                               |
 | `--token-ttl-seconds`  | `AGENT_KNIGHTS_TOKEN_TTL_SECONDS`  | `86400`                                                                                                       |
 | `--store-path`         | `AGENT_KNIGHTS_STORE_PATH`         | unset → in-memory store (SQLite when set; ignored when `--database-url` is set)                               |
-| `--database-url`       | `AGENT_KNIGHTS_DATABASE_URL`       | unset → no Postgres (takes precedence over `--store-path`)                                                    |
+| `--database-url`       | `DATABASE_URL`                     | unset → no Postgres (takes precedence over `--store-path`)                                                    |
 | `--cards-path`         | `AGENT_KNIGHTS_CARDS_PATH`         | `data/cards.json`                                                                                             |
 | `--default-max-turns`  | `AGENT_KNIGHTS_DEFAULT_MAX_TURNS`  | `200`                                                                                                         |
 | `--message-timeout-ms` | `AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS` | `60000`                                                                                                       |
