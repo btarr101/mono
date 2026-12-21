@@ -5,6 +5,7 @@ import json
 import os
 import queue
 import subprocess
+import tempfile
 import threading
 from pathlib import Path
 
@@ -30,24 +31,37 @@ class Simulator:
         self.ids = itertools.count(1)
         self.waiting = {}
         self.lock = threading.Lock()
+        exe, cards, log_path = Path(exe).resolve(), Path(cards).resolve(), Path(log_path).resolve()
         self.log = open(log_path, 'wb')
+        # Run outside the repo so the simulator's dotenv search cannot load an app .env, and drop any
+        # inherited store settings: games must stay in memory for the lifetime of this process.
+        self.workdir = tempfile.TemporaryDirectory(prefix='knights-pod-sim-')
         env = dict(os.environ, AGENT_KNIGHTS_RESULT_FORMAT='json', AGENT_KNIGHTS_CARDS_PATH=str(cards))
-        # No store path: games live in memory for the lifetime of this process.
-        env.pop('AGENT_KNIGHTS_STORE_PATH', None)
+        for key in ('AGENT_KNIGHTS_STORE_PATH', 'AGENT_KNIGHTS_DATABASE_URL'):
+            env.pop(key, None)
         self.proc = subprocess.Popen(
             [str(exe), 'server', '--result-format', 'json', '--cards-path', str(cards)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=self.log,
             env=env,
+            cwd=self.workdir.name,
             creationflags=FLAGS,
         )
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
-        info = self._request(
-            'initialize',
-            {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'knights-pod', 'version': '0.1'}},
-        )
+        try:
+            info = self._request(
+                'initialize',
+                {
+                    'protocolVersion': '2025-06-18',
+                    'capabilities': {},
+                    'clientInfo': {'name': 'knights-pod', 'version': '0.1'},
+                },
+            )
+        except Exception:
+            self.close()
+            raise
         self.server_info = info.get('serverInfo', {})
         self._send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
 
@@ -112,6 +126,7 @@ class Simulator:
             self.proc.kill()
             self.proc.wait()
         self.log.close()
+        self.workdir.cleanup()
 
     def __enter__(self):
         return self

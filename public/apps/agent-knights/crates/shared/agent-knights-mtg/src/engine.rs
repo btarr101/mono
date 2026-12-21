@@ -238,6 +238,15 @@ impl IronsmithEngine {
     pub fn new(catalog: Arc<CardCatalog>) -> Self { Self { catalog } }
 
     fn spawn_with_replay(&self, setup: EngineSetup, replay: Option<Vec<ReplayAction>>) -> MtgResult<EngineSession> {
+        if !setup.lazy_priority_seats.is_empty()
+            && replay
+                .as_ref()
+                .is_some_and(|actions| actions.iter().any(|action| !action.simulator_revision.uses_auto_passes()))
+        {
+            return Err(MtgError::InvalidSetup(
+                "lazy priority seats require replay actions on a simulator revision with auto passes".to_owned(),
+            ));
+        }
         let (tx, rx) = mpsc::unbounded_channel();
         let stop = Arc::new(AtomicBool::new(false));
         let catalog = self.catalog.clone();
@@ -937,21 +946,30 @@ impl PriorityPassMemory {
     ///   pass, so that happens here instead.
     /// The active player's empty-stack windows always go to the bridge, because a pass there is
     /// remembered and can collapse that player's next identical prompt.
-    #[cfg(feature = "ironsmith-menu-skip")]
-    fn skip_lazy_priority(&mut self, game: &GameState, seat: SeatId) -> bool {
+    #[cfg(any(feature = "ironsmith-menu-skip", test))]
+    fn skip_lazy_priority_for(&mut self, top_controller: Option<SeatId>, active_player: SeatId, seat: SeatId) -> bool {
         // A seat with a `pass_until` in force is the bridge's to answer, including expiring it.
         if self.auto_passes.contains_key(&seat) {
             return false;
         }
-        match game.stack.last() {
-            Some(top) if SeatId::from_index(top.controller.index()) == seat => {
-                // Lazy seats only exist on revisions with auto passes, which is when the bridge forgets this.
+        match top_controller {
+            Some(controller) if controller == seat => {
+                // Lazy seats are validated to run on auto-pass revisions, where the bridge forgets this.
                 self.last_passes.remove(&seat);
                 true
             }
             Some(_) => false,
-            None => SeatId::from_index(game.turn.active_player.index()) != seat,
+            None => active_player != seat,
         }
+    }
+
+    #[cfg(feature = "ironsmith-menu-skip")]
+    fn skip_lazy_priority(&mut self, game: &GameState, seat: SeatId) -> bool {
+        self.skip_lazy_priority_for(
+            game.stack.last().map(|top| SeatId::from_index(top.controller.index())),
+            SeatId::from_index(game.turn.active_player.index()),
+            seat,
+        )
     }
 }
 
@@ -1580,10 +1598,7 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
         let active_policy = self.active_priority_prompt_policy();
         let skip_empty_stack =
             revision != SimulatorRevision::LegacyV1 && active_policy == PriorityPromptPolicy::SkipEmptyStackPasses;
-        let auto_passes_enabled = match revision {
-            SimulatorRevision::LegacyV1 | SimulatorRevision::SkipPolicyV1 => false,
-            SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 | SimulatorRevision::QaFixesV1 => true,
-        };
+        let auto_passes_enabled = revision.uses_auto_passes();
         let seat = SeatId::from_index(ctx.player.index());
         if auto_passes_enabled {
             let mut memory = self.pass_memory.borrow_mut();
@@ -1646,7 +1661,10 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
             Some(EngineReply::PassUntil(until)) => {
                 if auto_passes_enabled {
                     passed_until = true;
-                    self.pass_memory.borrow_mut().auto_passes.insert(seat, AutoPassState::capture(until, game));
+                    self.pass_memory
+                        .borrow_mut()
+                        .auto_passes
+                        .insert(seat, AutoPassState::capture(until, game));
                 }
                 LegalAction::PassPriority
             }
@@ -2064,5 +2082,39 @@ mod tests {
             !bridge.decide_boolean(&game, &other),
             "a different source must not reuse the cached answer"
         );
+    }
+
+    #[test]
+    fn lazy_priority_skip_truth_table_matches_knights_pod_client() {
+        let seat = SeatId::from_index(0);
+        let other = SeatId::from_index(1);
+        let mut memory = PriorityPassMemory::default();
+
+        memory.last_passes.insert(
+            seat,
+            PriorityPassSignature::AutoResolveV1 {
+                active_player: seat,
+                turn_number: 1,
+                stack_empty: true,
+                actions: Vec::new(),
+            },
+        );
+        assert!(memory.skip_lazy_priority_for(Some(seat), other, seat));
+        assert!(!memory.last_passes.contains_key(&seat));
+        assert!(!memory.skip_lazy_priority_for(Some(other), other, seat));
+        assert!(memory.skip_lazy_priority_for(None, other, seat));
+        assert!(!memory.skip_lazy_priority_for(None, seat, seat));
+
+        memory.auto_passes.insert(
+            seat,
+            AutoPassState {
+                until: PassUntil::TurnEnd,
+                turn_number: 1,
+                phase: Phase::FirstMain,
+                stack: Vec::new(),
+            },
+        );
+        assert!(!memory.skip_lazy_priority_for(Some(seat), other, seat));
+        assert!(!memory.skip_lazy_priority_for(None, other, seat));
     }
 }

@@ -975,3 +975,22 @@ async fn ironsmith_skip_empty_stack_policy_replays_cleanly() {
     assert_eq!(progress.len(), skip_recorded.len());
     assert_eq!(progress.last(), Some(&(skip_recorded.len(), skip_recorded.len())));
 }
+
+#[test]
+fn spawn_replay_rejects_lazy_priority_seats_on_legacy_actions() {
+    let driver = IronsmithEngine::new(Arc::new(CardCatalog::new(fixture_path())));
+    let setup = EngineSetup {
+        seats: Vec::new(),
+        seed: 7,
+        max_turns: 1,
+        priority_prompt_policy: PriorityPromptPolicy::Legacy,
+        lazy_priority_seats: vec![SeatId::from_index(0)],
+    };
+    let replay = vec![ReplayAction {
+        seat: SeatId::from_index(0),
+        payload: GameActionPayload::Boolean(true),
+        simulator_revision: SimulatorRevision::LegacyV1,
+        priority_prompt_policy: PriorityPromptPolicy::Legacy,
+    }];
+    assert!(matches!(driver.spawn_replay(setup, replay), Err(MtgError::InvalidSetup(_))));
+}

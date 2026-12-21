@@ -34,6 +34,7 @@ Python 3.11+, standard library only. It talks to the simulator over MCP stdio, t
 | `report.py`   | Summarizes a campaign folder                                                                |
 | `replay.py`   | Replays a finished game on any simulator build, without the model, and times the engine     |
 | `setup.py`    | Downloads pinned llama.cpp and model files into `work/llm`                                  |
+| `test_knights_pod.py` | Unit tests for the pure helpers (`python knights-pod/test_knights_pod.py`)           |
 | `decks/`      | Tested decks (`Zur.dck`, `Zur-Control.dck`)                                                 |
 
 `work/` (model, llama.cpp, the Moxfield pool) and `runs/` are git-ignored.
@@ -86,6 +87,8 @@ Each game folder holds the following:
 Treat the run folder as private: it holds every seat's hidden information.
 
 `replay.py` replays a finished game on any simulator build without the model, reports the slow steps and checks that the replayed history matches the original apart from phase labels.
+
+Run the unit tests from `public/apps/agent-knights` with `python knights-pod/test_knights_pod.py`.
 
 ## Card coverage
 

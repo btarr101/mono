@@ -313,13 +313,7 @@ pub async fn prepare_engine_setup_with_progress(
         });
     }
 
-    let mut lazy_priority_seats = Vec::new();
-    for &index in setup.lazy_priority_seats.iter().flatten() {
-        if index >= seats.len() {
-            return Err(MtgError::InvalidSetup(format!("lazy priority seat {index} is out of range for {} seats", seats.len())));
-        }
-        lazy_priority_seats.push(SeatId::from_index(index));
-    }
+    let lazy_priority_seats = resolve_lazy_priority_seats(setup, seats.len())?;
 
     Ok(EngineSetup {
         seats,
@@ -328,6 +322,33 @@ pub async fn prepare_engine_setup_with_progress(
         priority_prompt_policy: setup.resolved_priority_prompt_policy(),
         lazy_priority_seats,
     })
+}
+
+fn resolve_lazy_priority_seats(setup: &GameSetup, seat_count: usize) -> MtgResult<Vec<SeatId>> {
+    let Some(indices) = setup.lazy_priority_seats.as_ref().filter(|indices| !indices.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let setup_revision_ok = setup.resolved_simulator_revision().uses_auto_passes();
+    let segments_ok = !setup
+        .simulator_revision_segments
+        .iter()
+        .flatten()
+        .any(|segment| !segment.simulator_revision.uses_auto_passes());
+    if !setup_revision_ok || !segments_ok {
+        return Err(MtgError::InvalidSetup(
+            "lazy priority seats require a simulator revision with auto passes".to_owned(),
+        ));
+    }
+    let mut lazy_priority_seats = Vec::with_capacity(indices.len());
+    for &index in indices {
+        if index >= seat_count {
+            return Err(MtgError::InvalidSetup(format!(
+                "lazy priority seat {index} is out of range for {seat_count} seats"
+            )));
+        }
+        lazy_priority_seats.push(SeatId::from_index(index));
+    }
+    Ok(lazy_priority_seats)
 }
 
 fn is_basic_land(definition: &CardDefinition) -> bool {
@@ -406,7 +427,59 @@ fn normalize_card_name(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use agent_knights_core::{SimulatorRevision, SimulatorRevisionSegment};
+
     use super::*;
+
+    fn lazy_setup(revision: Option<SimulatorRevision>, seats: Option<Vec<usize>>) -> GameSetup {
+        GameSetup {
+            decks: Vec::new(),
+            deck_names: None,
+            player_names: None,
+            base_seed: None,
+            max_turns: None,
+            message_timeout: None,
+            action_timeout: None,
+            greetings: None,
+            silent_seats: None,
+            table_talk: None,
+            priority_prompt_policy: None,
+            simulator_revision: revision,
+            simulator_revision_segments: None,
+            lazy_priority_seats: seats,
+        }
+    }
+
+    #[test]
+    fn lazy_priority_seats_need_auto_passes_and_valid_seats() {
+        let current = lazy_setup(Some(SimulatorRevision::QaFixesV1), Some(vec![1, 3]));
+        assert_eq!(
+            resolve_lazy_priority_seats(&current, 4).unwrap(),
+            vec![SeatId::from_index(1), SeatId::from_index(3)]
+        );
+        assert!(matches!(
+            resolve_lazy_priority_seats(&lazy_setup(Some(SimulatorRevision::QaFixesV1), Some(vec![4])), 4),
+            Err(MtgError::InvalidSetup(_))
+        ));
+        for revision in [SimulatorRevision::LegacyV1, SimulatorRevision::SkipPolicyV1] {
+            assert!(matches!(
+                resolve_lazy_priority_seats(&lazy_setup(Some(revision), Some(vec![0])), 4),
+                Err(MtgError::InvalidSetup(_))
+            ));
+        }
+
+        let mut segmented = lazy_setup(Some(SimulatorRevision::QaFixesV1), Some(vec![0]));
+        segmented.simulator_revision_segments = Some(vec![SimulatorRevisionSegment {
+            from_action_index: 0,
+            simulator_revision: SimulatorRevision::LegacyV1,
+            priority_prompt_policy: None,
+        }]);
+        assert!(matches!(
+            resolve_lazy_priority_seats(&segmented, 4),
+            Err(MtgError::InvalidSetup(_))
+        ));
+        assert!(resolve_lazy_priority_seats(&lazy_setup(None, None), 4).unwrap().is_empty());
+    }
 
     #[test]
     fn parses_sections_and_quantities() {

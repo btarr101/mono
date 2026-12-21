@@ -123,6 +123,15 @@ impl SimulatorRevision {
             | SimulatorRevision::BoundedMenuV1 => false,
         }
     }
+
+    /// Revisions whose bridge keeps per-seat `pass_until` auto-pass memory and
+    /// clears empty-stack pass signatures on a non-empty stack.
+    pub const fn uses_auto_passes(self) -> bool {
+        match self {
+            SimulatorRevision::LegacyV1 | SimulatorRevision::SkipPolicyV1 => false,
+            SimulatorRevision::AutoResolveV1 | SimulatorRevision::BoundedMenuV1 | SimulatorRevision::QaFixesV1 => true,
+        }
+    }
 }
 
 impl std::fmt::Display for SimulatorRevision {
@@ -298,6 +307,11 @@ mod tests {
         assert!(SimulatorRevision::QaFixesV1.uses_qa_fixes());
         assert!(!SimulatorRevision::BoundedMenuV1.uses_qa_fixes());
         assert!(!SimulatorRevision::AutoResolveV1.uses_bounded_menu());
+        assert!(!SimulatorRevision::LegacyV1.uses_auto_passes());
+        assert!(!SimulatorRevision::SkipPolicyV1.uses_auto_passes());
+        assert!(SimulatorRevision::AutoResolveV1.uses_auto_passes());
+        assert!(SimulatorRevision::BoundedMenuV1.uses_auto_passes());
+        assert!(SimulatorRevision::QaFixesV1.uses_auto_passes());
 
         let setup = legacy_setup(Some(PriorityPromptPolicy::SkipEmptyStackPasses));
         assert_eq!(setup.resolved_simulator_revision(), SimulatorRevision::AutoResolveV1);

@@ -41,7 +41,15 @@ def unsupported(error, names):
     if 'unsupported card' not in error and 'unknown card' not in error:
         return []
     tail = error.split('unsupported card', 1)[-1]
-    return sorted((n for n in names if n in tail), key=len, reverse=True)
+    if ':' in tail:
+        tail = tail.split(':', 1)[1]
+    found = []
+    for name in sorted(names, key=len, reverse=True):
+        if name in tail:
+            found.append(name)
+            # Blank out the whole name so shorter names inside it do not match too.
+            tail = tail.replace(name, '\0')
+    return found
 
 
 def substitute(commanders, main, bad):
