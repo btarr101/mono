@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use agent_knights_core::TokenConfig;
-use agent_knights_mcp::AgentKnightsMcpServer;
+use agent_knights_mcp::{AgentKnightsMcpServer, ResultFormat, set_result_format};
 use agent_knights_mtg::sync_oracle_cards;
 use agent_knights_simulator::{
     DEFAULT_ACTION_TIMEOUT_SECONDS, DEFAULT_DECK_IMPORTER_USER_AGENT, DEFAULT_MAX_TURNS, DEFAULT_MESSAGE_TIMEOUT_SECONDS,
@@ -24,6 +24,13 @@ enum RunMode {
     /// MCP over stdio + web adapter over HTTP, sharing one in-process GameService/ThoughtService.
     All,
     SyncCards,
+}
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+enum ResultFormatArg {
+    #[default]
+    Toon,
+    Json,
 }
 
 #[derive(Debug, Parser)]
@@ -71,6 +78,9 @@ struct Args {
     /// Shared bearer token required by admin MCP tools (create_game, get_create_status, resume_game, get_resume_status).
     #[arg(long, env = "AGENT_KNIGHTS_MCP_API_KEY")]
     mcp_api_key: Option<String>,
+    /// Tool result encoding: `toon` for LLM agents, `json` for scripted clients.
+    #[arg(long, env = "AGENT_KNIGHTS_RESULT_FORMAT", value_enum, default_value_t = ResultFormatArg::default())]
+    result_format: ResultFormatArg,
 }
 
 fn require_mcp_api_key(args: &Args) -> Result<&str> {
@@ -132,6 +142,10 @@ async fn main() -> Result<()> {
     let args = Args::parse();
     match args.mode {
         RunMode::Server => {
+            set_result_format(match args.result_format {
+                ResultFormatArg::Toon => ResultFormat::Toon,
+                ResultFormatArg::Json => ResultFormat::Json,
+            });
             let config = simulator_config(&args)?;
             let simulator = Simulator::from_config(config).await.context("start simulator")?;
             let server = AgentKnightsMcpServer::new(simulator.game_service().clone(), simulator.thought_service().clone());

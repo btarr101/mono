@@ -80,6 +80,7 @@ async fn ironsmith_engine_emits_and_accepts_decisions() {
         seed: 7,
         max_turns: 1,
         priority_prompt_policy: PriorityPromptPolicy::Legacy,
+        lazy_priority_seats: Vec::new(),
     };
     let driver = IronsmithEngine::new(catalog);
     let mut session = driver.spawn(setup).unwrap();
@@ -135,6 +136,7 @@ async fn ironsmith_engine_autopays_mana_and_skips_pass_only_priority() {
         seed: 7,
         max_turns: 2,
         priority_prompt_policy: PriorityPromptPolicy::Legacy,
+        lazy_priority_seats: Vec::new(),
     };
     let driver = IronsmithEngine::new(catalog);
     let mut session = driver.spawn(setup).unwrap();
@@ -220,6 +222,7 @@ async fn ironsmith_engine_emits_events_mid_turn_and_across_turns() {
         seed: 7,
         max_turns: 2,
         priority_prompt_policy: PriorityPromptPolicy::Legacy,
+        lazy_priority_seats: Vec::new(),
     };
     let driver = IronsmithEngine::new(catalog);
     let mut session = driver.spawn(setup).unwrap();
@@ -312,6 +315,7 @@ async fn fake_engine_driver_records_submitted_replies() {
         seed: 0,
         max_turns: 1,
         priority_prompt_policy: PriorityPromptPolicy::Legacy,
+        lazy_priority_seats: Vec::new(),
     };
     let mut session = driver.spawn(setup).unwrap();
 
@@ -402,6 +406,7 @@ async fn fake_engine_replay_suppresses_prefix_events_and_stops_at_pending_decisi
         seed: 0,
         max_turns: 1,
         priority_prompt_policy: PriorityPromptPolicy::Legacy,
+        lazy_priority_seats: Vec::new(),
     };
     let replay = vec![ReplayAction {
         seat: SeatId::from_index(0),
@@ -458,6 +463,7 @@ async fn fake_engine_empty_replay_suppresses_persisted_events() {
         seed: 0,
         max_turns: 1,
         priority_prompt_policy: PriorityPromptPolicy::Legacy,
+        lazy_priority_seats: Vec::new(),
     };
     let mut session = driver.spawn_replay(setup, Vec::new()).unwrap();
     match session.next_event().await {
@@ -475,6 +481,7 @@ async fn fake_engine_replay_reports_divergence_and_unused_actions() {
         seed: 0,
         max_turns: 1,
         priority_prompt_policy: PriorityPromptPolicy::Legacy,
+        lazy_priority_seats: Vec::new(),
     };
     let steps = || {
         vec![
@@ -600,6 +607,7 @@ async fn ironsmith_rejects_invalid_attacker_declaration_and_accepts_correction()
         seed: 7,
         max_turns: 5,
         priority_prompt_policy: PriorityPromptPolicy::Legacy,
+        lazy_priority_seats: Vec::new(),
     };
     let driver = IronsmithEngine::new(catalog);
     let mut session = driver.spawn(setup).unwrap();
@@ -717,6 +725,7 @@ fn plains_engine_setup(catalog: &CardCatalog) -> EngineSetup {
         seed: 7,
         max_turns: 1,
         priority_prompt_policy: PriorityPromptPolicy::Legacy,
+        lazy_priority_seats: Vec::new(),
     }
 }
 

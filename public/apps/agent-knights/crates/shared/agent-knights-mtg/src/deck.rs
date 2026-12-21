@@ -72,6 +72,8 @@ pub struct EngineSetup {
     pub seed: u64,
     pub max_turns: u32,
     pub priority_prompt_policy: PriorityPromptPolicy,
+    /// See `GameSetup::lazy_priority_seats`.
+    pub lazy_priority_seats: Vec<SeatId>,
 }
 
 pub fn parse_deck_text(text: &str) -> MtgResult<ParsedDeck> {
@@ -311,11 +313,20 @@ pub async fn prepare_engine_setup_with_progress(
         });
     }
 
+    let mut lazy_priority_seats = Vec::new();
+    for &index in setup.lazy_priority_seats.iter().flatten() {
+        if index >= seats.len() {
+            return Err(MtgError::InvalidSetup(format!("lazy priority seat {index} is out of range for {} seats", seats.len())));
+        }
+        lazy_priority_seats.push(SeatId::from_index(index));
+    }
+
     Ok(EngineSetup {
         seats,
         seed: setup.base_seed.unwrap_or(0),
         max_turns: setup.max_turns.unwrap_or(DEFAULT_MAX_TURNS).max(1),
         priority_prompt_policy: setup.resolved_priority_prompt_policy(),
+        lazy_priority_seats,
     })
 }
 

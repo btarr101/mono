@@ -42,8 +42,25 @@ pub struct SeatAgentPromptArgs {
     deck_name: Option<String>,
 }
 
+/// Wire encoding for tool results. TOON is the default (fewer tokens for LLM agents);
+/// JSON suits programmatic clients such as scripted pilots.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResultFormat {
+    #[default]
+    Toon,
+    Json,
+}
+
+static RESULT_FORMAT: std::sync::OnceLock<ResultFormat> = std::sync::OnceLock::new();
+
+/// Sets the process-wide tool result encoding. Call once before serving; later calls are ignored.
+pub fn set_result_format(format: ResultFormat) { let _ = RESULT_FORMAT.set(format); }
+
 fn to_toon<T: Serialize>(value: &T) -> Result<String, String> {
-    toon_format::encode_default(value).map_err(|error| format!("encode TOON response: {error}"))
+    match RESULT_FORMAT.get().copied().unwrap_or_default() {
+        ResultFormat::Toon => toon_format::encode_default(value).map_err(|error| format!("encode TOON response: {error}")),
+        ResultFormat::Json => serde_json::to_string(value).map_err(|error| format!("encode JSON response: {error}")),
+    }
 }
 
 fn parse_game_id(raw: &str) -> Result<GameId, String> {
@@ -279,6 +296,7 @@ impl AgentKnightsMcpServer {
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
+            lazy_priority_seats: request.lazy_priority_seats,
         };
         let status = self.games.start_create_game(setup).await.map_err(|error| error.to_string())?;
         to_toon(&CreateStatusResponse::from(&status))

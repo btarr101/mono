@@ -165,6 +165,13 @@ pub struct GameSetup {
     /// Each segment applies from `from_action_index` (0-based committed action
     /// index) until the next segment.
     pub simulator_revision_segments: Option<Vec<SimulatorRevisionSegment>>,
+    /// Seats whose client passes priority unless it is that seat's own main phase with an empty
+    /// stack or another player controls the top of the stack. In windows where that pass cannot
+    /// change how later prompts are shown (another player's turn with an empty stack, or the
+    /// seat's own object on top of the stack), the engine passes for the seat without building
+    /// its action menu, which is the costly part of a window. That needs a build with the
+    /// `ironsmith-menu-skip` feature; other builds ignore this field and ask as usual.
+    pub lazy_priority_seats: Option<Vec<usize>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -250,6 +257,7 @@ mod tests {
             priority_prompt_policy: policy,
             simulator_revision: None,
             simulator_revision_segments: None,
+            lazy_priority_seats: None,
         }
     }
 

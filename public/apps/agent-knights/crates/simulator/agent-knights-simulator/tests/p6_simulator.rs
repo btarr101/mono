@@ -74,6 +74,7 @@ fn setup(decks: Vec<String>) -> GameSetup {
         priority_prompt_policy: None,
         simulator_revision: None,
         simulator_revision_segments: None,
+        lazy_priority_seats: None,
     }
 }
 

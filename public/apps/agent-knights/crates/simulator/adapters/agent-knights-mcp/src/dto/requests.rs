@@ -27,6 +27,12 @@ pub struct CreateGameRequest {
     pub silent_seats: Option<Vec<usize>>,
     /// When the server opens message priority windows on its own. Defaults to `round_boundary`.
     pub table_talk: Option<TableTalkModeRequest>,
+    /// Optional seat indices whose client passes priority except in its own main phase with an empty
+    /// stack, or when another player controls the top of the stack. In most other windows the
+    /// engine passes for these seats without computing their menus. The game is the same as long
+    /// as the client really does pass in those windows. Only builds with the `ironsmith-menu-skip`
+    /// feature skip menus; other builds accept this field and ask as usual.
+    pub lazy_priority_seats: Option<Vec<usize>>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]

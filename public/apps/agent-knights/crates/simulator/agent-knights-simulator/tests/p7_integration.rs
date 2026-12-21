@@ -232,6 +232,7 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
+            lazy_priority_seats: None,
         })
         .await
         .unwrap();
@@ -441,6 +442,7 @@ async fn message_timeout_auto_passes_through_facade() {
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
+            lazy_priority_seats: None,
         })
         .await
         .unwrap();

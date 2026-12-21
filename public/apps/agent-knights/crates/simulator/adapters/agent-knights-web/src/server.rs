@@ -496,6 +496,7 @@ async fn create_game(
         priority_prompt_policy: None,
         simulator_revision: None,
         simulator_revision_segments: None,
+        lazy_priority_seats: None,
     };
     let status = state.games.start_create_game(setup).await?;
     Ok(Json(CreateStatusResponse::from(&status)))

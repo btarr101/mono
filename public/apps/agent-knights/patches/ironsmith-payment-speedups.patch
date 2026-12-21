@@ -1,0 +1,760 @@
+--- a/crates/ironsmith-engine/src/game_state.rs
++++ b/crates/ironsmith-engine/src/game_state.rs
+@@ -1882,6 +1882,14 @@
+     /// state. While false, no retained derived result depends on which
+     /// permanents are tapped, so a tap or untap only invalidates the object.
+     derived_state_read_tapped: Cell<bool>,
++    /// The permanents whose tapped state those reads observed. A tap of any
++    /// other permanent cannot change a retained result.
++    derived_tapped_read_ids: RefCell<HashSet<ObjectId>>,
++    /// `derived_tapped_read_ids` recorded before the global invalidations
++    /// since the last clean state (pairs with `derived_tap_reads_before_dirty`).
++    derived_tapped_read_ids_before_dirty: RefCell<HashSet<ObjectId>>,
++    /// The source whose mana activation the current hold covers.
++    continuous_state_hold_source: Cell<Option<ObjectId>>,
+     /// Mana-pool reads made by the same cached derivations. A mana-only
+     /// mutation cannot affect them when this is false. Do not use this for
+     /// a whole activation, which can also change tapping and event history.
+@@ -1971,6 +1979,11 @@
+             // A clone taken inside a derivation is not itself inside one.
+             derived_tap_read_depth: Cell::new(0),
+             derived_state_read_tapped: Cell::new(self.derived_state_read_tapped.get()),
++            derived_tapped_read_ids: RefCell::new(self.derived_tapped_read_ids.borrow().clone()),
++            derived_tapped_read_ids_before_dirty: RefCell::new(
++                self.derived_tapped_read_ids_before_dirty.borrow().clone(),
++            ),
++            continuous_state_hold_source: Cell::new(None),
+             derived_state_read_mana: Cell::new(self.derived_state_read_mana.get()),
+             mana_sensitivity_prewarmed: Cell::new(self.mana_sensitivity_prewarmed.get()),
+             derived_tap_reads_before_dirty: Cell::new(self.derived_tap_reads_before_dirty.get()),
+@@ -2040,6 +2053,9 @@
+             cant_update_deferral: Cell::new(None),
+             derived_tap_read_depth: Cell::new(0),
+             derived_state_read_tapped: Cell::new(false),
++            derived_tapped_read_ids: RefCell::new(HashSet::new()),
++            derived_tapped_read_ids_before_dirty: RefCell::new(HashSet::new()),
++            continuous_state_hold_source: Cell::new(None),
+             derived_state_read_mana: Cell::new(false),
+             mana_sensitivity_prewarmed: Cell::new(None),
+             derived_tap_reads_before_dirty: Cell::new(false),
+@@ -8139,12 +8155,26 @@
+         crate::incremental::exit_derived_reads();
+     }
+ 
+-    pub(crate) fn note_tapped_state_read(&self) {
++    pub(crate) fn note_tapped_state_read(&self, id: ObjectId) {
+         if self.runtime_cache.derived_tap_read_depth.get() > 0 {
+             self.runtime_cache.derived_state_read_tapped.set(true);
++            self.runtime_cache.derived_tapped_read_ids.borrow_mut().insert(id);
+         }
+     }
+ 
++    /// Whether a retained derivation read the tapped state of `id`. Every
++    /// tapped read records its object (`note_tapped_state_read`), so a tap of
++    /// a permanent outside this set cannot change any retained result.
++    pub(crate) fn derived_state_read_tapped_of(&self, id: ObjectId) -> bool {
++        self.derived_state_read_tapped()
++            && self.runtime_cache.derived_tapped_read_ids.borrow().contains(&id)
++    }
++
++    fn derived_tap_reads_before_dirty_of(&self, id: ObjectId) -> bool {
++        self.runtime_cache.derived_tap_reads_before_dirty.get()
++            && self.runtime_cache.derived_tapped_read_ids_before_dirty.borrow().contains(&id)
++    }
++
+     /// Whether a derivation retained since the last global invalidation read
+     /// tapped state, so a tap or untap must invalidate it.
+     pub(crate) fn derived_state_read_tapped(&self) -> bool {
+@@ -8201,6 +8231,8 @@
+         if self.runtime_cache.derived_tap_read_depth.get() == 0 {
+             let before = &self.runtime_cache.derived_tap_reads_before_dirty;
+             before.set(before.get() | self.runtime_cache.derived_state_read_tapped.replace(false));
++            let ids = std::mem::take(&mut *self.runtime_cache.derived_tapped_read_ids.borrow_mut());
++            self.runtime_cache.derived_tapped_read_ids_before_dirty.borrow_mut().extend(ids);
+             let before = &self.runtime_cache.derived_mana_reads_before_dirty;
+             before.set(before.get() | self.runtime_cache.derived_state_read_mana.replace(false));
+             let before = &self.runtime_cache.derived_life_reads_before_dirty;
+@@ -8512,6 +8544,7 @@
+         // Static effects were just regenerated and the characteristics cache
+         // was cleared by the invalidation, so earlier reads are gone.
+         self.runtime_cache.derived_tap_reads_before_dirty.set(false);
++        self.runtime_cache.derived_tapped_read_ids_before_dirty.borrow_mut().clear();
+         self.runtime_cache.derived_mana_reads_before_dirty.set(false);
+         self.runtime_cache.derived_life_reads_before_dirty.set(false);
+         self.runtime_cache.derived_stack_reads_before_dirty.set(false);
+@@ -8935,15 +8968,16 @@
+     /// holding nothing, unless the state is clean and no retained derivation
+     /// read tapped state or a mana pool. Pair with
+     /// `release_continuous_state_hold`.
+-    pub(crate) fn hold_continuous_state_for_mana_activation(&self) -> bool {
++    pub(crate) fn hold_continuous_state_for_mana_activation(&self, source: ObjectId) -> bool {
+         if !self.continuous_state_is_clean()
+-            || self.derived_state_read_tapped()
++            || self.derived_state_read_tapped_of(source)
+             || self.runtime_cache.derived_state_read_mana.get()
+-            || self.mana_activation_may_change_derived_state()
++            || self.mana_activation_may_change_derived_state_of(source)
+         {
+             return false;
+         }
+         self.runtime_cache.continuous_state_hold.set(true);
++        self.runtime_cache.continuous_state_hold_source.set(Some(source));
+         true
+     }
+ 
+@@ -9008,6 +9042,21 @@
+         true
+     }
+ 
++    /// `mana_activation_may_change_derived_state` for an activation that taps
++    /// only `source` (a `{T}`-only cost): a retained derivation that read the
++    /// tapped state of other permanents only cannot change.
++    pub(crate) fn mana_activation_may_change_derived_state_of(&self, source: ObjectId) -> bool {
++        if !self.continuous_effects_are_tap_sensitive() {
++            return false;
++        }
++        if exact_mana_sensitivity_disabled() || !self.derive_every_object_once() {
++            return true;
++        }
++        self.derived_state_read_tapped_of(source)
++            || self.runtime_cache.derived_state_read_mana.get()
++            || self.effects_in_force_may_read_activation_records()
++    }
++
+     pub(crate) fn mana_activation_may_change_derived_state(&self) -> bool {
+         if !self.continuous_effects_are_tap_sensitive() {
+             return false;
+@@ -9032,7 +9081,11 @@
+             != self.effect_store.continuous_effects.revision()
+             || !self.cached_continuous_turn_state_matches_current()
+             // A derivation made during the hold saw the activation half done.
+-            || self.derived_state_read_tapped()
++            // Only the held source was tapped, so only a read of it can be stale.
++            || self.runtime_cache.continuous_state_hold_source.take().map_or_else(
++                || self.derived_state_read_tapped(),
++                |source| self.derived_state_read_tapped_of(source),
++            )
+             || self.runtime_cache.derived_state_read_mana.get()
+         {
+             self.mark_continuous_state_dirty();
+@@ -9049,11 +9102,26 @@
+     /// The caller must have started from a clean state and must know the
+     /// activation had no other game effect; see `mana_ability_is_undo_safe`.
+     pub(crate) fn retain_continuous_state_after_mana_activation(&self) -> bool {
++        self.retain_continuous_state_after_mana_activation_inner(None)
++    }
++
++    /// `retain_continuous_state_after_mana_activation` for an activation that
++    /// tapped only `source`.
++    pub(crate) fn retain_continuous_state_after_mana_activation_of(&self, source: ObjectId) -> bool {
++        self.retain_continuous_state_after_mana_activation_inner(Some(source))
++    }
++
++    fn retain_continuous_state_after_mana_activation_inner(&self, source: Option<ObjectId>) -> bool {
+         // Static rule evaluators can retain tapped-state dependencies without
+         // generating a continuous effect (for example, a lasting designation
+         // whose threshold has not yet been met). Do not erase that invalidation.
+-        if self.derived_state_read_tapped()
+-            || self.runtime_cache.derived_tap_reads_before_dirty.get()
++        let read_tapped = match source {
++            Some(source) => {
++                self.derived_state_read_tapped_of(source) || self.derived_tap_reads_before_dirty_of(source)
++            }
++            None => self.derived_state_read_tapped() || self.runtime_cache.derived_tap_reads_before_dirty.get(),
++        };
++        if read_tapped
+             || (self.continuous_effects_are_tap_sensitive()
+                 && (exact_mana_sensitivity_disabled()
+                     || self.runtime_cache.derived_state_read_mana.get()
+@@ -9077,6 +9145,8 @@
+         let before = self.runtime_cache.derived_tap_reads_before_dirty.replace(false);
+         let read = &self.runtime_cache.derived_state_read_tapped;
+         read.set(read.get() | before);
++        let ids = std::mem::take(&mut *self.runtime_cache.derived_tapped_read_ids_before_dirty.borrow_mut());
++        self.runtime_cache.derived_tapped_read_ids.borrow_mut().extend(ids);
+         let before = self.runtime_cache.derived_mana_reads_before_dirty.replace(false);
+         let read = &self.runtime_cache.derived_state_read_mana;
+         read.set(read.get() | before);
+--- a/crates/ironsmith-engine/src/game_state/turns_and_tracking.rs
++++ b/crates/ironsmith-engine/src/game_state/turns_and_tracking.rs
+@@ -4639,7 +4639,7 @@
+ 
+     /// Check if a permanent is tapped.
+     pub fn is_tapped(&self, id: ObjectId) -> bool {
+-        self.note_tapped_state_read();
++        self.note_tapped_state_read(id);
+         self.battlefield_flags.tapped_permanents.contains(&id)
+     }
+ 
+@@ -4749,7 +4749,7 @@
+             && self
+                 .object(id)
+                 .is_some_and(|object| object.zone == Zone::Battlefield)
+-            && !self.derived_state_read_tapped()
++            && !self.derived_state_read_tapped_of(id)
+     }
+ 
+     pub(crate) fn filter_reads_tapped_state_or_activation_history(
+--- a/crates/ironsmith-engine/src/filter/subject.rs
++++ b/crates/ironsmith-engine/src/filter/subject.rs
+@@ -126,7 +126,7 @@
+         match self {
+             Self::Live(object) => game.is_tapped(object.id),
+             Self::Snapshot(snapshot) => {
+-                game.note_tapped_state_read();
++                game.note_tapped_state_read(snapshot.object_id);
+                 snapshot.tapped
+             }
+         }
+--- a/crates/ironsmith-engine/src/game_loop/priority_core.rs
++++ b/crates/ironsmith-engine/src/game_loop/priority_core.rs
+@@ -276,6 +276,24 @@
+     ))
+ }
+ 
++/// Decides, for this engine thread, which priority windows a player's controller always passes in.
++pub type PriorityMenuSkip = Box<dyn Fn(&GameState, PlayerId) -> bool>;
++
++thread_local! {
++    static PRIORITY_MENU_SKIP: std::cell::RefCell<Option<PriorityMenuSkip>> = const { std::cell::RefCell::new(None) };
++}
++
++/// Presentation policy: in a window where `skip` returns true the player is offered only a pass,
++/// without enumerating the actions it would have been offered. Use it only for a controller that
++/// passes in those windows whatever its menu holds; the game is then unchanged.
++pub fn set_priority_menu_skip(skip: Option<PriorityMenuSkip>) {
++    PRIORITY_MENU_SKIP.with(|value| *value.borrow_mut() = skip);
++}
++
++fn priority_menu_skipped(game: &GameState, player: PlayerId) -> bool {
++    PRIORITY_MENU_SKIP.with(|value| value.borrow().as_ref().is_some_and(|skip| skip(game, player)))
++}
++
+ thread_local! {
+     static DEFER_PRIORITY_ANALYSIS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+ }
+@@ -517,6 +535,12 @@
+     player: PlayerId,
+ ) -> Result<crate::decisions::context::PriorityContext, GameLoopError> {
+     game.try_all_continuous_effects_arc().map_err(crate::effects::ExecutionError::ContinuousDiscovery)?;
++    if priority_menu_skipped(game, player) {
++        // The player's controller passes in this window whatever it is offered, so the menu would
++        // never be read. A pass-only menu takes the ordinary automatic pass.
++        return Ok(crate::decisions::context::PriorityContext::new(game, player, vec![LegalAction::PassPriority])
++            .map_err(crate::effects::ExecutionError::ContinuousDiscovery)?);
++    }
+     if priority_analysis_deferred() {
+         let mut ctx = crate::decisions::context::PriorityContext::new(
+             game, player,
+--- a/crates/ironsmith-engine/src/mana_payment/analytic.rs
++++ b/crates/ironsmith-engine/src/mana_payment/analytic.rs
+@@ -547,7 +547,11 @@
+         || !game.effect_store.mana_spend_effects.permissions.is_empty()
+         || !game.player(request.payer)?.restricted_mana.is_empty()
+         || !game.continuous_state_is_clean()
+-        || game.mana_activation_may_change_derived_state()
++        || (game.mana_activation_may_change_derived_state()
++            && sequence.iter().any(|choice| {
++                !crate::game_loop::mana_ability_is_undo_safe(game, choice.source, choice.ability_index)
++                    || game.mana_activation_may_change_derived_state_of(choice.source)
++            }))
+         || super::sources::has_potential_mana_triggers(game, &DerivedGameView::new(game))
+         || super::sources::has_mana_modifying_replacements(game)
+     {
+@@ -649,7 +653,7 @@
+                 );
+             }
+         })?;
+-        if !staged.retain_continuous_state_after_mana_activation() {
++        if !staged.retain_continuous_state_after_mana_activation_of(choice.source) {
+             return None;
+         }
+         let after = staged.player(request.payer)?.mana_pool.clone();
+--- a/crates/ironsmith-engine/src/mana_payment/planner.rs
++++ b/crates/ironsmith-engine/src/mana_payment/planner.rs
+@@ -347,6 +347,48 @@
+     game: &GameState,
+     request: &ManaPaymentRequest,
+ ) -> Result<(), ManaPaymentFailure> {
++    // Menus ask the same existence question about an unchanged world many times: every payment
++    // route of one menu, and every window until something the payment reads changes. Only
++    // definite answers are kept; `IRONSMITH_MEMO_AUDIT=1` re-plans every hit and reports a
++    // disagreement.
++    let key = payment_check_memo_key(game, request);
++    if let Some(payable) = PAYMENT_CHECK_MEMO.with(|memo| memo.borrow().get(&key).copied()) {
++        if payment_check_memo_audit() {
++            let fresh = check_mana_payment_uncached(game, request);
++            if fresh.is_ok() != payable {
++                eprintln!(
++                    "MEMOAUDIT mismatch source={:?} cached={payable} fresh={:?} cost={:?}",
++                    game.object(request.source).map(|object| object.name.to_string()),
++                    fresh,
++                    request.cost,
++                );
++            }
++            return fresh;
++        }
++        return if payable { Ok(()) } else { Err(ManaPaymentFailure::NoLegalPlan) };
++    }
++    let result = check_mana_payment_uncached(game, request);
++    let definite = match &result {
++        Ok(()) => Some(true),
++        Err(ManaPaymentFailure::NoLegalPlan) => Some(false),
++        Err(_) => None,
++    };
++    if let Some(payable) = definite {
++        PAYMENT_CHECK_MEMO.with(|memo| {
++            let mut memo = memo.borrow_mut();
++            if memo.len() >= 8192 {
++                memo.clear();
++            }
++            memo.insert(key, payable);
++        });
++    }
++    result
++}
++
++fn check_mana_payment_uncached(
++    game: &GameState,
++    request: &ManaPaymentRequest,
++) -> Result<(), ManaPaymentFailure> {
+     ManaPaymentPlanner {
+         lazy_candidates: true,
+         ..Default::default()
+@@ -355,6 +397,44 @@
+     .map(|_| ())
+ }
+ 
++thread_local! {
++    static PAYMENT_CHECK_MEMO: std::cell::RefCell<std::collections::HashMap<(u64, u64, u8), bool>> =
++        std::cell::RefCell::new(std::collections::HashMap::new());
++}
++
++fn payment_check_memo_audit() -> bool {
++    static AUDIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *AUDIT.get_or_init(|| std::env::var_os("IRONSMITH_MEMO_AUDIT").is_some())
++}
++
++/// The payment world (`payment_world_fingerprint`, read without recording tapped-state reads),
++/// the request, and this thread's menu policies, which steer the search.
++fn payment_check_memo_key(game: &GameState, request: &ManaPaymentRequest) -> (u64, u64, u8) {
++    use std::hash::{Hash, Hasher};
++    let mut hasher = std::collections::hash_map::DefaultHasher::new();
++    game.mutation_revision_for_fingerprint().hash(&mut hasher);
++    game.effect_store.continuous_effects.revision().hash(&mut hasher);
++    game.continuous_context_revision().hash(&mut hasher);
++    game.turn.turn_number.hash(&mut hasher);
++    format!("{:?}{:?}{:?}{:?}", game.turn.phase, game.turn.step, game.turn.active_player, game.turn.priority_player)
++        .hash(&mut hasher);
++    for player in game.players.iter() {
++        player.id.hash(&mut hasher);
++        player.life.hash(&mut hasher);
++        format!("{:?}{:?}", player.mana_pool, player.restricted_mana).hash(&mut hasher);
++        player.hand.len().hash(&mut hasher);
++    }
++    for &id in game.battlefield.iter() {
++        id.hash(&mut hasher);
++        game.is_tapped_for_capture(id).hash(&mut hasher);
++    }
++    game.stack.len().hash(&mut hasher);
++    game.effect_store.pending_trigger_events.len().hash(&mut hasher);
++    let policy = u8::from(crate::game_loop::priority_analysis_bounded())
++        | u8::from(crate::game_loop::priority_analysis_deferred()) << 1;
++    (hasher.finish(), request_hash(request), policy)
++}
++
+ /// Scratch-only inventory evaluation. A failed probe is unknown, never an
+ /// unavailable source; checked callers retain the original execution error.
+ pub(super) fn with_inventory_query<T>(
+@@ -1366,6 +1446,16 @@
+         return false;
+     }
+     if !every_mana_ability_is_single_use(game, request, &view) {
++        // Conditional or restricted `{T}` abilities make the inventory below unsafe, but the net
++        // quantity bound counts every mana ability whether or not it is legal now, and it rejects
++        // any ability without a tap cost itself.
++        if net_quantity_bound_applies(game, request, &view)
++            && net_production_is_insufficient(game, request, &view)
++        {
++            crate::perf::tier("neg", "veto:net-qty");
++            audit_net_quantity_veto(game, request);
++            return true;
++        }
+         crate::perf::tier("neg", "decline:multi-use");
+         return false;
+     }
+@@ -1380,6 +1470,16 @@
+         || request.cost.has_waterbend_obligation()
+         || crate::decision::payment_requires_stateful_sources(game, request.payer, &view)
+     {
++        // Sources whose mana abilities have mana costs (signets, filter lands) are what make this
++        // case "stateful". A quantity bound that charges each converter its input still applies,
++        // and it never re-enters the planner.
++        if net_quantity_bound_applies(game, request, &view)
++            && net_production_is_insufficient(game, request, &view)
++        {
++            crate::perf::tier("neg", "veto:net-qty");
++            audit_net_quantity_veto(game, request);
++            return true;
++        }
+         crate::perf::tier("neg", "decline:restricted-or-stateful");
+         return false;
+     }
+@@ -1493,6 +1593,256 @@
+ /// each fixed tap producer contributes its largest output once. Unknown state
+ /// changes keep the full search. In particular, paying life must not uncover
+ /// another ability, change production, or cause immediate extra mana.
++/// `IRONSMITH_BOUND_AUDIT`: run the full search behind every net-quantity veto and report a payment
++/// it finds, which would mean the veto refused a payable cost.
++fn audit_net_quantity_veto(game: &GameState, request: &ManaPaymentRequest) {
++    #[cfg(not(target_arch = "wasm32"))]
++    {
++        static AUDIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++        if !*AUDIT.get_or_init(|| std::env::var_os("IRONSMITH_BOUND_AUDIT").is_some()) {
++            return;
++        }
++        thread_local! {
++            static AUDITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++        }
++        if AUDITING.with(|auditing| auditing.replace(true)) {
++            return;
++        }
++        let found = ManaPaymentPlanner { skip_affordability_gate: true, lazy_candidates: true, ..Default::default() }
++            .first_plan(game, request)
++            .is_ok();
++        AUDITING.with(|auditing| auditing.set(false));
++        if found {
++            eprintln!("BOUNDAUDIT unsound net-quantity veto: {request:?}");
++        } else {
++            eprintln!("BOUNDAUDIT confirmed net-quantity veto");
++        }
++    }
++}
++
++/// Minimum mana units that can pay `pips` (life-payable symbols count zero), or `None` for X.
++fn minimum_mana_units(pips: &[Vec<ManaSymbol>], life_free: impl Fn(ManaSymbol) -> bool) -> Option<u64> {
++    pips.iter().try_fold(0u64, |total, pip| {
++        let units = pip
++            .iter()
++            .filter_map(|symbol| match symbol {
++                ManaSymbol::Life(_) => Some(0),
++                symbol if life_free(*symbol) => Some(0),
++                ManaSymbol::Generic(amount) => Some(u64::from(*amount)),
++                ManaSymbol::X => None,
++                _ => Some(1),
++            })
++            .min()?;
++        Some(total.saturating_add(units))
++    })
++}
++
++/// Negative-only quantity bound for payments that may use mana converters: sources whose mana
++/// abilities tap them and also cost mana (signets, filter lands). Each untapped source adds at most
++/// its best ability's output minus that ability's mana input, so the pool plus those net gains bounds
++/// every payment the search could find. Callers have already excluded mana triggers, mana-modifying
++/// replacements, keyword resources and abilities usable more than once; anything else this bound
++/// cannot read (variable output, choices, extra effects, untap or dynamic costs, activation cost
++/// modifiers or alternatives, restricted pools) leaves the answer to the full search.
++fn net_production_is_insufficient(
++    game: &GameState,
++    request: &ManaPaymentRequest,
++    view: &DerivedGameView<'_>,
++) -> bool {
++    use super::program::ManaProduction;
++    use crate::effect::Value;
++    fn symbol_units(symbols: &[ManaSymbol]) -> Option<u64> {
++        symbols
++            .iter()
++            .all(|symbol| {
++                matches!(
++                    symbol,
++                    ManaSymbol::White
++                        | ManaSymbol::Blue
++                        | ManaSymbol::Black
++                        | ManaSymbol::Red
++                        | ManaSymbol::Green
++                        | ManaSymbol::Colorless
++                )
++            })
++            .then_some(symbols.len() as u64)
++    }
++    fn fixed_units(production: ManaProduction<'_>) -> Option<u64> {
++        match production {
++            ManaProduction::Fixed { symbols, .. } => symbol_units(symbols),
++            ManaProduction::Repeated { symbols, amount: Value::Fixed(amount), .. } => {
++                Some(symbol_units(symbols)?.saturating_mul((*amount).max(0) as u64))
++            }
++            ManaProduction::ChooseColors { amount: Value::Fixed(amount), .. }
++            | ManaProduction::ChosenColor { amount: Value::Fixed(amount), .. }
++            | ManaProduction::CommanderIdentity { amount: Value::Fixed(amount), .. }
++            | ManaProduction::DraftChosenColors { amount: Value::Fixed(amount), .. }
++            | ManaProduction::DeckChosenColors { amount: Value::Fixed(amount), .. }
++            | ManaProduction::LandProducedTypes { amount: Value::Fixed(amount), .. }
++            | ManaProduction::NotedType { use_noted_amount: false, amount: Value::Fixed(amount), .. } => {
++                Some((*amount).max(0) as u64)
++            }
++            _ => None,
++        }
++    }
++    let Some(player) = game.player(request.payer) else {
++        return false;
++    };
++    if !player.restricted_mana.is_empty()
++        || game.has_uncontrolled_land_mana_permission(request.payer)
++        || super::sources::has_live_activation_alternatives(game, None)
++        || view.has_activated_ability_cost_modifiers()
++        || !game.effect_store.granted_mana_abilities.is_empty()
++    {
++        return false;
++    }
++    let pips = mana_payment_expanded_pips(game, request);
++    let Some(minimum) = minimum_mana_units(&pips, |symbol| request.life_payments.life_for(symbol).is_some()) else {
++        return false;
++    };
++    let pool = &player.mana_pool;
++    // Per mana type (W, U, B, R, G, C): pips that only that type can pay, against the pool plus the
++    // most of that type each untapped source could add. Over-counting supply keeps this a bound.
++    let mut supply = [pool.white, pool.blue, pool.black, pool.red, pool.green, pool.colorless].map(u64::from);
++    let mut needed = [0u64; 6];
++    for pip in &pips {
++        if let [symbol] = pip.as_slice()
++            && let Some(slot) = mana_type_slot(*symbol)
++            && request.life_payments.life_for(*symbol).is_none()
++        {
++            needed[slot] += 1;
++        }
++    }
++    let mut available = supply.iter().sum::<u64>();
++    let short = |available: u64, supply: &[u64; 6]| {
++        available < minimum || needed.iter().zip(supply).any(|(need, have)| need > have)
++    };
++    if !short(available, &supply) {
++        return false;
++    }
++    if !request.allow_mana_abilities {
++        return true;
++    }
++    let analysis = view.simple_battlefield_mana_analysis(request.payer);
++    for &source in analysis.mana_source_ids() {
++        if game.is_tapped(source) || request.reserved_tap_sources.contains(&source) {
++            continue;
++        }
++        let Some(abilities) = view.abilities_rc(source) else {
++            return false;
++        };
++        let mut largest = 0u64;
++        let mut best_types = [0u64; 6];
++        for &index in analysis.mana_ability_indices_for(source) {
++            let Some(AbilityKind::Activated(activated)) = abilities.get(index).map(|ability| &ability.kind) else {
++                return false;
++            };
++            let Some(costs) = activated.mana_cost.as_all() else {
++                return false;
++            };
++            if !costs.iter().any(|cost| cost.requires_tap())
++                || !activated.choices.is_empty()
++                || activated.effects.segments.iter().any(|segment| !segment.self_replacements.is_empty())
++            {
++                return false;
++            }
++            let mut input = 0u64;
++            for cost in costs.iter() {
++                if cost.requires_untap() || cost.dynamic_mana_cost_ref().is_some() {
++                    return false;
++                }
++                if let Some(mana) = cost.mana_cost_ref() {
++                    let Some(units) = minimum_mana_units(mana.pips(), |_| false) else {
++                        return false;
++                    };
++                    input = input.saturating_add(units);
++                }
++                // Every other cost (tapping, sacrificing or exiling other permanents, life, discards,
++                // counters) only spends resources. With mana triggers and mana-modifying
++                // replacements excluded, paying it cannot add mana, so charging nothing for it
++                // over-counts supply and keeps the bound.
++            }
++            let Some(mut output) = activated.mana_output.as_ref().map_or(Some(0), |symbols| symbol_units(symbols)) else {
++                return false;
++            };
++            let mut types = [0u64; 6];
++            for symbol in activated.mana_output.iter().flatten() {
++                if let Some(slot) = mana_type_slot(*symbol) {
++                    types[slot] += 1;
++                }
++            }
++            for effect in activated.effects.iter() {
++                let units = match effect.mana_production() {
++                    Some(production) => {
++                        let units = fixed_units(production);
++                        match (production, units) {
++                            (ManaProduction::Fixed { symbols, .. }, Some(_)) => symbols
++                                .iter()
++                                .filter_map(|symbol| mana_type_slot(*symbol))
++                                .for_each(|slot| types[slot] += 1),
++                            (ManaProduction::Repeated { symbols, .. }, Some(units)) => {
++                                let times = units / (symbols.len().max(1) as u64);
++                                symbols
++                                    .iter()
++                                    .filter_map(|symbol| mana_type_slot(*symbol))
++                                    .for_each(|slot| types[slot] += times)
++                            }
++                            // A choice of types: count every unit as any type.
++                            (_, Some(units)) => types.iter_mut().for_each(|slot| *slot += units),
++                            (_, None) => {}
++                        }
++                        units
++                    }
++                    // Painlands and talismans damage their controller. With mana triggers and
++                    // replacements already ruled out, damage and life loss cannot add mana.
++                    None if effect.downcast_ref::<crate::effects::DealDamageEffect>().is_some()
++                        || effect.downcast_ref::<crate::effects::LoseLifeEffect>().is_some() =>
++                    {
++                        Some(0)
++                    }
++                    None => None,
++                };
++                let Some(units) = units else {
++                    return false;
++                };
++                output = output.saturating_add(units);
++            }
++            largest = largest.max(output.saturating_sub(input));
++            for (best, produced) in best_types.iter_mut().zip(types) {
++                *best = (*best).max(produced);
++            }
++        }
++        available = available.saturating_add(largest);
++        for (have, best) in supply.iter_mut().zip(best_types) {
++            *have = have.saturating_add(best);
++        }
++    }
++    short(available, &supply)
++}
++
++/// Spending restrictions and waterbend obligations need per-unit provenance, which a quantity
++/// count cannot see. The bound reads abilities and outputs from the current derived state; mana
++/// triggers, mana-modifying replacements and granted mana abilities are excluded by the callers and
++/// by `net_production_is_insufficient`. `IRONSMITH_BOUND_AUDIT` re-checks every veto with the full
++/// planner.
++fn net_quantity_bound_applies(game: &GameState, request: &ManaPaymentRequest, view: &DerivedGameView<'_>) -> bool {
++    let _ = (game, view);
++    request.cost.spending_restrictions().is_empty() && !request.cost.has_waterbend_obligation()
++}
++
++fn mana_type_slot(symbol: ManaSymbol) -> Option<usize> {
++    match symbol {
++        ManaSymbol::White => Some(0),
++        ManaSymbol::Blue => Some(1),
++        ManaSymbol::Black => Some(2),
++        ManaSymbol::Red => Some(3),
++        ManaSymbol::Green => Some(4),
++        ManaSymbol::Colorless => Some(5),
++        _ => None,
++    }
++}
++
++
+ fn finite_fixed_production_is_insufficient(
+     game: &GameState,
+     request: &ManaPaymentRequest,
+@@ -3069,7 +3419,7 @@
+                 choice.source,
+                 choice.ability_index,
+             )
+-            && !staged.mana_activation_may_change_derived_state();
++            && !staged.mana_activation_may_change_derived_state_of(choice.source);
+     // Search-state equivalence is stricter than characteristic-cache reuse:
+     // fixed mana triggers still record trigger history and pending ordinary
+     // triggers, but their immediate effects only add mana. The reviewed source
+@@ -3088,7 +3438,7 @@
+     .with_pool_only_payment();
+     // A merge-safe activation changes nothing a continuous effect observes,
+     // so the board need not be rederived between its steps either.
+-    let held = retainable && merge_safe && staged.hold_continuous_state_for_mana_activation();
++    let held = retainable && merge_safe && staged.hold_continuous_state_for_mana_activation(choice.source);
+     let activated = activate_with_mana_witnesses(
+         &mut staged,
+         request,
+@@ -3113,7 +3463,8 @@
+     if !decision_maker.stored_colors_consumed() {
+         return None;
+     }
+-    let retained = retainable && staged.retain_continuous_state_after_mana_activation();
++    // `retainable` implies a merge-safe or projected activation, both `{T}`-only.
++    let retained = retainable && staged.retain_continuous_state_after_mana_activation_of(choice.source);
+     if retained {
+         debug_check_retained_state(&staged, choice.source);
+     }
+@@ -4041,7 +4392,11 @@
+     // represented by the compact state model.
+     if super::sources::has_potential_mana_triggers(game, view)
+         || !game.effect_store.replacement_effects.effects().is_empty()
+-        || game.mana_activation_may_change_derived_state()
++        || (game.mana_activation_may_change_derived_state()
++            && choices.iter().any(|choice| {
++                !crate::game_loop::mana_ability_is_undo_safe(game, choice.source, choice.ability_index)
++                    || game.mana_activation_may_change_derived_state_of(choice.source)
++            }))
+         || !every_mana_ability_is_used_at_most_once(game, request, view)
+     {
+         return choices;
+--- a/crates/ironsmith-engine/src/mana_payment/sources.rs
++++ b/crates/ironsmith-engine/src/mana_payment/sources.rs
+@@ -22,6 +22,10 @@
+     game: &'a GameState,
+     has_mana_triggers: bool,
+     projection_safe: bool,
++    /// Whether some mana activation could change derived state. When it
++    /// can, projection is still exact for a `{T}`-only source no retained
++    /// derivation observed (`mana_activation_may_change_derived_state_of`).
++    derived_state_may_change: bool,
+     replacements: Option<super::replacement_program::CompiledManaReplacements>,
+     branch_cache: std::cell::RefCell<
+         std::collections::HashMap<
+@@ -56,18 +60,27 @@
+         let projection_safe = (!has_mana_triggers
+             || tap_mana_triggers_are_projectable(game, &view))
+             && !view.has_activated_ability_cost_modifiers()
+-            && !game.mana_activation_may_change_derived_state()
+             && replacements.is_some();
++        let derived_state_may_change = game.mana_activation_may_change_derived_state();
+         Self {
+             view,
+             game,
+             has_mana_triggers,
+             projection_safe,
++            derived_state_may_change,
+             replacements,
+             branch_cache: Default::default(),
+         }
+     }
+ 
++    /// Projection only ever covers `{T}`-only activations (checked below),
++    /// which tap their own source and nothing else.
++    fn projection_safe_for(&self, source: crate::ids::ObjectId) -> bool {
++        self.projection_safe
++            && (!self.derived_state_may_change
++                || !self.game.mana_activation_may_change_derived_state_of(source))
++    }
++
+     pub fn project(&self, choice: &ActivationChoice) -> Option<ProjectedMana> {
+         if let Some(witnesses) = &choice.replacement_witnesses {
+             return self
+@@ -105,7 +118,7 @@
+ 
+     fn expand_branches(&self, choice: &ActivationChoice) -> Option<Vec<ProjectedManaBranch>> {
+         use crate::effects::mana::production_resolution::ResolvedManaOutput;
+-        if !self.projection_safe || has_live_activation_alternatives(self.game,Some(choice.source)) {
++        if !self.projection_safe_for(choice.source) || has_live_activation_alternatives(self.game,Some(choice.source)) {
+             return None;
+         }
+         let ability = self
+@@ -288,7 +301,7 @@
+     }
+ 
+     fn project_reviewed(&self, choice: &ActivationChoice) -> Option<ProjectedMana> {
+-        if !self.projection_safe || has_live_activation_alternatives(self.game,Some(choice.source)) {
++        if !self.projection_safe_for(choice.source) || has_live_activation_alternatives(self.game,Some(choice.source)) {
+             return None;
+         }
+         let abilities = self.view.abilities_rc(choice.source)?;
