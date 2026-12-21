@@ -26,7 +26,7 @@ Image generation is on by default using the Google provider. Provide `GOOGLE_GEM
 - `--preview` — render the composed SVG/HTML preview (implies `--storyboard`, `--art`; with the default Google provider it also generates art/cache hits first).
 - `--all` — run every stage, generate art, and render the preview (implies `--storyboard`, `--art`, `--generate-art`, `--preview`).
 - `--image-provider <google|mock>` — image backend (default `google`; `mock` uses the deterministic vector preview and makes no image API calls).
-- `--image-model <id>` — Google image model id (default `gemini-3.1-flash-image`, i.e. Nano Banana 2).
+- `--image-model <id>` — Google image model id (default `gemini-3.1-flash-image`, i.e. Nano Banana 2; requests 2K outputs).
 - `--force-art` — regenerate reference sheets/panels even when cached images match prompt hashes.
 - `--env-file <path>` — explicit `.env` file containing `GOOGLE_GEMINI_API_KEY` (wins over environment/repo `.env`).
 - `--cards <path>` — local Scryfall oracle card catalog for actual Magic card art references (default: `data/cards.json` from cwd, else the app root; missing catalogs are errors).
@@ -45,9 +45,10 @@ Stage artifacts are written into `--out`:
 - `art-bible.json`, `prompts.json` (with `--art`, `--preview`, or `--all`)
 - `art-references.json`, `panel-images.json` and `art/references/`, `art/panels/` (with Google art generation)
 - `preview/pages/page-NN.svg`, `preview/index.html`, `preview/render-manifest.json` (with `--preview`/`--all` or Google `--generate-art --preview`; note `--all` includes preview)
+- `preview/final/page-NN.png` — **final high-resolution raster pages at 3000×4200** (requires `rsvg-convert`/librsvg on PATH, or set `AGENT_KNIGHTS_RSVG_CONVERT`)
 - `qa-report.json`, `run.json`
 
-With the Google provider, preview pages embed model-generated panel plates as base64 data URIs inside each clipped panel frame, then overlay borders, balloons, narration, and SFX; pages grow with the plate image size. With `--image-provider mock`, preview pages use the illustrated vector fallback (including remote card image URLs). Output is an ignored build artifact under `docs/history/game-*/manga-poc/` when generated there; do not commit it.
+With the Google provider, 2K model outputs are forced to grayscale (including copied card art) and embedded as base64 data URIs inside each clipped panel frame, then overlaid with static expressive borders, compact balloons/narration, and SFX placed in low-detail areas of each plate. Pages are dense (up to 9 panels/page; target game = 58 detailed panels over 8 pages) and every panel carries a derived board-state caption. Everything is black-and-white except bold per-seat colored player names in speaker tags; literal card art in panels is monochrome. With `--image-provider mock`, preview pages use the monochrome-filtered vector fallback (including remote card image URLs). Output is an ignored build artifact under `docs/history/game-*/manga-poc/` when generated there; do not commit it.
 
 Artifacts are always written before the QA verdict is enforced. If QA fails, the CLI prints the failed check ids/messages to stderr and exits nonzero.
 

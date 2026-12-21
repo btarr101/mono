@@ -29,6 +29,7 @@ dotenvy = "0.15.7"
 flate2 = "1"
 hmac = "0.12"
 http = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 mime_guess = "2"
 percent-encoding = "2"
 

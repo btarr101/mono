@@ -16,6 +16,10 @@ Executes animation timelines and produces video through the Blender and FFmpeg b
 
 `comic::render_preview_with_plates(storyboard, script, prompts, art_bible, panel_images, art_root, out_dir)` composes model-generated panel plates from `PanelImages` (paths relative to `art_root`) into each clipped panel frame as base64 data URIs, keeps decorative borders, and overlays the same deterministic lettering/balloons/SFX; panels missing from `panel_images` fall back to the illustrated vector art. Embedded plates are why preview SVGs can grow to several MB per page. Its manifest backend is `model-panel-plates-svg-lettering` (vs `mock-illustrated-svg-preview`).
 
+`comic::render_high_res_pages(page_paths, out_dir, width, height)` exports final raster PNG pages under `<out_dir>/final/` using `rsvg-convert` (override binary path with `AGENT_KNIGHTS_RSVG_CONVERT`); the CLI uses 3000×4200 (`HIGH_RES_PAGE_WIDTH`/`HIGH_RES_PAGE_HEIGHT`).
+
+Lettering is static/expressive (no SMIL or CSS animation): rotated/stroked SFX with burst backdrops and emphasis spans, compact balloons/narration sized to leave more art visible. Panel plates get a coarse edge-energy detail map (`DetailMap`); text boxes are placed in low-detail, non-overlapping, character-anchor-avoiding spots instead of always stacking top-left. Pages are monochrome except player names in speaker tags, which are bold and colored per seat: generated plates are grayscale, copied card art is grayscale, lettering uses ink/white/grey, and the vector fallback panel art is desaturated with an SVG `monochrome` filter.
+
 The vector fallback path:
 
 - `pages/page-NN.svg` — one portrait SVG per storyboard page.

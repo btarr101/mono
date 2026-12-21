@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use agent_knights_artifacts::{
-    Beat, BeatKind, CanonLedger, CardDepiction, CutMode, DialogueKind, DialogueLine, FactClass, MangaPanel, MangaScene,
+    Beat, BeatKind, CanonLedger, CardDepiction, CutMode, DialogueKind, DialogueLine, Fact, FactClass, MangaPanel, MangaScene,
     MangaScript, PanelCharacter, PanelWeight, QuoteMessage, SCHEMA_VERSION, SeatInfo, StoryTreatment, TreatmentChapter,
     VisibilityChannel,
 };
@@ -57,7 +57,8 @@ pub fn build_treatment(canon: &CanonLedger, page_budget: u32) -> StoryTreatment 
         }
     }
 
-    let target_count = (page_budget as usize).clamp(4, 16);
+    // Dense pages need enough panels to tell the whole board-state story.
+    let target_count = (page_budget as usize).saturating_mul(4).clamp(4, 64);
     if selected.len() < target_count {
         let mut ranked = canon
             .beats
@@ -439,13 +440,20 @@ fn is_grounded_fact(class: FactClass) -> bool {
     }
 }
 
+fn is_board_state_fact(fact: &Fact) -> bool { fact.evidence.iter().any(|entry| entry.starts_with("derived:board_state:")) }
+
 fn build_narration(beat: &Beat, panel_id: &str) -> Vec<DialogueLine> {
     let grounded = beat
         .facts
         .iter()
-        .filter(|fact| is_grounded_fact(fact.class))
+        .filter(|fact| is_grounded_fact(fact.class) && !is_board_state_fact(fact))
         .collect::<Vec<_>>();
-    if grounded.is_empty() {
+    let board_state = beat
+        .facts
+        .iter()
+        .filter(|fact| is_grounded_fact(fact.class) && is_board_state_fact(fact))
+        .collect::<Vec<_>>();
+    if grounded.is_empty() && board_state.is_empty() {
         return Vec::new();
     }
 
@@ -470,6 +478,9 @@ fn build_narration(beat: &Beat, panel_id: &str) -> Vec<DialogueLine> {
             }
         }
         texts.push((statement, evidence));
+    }
+    for fact in &board_state {
+        texts.push((fact.statement.clone(), fact.evidence.clone()));
     }
 
     texts
@@ -839,7 +850,7 @@ mod tests {
         assert_eq!(treatment.page_budget, 16);
         assert!(treatment.logline.contains("Broker"));
         assert!(treatment.logline.contains("Commander game"));
-        assert_eq!(treatment.selected_beat_ids.len(), 16);
+        assert_eq!(treatment.selected_beat_ids.len(), canon.beats.len());
 
         let beat_map = canon
             .beats
@@ -932,7 +943,15 @@ mod tests {
                         .iter()
                         .filter(|line| line.kind == DialogueKind::Narration)
                         .count()
-                        <= 2
+                        <= 3
+                );
+                assert!(
+                    panel.narration.iter().any(|line| line
+                        .evidence_refs
+                        .iter()
+                        .any(|entry| entry.starts_with("derived:board_state:"))),
+                    "panel {} should carry board state",
+                    panel.panel_id
                 );
                 for line in &panel.narration {
                     match line.kind {
@@ -1001,7 +1020,7 @@ mod tests {
             .map(|beat| (beat.id.as_str(), beat))
             .collect::<HashMap<_, _>>();
         let panels = script.scenes.iter().flat_map(|scene| scene.panels.iter()).collect::<Vec<_>>();
-        assert_eq!(panels.len(), 16);
+        assert_eq!(panels.len(), treatment.selected_beat_ids.len());
 
         let final_beat_id = treatment.selected_beat_ids.last().map(String::as_str);
         let mut low = 0usize;
@@ -1027,14 +1046,16 @@ mod tests {
         }
         assert_eq!(splash, 1);
         assert_eq!(panels.last().expect("target script has panels").weight, PanelWeight::Splash);
-        assert_eq!((low, normal, climax, splash), (1, 6, 8, 1));
+        assert_eq!(low, 1);
+        assert!(normal >= 1);
+        assert!(climax >= 8);
 
         let sfx_texts = panels
             .iter()
             .flat_map(|panel| panel.sfx.iter())
             .map(|line| line.text.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(sfx_texts.len(), 15);
+        assert!(sfx_texts.len() >= 15);
         let distinct = sfx_texts.iter().collect::<BTreeSet<_>>();
         assert!(distinct.len() >= 8, "sfx should be varied, got {distinct:?}");
         for text in &sfx_texts {

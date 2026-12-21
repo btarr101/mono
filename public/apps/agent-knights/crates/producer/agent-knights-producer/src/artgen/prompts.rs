@@ -64,6 +64,10 @@ pub fn compose_panel_prompt(prompt: &PanelPrompt, labels: &[String]) -> String {
         "Draw a single textless black-and-white manga panel for a Magic: The Gathering Commander game adaptation."
     );
     let _ = writeln!(text, "Aspect ratio: {}.", prompt.aspect_ratio);
+    let _ = writeln!(
+        text,
+        "Strictly monochrome black-and-white manga ink art: use only black ink, white paper, and grey screentone. Translate all colors from attached references into black/white/grey; no color, no colored glow, no colored accents, no sepia. Any literal Magic card artwork or card imagery that appears in the panel must also be rendered as black-and-white manga ink/screentone, never in color."
+    );
     if !labels.is_empty() {
         let list = labels
             .iter()
@@ -95,8 +99,16 @@ pub fn style_sheet_prompt(art_bible: &ArtBible) -> String {
     );
     let _ = writeln!(prompt, "Style: {}.", art_bible.style.trim());
     if !art_bible.palette.is_empty() {
-        let _ = writeln!(prompt, "Palette: {}.", art_bible.palette.join(", "));
+        let _ = writeln!(
+            prompt,
+            "Palette intent (render strictly in grayscale ink/screentone tones): {}.",
+            art_bible.palette.join(", ")
+        );
     }
+    let _ = writeln!(
+        prompt,
+        "Strictly monochrome output: black ink, white paper, grey screentone only. No color, no colored glow, no colored accents, no sepia."
+    );
     let _ = writeln!(prompt, "Characters:");
     for character in &art_bible.characters {
         let motifs = if character.motifs.is_empty() {
@@ -133,8 +145,16 @@ pub fn character_sheet_prompt(character: &CharacterBible) -> String {
     );
     let _ = writeln!(prompt, "Design: {}.", character.design);
     if !character.palette.is_empty() {
-        let _ = writeln!(prompt, "Palette: {}.", character.palette.join(", "));
+        let _ = writeln!(
+            prompt,
+            "Palette intent (render strictly in grayscale ink/screentone tones): {}.",
+            character.palette.join(", ")
+        );
     }
+    let _ = writeln!(
+        prompt,
+        "Strictly monochrome output: black ink, white paper, grey screentone only. No color, no colored glow, no colored accents, no sepia."
+    );
     if !character.motifs.is_empty() {
         let _ = writeln!(prompt, "Motifs: {}.", character.motifs.join(", "));
     }

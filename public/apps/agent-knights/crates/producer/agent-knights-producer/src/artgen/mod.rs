@@ -6,6 +6,7 @@
 //! `ReferenceKind::Card` entries so every panel traces back to exact images.
 
 mod cache;
+mod monochrome;
 mod parallel;
 mod prompts;
 
@@ -22,6 +23,7 @@ use agent_knights_artifacts::{
 };
 use anyhow::{Context, Result, bail};
 use cache::{load_existing_panels, load_existing_references, panel_cache_hit, reference_cache_hit, write_manifest};
+use monochrome::{enforce_monochrome_file, to_monochrome_if_needed};
 use parallel::parallel_map;
 use prompts::{character_sheet_prompt, compose_panel_prompt, compose_reference_prompt, panel_card_art_refs, style_sheet_prompt};
 use sha2::{Digest, Sha256};
@@ -104,6 +106,7 @@ pub fn generate_manga_art(
     } else {
         load_existing_panels(out_dir)
     };
+    heal_cached_images(out_dir, existing_references.values(), existing_panels.values())?;
 
     let reference_specs = build_reference_specs(art_bible, &model);
 
@@ -128,10 +131,11 @@ pub fn generate_manga_art(
             continue;
         };
         let reference_id = unique_card_reference_id(&download.card_name, &mut used_card_ids);
-        let extension = image_extension_for_mime(&asset.mime_type);
+        let (card_bytes, card_mime_type) = monochrome_generated(&asset.bytes, &asset.mime_type)?;
+        let extension = image_extension_for_mime(&card_mime_type);
         let relative_path = format!("art/references/{reference_id}.{extension}");
         let file_path = out_dir.join(&relative_path);
-        fs::write(&file_path, &asset.bytes).with_context(|| format!("write {}", file_path.display()))?;
+        fs::write(&file_path, &card_bytes).with_context(|| format!("write {}", file_path.display()))?;
         card_reference_images.push(ReferenceImage {
             reference_id: reference_id.clone(),
             kind: ReferenceKind::Card,
@@ -374,10 +378,11 @@ fn generate_reference_image(
     let image = generator
         .generate(&request)
         .with_context(|| format!("generate reference image `{}`", spec.reference_id))?;
-    let extension = image_extension_for_mime(&image.mime_type);
+    let (bytes, mime_type) = monochrome_generated(&image.bytes, &image.mime_type)?;
+    let extension = image_extension_for_mime(&mime_type);
     let relative_path = format!("art/references/{}.{extension}", spec.reference_id);
     let path = out_dir.join(&relative_path);
-    fs::write(&path, &image.bytes).with_context(|| format!("write {}", path.display()))?;
+    fs::write(&path, &bytes).with_context(|| format!("write {}", path.display()))?;
 
     Ok(ReferenceImage {
         reference_id: spec.reference_id.clone(),
@@ -456,7 +461,8 @@ fn generate_panel_image(
     let image = generator
         .generate(&request)
         .with_context(|| format!("generate panel image `{}`", prompt.panel_id))?;
-    let extension = image_extension_for_mime(&image.mime_type);
+    let (bytes, mime_type) = monochrome_generated(&image.bytes, &image.mime_type)?;
+    let extension = image_extension_for_mime(&mime_type);
     let panel_slug = sanitize_id(&prompt.panel_id);
     let panel_slug = if panel_slug.is_empty() {
         "panel".to_owned()
@@ -465,7 +471,7 @@ fn generate_panel_image(
     };
     let relative_path = format!("art/panels/{panel_slug}.{extension}");
     let path = out_dir.join(&relative_path);
-    fs::write(&path, &image.bytes).with_context(|| format!("write {}", path.display()))?;
+    fs::write(&path, &bytes).with_context(|| format!("write {}", path.display()))?;
 
     Ok(PanelImage {
         panel_id: prompt.panel_id.clone(),
@@ -475,6 +481,39 @@ fn generate_panel_image(
         reference_ids,
         model: Some(generator.model().to_owned()),
     })
+}
+
+fn monochrome_generated(bytes: &[u8], original_mime_type: &str) -> Result<(Vec<u8>, String)> {
+    match to_monochrome_if_needed(bytes)? {
+        Some(mono) => Ok((mono.bytes, mono.mime_type.to_owned())),
+        None => Ok((bytes.to_vec(), original_mime_type.to_owned())),
+    }
+}
+
+fn heal_cached_images<'a>(
+    out_dir: &Path,
+    references: impl IntoIterator<Item = &'a ReferenceImage>,
+    panels: impl IntoIterator<Item = &'a PanelImage>,
+) -> Result<()> {
+    let mut paths = HashSet::new();
+    for reference in references {
+        let generated = match reference.kind {
+            ReferenceKind::Character | ReferenceKind::Style => true,
+            ReferenceKind::Card => false,
+        };
+        if generated && let Some(relative_path) = reference.image_path.as_deref() {
+            paths.insert(out_dir.join(relative_path));
+        }
+    }
+    for panel in panels {
+        paths.insert(out_dir.join(&panel.image_path));
+    }
+    for path in paths {
+        if path.is_file() {
+            enforce_monochrome_file(&path)?;
+        }
+    }
+    Ok(())
 }
 
 fn reference_prompt_hash(spec: &ReferenceSpec, model: &str) -> String {
@@ -680,10 +719,15 @@ async fn fetch_card_art(client: &reqwest::Client, uri: &str) -> Result<ImageAtta
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{
-        Mutex,
-        atomic::{AtomicU64, Ordering},
+    use std::{
+        io::Cursor,
+        sync::{
+            Mutex,
+            atomic::{AtomicU64, Ordering},
+        },
     };
+
+    use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 
     use super::*;
     use crate::google_image::GeneratedImage;
@@ -737,11 +781,14 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .push(request.clone());
-            let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-            bytes.extend_from_slice(&request.prompt.len().to_le_bytes());
+            let image = RgbImage::from_pixel(4, 4, Rgb([210, 40, 50]));
+            let mut cursor = Cursor::new(Vec::new());
+            DynamicImage::ImageRgb8(image)
+                .write_to(&mut cursor, ImageFormat::Png)
+                .unwrap();
             Ok(GeneratedImage {
                 mime_type: "image/png".to_owned(),
-                bytes,
+                bytes: cursor.into_inner(),
                 model: self.model.clone(),
             })
         }
@@ -833,12 +880,22 @@ mod tests {
         assert_eq!(reference_ids, vec!["style", "character-seat-0", "character-seat-1"]);
         for reference in &output.reference_set.images {
             let relative = reference.image_path.as_deref().unwrap();
-            assert!(dir.path().join(relative).is_file(), "missing {relative}");
+            let path = dir.path().join(relative);
+            assert!(path.is_file(), "missing {relative}");
             assert_eq!(reference.model.as_deref(), Some("fake-model"));
+            let bytes = fs::read(&path).unwrap();
+            assert!(to_monochrome_if_needed(&bytes).unwrap().is_none(), "{relative} kept color");
         }
         for panel in &output.panel_images.panels {
-            assert!(dir.path().join(&panel.image_path).is_file());
+            let path = dir.path().join(&panel.image_path);
+            assert!(path.is_file());
             assert_eq!(panel.model.as_deref(), Some("fake-model"));
+            let bytes = fs::read(&path).unwrap();
+            assert!(
+                to_monochrome_if_needed(&bytes).unwrap().is_none(),
+                "{} kept color",
+                panel.panel_id
+            );
         }
 
         let requests = generator.requests();

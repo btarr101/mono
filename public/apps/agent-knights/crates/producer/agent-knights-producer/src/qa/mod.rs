@@ -564,6 +564,14 @@ fn script_checks(canon: &CanonLedger, treatment: &StoryTreatment, script: &Manga
 
         let mut mentioned = Vec::new();
         for line in panel.narration.iter().chain(panel.dialogue.iter()) {
+            // Board snapshots are derived from the event stream, not beat card lists.
+            if line
+                .evidence_refs
+                .iter()
+                .any(|reference| reference.starts_with("derived:board_state:"))
+            {
+                continue;
+            }
             let text = line.text.to_lowercase();
             for card in &known_cards {
                 let card_lower = card.to_lowercase();

@@ -76,6 +76,7 @@ pub fn load_archive_canon(archive_dir: &Path, options: &CanonOptions) -> anyhow:
 
     beats.extend(build_combat_beats(&data, &mut used_ids));
     beats.extend(build_elimination_beats(&data, &mut used_ids));
+    add_board_state_facts(&data, &mut beats);
 
     if options.directors_cut {
         attach_private_facts(&data, &mut beats);
@@ -982,6 +983,79 @@ fn build_spell_beat(data: &ArchiveData, cast: &GameEvent, used: &mut BTreeSet<St
         visibility: VisibilityChannel::Public,
         significance,
     }
+}
+
+/// Attach a derived per-beat battlefield snapshot so the manga can show the
+/// board state after every beat (lands are omitted; every permanent, token,
+/// and commander is tracked from EnterBattlefield/Sacrifice/Destroy/Leaves).
+fn add_board_state_facts(data: &ArchiveData, beats: &mut [Beat]) {
+    let land_names = data
+        .public_events
+        .iter()
+        .filter(|event| event.kind == "LandPlayed")
+        .filter_map(|event| event.object.clone())
+        .collect::<HashSet<_>>();
+    for beat in beats {
+        let board = board_state_at(&data.public_events, beat.seq_end, &land_names);
+        let mut parts = Vec::with_capacity(data.seats.len());
+        for seat in &data.seats {
+            let permanents = board
+                .get(&seat.seat)
+                .map(|board| board.iter().cloned().collect::<Vec<_>>())
+                .unwrap_or_default();
+            if permanents.is_empty() {
+                parts.push(format!("{}: empty", seat.player_name));
+            } else {
+                parts.push(format!("{}: {}", seat.player_name, permanents.join(", ")));
+            }
+        }
+        push_fact(
+            &beat.id,
+            &mut beat.facts,
+            FactClass::Derived,
+            format!("Board state — {}.", parts.join("; ")),
+            vec![format!("derived:board_state:{}", beat.seq_end)],
+            None,
+        );
+    }
+}
+
+fn board_state_at(events: &[GameEvent], up_to_seq: u64, land_names: &HashSet<String>) -> BTreeMap<usize, BTreeSet<String>> {
+    let mut counts: HashMap<(usize, String), usize> = HashMap::new();
+    for event in events {
+        if event.seq > up_to_seq {
+            break;
+        }
+        let Some(object) = event.object.as_ref().filter(|object| !land_names.contains(*object)) else {
+            continue;
+        };
+        let Some(actor) = event.actor else {
+            continue;
+        };
+        match event.kind.as_str() {
+            "EnterBattlefield" => {
+                *counts.entry((actor, object.clone())).or_default() += 1;
+            }
+            "Sacrifice" | "Destroy" | "ObjectLeavesGame" => {
+                let key = (actor, object.clone());
+                if let Some(count) = counts.get_mut(&key) {
+                    if *count > 1 {
+                        *count -= 1;
+                    } else {
+                        counts.remove(&key);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut board: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    for ((seat, object), count) in counts {
+        if count > 0 {
+            board.entry(seat).or_default().insert(object);
+        }
+    }
+    board
 }
 
 fn build_owner_map(events: &[GameEvent], up_to_seq: u64) -> HashMap<String, usize> {

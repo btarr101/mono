@@ -2,10 +2,10 @@ use agent_knights_artifacts::{
     MangaPanel, MangaScript, PanelWeight, SCHEMA_VERSION, Storyboard, StoryboardFrame, StoryboardPage,
 };
 
-const PAGE_MARGIN: f32 = 0.04;
-const PAGE_USABLE: f32 = 0.92;
-const GUTTER: f32 = 0.03;
-const MAX_PANELS_PER_PAGE: usize = 4;
+const PAGE_MARGIN: f32 = 0.07;
+const PAGE_USABLE: f32 = 0.86;
+const GUTTER: f32 = 0.04;
+const MAX_PANELS_PER_PAGE: usize = 9;
 
 #[derive(Clone, Copy)]
 struct FrameRect {
@@ -54,16 +54,16 @@ fn pack_run<'a>(run: &mut Vec<&'a MangaPanel>, pages: &mut Vec<Vec<&'a MangaPane
     while index < run.len() {
         let remaining = run.len() - index;
         let target = match run[index].weight {
-            PanelWeight::Climax => 2,
-            PanelWeight::Low | PanelWeight::Normal => 3,
+            PanelWeight::Climax => 6,
+            PanelWeight::Low | PanelWeight::Normal => 9,
             // Splash beams never land in a run; pack_pages peels them off first.
             PanelWeight::Splash => 1,
         };
         let mut take = target.min(remaining);
-        // A trailing 1-panel page looks like a glitch, so fold it into this page
-        // instead (still capped at 4 panels).
-        if remaining - take == 1 && take < MAX_PANELS_PER_PAGE {
-            take += 1;
+        // A trailing 1-panel page looks like a glitch; borrow one from this
+        // page so the tail is at least two panels.
+        if remaining - take == 1 && take > 2 {
+            take -= 1;
         }
         pages.push(run[index..index + take].to_vec());
         index += take;
@@ -78,6 +78,7 @@ fn build_page(page_number: u32, panels: &[&MangaPanel]) -> StoryboardPage {
         2 => two_layout(page_number, panels),
         3 => three_layout(page_number, panels),
         4 => four_layout(page_number),
+        5..=9 => dense_layout(page_number, panels.len()),
         other => unreachable!("pack_pages caps pages at {MAX_PANELS_PER_PAGE} panels, got {other}"),
     };
 
@@ -245,6 +246,73 @@ fn four_layout(page_number: u32) -> Vec<FrameRect> {
     ]
 }
 
+fn dense_layout(page_number: u32, count: usize) -> Vec<FrameRect> {
+    let rows = dense_row_counts(count);
+    let row_weights = dense_row_weights(page_number, rows.len());
+    let total_gutters = GUTTER * (rows.len().saturating_sub(1)) as f32;
+    let usable_height = PAGE_USABLE - total_gutters;
+    let row_weight_sum: f32 = row_weights.iter().sum();
+    let mut frames = Vec::with_capacity(count);
+    let mut y = PAGE_MARGIN;
+    for (row_index, &cols) in rows.iter().enumerate() {
+        let row_height = usable_height * row_weights[row_index] / row_weight_sum;
+        let col_weights = dense_col_weights(page_number, row_index, cols);
+        let usable_width = PAGE_USABLE - GUTTER * (cols.saturating_sub(1)) as f32;
+        let col_weight_sum: f32 = col_weights.iter().sum();
+        let mut right = PAGE_MARGIN + PAGE_USABLE;
+        for &weight in &col_weights {
+            let width = usable_width * weight / col_weight_sum;
+            let x = right - width;
+            frames.push(FrameRect {
+                x,
+                y,
+                width,
+                height: row_height,
+            });
+            right = x - GUTTER;
+        }
+        y += row_height + GUTTER;
+    }
+    frames
+}
+
+fn dense_row_counts(count: usize) -> Vec<usize> {
+    match count {
+        5 => vec![3, 2],
+        6 => vec![3, 3],
+        7 => vec![3, 2, 2],
+        8 => vec![3, 3, 2],
+        9 => vec![3, 3, 3],
+        other => vec![other],
+    }
+}
+
+fn dense_row_weights(page_number: u32, row_count: usize) -> Vec<f32> {
+    let even = page_number.is_multiple_of(2);
+    match row_count {
+        2 if even => vec![0.56, 0.44],
+        2 => vec![0.46, 0.54],
+        3 if even => vec![0.38, 0.33, 0.29],
+        3 => vec![0.30, 0.34, 0.36],
+        _ => vec![1.0; row_count],
+    }
+}
+
+fn dense_col_weights(page_number: u32, row_index: usize, cols: usize) -> Vec<f32> {
+    let shift = (page_number as usize + row_index) % 3;
+    match cols {
+        1 => vec![1.0],
+        2 if shift.is_multiple_of(2) => vec![0.58, 0.42],
+        2 => vec![0.44, 0.56],
+        3 => match shift {
+            0 => vec![0.38, 0.32, 0.30],
+            1 => vec![0.30, 0.38, 0.32],
+            _ => vec![0.32, 0.30, 0.38],
+        },
+        other => vec![1.0; other],
+    }
+}
+
 fn split_dominant(extent: f32, first_dominant: bool, dominant_share: f32) -> (f32, f32) {
     let dominant = extent * dominant_share;
     let other = extent - dominant;
@@ -278,7 +346,10 @@ fn weight_rank(weight: PanelWeight) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, path::Path};
+    use std::{
+        collections::{BTreeSet, HashMap},
+        path::Path,
+    };
 
     use agent_knights_artifacts::MangaScene;
 
@@ -364,7 +435,10 @@ mod tests {
         let frame = &page.frames[0];
         assert_eq!(frame.panel_id, "p1");
         assert_eq!(frame.reading_order, 1);
-        assert_eq!((frame.x, frame.y, frame.width, frame.height), (0.04, 0.04, 0.92, 0.92));
+        assert_eq!(
+            (frame.x, frame.y, frame.width, frame.height),
+            (PAGE_MARGIN, PAGE_MARGIN, PAGE_USABLE, PAGE_USABLE)
+        );
     }
 
     #[test]
@@ -445,8 +519,8 @@ mod tests {
         assert_eq!(splash_count, 1);
 
         assert!(
-            (6..=8).contains(&storyboard.pages.len()),
-            "expected 6-8 pages, got {}",
+            (6..=12).contains(&storyboard.pages.len()),
+            "expected 6-12 pages, got {}",
             storyboard.pages.len()
         );
         let mut placed = 0usize;
@@ -462,7 +536,7 @@ mod tests {
                 );
             } else {
                 assert!(
-                    (2..=4).contains(&page.frames.len()),
+                    (2..=MAX_PANELS_PER_PAGE).contains(&page.frames.len()),
                     "page {} has {} panels",
                     page.page_number,
                     page.frames.len()
@@ -479,7 +553,10 @@ mod tests {
         }
         assert_eq!(placed, weights.len());
         let page_sizes = storyboard.pages.iter().map(|page| page.frames.len()).collect::<Vec<_>>();
-        assert_eq!(page_sizes, vec![3, 2, 2, 2, 2, 4, 1]);
+        assert!(
+            page_sizes.iter().any(|&count| count >= 6),
+            "expected dense pages, got {page_sizes:?}"
+        );
         assert_eq!(storyboard, build_storyboard(&script));
     }
 
@@ -537,15 +614,27 @@ mod tests {
             panel("p5", PanelWeight::Normal),
             panel("p6", PanelWeight::Normal),
         ]));
-        assert_eq!(six.pages.len(), 2);
-        assert_eq!(six.pages[0].frames.len(), 3);
-        assert_eq!(six.pages[1].frames.len(), 3);
-        assert_eq!(six.pages[0].frames[0].width, PAGE_USABLE, "page 1 uses the wide top template");
-        assert_eq!(
-            six.pages[1].frames[0].height, PAGE_USABLE,
-            "page 2 uses the side-column template"
+        assert_eq!(six.pages.len(), 1);
+        assert_eq!(six.pages[0].frames.len(), 6);
+        assert_no_overlap(&six.pages[0]);
+        assert!(
+            six.pages[0]
+                .frames
+                .iter()
+                .map(|frame| frame.width.to_bits())
+                .collect::<BTreeSet<_>>()
+                .len()
+                > 1
         );
-        assert!(six.pages[1].frames[0].width < PAGE_USABLE);
+        assert!(
+            six.pages[0]
+                .frames
+                .iter()
+                .map(|frame| frame.height.to_bits())
+                .collect::<BTreeSet<_>>()
+                .len()
+                > 1
+        );
 
         let five = build_storyboard(&script_with(vec![
             panel("p1", PanelWeight::Normal),
@@ -554,11 +643,29 @@ mod tests {
             panel("p4", PanelWeight::Normal),
             panel("p5", PanelWeight::Normal),
         ]));
-        assert_eq!(five.pages.len(), 2);
-        assert_eq!(five.pages[0].frames.len(), 3);
-        assert_eq!(five.pages[1].frames.len(), 2);
-        let side = &five.pages[1].frames;
-        assert_eq!(side[0].y, side[1].y, "page 2 uses the side-by-side two-panel template");
-        assert!(area(&side[0]) > area(&side[1]));
+        assert_eq!(five.pages.len(), 1);
+        assert_eq!(five.pages[0].frames.len(), 5);
+        assert_no_overlap(&five.pages[0]);
+        for frame in &five.pages[0].frames {
+            assert_frame_bounds(frame);
+        }
+
+        let nine = build_storyboard(&script_with(vec![
+            panel("p1", PanelWeight::Normal),
+            panel("p2", PanelWeight::Normal),
+            panel("p3", PanelWeight::Normal),
+            panel("p4", PanelWeight::Normal),
+            panel("p5", PanelWeight::Normal),
+            panel("p6", PanelWeight::Normal),
+            panel("p7", PanelWeight::Normal),
+            panel("p8", PanelWeight::Normal),
+            panel("p9", PanelWeight::Normal),
+        ]));
+        assert_eq!(nine.pages.len(), 1);
+        assert_eq!(nine.pages[0].frames.len(), 9);
+        assert_no_overlap(&nine.pages[0]);
+        for frame in &nine.pages[0].frames {
+            assert_frame_bounds(frame);
+        }
     }
 }

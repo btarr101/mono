@@ -11,6 +11,7 @@ use std::{
     fmt::Write as _,
     fs,
     path::Path,
+    process::Command,
 };
 
 use agent_knights_artifacts::{
@@ -22,17 +23,21 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 const PAGE_WIDTH: f32 = 1000.0;
 const PAGE_HEIGHT: f32 = 1400.0;
+/// Default pixel width of exported final raster pages (3x the 1000px SVG page).
+pub const HIGH_RES_PAGE_WIDTH: u32 = 3000;
+/// Default pixel height of exported final raster pages (3x the 1400px SVG page).
+pub const HIGH_RES_PAGE_HEIGHT: u32 = 4200;
 const PAGE_MARGIN: f32 = 40.0;
-const BOX_PADDING: f32 = 10.0;
-const BLOCK_GAP: f32 = 8.0;
-const NARRATION_FONT_SIZE: f32 = 15.0;
-const DIALOGUE_FONT_SIZE: f32 = 16.0;
-const SPEAKER_FONT_SIZE: f32 = 9.0;
+const BOX_PADDING: f32 = 7.0;
+const NARRATION_FONT_SIZE: f32 = 12.5;
+const DIALOGUE_FONT_SIZE: f32 = 13.5;
+const SPEAKER_FONT_SIZE: f32 = 8.0;
 const FONT_FAMILY: &str = "Arial, Helvetica, sans-serif";
 const SFX_FONT_FAMILY: &str = "Impact, 'Arial Black', Arial, sans-serif";
 const INK: &str = "#141414";
-const PAPER: &str = "#f7f2e7";
-const ACCENT: &str = "#c1121f";
+const PAPER: &str = "#f5f5f5";
+const ACCENT: &str = "#141414";
+const SFX_BURST: &str = "#d9d9d9";
 const INDEX_STYLE: &str = r##"
 body {
   margin: 0;
@@ -55,12 +60,7 @@ main {
 }
 figure {
   margin: 0;
-  opacity: 0;
-  animation: fade-in 0.5s ease-out forwards;
 }
-figure:nth-child(2) { animation-delay: 0.06s; }
-figure:nth-child(3) { animation-delay: 0.12s; }
-figure:nth-child(4) { animation-delay: 0.18s; }
 img {
   display: block;
   width: min(900px, 100%);
@@ -68,11 +68,6 @@ img {
   background: #ffffff;
   border-radius: 4px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  transition: transform 0.25s ease, box-shadow 0.25s ease;
-}
-figure:hover img {
-  transform: translateY(-2px) scale(1.008);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6);
 }
 figcaption {
   margin-top: 8px;
@@ -80,16 +75,6 @@ figcaption {
   color: #b9b9c4;
   text-align: center;
 }
-@keyframes fade-in {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-"##;
-const PAGE_STYLE: &str = r##"
-.panel-art { animation: panel-in 0.55s ease-out both; }
-.lettering { animation: letter-in 0.55s ease-out both; }
-@keyframes panel-in { from { opacity: 0.55; } to { opacity: 1; } }
-@keyframes letter-in { from { opacity: 0; } to { opacity: 1; } }
 "##;
 
 /// Result of a comic preview render: the manifest plus each written page's
@@ -132,7 +117,147 @@ pub fn render_preview_with_plates(
     render_preview_internal(storyboard, script, prompts, art_bible, &plates, out_dir)
 }
 
-fn load_plates(panel_images: &PanelImages, art_root: &Path) -> Result<HashMap<String, String>> {
+/// Rasterize rendered SVG pages into high-resolution PNG finals under
+/// `<out_dir>/final/`. Uses `rsvg-convert` (librsvg); set
+/// `AGENT_KNIGHTS_RSVG_CONVERT` to override the binary path.
+pub fn render_high_res_pages(page_paths: &[String], out_dir: &Path, width: u32, height: u32) -> Result<Vec<String>> {
+    if page_paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tool = std::env::var("AGENT_KNIGHTS_RSVG_CONVERT").unwrap_or_else(|_| "rsvg-convert".to_owned());
+    let final_dir = out_dir.join("final");
+    fs::create_dir_all(&final_dir).with_context(|| format!("create final image directory {}", final_dir.display()))?;
+    let mut outputs = Vec::with_capacity(page_paths.len());
+    for page_path in page_paths {
+        let svg_path = out_dir.join(page_path);
+        let stem = Path::new(page_path)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .with_context(|| format!("page path `{page_path}` has no file stem"))?;
+        let file_name = format!("{stem}.png");
+        let png_path = final_dir.join(&file_name);
+        let output = Command::new(&tool)
+            .arg("--width")
+            .arg(width.to_string())
+            .arg("--height")
+            .arg(height.to_string())
+            .arg("--output")
+            .arg(&png_path)
+            .arg(&svg_path)
+            .output()
+            .with_context(|| {
+                format!(
+                    "run {tool} to rasterize {} (install librsvg/rsvg-convert or set AGENT_KNIGHTS_RSVG_CONVERT)",
+                    svg_path.display()
+                )
+            })?;
+        if !output.status.success() {
+            bail!(
+                "{tool} failed for {}: {}",
+                svg_path.display(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        outputs.push(format!("final/{file_name}"));
+    }
+    Ok(outputs)
+}
+
+#[derive(Clone)]
+struct PlateData {
+    data_uri: String,
+    detail: Option<DetailMap>,
+}
+
+/// Coarse edge-energy map of a panel plate used to place text in quiet areas.
+#[derive(Clone)]
+struct DetailMap {
+    cols: usize,
+    rows: usize,
+    scores: Vec<f32>,
+}
+
+impl DetailMap {
+    fn from_image_bytes(bytes: &[u8]) -> Option<Self> {
+        let image = image::load_from_memory(bytes).ok()?;
+        let gray = image.to_luma8();
+        let width = gray.width();
+        let height = gray.height();
+        if width < 2 || height < 2 {
+            return None;
+        }
+        let cols = 8usize;
+        let rows = 10usize;
+        let mut sums = vec![0.0_f32; cols * rows];
+        let mut counts = vec![0_u32; cols * rows];
+        let step_x = (width / 160).max(1);
+        let step_y = (height / 160).max(1);
+        let mut y = 0;
+        while y + 1 < height {
+            let mut x = 0;
+            while x + 1 < width {
+                let luma = gray.get_pixel(x, y)[0] as i32;
+                let right = gray.get_pixel(x + 1, y)[0] as i32;
+                let down = gray.get_pixel(x, y + 1)[0] as i32;
+                let gradient = ((luma - right).abs() + (luma - down).abs()) as f32;
+                let col = ((x as usize * cols) / width as usize).min(cols - 1);
+                let row = ((y as usize * rows) / height as usize).min(rows - 1);
+                let index = row * cols + col;
+                sums[index] += gradient;
+                counts[index] += 1;
+                x += step_x;
+            }
+            y += step_y;
+        }
+        let mut scores = sums
+            .into_iter()
+            .zip(counts)
+            .map(|(sum, count)| if count > 0 { sum / count as f32 } else { 0.0 })
+            .collect::<Vec<_>>();
+        let max = scores.iter().copied().fold(0.0_f32, f32::max).max(1.0);
+        for score in &mut scores {
+            *score = (*score / max).clamp(0.0, 1.0);
+        }
+        Some(Self { cols, rows, scores })
+    }
+
+    fn rect_density(&self, rect: Rect, panel_rect: Rect) -> f32 {
+        if panel_rect.width <= 0.0 || panel_rect.height <= 0.0 {
+            return 0.0;
+        }
+        let nx0 = ((rect.x - panel_rect.x) / panel_rect.width).clamp(0.0, 1.0);
+        let ny0 = ((rect.y - panel_rect.y) / panel_rect.height).clamp(0.0, 1.0);
+        let nx1 = ((rect.right() - panel_rect.x) / panel_rect.width).clamp(0.0, 1.0);
+        let ny1 = ((rect.bottom() - panel_rect.y) / panel_rect.height).clamp(0.0, 1.0);
+        if nx1 <= nx0 || ny1 <= ny0 {
+            return 0.0;
+        }
+        let mut weighted = 0.0;
+        let mut total = 0.0;
+        for row in 0..self.rows {
+            let cell_y0 = row as f32 / self.rows as f32;
+            let cell_y1 = (row + 1) as f32 / self.rows as f32;
+            let overlap_y = (ny1.min(cell_y1) - ny0.max(cell_y0)).max(0.0);
+            if overlap_y <= 0.0 {
+                continue;
+            }
+            for col in 0..self.cols {
+                let cell_x0 = col as f32 / self.cols as f32;
+                let cell_x1 = (col + 1) as f32 / self.cols as f32;
+                let overlap_x = (nx1.min(cell_x1) - nx0.max(cell_x0)).max(0.0);
+                if overlap_x <= 0.0 {
+                    continue;
+                }
+                let area = overlap_x * overlap_y;
+                weighted += self.scores[row * self.cols + col] * area;
+                total += area;
+            }
+        }
+        if total > 0.0 { weighted / total } else { 0.0 }
+    }
+}
+
+fn load_plates(panel_images: &PanelImages, art_root: &Path) -> Result<HashMap<String, PlateData>> {
     let mut plates = HashMap::with_capacity(panel_images.panels.len());
     for panel in &panel_images.panels {
         let path = art_root.join(&panel.image_path);
@@ -141,9 +266,13 @@ fn load_plates(panel_images: &PanelImages, art_root: &Path) -> Result<HashMap<St
             bail!("panel plate {} is empty", path.display());
         }
         let mime_type = plate_mime_type(&bytes, &panel.image_path);
+        let detail = DetailMap::from_image_bytes(&bytes);
         plates.insert(
             panel.panel_id.clone(),
-            format!("data:{mime_type};base64,{}", STANDARD.encode(bytes)),
+            PlateData {
+                data_uri: format!("data:{mime_type};base64,{}", STANDARD.encode(bytes)),
+                detail,
+            },
         );
     }
     Ok(plates)
@@ -167,7 +296,7 @@ fn render_preview_internal(
     script: &MangaScript,
     prompts: &PanelPrompts,
     art_bible: &ArtBible,
-    plates: &HashMap<String, String>,
+    plates: &HashMap<String, PlateData>,
     out_dir: &Path,
 ) -> Result<ComicRenderOutput> {
     let panels_by_id: HashMap<&str, &MangaPanel> = script
@@ -375,7 +504,7 @@ fn render_page_svg(
     page: &StoryboardPage,
     panels_by_id: &HashMap<&str, &MangaPanel>,
     art_bible: &ArtBible,
-    plates: &HashMap<String, String>,
+    plates: &HashMap<String, PlateData>,
 ) -> Result<String> {
     let mut svg = String::new();
     writeln!(svg, r#"<?xml version="1.0" encoding="UTF-8"?>"#)?;
@@ -397,11 +526,14 @@ fn render_page_svg(
       <stop offset="100%" stop-color="#000000" stop-opacity="0.42"/>
     </radialGradient>"##
     )?;
-    writeln!(svg, "    <style>{PAGE_STYLE}</style>")?;
+    writeln!(
+        svg,
+        r##"    <filter id="monochrome"><feColorMatrix type="saturate" values="0"/></filter>"##
+    )?;
     writeln!(svg, "  </defs>")?;
     writeln!(
         svg,
-        r##"  <rect x="0" y="0" width="{PAGE_WIDTH}" height="{PAGE_HEIGHT}" fill="#fdfbf4"/>"##
+        r##"  <rect x="0" y="0" width="{PAGE_WIDTH}" height="{PAGE_HEIGHT}" fill="#ffffff"/>"##
     )?;
 
     for (index, frame) in page.frames.iter().enumerate() {
@@ -449,7 +581,7 @@ fn render_panel(
     panel: &MangaPanel,
     index: usize,
     art_bible: &ArtBible,
-    plates: &HashMap<String, String>,
+    plates: &HashMap<String, PlateData>,
 ) -> Result<()> {
     let shape = build_frame_shape(frame, index, panel.weight, &panel.panel_id);
     let seed = panel_seed(panel, index);
@@ -470,9 +602,18 @@ fn render_panel(
     )?;
     writeln!(out, "  </defs>")?;
 
-    writeln!(out, r##"  <g class="panel-art" clip-path="url(#{})">"##, shape.clip_id)?;
-    let anchors = if let Some(data_uri) = plates.get(&panel.panel_id) {
-        render_panel_plate(out, &shape, data_uri)?;
+    let plate = plates.get(&panel.panel_id);
+    if plate.is_some() {
+        writeln!(out, r##"  <g class="panel-art" clip-path="url(#{})">"##, shape.clip_id)?;
+    } else {
+        writeln!(
+            out,
+            r##"  <g class="panel-art" clip-path="url(#{})" filter="url(#monochrome)">"##,
+            shape.clip_id
+        )?;
+    }
+    let anchors = if let Some(plate) = plate {
+        render_panel_plate(out, &shape, &plate.data_uri)?;
         render_vignette(out, &shape)?;
         synthetic_anchors(panel, &shape)
     } else {
@@ -492,7 +633,15 @@ fn render_panel(
     render_panel_slashes(out, &shape, seed)?;
 
     writeln!(out, r##"  <g class="lettering">"##)?;
-    render_lettering(out, panel, &shape, seed, &anchors)?;
+    render_lettering(
+        out,
+        panel,
+        &shape,
+        seed,
+        &anchors,
+        art_bible,
+        plate.and_then(|plate| plate.detail.as_ref()),
+    )?;
     writeln!(out, "  </g>")?;
     Ok(())
 }
@@ -1639,10 +1788,6 @@ fn render_card_props(out: &mut String, view: &CardDepictionView<'_>) -> Result<(
         writeln!(out, "      <g>")?;
         writeln!(
             out,
-            r##"        <animateTransform attributeName="transform" type="translate" values="0 -3; 0 3; 0 -3" dur="3.4s" repeatCount="indefinite"/>"##
-        )?;
-        writeln!(
-            out,
             r##"        <ellipse cx="0" cy="0" rx="{:.2}" ry="{:.2}" fill="{accent}" opacity="0.28"/>"##,
             cw * 0.92,
             ch * 0.72
@@ -1948,12 +2093,22 @@ fn draw_card_tag(out: &mut String, reference: &CardArtReference, ch: f32) -> Res
     Ok(())
 }
 
+struct PlacementContext<'a> {
+    bounds: Rect,
+    detail: Option<&'a DetailMap>,
+    shape: &'a FrameShape,
+    anchors: &'a [CharacterAnchor],
+    seed: u64,
+}
+
 fn render_lettering(
     out: &mut String,
     panel: &MangaPanel,
     shape: &FrameShape,
     seed: u64,
     anchors: &[CharacterAnchor],
+    art_bible: &ArtBible,
+    detail: Option<&DetailMap>,
 ) -> Result<()> {
     let mut narration: Vec<&DialogueLine> = Vec::new();
     let mut balloons: Vec<(&DialogueLine, BalloonKind)> = Vec::new();
@@ -1978,87 +2133,95 @@ fn render_lettering(
     let sfx_zone_h = if sfx.is_empty() {
         0.0
     } else {
-        (safe.height * 0.30).clamp(48.0, 180.0).min(safe.height * 0.45)
+        (safe.height * 0.18).clamp(28.0, 96.0).min(safe.height * 0.28)
     };
     let letter_bottom = safe.y + safe.height - sfx_zone_h;
-    let dense = safe.height < 340.0;
-    let narration_font_base = if dense { 13.0 } else { NARRATION_FONT_SIZE };
-    let dialogue_font_base = if dense { 14.0 } else { DIALOGUE_FONT_SIZE };
+    let content = Rect {
+        x: safe.x,
+        y: safe.y,
+        width: safe.width,
+        height: (letter_bottom - safe.y).max(24.0),
+    };
+    let panel_scale = ((safe.height / 380.0).min(safe.width / 320.0)).clamp(0.58, 1.0);
+    let narration_font_base = NARRATION_FONT_SIZE * panel_scale;
+    let dialogue_font_base = DIALOGUE_FONT_SIZE * panel_scale;
+    let min_font = 7.0_f32;
 
-    let balloon_col_w = (safe.width * 0.44).clamp(70.0, 320.0).min(safe.width * 0.48);
-    let narration_w = (safe.width * 0.52)
-        .clamp(80.0, 360.0)
-        .min((safe.width - balloon_col_w - 8.0).max(70.0));
+    let balloon_w = (safe.width * 0.34).clamp(48.0, 210.0).min(safe.width * 0.46);
+    let narration_w = (safe.width * 0.36).clamp(52.0, 220.0).min(safe.width * 0.48);
 
-    let mut left_y = safe.y;
+    let placement = PlacementContext {
+        bounds: content,
+        detail,
+        shape,
+        anchors,
+        seed,
+    };
+    let mut occupied: Vec<Rect> = Vec::new();
+    let mut block_index = 0usize;
 
     for line in narration {
-        let available = (letter_bottom - left_y).max(12.0);
         let mut font_size = narration_font_base;
         let wrapped;
         let box_h;
         loop {
             let wrapped_lines = wrap_text(&line.text, (narration_w - BOX_PADDING * 2.0 - 8.0).max(10.0), font_size);
             let height = BOX_PADDING * 2.0 + wrapped_lines.len() as f32 * line_height(font_size);
-            if height <= available || font_size <= 8.0 {
+            if height <= content.height || font_size <= min_font {
                 wrapped = wrapped_lines;
                 box_h = height;
                 break;
             }
-            font_size -= 1.0;
+            font_size -= 0.75;
         }
-        let narration_box = Rect {
-            x: safe.x,
-            y: left_y,
-            width: narration_w,
-            height: box_h,
-        };
-        draw_narration_box(out, narration_box, &wrapped, font_size)?;
-        left_y = narration_box.bottom() + BLOCK_GAP;
+        let rect = place_text_box(
+            &placement,
+            narration_w,
+            box_h.min(content.height),
+            &occupied,
+            block_index,
+            true,
+        );
+        draw_narration_box(out, rect, &wrapped, font_size)?;
+        occupied.push(rect);
+        block_index += 1;
     }
 
-    let mut col_left_y = left_y;
-    let mut col_right_y = safe.y;
     for (index, (line, kind)) in balloons.iter().enumerate() {
-        let left_space = (letter_bottom - col_left_y).max(0.0);
-        let right_space = (letter_bottom - col_right_y).max(0.0);
-        let use_left = left_space >= right_space;
-        let cursor_y = if use_left { col_left_y } else { col_right_y };
-        let available = (letter_bottom - cursor_y).max(12.0);
-
         let mut font_size = dialogue_font_base;
         let wrapped;
         let bubble_h;
         let speaker_h;
         loop {
-            let wrapped_lines = wrap_text(&line.text, (balloon_col_w - BOX_PADDING * 2.0).max(10.0), font_size);
+            let wrapped_lines = wrap_text(&line.text, (balloon_w - BOX_PADDING * 2.0).max(10.0), font_size);
             let has_speaker = line.speaker_seat.is_some();
-            let sp_h = if has_speaker { 12.0 } else { 0.0 };
+            let sp_h = if has_speaker { SPEAKER_FONT_SIZE * 1.2 } else { 0.0 };
             let height = BOX_PADDING * 2.0 + sp_h + wrapped_lines.len() as f32 * line_height(font_size);
-            if height <= available || font_size <= 8.0 {
+            if height <= content.height || font_size <= min_font {
                 wrapped = wrapped_lines;
                 bubble_h = height;
                 speaker_h = sp_h;
                 break;
             }
-            font_size -= 1.0;
+            font_size -= 0.75;
         }
         let max_line_w = wrapped
             .iter()
             .map(|wrapped_line| line_width_estimate(wrapped_line, font_size))
             .fold(0.0_f32, f32::max);
         let min_bubble_w = match kind {
-            BalloonKind::Speech | BalloonKind::Thought => balloon_col_w * 0.45,
-            BalloonKind::Shout => balloon_col_w * 0.60,
+            BalloonKind::Speech | BalloonKind::Thought => balloon_w * 0.42,
+            BalloonKind::Shout => balloon_w * 0.58,
         };
-        let bubble_w = (max_line_w + BOX_PADDING * 2.0 + 8.0).clamp(min_bubble_w, balloon_col_w);
-        let bubble_x = if use_left { safe.x } else { safe.x + safe.width - bubble_w };
-        let bubble = Rect {
-            x: bubble_x,
-            y: cursor_y,
-            width: bubble_w,
-            height: bubble_h,
-        };
+        let bubble_w = (max_line_w + BOX_PADDING * 2.0 + 8.0).clamp(min_bubble_w, balloon_w);
+        let bubble = place_text_box(
+            &placement,
+            bubble_w,
+            bubble_h.min(content.height),
+            &occupied,
+            block_index + index,
+            false,
+        );
         let target = balloon_target(anchors, line.speaker_seat, bubble.center(), shape.rect);
         let render = BalloonRender {
             line,
@@ -2072,13 +2235,9 @@ fn render_lettering(
             seed,
             index,
         };
-        draw_balloon(out, &render)?;
-        let next_y = bubble.bottom() + BLOCK_GAP;
-        if use_left {
-            col_left_y = next_y;
-        } else {
-            col_right_y = next_y;
-        }
+        draw_balloon(out, &render, art_bible)?;
+        occupied.push(bubble);
+        block_index += 1;
     }
 
     if !sfx.is_empty() {
@@ -2088,16 +2247,88 @@ fn render_lettering(
             width: safe.width,
             height: sfx_zone_h.max(1.0),
         };
-        render_sfx(
-            out,
-            &sfx,
-            zone,
-            seed,
-            panel.weight,
-            panel.characters.first().map(|c| c.seat).unwrap_or(0),
-        )?;
+        render_sfx(out, &sfx, zone, seed, panel.weight)?;
     }
     Ok(())
+}
+
+fn place_text_box(
+    placement: &PlacementContext<'_>,
+    width: f32,
+    height: f32,
+    occupied: &[Rect],
+    block_index: usize,
+    prefer_top: bool,
+) -> Rect {
+    let bounds = placement.bounds;
+    let box_w = width.min(bounds.width).max(8.0);
+    let box_h = height.min(bounds.height).max(8.0);
+    let cols = 5usize;
+    let rows = 7usize;
+    let mut best: Option<(f32, Rect)> = None;
+    let area = (box_w * box_h).max(1.0);
+    for row in 0..rows {
+        let ty = row as f32 / (rows - 1) as f32;
+        for col in 0..cols {
+            let tx = col as f32 / (cols - 1) as f32;
+            let rect = Rect {
+                x: bounds.x + (bounds.width - box_w).max(0.0) * tx,
+                y: bounds.y + (bounds.height - box_h).max(0.0) * ty,
+                width: box_w,
+                height: box_h,
+            };
+            let mut score = 0.0;
+            for used in occupied {
+                score += rect_overlap(rect, *used) / area * 140.0;
+            }
+            if let Some(detail) = placement.detail {
+                score += detail.rect_density(rect, placement.shape.rect) * 48.0;
+            } else {
+                let central = Rect {
+                    x: bounds.x + bounds.width * 0.22,
+                    y: bounds.y + bounds.height * 0.16,
+                    width: bounds.width * 0.56,
+                    height: bounds.height * 0.68,
+                };
+                score += rect_overlap(rect, central) / area * 18.0;
+            }
+            for anchor in placement.anchors {
+                let expanded = Rect {
+                    x: rect.x - 10.0,
+                    y: rect.y - 10.0,
+                    width: rect.width + 20.0,
+                    height: rect.height + 20.0,
+                };
+                if point_in_rect(anchor.head, expanded) {
+                    score += 35.0;
+                }
+            }
+            score += ty * if prefer_top { 6.0 } else { 3.0 };
+            score += hash_unit(
+                placement.seed ^ (block_index as u64).wrapping_mul(7919),
+                9100 + (row * cols + col) as u64,
+            ) * 0.5;
+            if best.as_ref().is_none_or(|(best_score, _)| score < *best_score) {
+                best = Some((score, rect));
+            }
+        }
+    }
+    best.map(|(_, rect)| rect).unwrap_or(Rect {
+        x: bounds.x,
+        y: bounds.y,
+        width: box_w,
+        height: box_h,
+    })
+}
+
+fn rect_overlap(a: Rect, b: Rect) -> f32 {
+    let width = (a.right().min(b.right()) - a.x.max(b.x)).max(0.0);
+    let height = (a.bottom().min(b.bottom()) - a.y.max(b.y)).max(0.0);
+    width * height
+}
+
+fn point_in_rect(point: Point, rect: Rect) -> bool {
+    point.x >= rect.x && point.x <= rect.right() && point.y >= rect.y && point.y <= rect.bottom()
 }
 
 struct BalloonRender<'a> {
@@ -2113,7 +2344,7 @@ struct BalloonRender<'a> {
     index: usize,
 }
 
-fn draw_balloon(out: &mut String, balloon: &BalloonRender<'_>) -> Result<()> {
+fn draw_balloon(out: &mut String, balloon: &BalloonRender<'_>, art_bible: &ArtBible) -> Result<()> {
     let bubble = balloon.bubble;
     match balloon.kind {
         BalloonKind::Speech => {
@@ -2154,7 +2385,7 @@ fn draw_balloon(out: &mut String, balloon: &BalloonRender<'_>) -> Result<()> {
             draw_thought_tails(out, bubble, balloon.target, balloon.bounds)?;
             writeln!(
                 out,
-                r##"    <rect class="balloon balloon-thought" x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="22" ry="22" fill="#f4f6ff" stroke="{INK}" stroke-width="2.2" stroke-dasharray="7 4"/>"##,
+                r##"    <rect class="balloon balloon-thought" x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="22" ry="22" fill="#ffffff" stroke="{INK}" stroke-width="2.2" stroke-dasharray="7 4"/>"##,
                 bubble.x, bubble.y, bubble.width, bubble.height
             )?;
         }
@@ -2163,13 +2394,20 @@ fn draw_balloon(out: &mut String, balloon: &BalloonRender<'_>) -> Result<()> {
     let mut line_top = bubble.y + BOX_PADDING;
     if let Some(seat) = balloon.line.speaker_seat {
         let palette = seat_palette(seat);
+        // Player names are the only splash of color in the whole manga.
+        let speaker_name = art_bible
+            .characters
+            .iter()
+            .find(|character| character.seat == seat)
+            .map(|character| character.player_name.clone())
+            .unwrap_or_else(|| format!("SEAT {seat}"));
         writeln!(
             out,
-            r##"    <text class="speaker-tag" x="{:.2}" y="{:.2}" font-family="{FONT_FAMILY}" font-size="{SPEAKER_FONT_SIZE}" font-weight="bold" fill="{}">SEAT {}</text>"##,
+            r##"    <text class="speaker-tag" x="{:.2}" y="{:.2}" font-family="{FONT_FAMILY}" font-size="{SPEAKER_FONT_SIZE}" font-weight="800" fill="{}">{}</text>"##,
             bubble.x + BOX_PADDING,
             line_top + SPEAKER_FONT_SIZE,
             palette.primary,
-            seat
+            escape_xml(&speaker_name)
         )?;
         line_top += balloon.speaker_h;
     }
@@ -2188,7 +2426,7 @@ fn draw_balloon(out: &mut String, balloon: &BalloonRender<'_>) -> Result<()> {
         },
         BalloonKind::Thought => RichStyle {
             font_size: balloon.font_size,
-            fill: "#1b1b2e",
+            fill: "#141414",
             weight: 500,
             italic: true,
         },
@@ -2224,7 +2462,7 @@ fn draw_thought_tails(out: &mut String, bubble: Rect, target: Point, bounds: Rec
         };
         writeln!(
             out,
-            r##"    <circle class="thought-tail" cx="{:.2}" cy="{:.2}" r="{radius:.2}" fill="#f4f6ff" stroke="{INK}" stroke-width="2" stroke-dasharray="5 3"/>"##,
+            r##"    <circle class="thought-tail" cx="{:.2}" cy="{:.2}" r="{radius:.2}" fill="#ffffff" stroke="{INK}" stroke-width="2" stroke-dasharray="5 3"/>"##,
             p.x, p.y
         )?;
     }
@@ -2280,8 +2518,7 @@ fn draw_narration_box(out: &mut String, boxed: Rect, wrapped: &[String], font_si
     Ok(())
 }
 
-fn render_sfx(out: &mut String, lines: &[&DialogueLine], zone: Rect, seed: u64, weight: PanelWeight, seat: usize) -> Result<()> {
-    let palette = seat_palette(seat);
+fn render_sfx(out: &mut String, lines: &[&DialogueLine], zone: Rect, seed: u64, weight: PanelWeight) -> Result<()> {
     let count = lines.len();
     let slot_h = zone.height / count as f32;
     for (index, line) in lines.iter().enumerate() {
@@ -2295,7 +2532,7 @@ fn render_sfx(out: &mut String, lines: &[&DialogueLine], zone: Rect, seed: u64, 
         };
         let font_by_width = zone.width * 0.82 / (longest * 0.62);
         let font_by_height = slot_h / (segments.len() as f32 * 1.05);
-        let font_size = (font_by_width.min(font_by_height) * weight_boost).clamp(14.0, 66.0);
+        let font_size = (font_by_width.min(font_by_height) * weight_boost).clamp(12.0, 52.0);
         let cx = zone.x + zone.width * if index % 2 == 0 { 0.64 } else { 0.36 };
         let cy = zone.y + slot_h * (index as f32 + 0.5);
         let sign = if index % 2 == 0 { -1.0 } else { 1.0 };
@@ -2321,17 +2558,8 @@ fn render_sfx(out: &mut String, lines: &[&DialogueLine], zone: Rect, seed: u64, 
         writeln!(out, r##"      <g class="sfx-pulse">"##)?;
         writeln!(
             out,
-            r##"        <animateTransform attributeName="transform" type="scale" values="1;1.05;1" dur="0.9s" repeatCount="indefinite"/>"##
-        )?;
-        writeln!(
-            out,
-            r##"        <animate attributeName="opacity" values="1;0.92;1" dur="1.8s" repeatCount="indefinite"/>"##
-        )?;
-        writeln!(
-            out,
-            r##"        <polygon class="sfx-burst" points="{}" fill="{}" stroke="{INK}" stroke-width="3" opacity="0.92"/>"##,
-            points_attr(&burst),
-            palette.accent
+            r##"        <polygon class="sfx-burst" points="{}" fill="{SFX_BURST}" stroke="{INK}" stroke-width="3" opacity="0.92"/>"##,
+            points_attr(&burst)
         )?;
         let stroke_w = (font_size * 0.14).max(3.0);
         let first_baseline = -(segments.len() as f32 - 1.0) * font_size * 0.98 * 0.5 + font_size * 0.34;
@@ -2350,7 +2578,7 @@ fn render_sfx(out: &mut String, lines: &[&DialogueLine], zone: Rect, seed: u64, 
             )?;
             writeln!(
                 out,
-                r##"        <text class="sfx-text" x="{x_offset:.2}" y="{baseline:.2}" text-anchor="middle" font-family="{SFX_FONT_FAMILY}" font-size="{font_size:.2}" font-weight="900" font-style="italic" fill="#fffbe6" stroke="{INK}" stroke-width="{stroke_w:.2}" paint-order="stroke" stroke-linejoin="round">{escaped}</text>"##
+                r##"        <text class="sfx-text" x="{x_offset:.2}" y="{baseline:.2}" text-anchor="middle" font-family="{SFX_FONT_FAMILY}" font-size="{font_size:.2}" font-weight="900" font-style="italic" fill="#ffffff" stroke="{INK}" stroke-width="{stroke_w:.2}" paint-order="stroke" stroke-linejoin="round">{escaped}</text>"##
             )?;
         }
         writeln!(out, "      </g>")?;

@@ -42,6 +42,16 @@ target game rather than final crate boundaries:
     3. **Compose:** deterministic lettering/balloons/SFX over the generated panel
        plates in `renderer::render_preview_with_plates` (plates embedded as
        base64 data URIs; the image model is never asked to draw dialogue text).
+       Panel prompts stage the Commander card game as an in-world magical battle;
+       generated sheets/panels and copied card art are forced to grayscale
+       (`artgen::monochrome`), requests 2K outputs, and the final raster pages
+       export at 3000×4200 PNG under `preview/final/` (via `rsvg-convert`).
+       All pages are black-and-white except bold per-seat colored player names
+       in speaker tags. Story selection expands to up to 4× `page_budget` beats
+       (all 58 target beats) with a derived board-state caption on every panel;
+       storyboard packs dense 5–9 panel pages with smaller panels/gutters and
+       lettering is static/expressive (no SMIL/CSS animation) placed via a
+       plate edge-energy detail map to avoid covering characters.
 - CLI driver: `agent-knights-producer manga --archive <dir> --out <dir>` with
   Table Cut default and `--directors-cut` opt-in; `--cards <path>` / online
   Scryfall in-universe card refs (disable with `--offline-card-refs`); stop
@@ -53,7 +63,8 @@ mock` renders the deterministic vector preview with no image API calls.
 - First acceptance target: run the POC on
   `docs/history/game-warlord-broker-sentinel-instigator/` and produce the
   canon, treatment, script, storyboard, art/prompt manifest, generated reference
-  sheets + panel plates, composed preview, and QA report; regenerate locally on
+  sheets + 2K grayscale panel plates, composed SVG preview + 3000×4200 final PNG
+  pages, and QA report; regenerate locally on demand.
   demand.
 
 If the POC validates, the next pass extracts the modules into the stage crates

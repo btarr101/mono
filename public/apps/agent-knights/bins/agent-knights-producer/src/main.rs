@@ -205,6 +205,16 @@ fn run_manga(args: MangaArgs) -> Result<()> {
         for path in &rendered.page_paths {
             println!("  {}", preview_dir.join(path).display());
         }
+        let final_pages = agent_knights_renderer::render_high_res_pages(
+            &rendered.page_paths,
+            &preview_dir,
+            agent_knights_renderer::HIGH_RES_PAGE_WIDTH,
+            agent_knights_renderer::HIGH_RES_PAGE_HEIGHT,
+        )?;
+        println!("Final high-res images: {}", preview_dir.join("final").display());
+        for path in &final_pages {
+            println!("  {}", preview_dir.join(path).display());
+        }
     }
 
     if !output.qa.passed {

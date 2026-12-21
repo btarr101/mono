@@ -7,6 +7,7 @@ use agent_knights_artifacts::{
 use sha2::{Digest, Sha256};
 
 const ART_STYLE: &str = "black-and-white manga screentone, bold ink lines, dynamic shonen staging, high-contrast tones";
+const BATTLE_STAGING: &str = "Visual metaphor: stage the Commander card game as an epic in-world magical battle — the players are battle-mages commanding real summoned creatures, spells, artifacts, and enchantments that manifest as dramatic supernatural effects around a war table/arena; keep recognizable card-game cues (glowing arcane cards and commander sigils) while making it read as shonen magical combat";
 const NEGATIVE_PROMPT: &str = "text, speech bubbles, lettering, captions, watermark, signature, frame borders, photorealistic";
 const INK_PALETTE: [&str; 3] = ["ink black", "paper white", "screentone grey"];
 const BIBLE_ACCENT: &str = "accent crimson";
@@ -152,7 +153,7 @@ fn build_panel_prompt(
 }
 
 fn build_positive_prompt(canon: &CanonLedger, panel: &MangaPanel, art_bible: &ArtBible) -> String {
-    let mut parts = vec![art_bible.style.trim().to_owned()];
+    let mut parts = vec![art_bible.style.trim().to_owned(), BATTLE_STAGING.to_owned()];
 
     let setting = panel.setting.trim();
     if !setting.is_empty() {

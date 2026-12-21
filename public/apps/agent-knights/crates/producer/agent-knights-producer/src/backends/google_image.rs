@@ -24,6 +24,8 @@ pub const DEFAULT_GOOGLE_IMAGE_MODEL: &str = "gemini-3.1-flash-image";
 const GOOGLE_API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 const APP_ENV_RELATIVE_TO_MANIFEST: &str = "../../../.env";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(240);
+/// Request 2K outputs from the image model so the high-res raster pages stay sharp.
+pub const DEFAULT_IMAGE_SIZE: &str = "2K";
 const ERROR_MESSAGE_CHARS: usize = 600;
 
 /// An image passed inline to the model as a conditioning reference.
@@ -197,23 +199,28 @@ fn parse_env_contents(contents: &str, wanted_key: &str) -> Option<String> {
         if key.trim() != wanted_key {
             return None;
         }
-        let value = strip_quotes(value.trim()).trim();
-        if value.is_empty() {
-            return None;
-        }
-        Some(value.to_owned())
+        parse_env_value(value)
     })
 }
 
-fn strip_quotes(value: &str) -> &str {
-    if value.len() >= 2 {
-        for quote in ['"', '\''] {
-            if let Some(inner) = value.strip_prefix(quote).and_then(|value| value.strip_suffix(quote)) {
-                return inner;
-            }
-        }
+fn parse_env_value(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if let Some(rest) = raw.strip_prefix('"') {
+        let end = rest.find('"')?;
+        let value = &rest[..end];
+        return (!value.trim().is_empty()).then(|| value.trim().to_owned());
     }
-    value
+    if let Some(rest) = raw.strip_prefix('\'') {
+        let end = rest.find('\'')?;
+        let value = &rest[..end];
+        return (!value.trim().is_empty()).then(|| value.trim().to_owned());
+    }
+    // Bare values may carry an inline `# comment`; keep the part before it.
+    let uncommented = match raw.find('#') {
+        Some(index) => raw[..index].trim_end(),
+        None => raw,
+    };
+    (!uncommented.is_empty()).then(|| uncommented.to_owned())
 }
 
 fn normalize_model_id(model: &str) -> Result<String> {
@@ -244,7 +251,10 @@ fn build_request_body(request: &ImageRequest) -> Value {
 
     let mut generation_config = json!({
         "responseModalities": ["TEXT", "IMAGE"],
-        "imageConfig": { "aspectRatio": request.aspect_ratio },
+        "imageConfig": {
+            "aspectRatio": request.aspect_ratio,
+            "imageSize": DEFAULT_IMAGE_SIZE,
+        },
     });
     if let Some(seed) = request.seed {
         // Google's GenerationConfig.seed is int32; our hashes are u64.
@@ -410,6 +420,18 @@ mod tests {
             parse_env_contents("GOOGLE_GEMINI_API_KEY='xyz'\n", "GOOGLE_GEMINI_API_KEY").as_deref(),
             Some("xyz")
         );
+        assert_eq!(
+            parse_env_contents(
+                "GOOGLE_GEMINI_API_KEY=key-with-comment  # prod key\n",
+                "GOOGLE_GEMINI_API_KEY"
+            )
+            .as_deref(),
+            Some("key-with-comment")
+        );
+        assert_eq!(
+            parse_env_contents("GOOGLE_GEMINI_API_KEY=\"quoted\" # comment\n", "GOOGLE_GEMINI_API_KEY").as_deref(),
+            Some("quoted")
+        );
         assert_eq!(parse_env_contents("GOOGLE_GEMINI_API_KEY=\n", "GOOGLE_GEMINI_API_KEY"), None);
         assert_eq!(parse_env_contents("OTHER=1\n", "GOOGLE_GEMINI_API_KEY"), None);
     }
@@ -501,6 +523,7 @@ mod tests {
         assert_eq!(body["contents"][0]["parts"][1]["inlineData"]["mimeType"], "image/png");
         assert_eq!(body["contents"][0]["parts"][1]["inlineData"]["data"], STANDARD.encode(png));
         assert_eq!(body["generationConfig"]["imageConfig"]["aspectRatio"], "3:2");
+        assert_eq!(body["generationConfig"]["imageConfig"]["imageSize"], "2K");
         assert_eq!(body["generationConfig"]["seed"], 42);
         assert_eq!(body["generationConfig"]["responseModalities"][1], "IMAGE");
 

@@ -9,7 +9,7 @@ use agent_knights_artifacts::{
     PanelCharacter, PanelImage, PanelImages, PanelPrompt, PanelPrompts, PanelWeight, RenderManifest, Storyboard, StoryboardFrame,
     StoryboardPage,
 };
-use agent_knights_renderer::{render_preview, render_preview_with_plates};
+use agent_knights_renderer::{render_high_res_pages, render_preview, render_preview_with_plates};
 
 struct TempDir(PathBuf);
 
@@ -419,6 +419,8 @@ fn panels_include_illustrated_art_and_characters() {
 
     let page_one = fs::read_to_string(output_dir.path().join("pages/page-01.svg")).unwrap();
     assert!(page_one.contains("class=\"panel-art\""));
+    assert!(page_one.contains("filter=\"url(#monochrome)\""));
+    assert!(page_one.contains("id=\"monochrome\""));
     assert!(page_one.contains("class=\"character\" data-seat=\"0\""));
     assert!(page_one.contains("class=\"setting-weather\""));
     assert!(page_one.contains("class=\"lightning\""));
@@ -452,7 +454,7 @@ fn card_props_use_reference_art_with_fallbacks() {
     assert!(page_one.contains("href=\"https://cards.example.test/lightning-bolt-normal.jpg\""));
     assert!(page_one.contains("class=\"card-tag\""));
     assert!(page_one.contains("IN-UNIVERSE · ECL"));
-    assert!(page_one.contains("<animateTransform"));
+    assert!(!page_one.contains("<animate"));
 
     let page_two = fs::read_to_string(output_dir.path().join("pages/page-02.svg")).unwrap();
     assert!(page_two.contains("data-card=\"Sol Ring // Backup\""));
@@ -499,7 +501,7 @@ fn lettering_uses_shout_thought_and_speech_balloons_with_emphasis() {
 }
 
 #[test]
-fn sfx_is_bold_split_escaped_and_animated() {
+fn sfx_is_bold_split_escaped_and_expressive_without_smil() {
     let (storyboard, script, prompts, art_bible) = fixture();
     let output_dir = TempDir::new("sfx");
     render_preview(&storyboard, &script, &prompts, &art_bible, output_dir.path()).unwrap();
@@ -511,12 +513,12 @@ fn sfx_is_bold_split_escaped_and_animated() {
     assert!(page_one.contains("class=\"sfx-text\""));
     assert!(page_one.contains("paint-order=\"stroke\""));
     assert!(page_one.contains("stroke-linejoin=\"round\""));
-    assert!(page_one.contains("<animateTransform attributeName=\"transform\" type=\"scale\""));
-    assert!(page_one.contains("<animate attributeName=\"opacity\""));
+    assert!(!page_one.contains("<animate"));
+    assert!(!page_one.contains("@keyframes"));
     assert!(count_occurrences(&page_one, "class=\"sfx-text\"") >= 2);
     assert!(page_one.contains(">KRAKA-</text>"));
     assert!(page_one.contains(">BOOM!</text>"));
-    assert!(page_one.contains("fill=\"#c1121f\" transform=\"translate(4 4)\""));
+    assert!(page_one.contains("fill=\"#141414\" transform=\"translate(4 4)\""));
 
     let page_three = fs::read_to_string(output_dir.path().join("pages/page-03.svg")).unwrap();
     assert!(page_three.contains(">K.O.!!</text>"));
@@ -687,4 +689,23 @@ fn composed_preview_embeds_model_plates_and_falls_back_for_missing_panels() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn exports_high_res_png_pages_with_rsvg_convert() {
+    if std::process::Command::new("rsvg-convert").arg("--version").output().is_err() {
+        return;
+    }
+    let (storyboard, script, prompts, art_bible) = fixture();
+    let output_dir = TempDir::new("highres");
+    let rendered = render_preview(&storyboard, &script, &prompts, &art_bible, output_dir.path()).unwrap();
+    let pages = render_high_res_pages(&rendered.page_paths, output_dir.path(), 200, 280).unwrap();
+    assert_eq!(pages, vec!["final/page-01.png", "final/page-02.png", "final/page-03.png"]);
+    for relative in &pages {
+        let bytes = fs::read(output_dir.path().join(relative)).unwrap();
+        assert!(
+            bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]),
+            "{relative} is not a PNG"
+        );
+    }
 }
