@@ -23,6 +23,8 @@ Agent Knights runs controller-driven Commander games for humans and AI agents ov
 - P9.6 MCP admin auth: `create_game`/`get_create_status`/`resume_game`/`get_resume_status` require `Authorization: Bearer <AGENT_KNIGHTS_MCP_API_KEY>` over Streamable HTTP (checked in the MCP adapter handlers); other tools keep per-game tokens, `web`/`all` modes require the key configured, and the btarr.xyz deployment supplies it from a prod secret.
 - P9.5 hosted store: core store/timeline traits are async, `agent-knights-store` adds `PostgresStore` on a `sqlx::PgPool` (same schema/DTOs as SQLite, `schema_migrations` tracking with an advisory lock, per-game `pg_advisory_xact_lock` sequence assignment), and SQLite offloads `rusqlite` calls to `spawn_blocking`. The simulator accepts `StoreConfig::Postgres` and its constructors are async; the CLI selects `--database-url` (`AGENT_KNIGHTS_DATABASE_URL`) over `--store-path`/memory. The btarr.xyz deployment creates an `agent_knights` Postgres role/database and sets `DATABASE_URL` in `/opt/agent_knights/.env`.
 - Action deadlines and longer table-talk windows: message replies default to 60s per responder; pending game actions carry `expires_at` (`action_timeout_ms`, default 120s; `0` disables) and auto-resolve with a deterministic safe default (priority pass, decline optional trigger, minimal legal choice) through the normal action log; embedded agents prompts explain both deadlines.
+- Scripted-client support and engine speed: `--result-format json` for MCP tool results, optional `lazy_priority_seats` on `create_game` for clients that only read their own main-phase and response windows, a 256 MiB engine thread stack (Ironsmith's `stacker` red zones re-mapped a stack segment on every deep payability check on the default stack), parallel card compilation, the `bench_game` example, and an opt-in Ironsmith patch plus `ironsmith-menu-skip` feature (`patches/README.md`); about 50x faster engine time on the benchmark with the patch.
+- Knights-Pod (`knights-pod/`): local LLM seat pilots (llama.cpp, or DeepSeek's hosted API) that play four-seat campaigns over MCP stdio, moved here from Zur Lab.
 - Producer and renderer crates are still placeholders.
 
 See `docs/history/agent-knights-implementation-plan.md` for milestone progress.
@@ -33,6 +35,8 @@ See `docs/history/agent-knights-implementation-plan.md` for milestone progress.
 public/apps/agent-knights/
 ├── Cargo.toml
 ├── docs/history/                 # architecture PRD and implementation plan
+├── patches/                      # opt-in Ironsmith patches (see patches/README.md)
+├── knights-pod/                  # local LLM seat pilots for Commander campaigns (Python)
 ├── crates/
 │   ├── shared/
 │   │   ├── agent-knights-core/   # domain contracts, JWT tokens, timeline/storage traits
@@ -77,6 +81,7 @@ cargo fmt --all --check
 - [`docs/history/agent-knights-arch.md`](docs/history/agent-knights-arch.md) — architecture PRD
 - [`docs/history/agent-knights-implementation-plan.md`](docs/history/agent-knights-implementation-plan.md) — implementation milestones and checklists
 - [`crates/shared/agent-knights-core/README.md`](crates/shared/agent-knights-core/README.md) — core domain contracts
+- [`knights-pod/README.md`](knights-pod/README.md) — local LLM seat pilots and campaigns
 
 ## Deployment
 
