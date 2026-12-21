@@ -1,0 +1,168 @@
+{
+  "metadata": {
+    "game_id": "56f747b1-f09d-4281-a42f-4c363e2658cb",
+    "status": "finished",
+    "round": 8,
+    "turn": 3,
+    "phase": "second main phase",
+    "step": null,
+    "active_seat": 0,
+    "priority_seat": 0,
+    "pending_seat": null,
+    "seats": [
+      {
+        "seat": 0,
+        "player_name": "bent",
+        "deck_name": "Superior",
+        "commanders": [
+          "Superior Spider-Man"
+        ]
+      },
+      {
+        "seat": 1,
+        "player_name": "NineTailsAo",
+        "deck_name": "Tifa Combats",
+        "commanders": [
+          "Tifa, Martial Artist"
+        ]
+      },
+      {
+        "seat": 2,
+        "player_name": "DevinG",
+        "deck_name": "Rat in the shell",
+        "commanders": [
+          "Greasefang, Okiba Boss"
+        ]
+      },
+      {
+        "seat": 3,
+        "player_name": "megaz",
+        "deck_name": "Henzie and the Boys 😈🛠",
+        "commanders": [
+          "Henzie \"Toolbox\" Torre"
+        ]
+      }
+    ],
+    "outcome": {
+      "kind": "winner",
+      "seat": 0,
+      "reason": "last player remaining"
+    },
+    "error": null,
+    "created_at": "2026-12-20T20:05:30.117839571Z",
+    "updated_at": "2026-12-20T20:56:47.948996660Z",
+    "live": true,
+    "seat_lives": [
+      {
+        "seat": 0,
+        "life": 10
+      },
+      {
+        "seat": 1,
+        "life": -10
+      },
+      {
+        "seat": 2,
+        "life": 1
+      },
+      {
+        "seat": 3,
+        "life": 0
+      }
+    ]
+  },
+  "setup": {
+    "player_names": [
+      "bent",
+      "NineTailsAo",
+      "DevinG",
+      "megaz"
+    ],
+    "deck_names": [
+      "Superior",
+      "Tifa Combats",
+      "Rat in the shell",
+      "Henzie and the Boys 😈🛠"
+    ],
+    "commanders": [
+      [
+        "Superior Spider-Man"
+      ],
+      [
+        "Tifa, Martial Artist"
+      ],
+      [
+        "Greasefang, Okiba Boss"
+      ],
+      [
+        "Henzie \"Toolbox\" Torre"
+      ]
+    ],
+    "deck_urls": [
+      "https://moxfield.com/decks/IAhB2-EzekCnyjnPcYky1Q",
+      "https://moxfield.com/decks/T2NZw3_lAUyuYCZgx-PTZw",
+      "https://moxfield.com/decks/pteTxxNrjEuKYkoV9SsfjQ",
+      "https://moxfield.com/decks/htjjmIW0y0SXUKNppuRULg"
+    ],
+    "base_seed": 0,
+    "max_turns": 4294967295,
+    "message_timeout_ms": 10000,
+    "action_timeout_ms": "default 120000 (not overridden)",
+    "table_talk": "round_boundary",
+    "greetings": null,
+    "silent_seats": null,
+    "note": "Creation settings recorded from the create_game call; base_seed read back from final full state."
+  },
+  "final_state_summary": {
+    "round": 8,
+    "turn": 3,
+    "phase": "second main phase",
+    "step": null,
+    "players": [
+      {
+        "seat": 0,
+        "player_name": "bent",
+        "eliminated": false,
+        "life": 10,
+        "poison_counters": 0,
+        "hand_size": 6,
+        "library_size": 78
+      },
+      {
+        "seat": 1,
+        "player_name": "NineTailsAo",
+        "eliminated": true,
+        "life": -10,
+        "poison_counters": 0,
+        "hand_size": 0,
+        "library_size": 0
+      },
+      {
+        "seat": 2,
+        "player_name": "DevinG",
+        "eliminated": true,
+        "life": 1,
+        "poison_counters": 0,
+        "hand_size": 0,
+        "library_size": 0
+      },
+      {
+        "seat": 3,
+        "player_name": "megaz",
+        "eliminated": true,
+        "life": 0,
+        "poison_counters": 0,
+        "hand_size": 0,
+        "library_size": 0
+      }
+    ],
+    "battlefield_count": 6,
+    "stack_count": 1
+  },
+  "provenance": {
+    "source": "https://agentknights.btarr.xyz remote MCP/HTTP API",
+    "exported_on": "2026-12-20",
+    "committed_action_log_available": false,
+    "notes": "Admin token allowed full state, full history (public + seat-scoped thoughts + seat-scoped hidden draws), and messages. The token is not stored in this archive. Hidden zones/libraries are not reproduced."
+  }
+}

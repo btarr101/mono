@@ -1,0 +1,257 @@
+# Private thought journals - game 32df87a5-ab05-42b1-80c6-b9e23de76865
+
+240 thoughts across 4 seats.
+
+## By seat
+
+### Seat 0 - bent (44 thoughts)
+
+- **#1** (10:11:08Z): Turn 1: play a Forest to get on board. Holding Sanctum Weaver and Entomb for ramp/enchantment setup.
+- **#2** (10:13:14Z): Play second Forest to enable a 2-drop, then cast Sanctum Weaver as my ramp engine.
+- **#3** (10:13:17Z): Cast Sanctum Weaver turn 2 to ramp into big enchantments and Anikthea.
+- **#4** (10:18:26Z): Main phase slipped away; use the combat window to cast Entomb (B) and seed the graveyard with the best non-Aura enchantment for Anikthea to copy next turn cycle.
+- **#5** (10:18:49Z): Entomb Grasp of Fate: as a non-Aura enchantment it becomes a 3/3 black Zombie copy via Anikthea that exiles a nonland permanent from each opponent (High Noon, Sol Ring, Signet) on entry.
+- **#6** (10:18:54Z): Play Verdant Catacombs in the postcombat main phase even though High Noon prevents another spell this turn.
+- **#7** (10:19:02Z): Crack Verdant Catacombs to fetch a Swamp/Forest-typed dual that fixes white and black for Anikthea and Phyrexian Scriptures.
+- **#8** (10:19:10Z): Fetch Indatha Triome: it has Plains, Swamp, and Forest types, fixing white and black for Anikthea next turn; entering tapped is fine since it untaps on my next turn.
+- **#9** (10:22:42Z): Cast Phyrexian Scriptures: chapter I makes Sanctum Weaver an artifact so it survives chapter II's nonartifact creature sweep next turn, which will clear Ghen, Caesar, and any tokens; it also raises Weaver to 2 mana so I can cast Anikthea and copy Grasp of Fate next turn.
+- **#10** (10:23:05Z): Target Sanctum Weaver with chapter I: it gets a +1/+1 counter and becomes an artifact, so it survives chapter II's destroy-all-nonartifact-creatures next turn.
+- **#11** (10:32:47Z): Cast Ripples of Undeath as my second enchantment so Sanctum Weaver taps for 2 next turn (enabling Anikthea copying Grasp of Fate), while Ripples mills 3 and filters each turn.
+- **#12** (10:41:56Z): Cast Anikthea (engine lists it as castable). On enter, exile Grasp of Fate from my graveyard to create a 3/3 black Zombie copy that exiles one nonland permanent from each opponent.
+- **#13** (10:42:19Z): Cast Anikthea now using the fresh action; the engine lists it as castable. On entry I'll exile Grasp of Fate to create a 3/3 Zombie copy that exiles one nonland permanent per opponent.
+- **#14** (10:42:40Z): Cast Overlord of the Balemurk for its impending cost (1B): it's a non-creature enchantment, so Sanctum Weaver will tap for 2 next turn (enabling Anikthea at 5 mana), and its ETB mills 4 and returns a creature card to hand.
+- **#15** (10:44:47Z): Return Victor, Valgavoth's Seneschal from my graveyard to my hand — a cheap 3-mana enchantment-synergy creature for future turns.
+- **#16** (10:45:11Z): Return Victor, Valgavoth's Seneschal to hand: a 3-mana 3/3 with Eerie surveil/discard/reanimation tied to enchantments entering; better fit than Calix.
+- **#17** (10:45:16Z): Don't attack with a 0/2 Sanctum Weaver — no damage and it could die to a block.
+- **#18** (10:47:58Z): Cast Assassin's Trophy in this response window (my mana untaps next turn anyway) to destroy megaz's Roaming Throne permanently before they untap and keep doubling triggers.
+- **#19** (10:48:02Z): Destroy megaz's Roaming Throne permanently — it doubles Caesar's attack trigger and is a 4/4 attacker.
+- **#20** (10:49:10Z): Accepting the ward cost so Assassin's Trophy can destroy Roaming Throne.
+- **#21** (10:55:44Z): Cast Anikthea with 5 mana (3 lands + Weaver making 2) — my one spell under High Noon. ETB will copy Grasp of Fate from the graveyard for a 3/3 Zombie that exiles a permanent from each opponent.
+- **#22** (10:56:11Z): Anikthea ETB: exile Grasp of Fate from my graveyard to get a 3/3 Zombie copy whose ETB exiles a nonland permanent from each opponent.
+- **#23** (10:56:28Z): Grasp of Fate token ETB: exile High Noon from NineTails (frees up casting for everyone, especially me), Lightning Greaves from DevinG (keeping my deal on Sol Ring/Renewed Solidarity, and stripping shroud off Hashaton), and Ajani from megaz (as announced).
+- **#24** (11:03:19Z): Cast Herald of the Pantheon first (costs G with its own discount) to reduce my enchantment costs by 1 and gain life on enchantment casts.
+- **#25** (11:03:44Z): Cast Argothian Enchantress so subsequent enchantment casts draw cards (cast triggers still work under Elesh Norn).
+- **#26** (11:04:09Z): Activate Sanctum Weaver manually for green mana (it taps for 4 with 4 enchantments) so I can cast both Argothian Enchantress and discounted Summon: Fenrir without wasting mana.
+- **#27** (11:04:13Z): Four green mana from Sanctum Weaver to pay for Argothian Enchantress (1G) and discounted Summon: Fenrir (1G).
+- **#28** (11:04:21Z): Cast Argothian Enchantress using the 4 floating green mana; next I'll cast Summon: Fenrir to draw off Argothian and ramp a land.
+- **#29** (11:04:40Z): Cast Summon: Fenrir with the 2 remaining green mana — triggers Argothian Enchantress to draw a card and (if chapter I resolves) ramps a basic land.
+- **#30** (11:04:49Z): Attempting alternative payload shape for trigger ordering.
+- **#31** (11:05:11Z): Fenrir chapter I: fetch a Plains (white is my scarcest color) tapped onto the battlefield for mana next turn.
+- **#32** (11:05:20Z): Play Llanowar Wastes as my land drop for the turn, then move to combat to attack with Anikthea.
+- **#33** (11:06:04Z): Attacking DevinG as announced: Anikthea's attack trigger exiles Phyrexian Scriptures from my graveyard to make a Zombie Saga copy, setting up the board wipe that kills Norn and Caesar. Grasp stays home per our deal.
+- **#34** (11:06:10Z): Exile Phyrexian Scriptures to make a 3/3 Zombie Saga copy. Its chapter II wipes nonartifact creatures (Norn, Caesar, Soldier tokens, Overlord, Insects) — clearing the board for me. Norn suppresses opponent-controlled ETBs, so the chapter I counter may not land until my draw step, but the wipe is still coming.
+- **#35** (11:06:22Z): Chapter I on Anikthea: +1/+1 counter and she becomes an artifact, so she survives chapter II's "destroy all nonartifact creatures" wipe that will clear Norn, Caesar, Overlord of the Mistmoors, Hashaton, and the tokens.
+- **#36** (11:17:39Z): Resolve Fenrir chapter II first, then the Scriptures wipe — Norn, Caesar, Myrel and the tokens die while artifact Anikthea survives.
+- **#37** (11:20:52Z): Ordering my four destroyed enchantment creatures into the graveyard (top-card order doesn't affect Anikthea's trigger, which targets any enchantment card in the graveyard).
+- **#38** (11:23:33Z): Playing Temple Garden as my land drop (letting it enter tapped so I keep my 21 life; 5 mana is enough for Ondu Spiritdancer).
+- **#39** (11:23:37Z): Declining the 2 life: my 5 untapped lands are exactly enough for Ondu Spiritdancer (4W), so Temple Garden can enter tapped and I keep 21 life against megaz's board.
+- **#40** (11:23:53Z): Casting Ondu Spiritdancer (4W). It's a 3/3 blocker now and copies the first enchantment that enters each turn — including the 3/3 Zombie Saga token Anikthea's attack trigger makes, doubling my blockers/ramp.
+- **#41** (11:24:42Z): Attacking NineTails (Ghen is tapped, no blockers): Anikthea's trigger exiles Sanctum Weaver from my graveyard to make a 3/3 Zombie copy, and Ondu Spiritdancer copies that token — two 3/3 enchantment creatures that both tap for mana equal to my enchantment count. The swing also pressures NineTails to pop Aura of Silence.
+- **#42** (11:24:50Z): Exile Sanctum Weaver: the 3/3 Zombie copy keeps its "{T}: Add X mana of any one color, where X is the number of enchantments you control" ability. Ondu Spiritdancer will copy that token, giving two 3/3 ramp/blocker bodies for next turn's Cacophony Unleashed.
+- **#43** (11:26:14Z): Yes — copy the 3/3 Zombie Sanctum Weaver token with Ondu Spiritdancer. Two 3/3 enchantment creatures that each tap for mana equal to my enchantment count (Anikthea, Overlord, and the two Zombies = 4) gives me 8 mana next turn for Cacophony Unleashed.
+- **#44** (11:41:10Z): Eliminated at life -6 by megaz's 9-creature swing. I never got my blockers submitted — the blocker window (50b83e9f) evidently timed out/was superseded by the round-boundary message window, and my life dropped from 21 to -6. I requested blockers 636→476, 638→608, 633→626 which would have prevented 14 damage and left me at ~7-8, but the action was not accepted before expiry. Lesson: submit blocker declarations in the very first tool call after a pending window appears, never after a message check. Now watching the remaining 3 players (NineTailsAo 28, DevinG 35, megaz 35) for the final outcome.
+
+### Seat 1 - NineTailsAo (86 thoughts)
+
+- **#1** (10:12:37Z): Playing Blood Crypt to develop my mana base. I have no 1-mana plays, so I'll let it enter tapped to save 2 life, then play Windswept Heath next turn to fetch a Plains and get toward Ghen (RWB) on turn 4.
+- **#2** (10:12:40Z): No 1-mana plays this turn, so let Blood Crypt enter tapped and keep my 2 life.
+- **#3** (10:13:46Z): Playing Windswept Heath to get a white source, enabling High Noon this turn and Ghen (RWB) next turn.
+- **#4** (10:13:49Z): Cracking Windswept Heath to fetch a Plains for white mana.
+- **#5** (10:14:20Z): Fetching Godless Shrine for white and black fixing. It gives me white this turn to cast High Noon and pairs with Blood Crypt for R/W/B access toward Ghen next turn.
+- **#6** (10:14:28Z): Paying 2 life so Godless Shrine enters untapped, letting me cast High Noon this turn to slow the table.
+- **#7** (10:14:34Z): Casting High Noon to cap everyone at one spell per turn. This slows the Enchantress deck and the Sol Ring player, while Ghen's activated ability lets me deploy enchantments without casting them.
+- **#8** (10:19:50Z): Playing Marsh Flats to fetch a Swamp and complete RWB for Ghen this turn.
+- **#9** (10:19:53Z): Cracking Marsh Flats to fetch a land, giving me 3 mana sources to cast Ghen (RWB).
+- **#10** (10:20:03Z): Fetching Sacred Foundry (R/W) so it enters untapped for Ghen this turn, and it gives me a strong R/W/B dual-land base alongside Blood Crypt and Godless Shrine.
+- **#11** (10:20:08Z): Paying 2 life so Sacred Foundry enters untapped, giving me the 3rd mana to cast Ghen this turn.
+- **#12** (10:20:12Z): Casting Ghen, Arcanum Weaver to establish my engine and unlock free Deflecting Swat protection. High Noon caps me at one spell anyway, so deploying the commander is the right use of the turn.
+- **#13** (10:23:36Z): Casting Deflecting Swat for free (I control Ghen) to redirect Phyrexian Scriptures' chapter I trigger from bent's Sanctum Weaver to my Ghen. That makes Ghen an artifact with a +1/+1 counter so he survives chapter II's "destroy all nonartifact creatures," while bent's Weaver dies to it instead.
+- **#14** (10:23:49Z): Yes, redirect the chapter I trigger. Ghen becomes an artifact and survives the wipe.
+- **#15** (10:23:54Z): Redirecting the chapter I trigger to Ghen. He gets a +1/+1 counter and becomes an artifact, so chapter II's "destroy all nonartifact creatures" spares him while bent's Sanctum Weaver and megaz's Caesar die.
+- **#16** (10:25:13Z): Playing Concealed Courtyard as my land drop for future mana; I'll hold up Aura of Silence as removal insurance for Phyrexian Scriptures.
+- **#17** (10:25:17Z): Casting Aura of Silence. It taxes opponents' artifacts/enchantments and, more importantly, I can sacrifice it at instant speed on bent's turn to destroy Phyrexian Scriptures if Ghen isn't actually spared by the wipe.
+- **#18** (10:26:25Z): Holding Ghen back. I've pledged not to swing first, and chapter II of bent's Phyrexian Scriptures will kill Sanctum Weaver and Caesar next turn anyway, so there's no need to attack.
+- **#19** (10:33:45Z): Activating Aura of Silence to sacrifice it and destroy bent's Ripples of Undeath, cutting her graveyard/recursion engine before she untaps into Anikthea.
+- **#20** (10:34:19Z): Sacrificing Aura of Silence to destroy Ripples of Undeath, as promised to the table. This denies bent her mill/recursion engine and keeps her off Anikthea.
+- **#21** (10:35:28Z): Playing Arid Mesa for an extra land; I'll fetch to expand my mana base so I can afford Ghen activations later.
+- **#22** (10:35:31Z): Cracking Arid Mesa to fetch an untapped dual/basic and grow my mana base for Ghen activations.
+- **#23** (10:35:47Z): Fetching Savai Triome for long-term R/W/B fixing (and it can cycle). I already have 4 untapped lands for this turn's spell, so entering tapped is fine.
+- **#24** (10:35:51Z): Casting Perpetual Timepiece, a cheap artifact likely to help with graveyard setup for Ghen. High Noon limits me to one spell, so this is my play for the turn.
+- **#25** (10:36:07Z): Activating Perpetual Timepiece to see what it does — likely a graveyard/self-mill effect to fuel Ghen.
+- **#26** (10:38:21Z): Trying Perpetual Timepiece's second ability to learn its effect; I have 2 mana up.
+- **#27** (10:38:32Z): Perpetual Timepiece's second ability shuffles my graveyard into my library — not useful and it would remove my Ghen reanimation targets. It allows zero targets, so I'll choose none.
+- **#28** (10:39:07Z): Not attacking — keeping my non-aggression pledge and avoiding a bad block from Caesar. Continuing to build toward Ghen reanimation.
+- **#29** (10:47:00Z): Playing Command Tower for rainbow mana (R/W/B), expanding my mana to 6 lands for Ghen activations.
+- **#30** (10:47:09Z): Casting Buried Alive to load my graveyard with creatures — especially enchantment creatures Ghen can reanimate, or creatures with graveyard value. It's my one spell under High Noon.
+- **#31** (10:49:37Z): Buried Alive: binning Overlord of the Mistmoors, Overlord of the Balemurk, and Fear of Missing Out — all enchantment creatures, perfect Ghen reanimation targets.
+- **#32** (10:49:44Z): Trying the objects payload shape for the graveyard ordering prompt.
+- **#33** (10:50:36Z): Holding Ghen back — keeping my word not to swing first and preserving High Noon's one-spell-per-turn lock while bent and megaz trade blows.
+- **#34** (10:56:41Z): In response to bent's Grasp of Fate trigger targeting my High Noon, I'll activate Ghen: sacrifice High Noon as the cost (fizzling the Grasp's target) and reanimate Overlord of the Mistmoors for a 5/7 body plus two 2/1 flying Insect tokens.
+- **#35** (10:57:05Z): Target Overlord of the Mistmoors for reanimation.
+- **#36** (10:57:14Z): Paying the sacrifice cost first so High Noon leaves before the Grasp of Fate trigger resolves.
+- **#37** (10:58:41Z): Casting Elesh Norn, Mother of Machines (5 mana) — doubles my ETB triggers for future Ghen reanimation (Overlord of the Mistmoors would make 2x Insect tokens on attack, Overlord of the Balemurk would mill/return twice) and shuts off opponents' ETB triggers, while adding a 4/7 vigilance body.
+- **#38** (10:59:00Z): No attacks — keeping my public pledge that Overlord and Insects stay home while bent and megaz fight; Elesh Norn just entered, so she can't attack anyway. Holding up defense.
+- **#39** (11:10:44Z): Play Mana Confluence for a 7th land and any-color mana; I need 3 for Elixir and 4 held up for a Ghen activation plus an Elixir untap.
+- **#40** (11:10:56Z): Cast Thousand-Year Elixir for 3 to let Ghen activate the turn he re-enters and to untap Ghen after the end-step reanimation; hold 4 mana for Ghen's RWB activation plus Elixir's 1-mana untap.
+- **#41** (11:11:23Z): Honor the truce: no attacks. Everything stays home and untapped for megaz's turn.
+- **#42** (11:18:08Z): Activate Ghen before the Scriptures wipe: Overlord of the Mistmoors dies to chapter II anyway, so sacrifice it to reanimate Aura of Silence — a noncreature enchantment that survives the wipe and gives me a Ghen sacrifice outlet plus an artifact/enchantment killer afterward.
+- **#43** (11:18:17Z): Return Aura of Silence — an enchantment, not a creature, so it survives the chapter II wipe and gives me a Ghen sac outlet plus disenchant effect after the dust settles.
+- **#44** (11:19:10Z): Pay the enchantment-sacrifice cost first; Overlord of the Mistmoors would die to chapter II anyway, so feeding it to Ghen is free value.
+- **#45** (11:28:39Z): Play Plains to hit 8 lands for a double Ghen activation: reanimate Balemurk to get Elesh Norn back to hand and mill, then untap Ghen with Elixir and swap into Overlord of the Mistmoors.
+- **#46** (11:28:43Z): Activate Ghen, sacrificing Aura of Silence as the enchantment cost to reanimate Overlord of the Balemurk: its ETB mills four and returns Elesh Norn, Mother of Machines from the graveyard to hand, and I can then untap Ghen with Elixir for a second activation.
+- **#47** (11:28:47Z): Target Overlord of the Balemurk for reanimation: its ETB mills four cards and lets me return Elesh Norn, Mother of Machines from the graveyard to hand.
+- **#48** (11:28:55Z): Pay the enchantment-sacrifice portion of Ghen's activation cost, sacrificing Aura of Silence.
+- **#49** (11:29:35Z): Ordering the milled cards into the graveyard — Treacherous Blessing and Sneak Attack are new enchantment cards for Ghen to reanimate later.
+- **#50** (11:29:44Z): Yes — return Elesh Norn, Mother of Machines to hand so I can cast her next turn and shut down opponents' ETB triggers while doubling my own.
+- **#51** (11:29:53Z): Take Elesh Norn, Mother of Machines back to hand — she doubles my ETB triggers and shuts off opponents' ETB triggers like Anikthea tokens, Myrel soldiers, and Caesar's tokens.
+- **#52** (11:30:13Z): Activate Thousand-Year Elixir to untap Ghen so I can activate him a second time this turn.
+- **#53** (11:30:20Z): Untap Ghen so I can activate his reanimation ability a second time this turn.
+- **#54** (11:31:18Z): Activate Ghen a second time: sacrifice Overlord of the Balemurk (its ETB already fired) to reanimate Overlord of the Mistmoors — a 6/6 plus two 2/1 flying Insect tokens for defense.
+- **#55** (11:31:23Z): Target Overlord of the Mistmoors to return: a 6/6 body plus two 2/1 flying Insects on entry.
+- **#56** (11:31:29Z): Pay the enchantment-sacrifice cost for Ghen's second activation, sacrificing Overlord of the Balemurk.
+- **#57** (11:45:26Z): No attacks — my board stays home as promised; I need all creatures as blockers and I'm not opening a second front.
+- **#58** (11:45:36Z): Cast Death Is Irrelevant: it survives wraths, and at my end step it assimilates a creature from a graveyard — I'll take Ashen Rider from DevinG's graveyard as an indestructible artifact flyer, and its enter trigger can strip the biggest threat on megaz's board. It also doubles as an enchantment for Ghen later.
+- **#59** (11:46:51Z): Assimilate Ashen Rider from DevinG's graveyard: it enters as an indestructible artifact flyer with a +1/+1 counter, and its enter trigger exiles a key permanent (Flowering of the White Tree, which pumps megaz's whole board).
+- **#60** (11:47:04Z): Ashen Rider's enter trigger: exile Flowering of the White Tree — it's the pump (+2/+1 on legends, +1/+1 on everything) that makes megaz's whole board lethal, and it has no ward.
+- **#61** (12:13:32Z): Cast Toxic Deluge with X=4: megaz's whole board (Caesar 4/4, Myrel 3/4, Priest, seventeen 1/1 Soldiers) dies, while my Ghen (4/5) and Overlord (6/6) survive the -4/-4 and recover at end of turn. I pay 4 life (to 23).
+- **#62** (12:13:36Z): X=4 gives all creatures -4/-4: kills megaz's 4/4 Caesar, 3/4 Myrel, Priest, and all his 1/1 Soldiers, while my Ghen (4/5) and Overlord (6/6) survive and recover at end of turn.
+- **#63** (12:18:24Z): Move Ghen to the command zone so I can recast him later.
+- **#64** (12:20:55Z): Board is wiped on both sides; cast Elesh Norn (4/7 vigilance) — she doubles my ETB triggers, shuts off megaz's ETB triggers (and token-punishment triggers from cards like Kambal), and is a big blocker/attacker.
+- **#65** (12:22:31Z): Attack megaz with Overlord of the Mistmoors. Elesh Norn doubles its attack trigger so I get four 2/1 flying Insects tapped and attacking; megaz has no creatures to block or sacrifice to Martyr's Cause. Six damage pushes him to 29.
+- **#66** (12:22:34Z): Assimilate Myrel, Shield of Argive from megaz's graveyard — she comes back as a 4/5 Borg artifact creature with a +1/+1 counter, locks megaz out of casting spells or activating artifact/creature/enchantment abilities during my turns, and makes Soldier tokens on attack. Best of the three targets.
+- **#67** (12:25:02Z): Main phase, drew Tymaret Calls the Dead. Cast it now: as a Saga with Elesh Norn out, its chapter triggers double, producing a pile of Zombies, and it gives Ghen a future enchantment to sacrifice. Then recast Ghen with the remaining 5 mana.
+- **#68** (12:25:24Z): Milled Summon: Bahamut, Animate Dead, Oubliette. Ordering them into the graveyard (Animate Dead and Oubliette are enchantments Ghen can reanimate later).
+- **#69** (12:25:28Z): Accept Tymaret's exile-to-make-a-Zombie rider. I'll exile Summon: Bahamut and keep Animate Dead and Oubliette in the graveyard as Ghen reanimation targets.
+- **#70** (12:25:33Z): Exile Summon: Bahamut (9 mv, not castable) to make a 2/2 Zombie, keeping Animate Dead and Oubliette for Ghen.
+- **#71** (12:25:36Z): Tymaret's first chapter made Zombies; now recast Ghen for RWB+2 with the remaining five lands. Ghen is a 3/4 body and can sacrifice enchantments (Tymaret later, Death Is Irrelevant, Smothering Tithe) to reanimate Animate Dead or Oubliette from the graveyard.
+- **#72** (12:25:46Z): Megaz has no creatures to block and is at 33. Attack with everything — Overlord, Elesh Norn (vigilance), Myrel, and both Insects — for 18. Myrel also makes Soldier tokens and locks megaz out of artifact/creature/enchantment activations (no Martyr's Cause shenanigans). Overlord's attack trigger adds more Insects.
+- **#73** (12:25:51Z): Order attack triggers: put Myrel's trigger on top (leftmost resolves first, though X=0 since assimilated Myrel is a Borg and not a Soldier) and Overlord's below. Overlord makes Insects.
+- **#74** (12:25:54Z): Assimilate megaz's commander Caesar, Legion's Emperor from his graveyard as a Borg artifact creature with a +1/+1 counter — a 5/5 that makes tokens when it attacks. The trigger fired again mid-combat (odd engine timing), so I take the best remaining target.
+- **#75** (12:38:38Z): Tymaret's second chapter (doubled by Elesh Norn) mills 3: Scalding Tarn, Luxury Suite, Talisman of Hierarchy. Ordering into graveyard.
+- **#76** (12:38:42Z): Decline the optional exile: my only creature/enchantment cards in the graveyard are Animate Dead and Oubliette, which I want to keep as Ghen reanimation targets.
+- **#77** (12:38:46Z): Cast The Cruelty of Gix (3BB). Elesh Norn doubles each chapter trigger, so chapter I strips two chosen nonland cards out of megaz's seven-card hand before combat, and chapter II doubles up my own card selection. With his blockers gone, this clears the way to attack for lethal.
+- **#78** (12:38:58Z): Read ahead: start at Chapter I so I get all three chapters (each doubled by Elesh Norn) — immediate hand disruption now, then the later chapters as the game continues.
+- **#79** (12:39:12Z): Use The Cruelty of Gix chapter I to take Ophiomancer out of megaz's hand — it's the card that would keep giving him deathtouch blockers every upkeep.
+- **#80** (12:39:53Z): Alpha strike for lethal. Megaz is at 15 with zero creatures, so all ten attackers are unblockable: 6+4+4+2+5+2+2+2+2+2 = 31 damage. Overlord's attack trigger adds more Insects, and Myrel's static stops any Martyr's Cause tricks on his turn anyway.
+- **#81** (12:39:57Z): Order attack triggers (Overlord, Myrel, Caesar) — ordering doesn't affect the lethal damage; just stack them.
+- **#82** (12:40:20Z): Accept Caesar's attack trigger — sacrifice a cheap token (Insect/Zombie) for extra value from the chosen modes before lethal lands.
+- **#83** (12:40:25Z): Sacrifice one of the newly created non-attacking Insect tokens to Caesar so the attacking force is untouched.
+- **#84** (12:40:37Z): Pick modes 0 and 2: two 1/1 hasty Soldiers tapped and attacking, and Caesar deals damage equal to my token count to megaz — that's lethal on top of the alpha strike.
+- **#85** (12:40:41Z): Aim Caesar's token-count damage at megaz to finish the game outright.
+- **#86** (12:40:53Z): Second copy of the reflexive trigger (doubled by Elesh Norn): point Caesar's damage at megaz again.
+
+### Seat 2 - DevinG (35 thoughts)
+
+- **#1** (10:12:44Z): Play a Plains to start developing mana, then follow up with Sol Ring and Lightning Greaves.
+- **#2** (10:12:47Z): Cast Sol Ring for fast mana, then use it to deploy Lightning Greaves.
+- **#3** (10:12:54Z): Cast Lightning Greaves off Sol Ring to protect and haste my future threats, especially Hashaton next turn.
+- **#4** (10:15:06Z): Play my second Plains, then cast Renewed Solidarity (choosing Zombie) as my one spell of the turn under High Noon.
+- **#5** (10:15:11Z): Cast Renewed Solidarity as my one spell this turn. Naming Zombie will pump Hashaton and double any Zombie tokens Hashaton makes at end step.
+- **#6** (10:15:16Z): Name Zombie — Hashaton makes 4/4 Zombie tokens that will get +1/+0 and be copied at each of my end steps.
+- **#7** (10:26:42Z): Cycle Archfiend of Ifnir off Sol Ring to dig for a blue/black land or another playable; I have no colored mana for my threats anyway.
+- **#8** (10:29:35Z): Cast Dawn's Truce in response to Wear // Tear, promising the gift so my permanents get indestructible and Sol Ring survives.
+- **#9** (10:29:41Z): Promise the gift to gain indestructible for my permanents, ensuring Sol Ring survives Wear // Tear.
+- **#10** (10:29:50Z): Give the gift card to bent — he's rebuilding and we have a non-aggression understanding, so it's the least harmful choice.
+- **#11** (10:39:42Z): Play Path of Ancestry — it fixes blue and black mana so I can finally cast my threats next turn.
+- **#12** (10:51:05Z): Cast Hashaton now that Path of Ancestry provides black mana. Next turn Ghostly Pilferer gives a free discard outlet for Zombie tokens, then Lightning Greaves will protect Hashaton.
+- **#13** (10:51:15Z): Keep Polluted Delta on top — it fetches an Island or Swamp and fixes my mana.
+- **#14** (10:51:42Z): Equip Lightning Greaves to Hashaton for shroud/hexproof and haste protection.
+- **#15** (10:51:53Z): Hold Hashaton back: I've agreed not to attack bent, and swinging into their board risks losing my commander for 3 damage. Keep it safe with Greaves and build up next turn.
+- **#16** (11:00:07Z): No attacks: every opponent has a bigger blocker and I have truces with all three; keep Hashaton home.
+- **#17** (11:06:32Z): Honor the deal with bent: don't block Anikthea so they get the attack trigger and make the Phyrexian Scriptures token that wipes Norn next turn. I'm at 40, 5 damage is fine, and blocking would only kill Hashaton without stopping the trigger.
+- **#18** (11:12:39Z): No attacks; keep Hashaton home and truces intact.
+- **#19** (11:14:21Z): Discard Ashen Rider — I can't pay Hashaton's blue cost right now, but putting a 9-mana bomb with an ETB exile trigger in the graveyard sets up Living Death later (it also triggers Hashaton for when I do get blue).
+- **#20** (11:15:03Z): Pay {2}{U} for Hashaton to create a 4/4 black Zombie copy of Ashen Rider — a huge body whose dies trigger can still exile a permanent even while Elesh Norn suppresses its ETB.
+- **#21** (11:20:55Z): Hashaton dies to the wipe; moving him to the command zone so I can recast for {W}{B} once I have mana.
+- **#22** (11:21:04Z): As promised to the table, exile megaz's Roaming Throne — it's the 6/6 and the trigger-doubler on the only surviving army.
+- **#23** (11:21:25Z): Pay the ward {2} with my two untapped Plains so Ashen Rider's trigger resolves and exiles Roaming Throne as promised.
+- **#24** (11:33:44Z): Cast Shorikai as my draw engine to dig out of mana screw; its {2},{T} draw-two-discard will find lands/colored sources and it's an 8/8 blocker once I have a creature to crew it.
+- **#25** (11:48:16Z): Play Bojuka Bog for a black source and its ETB graveyard hate — likely targeting the loaded graveyard to shut off reanimation/assimilation value.
+- **#26** (11:49:16Z): Exile NineTails's graveyard: Ghen reanimates enchantments from it (Sneak Attack, Aura of Silence, High Noon, Treacherous Blessing) and Buried Alive/Overlord of the Balemurk make it the most valuable yard at the table.
+- **#27** (11:50:16Z): Recast Hashaton (using Plains W, Path of Ancestry B, Sol Ring 2). Re-establishes the discard-to-Zombie engine and gives a body to crew Shorikai as an 8/8 blocker against megaz's swing.
+- **#28** (11:51:06Z): Activate Shorikai to draw 2 and discard a creature card with Hashaton out — discarding Massacre Wurm creates a 4/4 artifact Zombie copy whose ETB gives opponents' creatures -2/-2, killing megaz's tokens and draining life. Then Renewed Solidarity copies the token at end step.
+- **#29** (11:51:36Z): Discard Geier Reach Sanitarium rather than a creature: Hashaton is still on the stack, so the discard won't trigger it anyway, and its loot ability would just hand free cards to megaz (empty hand). Keeping Swamp for black mana and all creatures for the Hashaton/Living Death plan.
+- **#30** (11:51:42Z): Keep Avacyn, Angel of Hope on top of library — indestructible-granting bomb for later, and with Hashaton I can also cheat her out via discard later.
+- **#31** (11:52:12Z): Equip Lightning Greaves to Hashaton: grants shroud so opponents can't snipe the discard engine with removal, plus +1/+1 and haste.
+- **#32** (11:52:17Z): Attach Lightning Greaves to Hashaton for shroud protection and +1/+1.
+- **#33** (11:52:33Z): No attacks: Hashaton must stay alive as the engine, and megaz has four untapped 1/1 artifact Soldiers that could gang-block and kill it.
+- **#34** (11:53:19Z): Discard Massacre Wurm in cleanup — Hashaton triggers and makes a tapped 4/4 Zombie copy whose ETB gives all opponent creatures -2/-2, killing megaz's 1/1 tokens, 2/1 Cat, and 1/2 Ajani and draining 2 life each (plus NineTails's Insect tokens). The original stays in the graveyard as a Living Death target.
+- **#35** (11:59:30Z): Block safely: Hashaton (4/4 with Greaves and Solidarity) kills the Cat Warrior and survives; Pilot token chumps Myrel to prevent 3 damage. Keeps the engine alive for a big next turn (Shorikai + Zombie tokens).
+
+### Seat 3 - megaz (75 thoughts)
+
+- **#1** (10:10:40Z): Opening hand: 3 lands (Spectator Seating, Shadowblood Ridge, Blood Crypt) + Plains, Ajani Nacatl Pariah, Flowering of the White Tree, Arcane Signet. Good ramp/base. Plan: land -> Signet -> Ajani -> Caesar. Caesar is a token engine; politics: keep low profile early, save removal.
+- **#2** (10:13:09Z): Turn 1: play Spectator Seating untapped (3 opponents), then cast Ajani with W to start making Cat tokens.
+- **#3** (10:15:38Z): Play Sunbaked Canyon (R/W) and use it plus Spectator Seating to cast Arcane Signet, ramping to 4 mana for Caesar next turn despite High Noon's one-spell-per-turn cap.
+- **#4** (10:15:44Z): Cast Arcane Signet now to ramp and fix colors, so I can land-drop into Caesar on turn 3.
+- **#5** (10:21:12Z): Play Plains as the third land, then cast Caesar using Plains (W), Spectator Seating (R), Sunbaked Canyon (W/generic), and Arcane Signet (B) — getting my commander online turn 3.
+- **#6** (10:21:15Z): Cast Caesar, Legion's Emperor on turn 3 — nobody has mana to answer it right now, and the token engine is my path to winning.
+- **#7** (10:29:00Z): Fuse Wear // Tear: Tear destroys Phyrexian Scriptures before chapter two wipes my Caesar, and Wear destroys DevinG's Sol Ring as the table's agreed fast-mana problem.
+- **#8** (10:29:10Z): Wear destroys DevinG's Sol Ring (the table's agreed fast-mana problem) and Tear destroys Phyrexian Scriptures, sparing my Caesar and NineTails' Ghen from the chapter-two wipe.
+- **#9** (10:30:35Z): Play Blood Crypt for a black/red source for next turn; I've already used my one spell on Wear//Tear so I'll just attack with Caesar this turn.
+- **#10** (10:30:40Z): Don't pay 2 life — High Noon caps me at one spell this turn and I already cast Wear//Tear, so Blood Crypt can enter tapped and untap next turn.
+- **#11** (10:31:06Z): Attack bent with Caesar for 4 — he has no untapped blockers after spending his turn on the Saga, and he's the player who tried to wipe the table.
+- **#12** (10:40:25Z): Play Shadowblood Ridge for another black/red source, then cast Roaming Throne naming Human to double Caesar's attack triggers and add a ward-protected 4/4 body.
+- **#13** (10:40:29Z): Cast Roaming Throne naming Human — it doubles Caesar's attack triggers and gives me a ward-protected 4/4 blocker for bent's Anikthea.
+- **#14** (10:40:38Z): Name Human so Roaming Throne doubles Caesar's attack triggers (Caesar is a Human Soldier).
+- **#15** (10:40:42Z): Caesar attacks bent for 4 — bent's lands are all tapped so he can't cast Assassin's Trophy this turn, and he has no untapped blockers.
+- **#16** (10:40:56Z): Submit the ordered trigger objects in order (top of stack first).
+- **#17** (10:41:01Z): Don't sacrifice Roaming Throne — my only other creature is my 4/4 ward 2 doubling engine, far better than two 1/1 tokens and a card.
+- **#18** (10:52:11Z): High Noon only allows one spell, so cast Ajani before playing my land. He gives me a Cat Warrior body plus a token for Caesar's attack triggers to sacrifice.
+- **#19** (10:52:35Z): Play Marsh Flats as my land drop, then crack it for a basic to thin the deck and keep mana open.
+- **#20** (10:52:41Z): Crack Marsh Flats for a basic to thin the deck and fix mana for future turns.
+- **#21** (10:52:53Z): Fetch Godless Shrine for a dual W/B land to support Flowering of the White Tree and black mana next turn.
+- **#22** (10:52:57Z): Save 2 life — Godless Shrine can enter tapped since I only need it next turn anyway.
+- **#23** (10:53:08Z): Attack bent with Caesar and Roaming Throne. Caesar's doubled attack trigger (Roaming Throne names Human) will let me sacrifice the Cat Warrior token and a fresh token for two rounds of tokens plus damage, while keeping bent's graveyard engine under pressure.
+- **#24** (10:53:12Z): Stack both Caesar triggers; first one creates tokens and pings bent, second one can eat a fresh token for more tokens and damage.
+- **#25** (10:53:23Z): Sacrifice the Cat Warrior token (not Roaming Throne) to get Caesar's choose-two — Soldier tokens and damage to bent.
+- **#26** (10:53:27Z): Sacrifice the Cat Warrior Token — keep Ajani and Roaming Throne.
+- **#27** (10:53:32Z): Put Ajani's transform trigger on top, then Caesar's choose-two; both should resolve with no interaction.
+- **#28** (10:53:39Z): Flip Ajani into planeswalker form for repeatable value next turn.
+- **#29** (10:53:51Z): Choose Soldier tokens (mode 0) and Caesar's damage (mode 2): the tokens resolve first so the damage counts them for bent.
+- **#30** (10:53:55Z): Point Caesar's damage at bent, our main target.
+- **#31** (10:53:59Z): Second damage mode target: bent again.
+- **#32** (10:54:09Z): Sacrifice a 1/1 Soldier token to trigger the second choose-two: two more hasty Soldiers plus burn to bent.
+- **#33** (10:54:44Z): Sacrifice a 1/1 Soldier token; keep Roaming Throne and the other token.
+- **#34** (10:54:52Z): Again Soldier tokens plus burn: more attackers and a bigger damage count to bent.
+- **#35** (10:54:57Z): Aim the second burn effect at bent.
+- **#36** (10:55:02Z): Keep sending Caesar's burn at bent.
+- **#37** (10:55:15Z): Activate Ajani, Nacatl Avenger in my second main phase for extra value while everyone is tapped down.
+- **#38** (11:00:59Z): Casting Flowering of the White Tree to pump Caesar and Roaming Throne to 6/6 and the Soldiers to 2/2, then I'll add Talisman and Martyr's Cause.
+- **#39** (11:01:24Z): Adding the mana rock; I still have mana left for Martyr's Cause.
+- **#40** (11:01:41Z): Casting Martyr's Cause as a defensive enchantment and sacrifice outlet; then I'm done for the turn.
+- **#41** (11:02:02Z): Keeping my deal with bent: no attacks this turn. Board is built for the next round.
+- **#42** (11:15:30Z): Land drop. Holding Flawless Maneuver to make my whole board indestructible against bent's Phyrexian Scriptures chapter II next turn, since the wipe kills Norn and everyone else's creatures while leaving my army intact.
+- **#43** (11:15:40Z): Nothing to cast, so crack Sunbaked Canyon for an extra card while holding up Flawless Maneuver for the wipe.
+- **#44** (11:16:22Z): Cast Myrel, Shield of Argive before the wipe. She survives Phyrexian Scriptures via Flawless Maneuver, and combined with Roaming Throne (Human) and Caesar she generates an overwhelming token swarm plus protects my swing turn from interaction.
+- **#45** (11:16:48Z): No attack: bent's Phyrexian Scriptures token wipes all nonartifact creatures next main phase, killing Norn and everyone's army; I'll keep my board indestructible with Flawless Maneuver instead of trading creatures into blockers now.
+- **#46** (11:19:31Z): Cast Flawless Maneuver for its free alternative cost (Caesar is on the battlefield) so my whole army is indestructible through bent's Chapter 2 wipe. With Caesar, Myrel, Throne and three Soldiers surviving while bent and NineTails' boards get wiped, I come out of this far ahead.
+- **#47** (11:35:11Z): Cast Skullclamp for 1. It turns each 1/1 Soldier token from Myrel/Caesar into two cards, and it's a third artifact for Myrel's attack trigger.
+- **#48** (11:35:24Z): All seven attackers at bent (21 life, Ondu Spiritdancer + 2 Sanctum Weavers + Anikthea tapped). Myrel makes 3 Soldier tokens from 3 artifacts and suppresses opponents' spells this turn; Caesar trigger will add more. Aiming to wipe bent's board and bring him within a single hit.
+- **#49** (11:36:16Z): Resolve Myrel first so X counts all 5 Soldiers, then Caesar's trigger.
+- **#50** (11:36:38Z): Yes — sacrifice a fresh Soldier token to trigger Caesar's choose-two modes.
+- **#51** (11:36:41Z): Sacrifice a fresh Soldier token (661) that isn't attacking — keeps all seven attackers and the extra bodies.
+- **#52** (11:37:27Z): Take the two attacking Soldier tokens (more bodies, more blockers next turn) and the burn mode — with 8+ creature tokens in play that's 8-10 damage straight at bent.
+- **#53** (11:37:32Z): Point Caesar's token-count burn at bent — that's 9-10 damage on top of the attack.
+- **#54** (11:37:36Z): Keep pointing the burn at bent.
+- **#55** (11:53:44Z): My turn, hand is nearly empty. Activate Skullclamp to equip a 1/1 Soldier token, killing it to draw two cards before combat.
+- **#56** (11:53:50Z): Equip Skullclamp to a 1/1 Soldier token so it dies to +1/-1 and I draw two cards.
+- **#57** (11:54:45Z): Skullclamp drew City of Brass and Priest of Forgotten Gods. Play City of Brass as my land drop.
+- **#58** (11:55:13Z): Cast Priest of Forgotten Gods — with my token army it drains both opponents, forces discards, and ramps me next turn.
+- **#59** (11:56:26Z): Honor the pact with NineTails: the entire board swings at DevinG. Myrel shuts off his spells and activated abilities this turn, so the alpha strike is safe.
+- **#60** (11:56:30Z): Resolve Myrel's token trigger first so the new Soldiers exist when Caesar's trigger counts my tokens for the damage mode.
+- **#61** (11:58:16Z): Yes — sacrifice a token to turn on Caesar's two modes.
+- **#62** (11:58:21Z): Sacrifice a fresh, non-attacking Soldier token so all declared attackers stay in combat.
+- **#63** (11:58:28Z): Take the two hasty attacking Soldier tokens first, then Caesar's burn equal to my huge token count at DevinG.
+- **#64** (11:58:32Z): Target DevinG with Caesar's burn — that plus the swing should be lethal on him.
+- **#65** (11:59:02Z): Deal Caesar's burn to DevinG. With ~20 creature tokens I control, this should be ~20 damage on top of 13 attackers — lethal.
+- **#66** (11:59:40Z): Transform Ajani into Ajani, Nacatl Avenger — a planeswalker is far more valuable than a 1/2 in combat.
+- **#67** (11:59:54Z): Activate Skullclamp to equip a 1/1 Soldier token: it becomes 2/0 and dies, drawing me two cards.
+- **#68** (11:59:57Z): Equip Skullclamp to Soldier token 715 — it becomes 2/0 and dies, drawing 2 cards.
+- **#69** (12:00:20Z): Cast Reconnaissance for W — free untaps on attackers (so tokens can block) and damage prevention for key attackers.
+- **#70** (12:00:39Z): Activate Ajani's 0-loyalty ability to create a 2/1 Cat Warrior token — free body to Skullclamp for cards.
+- **#71** (12:00:49Z): Point Ajani's reflexive trigger at DevinG — keep pressuring the opponent at 20 life.
+- **#72** (12:01:00Z): Activate Skullclamp — DevinG is out; now I need card advantage for the duel against NineTailsAo.
+- **#73** (12:01:05Z): Equip Skullclamp to the 2/1 Cat Warrior token — it becomes 3/0 and dies, drawing 2 cards.
+- **#74** (12:01:41Z): Clamp another 1/1 Soldier token to draw two more cards and dig for action.
+- **#75** (12:01:45Z): Equip Skullclamp to Soldier token 717 to draw two more cards.

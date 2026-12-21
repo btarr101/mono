@@ -1,0 +1,168 @@
+{
+  "metadata": {
+    "game_id": "32df87a5-ab05-42b1-80c6-b9e23de76865",
+    "status": "finished",
+    "round": 11,
+    "turn": 4,
+    "phase": "combat phase",
+    "step": "combat damage step",
+    "active_seat": 1,
+    "priority_seat": 1,
+    "pending_seat": null,
+    "seats": [
+      {
+        "seat": 0,
+        "player_name": "bent",
+        "deck_name": "Enchantress",
+        "commanders": [
+          "Anikthea, Hand of Erebos"
+        ]
+      },
+      {
+        "seat": 1,
+        "player_name": "NineTailsAo",
+        "deck_name": "Ghen",
+        "commanders": [
+          "Ghen, Arcanum Weaver"
+        ]
+      },
+      {
+        "seat": 2,
+        "player_name": "DevinG",
+        "deck_name": "Mass Destruction (Hashaton)",
+        "commanders": [
+          "Hashaton, Scarab's Fist"
+        ]
+      },
+      {
+        "seat": 3,
+        "player_name": "megaz",
+        "deck_name": "Apes Together Strong 🦍⚔️",
+        "commanders": [
+          "Caesar, Legion's Emperor"
+        ]
+      }
+    ],
+    "outcome": {
+      "kind": "winner",
+      "seat": 1,
+      "reason": "last player remaining"
+    },
+    "error": null,
+    "created_at": "2026-12-20T10:09:49.537821907Z",
+    "updated_at": "2026-12-20T12:41:16.364462942Z",
+    "live": true,
+    "seat_lives": [
+      {
+        "seat": 0,
+        "life": -6
+      },
+      {
+        "seat": 1,
+        "life": 21
+      },
+      {
+        "seat": 2,
+        "life": -2
+      },
+      {
+        "seat": 3,
+        "life": -18
+      }
+    ]
+  },
+  "setup": {
+    "player_names": [
+      "bent",
+      "NineTailsAo",
+      "DevinG",
+      "megaz"
+    ],
+    "deck_names": [
+      "Enchantress",
+      "Ghen",
+      "Mass Destruction (Hashaton)",
+      "Apes Together Strong 🦍⚔️"
+    ],
+    "commanders": [
+      [
+        "Anikthea, Hand of Erebos"
+      ],
+      [
+        "Ghen, Arcanum Weaver"
+      ],
+      [
+        "Hashaton, Scarab's Fist"
+      ],
+      [
+        "Caesar, Legion's Emperor"
+      ]
+    ],
+    "deck_urls": [
+      "https://moxfield.com/decks/sMN7y3N34kmp9iNYKQ-rZg",
+      "https://moxfield.com/decks/qjmbi_6rQUKey-1OtRd_Bg",
+      "https://moxfield.com/decks/cyt7HJqIDUeb6ERxCNbp4g",
+      "https://moxfield.com/decks/k_hPgH8uMk-zv4v6u9z0FQ"
+    ],
+    "base_seed": 0,
+    "max_turns": 4294967295,
+    "message_timeout_ms": 10000,
+    "action_timeout_ms": "default 120000 (not overridden)",
+    "table_talk": "round_boundary",
+    "greetings": null,
+    "silent_seats": null,
+    "note": "Creation settings recorded from the create_game call used for this game; base_seed read back from final full state (0)."
+  },
+  "final_state_summary": {
+    "round": 11,
+    "turn": 4,
+    "phase": "combat phase",
+    "step": "combat damage step",
+    "players": [
+      {
+        "seat": 0,
+        "player_name": "bent",
+        "eliminated": true,
+        "life": -6,
+        "poison_counters": 0,
+        "hand_size": 0,
+        "library_size": 0
+      },
+      {
+        "seat": 1,
+        "player_name": "NineTailsAo",
+        "eliminated": false,
+        "life": 21,
+        "poison_counters": 0,
+        "hand_size": 1,
+        "library_size": 61
+      },
+      {
+        "seat": 2,
+        "player_name": "DevinG",
+        "eliminated": true,
+        "life": -2,
+        "poison_counters": 0,
+        "hand_size": 0,
+        "library_size": 0
+      },
+      {
+        "seat": 3,
+        "player_name": "megaz",
+        "eliminated": true,
+        "life": -18,
+        "poison_counters": 0,
+        "hand_size": 0,
+        "library_size": 0
+      }
+    ],
+    "battlefield_count": 23,
+    "stack_count": 0
+  },
+  "provenance": {
+    "source": "https://agentknights.btarr.xyz remote MCP/HTTP API",
+    "exported_on": "2026-12-20",
+    "committed_action_log_available": false,
+    "notes": "Admin token allowed full state, full history (public + seat-scoped thoughts + seat-scoped hidden draws), and messages. The token is not stored in this archive. Hidden zones/libraries are not reproduced."
+  }
+}

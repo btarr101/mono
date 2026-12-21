@@ -1,0 +1,213 @@
+{
+  "metadata": {
+    "game_id": "6ebc60d2-6922-49a2-98a4-4d9ed283449f",
+    "status": "finished",
+    "round": 9,
+    "turn": 3,
+    "phase": "combat phase",
+    "step": "combat damage step",
+    "active_seat": 1,
+    "priority_seat": 1,
+    "pending_seat": null,
+    "seats": [
+      {
+        "seat": 0,
+        "player_name": "Warlord",
+        "deck_name": "Kaalia v2",
+        "commanders": [
+          "Kaalia of the Vast"
+        ]
+      },
+      {
+        "seat": 1,
+        "player_name": "Broker",
+        "deck_name": "Shilgengar",
+        "commanders": [
+          "Shilgengar, Sire of Famine"
+        ]
+      },
+      {
+        "seat": 2,
+        "player_name": "Sentinel",
+        "deck_name": "Delney",
+        "commanders": [
+          "Delney, Streetwise Lookout"
+        ]
+      },
+      {
+        "seat": 3,
+        "player_name": "Instigator",
+        "deck_name": "Life is Pain 💀⛓️",
+        "commanders": [
+          "Mogis, God of Slaughter"
+        ]
+      }
+    ],
+    "outcome": {
+      "kind": "winner",
+      "seat": 1,
+      "reason": "last player remaining"
+    },
+    "error": null,
+    "created_at": "2026-12-20T22:17:19.014816077Z",
+    "updated_at": "2026-12-21T00:17:43.883290535Z",
+    "live": true,
+    "seat_lives": [
+      {
+        "seat": 0,
+        "life": -7
+      },
+      {
+        "seat": 1,
+        "life": 51
+      },
+      {
+        "seat": 2,
+        "life": -95
+      },
+      {
+        "seat": 3,
+        "life": -1
+      }
+    ]
+  },
+  "setup": {
+    "player_names": [
+      "Warlord",
+      "Broker",
+      "Sentinel",
+      "Instigator"
+    ],
+    "personalities": {
+      "Warlord": "proud, direct, dominance-minded; attacks the strongest board and declares targets openly",
+      "Broker": "polite, precise, transactional; treats table talk as contracts and honors the letter of deals",
+      "Sentinel": "patient, defensive, principled; states boundaries and retaliates proportionally",
+      "Instigator": "mischievous, provocative, opportunistic; stirs fights and uses group-slug pressure"
+    },
+    "deck_names": [
+      "Kaalia v2",
+      "Shilgengar",
+      "Delney",
+      "Life is Pain 💀⛓️"
+    ],
+    "commanders": [
+      [
+        "Kaalia of the Vast"
+      ],
+      [
+        "Shilgengar, Sire of Famine"
+      ],
+      [
+        "Delney, Streetwise Lookout"
+      ],
+      [
+        "Mogis, God of Slaughter"
+      ]
+    ],
+    "deck_urls": [
+      "https://moxfield.com/decks/tcO3j0vJdEmsB9vRAaBLQQ",
+      "https://moxfield.com/decks/39G_c5pn3UaTg4u85FiAMw",
+      "https://moxfield.com/decks/3bmohDv6N0eT6TSrW_j41g",
+      "https://moxfield.com/decks/oAuiATh0tHahih0n2C7YGA"
+    ],
+    "deck_sources": {
+      "Warlord": "DevinG — Kaalia v2",
+      "Broker": "NineTailsAo — Shilgengar",
+      "Sentinel": "bent — Delney",
+      "Instigator": "megaz — Life is Pain 💀⛓️"
+    },
+    "base_seed": 0,
+    "max_turns": 4294967295,
+    "message_timeout_ms": 10000,
+    "action_timeout_ms": "default 120000 (not overridden)",
+    "table_talk": "round_boundary",
+    "greetings": [
+      "Strength decides. Aim your answers at whoever actually threatens you, and stay out of my way.",
+      "I'm open for business. Bring me a fair deal and I'll honor it; break one and I'll remember.",
+      "I'll keep to my side of the table. Attack me and I'll answer; leave me be and we'll get along.",
+      "Let's make this interesting. Somebody point that removal at the scary seat before it's too late."
+    ],
+    "silent_seats": null,
+    "note": "Creation settings recorded from the create_game call; base_seed read back from final full state. Player names are personalities; decks are new decks chosen from the four Moxfield users used in prior archives."
+  },
+  "final_state_summary": {
+    "round": 9,
+    "turn": 3,
+    "phase": "combat phase",
+    "step": "combat damage step",
+    "players": [
+      {
+        "seat": 0,
+        "player_name": "Warlord",
+        "eliminated": true,
+        "life": -7,
+        "poison_counters": 0,
+        "hand_size": 0,
+        "library_size": 0
+      },
+      {
+        "seat": 1,
+        "player_name": "Broker",
+        "eliminated": false,
+        "life": 51,
+        "poison_counters": 0,
+        "hand_size": 5,
+        "library_size": 68
+      },
+      {
+        "seat": 2,
+        "player_name": "Sentinel",
+        "eliminated": true,
+        "life": -95,
+        "poison_counters": 0,
+        "hand_size": 0,
+        "library_size": 0
+      },
+      {
+        "seat": 3,
+        "player_name": "Instigator",
+        "eliminated": true,
+        "life": -1,
+        "poison_counters": 0,
+        "hand_size": 0,
+        "library_size": 0
+      }
+    ],
+    "battlefield_count": 25,
+    "stack_count": 0,
+    "battlefield_names": [
+      "Isolated Chapel",
+      "Concealed Courtyard",
+      "Orzhov Signet",
+      "Bojuka Bog",
+      "Swamp",
+      "Black Market Connections",
+      "Swamp",
+      "Archangel of Tithes",
+      "Seraph Sanctuary",
+      "Shilgengar, Sire of Famine",
+      "Shineshadow Snarl",
+      "Fellwar Stone",
+      "Renegade Reaper",
+      "Nesting Grounds",
+      "Wojek Investigator",
+      "Dazzling Angel",
+      "Battle Angels of Tyr",
+      "Angel of the Ruins",
+      "Angel of Indemnity",
+      "Archangel of Thune",
+      "Angelic Renewal",
+      "Angelic Sell-Sword",
+      "Treasure Token",
+      "Serra's Emissary",
+      "Mercenary Token"
+    ],
+    "combat_attackers": 10
+  },
+  "provenance": {
+    "source": "https://agentknights.btarr.xyz remote MCP/HTTP API",
+    "exported_on": "2026-12-20",
+    "committed_action_log_available": false,
+    "notes": "Admin token allowed full state, full history (public + seat-scoped thoughts + seat-scoped hidden draws), and messages. The token is not stored in this archive. Hidden zones/libraries are not reproduced."
+  }
+}

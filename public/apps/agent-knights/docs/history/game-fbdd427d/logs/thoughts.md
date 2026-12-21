@@ -1,0 +1,360 @@
+# Private thought journals - game fbdd427d-d3fb-4d69-9bf0-57ca7cef49c1
+
+342 thoughts across 4 seats.
+
+## By seat
+
+### Seat 0 - DevinG (63 thoughts)
+
+- **#1** (07:37:56Z): Urza's Saga turn 1: ramps to {C}{C} next turn and fetches a cheap artifact on chapter III.
+- **#2** (07:37:56Z): Turn 1 plan: lead Urza's Saga for colorless ramp now and a cheap artifact fetch on chapter III. T2 use Saga's {C}{C} for Arcane Signet, T3 deploy a shock land and curve into Barret/Cloud. Keep Nature's Claim in reserve for opposing artifacts/enchantments. Stay low-profile early; let the black decks squabble.
+- **#3** (07:39:13Z): Play Sacred Foundry now; save 2 life by letting it enter tapped since I only need Saga's mana this turn, then cast Arcane Signet off Saga's {C}{C}.
+- **#4** (07:39:15Z): Let Sacred Foundry enter tapped to save 2 life; I only need Urza's Saga's mana this turn for Arcane Signet.
+- **#5** (07:40:16Z): Take Sol Ring — best 0/1 artifact; powers out Cloud ahead of schedule.
+- **#6** (07:40:27Z): Play Stomping Ground untapped (pay 2 life) to enable Jennifer Walters with W from Foundry and 1G from here.
+- **#7** (07:40:30Z): Pay 2 life so Stomping Ground is untapped and I can cast both Arcane Signet and Jennifer Walters this turn.
+- **#8** (07:40:33Z): Cast Arcane Signet off Sol Ring for permanent color fixing and to guarantee Cloud next turn.
+- **#9** (07:40:43Z): Cast Jennifer Walters for a body/engine, leaving Arcane Signet up to threaten Nature's Claim.
+- **#10** (07:40:51Z): Nature's Claim NineTailsAo's Bitterblossom while they're tapped out; prevents a growing Faerie army.
+- **#11** (07:40:55Z): Destroy Bitterblossom to stop NineTailsAo's Faerie engine; they're tapped out and can't stop it.
+- **#12** (07:41:48Z): Jennifer Walters (2/3) blocks and kills the 2/2 Universal Automaton, only taking 1 from Bog Rats and keeping her alive.
+- **#13** (07:43:28Z): Decline to block: taking 2 is trivial, and bent has a Mountain up and 7 cards so a pump/Bolt could blow me out and kill Jennifer Walters for a 1/1.
+- **#14** (07:43:41Z): Turn 4 plan: 5 mana from Foundry+Stomping+Sol Ring+Signet, and all opponents' lands are tapped, so cast Cloud now with no counter mana up. Hold Clever Concealment (convoke) as protection against removal/wipe. Next: Barret/Nettlecyst/Hammer, then use Chandra's Ignition or a big equipped Cloud to close. Keep leaning on the blue-black deck as the real long-term engine.
+- **#15** (07:43:44Z): Cast Cloud, Ex-SOLDIER now while every opponent is tapped out; establish the commander before deploying equipment.
+- **#16** (07:44:02Z): Attack the 44-life blue-black deck with Cloud and Jennifer: NineTailsAo has no mana open, and Faerie Mastermind can only chump one attacker and die, so this is 2-6 damage and matches my table narrative.
+- **#17** (07:46:23Z): Play Slayers' Stronghold for an extra mana source and future haste/vigilance tricks.
+- **#18** (07:46:29Z): Cast Hammer of Nazahn and attach it to Cloud, turning him into an indestructible 6/4 that can attack safely and sets up Chandra's Ignition later.
+- **#19** (07:47:10Z): Attach Hammer of Nazahn to Cloud, making him a 6/4 with indestructible.
+- **#20** (07:47:20Z): Confirm attaching Hammer of Nazahn to Cloud.
+- **#21** (07:47:41Z): Cloud attacks megaz: either megaz trades away the growing 5/5 Taurean Mauler or takes 6. Jennifer pressures NineTailsAo (their only blocker is tapped).
+- **#22** (07:54:29Z): Turn 6 plan: I'm at 18 but every opponent is tapped out and Cloud is a 6/4 indestructible. Play any land drawn, cast Chandra's Ignition on Cloud to deal 6 to each opponent and kill Wick, Alela, Great Goblin, Mastermind, rats, and even Jennifer. Then attack with Cloud at the lowest opponent for 6 more. After the wipe, use Nettlecyst/Barret to rebuild around an indestructible Cloud and close with commander damage.
+- **#23** (07:55:09Z): Play Sungrass Prairie for extra mana and color filtering.
+- **#24** (07:55:36Z): Cast Chandra's Ignition on Cloud: 6 damage to each opponent and each other creature, wiping their boards while Cloud survives.
+- **#25** (07:55:39Z): Target Cloud (6 power) with Chandra's Ignition — 6 damage to each opponent and all other creatures.
+- **#26** (07:59:18Z): Round 6 after Ignition wipe: only Cloud (6/4 indestructible, equipped) survives; all opponents tapped out with empty boards. Swing at NineTailsAo (lowest at 24, blue-black control hand) to keep them low and apply commander damage. Then rebuild with Barret/Nettlecyst and keep Cloud protected.
+- **#27** (07:59:21Z): Cloud is required to attack under the goad requirement; send the 6/4 indestructible at bent for 6 commander damage.
+- **#28** (08:04:48Z): Round 7 plan: Cloud is controlled by NineTailsAo via Sower of Temptation and has infect from megaz's Corrupted Conscience, aimed at me. Play Fortified Village, cast Nettlecyst for a Germ token, then move Hammer of Nazahn from Cloud to the Germ (equip 4). That strips Cloud's +2/+0 and indestructible, turning it into a 4/4 infect creature, while my Germ becomes a 6/4 indestructible blocker that trades for Cloud if it attacks me, sending Cloud back to my command zone.
+- **#29** (08:04:48Z): Play Fortified Village untapped (I control Stomping Ground/Sacred Foundry) for extra mana.
+- **#30** (08:04:53Z): Cast Nettlecyst (3) for a Living Weapon Germ token; then equip Hammer of Nazahn onto the Germ to strip Cloud's indestructible and +2/+0.
+- **#31** (08:05:11Z): Order Nettlecyst's Living Weapon trigger first (top of stack), then Hammer's attach trigger.
+- **#32** (08:05:22Z): Activate Hammer of Nazahn's equip (4) to move it to my Germ token — Cloud loses indestructible and +2/+0, becoming a 4/4 infect creature my Germ can trade with.
+- **#33** (08:10:41Z): Round 8 plan: 8 mana available, hand has Barret (2RG) and new Tifa (1RGW) plus Clever Concealment. Cast Barret and Tifa to build a board alongside the 6/4 indestructible Germ, then attack megaz with the Germ per the table agreement (Cloud is pointed at megaz too). Keep Germ equipped with Nettlecyst+Hammer; look for a chance to get Cloud back to my command zone and recast him later.
+- **#34** (08:10:41Z): Cast Barret, Avalanche Leader (2RG) to build board alongside the 6/4 indestructible Germ.
+- **#35** (08:11:28Z): Cast Tifa, Martial Artist (1RGW) too — building a wide board alongside Barret and the 6/4 indestructible Germ.
+- **#36** (08:11:49Z): Attach Hammer of Nazahn to Barret — Barret becomes a 6/4 indestructible body while the Germ stays a 4/4 with Nettlecyst (still trades with 4/4 Cloud).
+- **#37** (08:11:54Z): Swap the 4/4 Germ at megaz per the agreed plan — Barret and Tifa are summoning sick and stay back.
+- **#38** (08:16:32Z): Let Cloud go to my hand instead of the command zone — no commander tax, and I can recast him for 2RGW next turn now that Corrupted Conscience and Sower's control are gone.
+- **#39** (08:18:18Z): Round 9 plan: NineTailsAo broke the deal (Run Away Together on Cloud, Raise the Palisade on Barret/Tifa, attacked me for 6) and is the table's problem now. I have Cloud back in hand with no tax. Cast Cloud (2RGW = 6) and equip Nettlecyst (equip 1) to make him an 8/8 blocker/threat (4 artifacts: Sol Ring, Signet, Hammer, Nettlecyst). Keep Clever Concealment, Barret, Tifa, and Ace's Baseball Bat for next turns; defend against NineTailsAo's Roaming Throne/Goblin Army and punish them when possible.
+- **#40** (08:18:18Z): Recast Cloud, Ex-SOLDIER (2RGW) from hand — no commander tax since it returned to hand. Then equip Nettlecyst to make him an 8/8.
+- **#41** (08:18:23Z): Attach Nettlecyst to Cloud for free with his ETB trigger — Cloud becomes an 8/8 without spending mana on the equip.
+- **#42** (08:18:33Z): Cast Ace's Baseball Bat (2) — fifth artifact boosts Nettlecyst so Cloud becomes a 9/9, and the Bat itself pumps later.
+- **#43** (08:18:39Z): Accept Hammer of Nazahn's trigger to attach Ace's Baseball Bat to Cloud for free — bigger Cloud plus another artifact for Nettlecyst.
+- **#44** (08:18:48Z): Cloud is a 9/9 with haste — swing at NineTailsAo for breaking the deal and bouncing my board. They have no mana open; their Goblin Army token can only chump at best.
+- **#45** (08:25:08Z): Deploy Tifa as a blocker/threat in main 2 using the Treasures and Sungrass Prairie; Cloud is tapped and I'm at 12, so a blocker protects me from NineTailsAo's Roaming Throne next turn.
+- **#46** (08:32:35Z): Choose Advisor for Patriarch's Bidding — Jennifer Walters is the only Advisor in graveyards, so I get her back for free without handing other players extra creatures.
+- **#47** (08:35:10Z): Cast Clever Concealment in response to NineTails's Sower of Temptation trigger targeting Cloud — phasing Cloud out (plus my other nonland permanents) makes it an illegal target and keeps my 14/11 commander out of their hands. Convoke Jennifer Walters and use Prairie + Treasures to pay 2WW.
+- **#48** (08:35:20Z): Phase out Cloud plus all my artifacts (Hammer, Nettlecyst, Bat, rocks, Treasures) to keep them safe and blank Sower's steal of Cloud; leave Jennifer Walters in play as a 2/3 blocker for NineTails's turn.
+- **#49** (08:35:51Z): Tap a Treasure to float mana so I can pay for Clever Concealment manually (convoke/auto-pay failed).
+- **#50** (08:35:59Z): Treasure produces white so the pool has WW for Clever Concealment along with Sungrass Prairie's G+W.
+- **#51** (08:36:09Z): Activate Sungrass Prairie paying the floating white to add G+W, setting up the 2WW cost for Clever Concealment.
+- **#52** (08:36:13Z): Tap the last Treasure for mana so the pool covers 2WW with convoke from Jennifer Walters.
+- **#53** (08:36:17Z): Second Treasure makes white — pool becomes G+W+W, enough for 2WW with Jennifer Walters convoking the last generic.
+- **#54** (08:36:21Z): Cast Clever Concealment now with G+W+W floating plus convoke from Jennifer Walters to pay the last generic; phasing out Cloud blanks NineTails's Sower steal.
+- **#55** (08:36:28Z): Phase out Cloud and my artifacts (Sol Ring, Signet, Hammer, Nettlecyst, Bat) to blank Sower's steal and protect the equipment; leave Jennifer Walters in play as a blocker while she convokes.
+- **#56** (08:52:42Z): Round 10 plan: I'm at 4 life with poison 1. megaz can activate Wick, the Whorled Mind ({U}{B}{R}, sacrifice the 7/7 Snail) to deal 7 to each opponent on their turn — that kills me unless I gain life, exile/kill the Snail or Wick, or megaz can't pay. Play Forest (9 mana), cast Tifa and Barret (8 mana) as blockers; at beginning of combat Barret attaches Hammer to himself (6/4 indestructible). Attack with Cloud (haste, 12/9, first strike from Ace's Bat) at NineTailsAo: they have only Alela (2/4) and Roaming Throne (4/4) untapped as blockers, so either Cloud kills one with first strike or they take 12 and Tifa's trigger gives an extra combat + untap. JW is goaded, attacks megaz. Cloud's attack trigger draws 1 card and creates 2 Treasures (+2/+2 via Nettlecyst); keep 3 mana in second main to cast any drawn out (Dispatch/Path to Exile/Stroke of Midnight on the Snail or Wick).
+- **#57** (08:52:42Z): Play Forest for a 9th mana so I can cast both Tifa and Barret this turn.
+- **#58** (08:58:51Z): Round 10: 4 life, 9 mana, hand Barret+Tifa. Cast Tifa then Barret (8 mana) for blockers: Barret reach + begin-combat attach Hammer (6/4 indestructible reach), Tifa turns on the extra-combat trigger. JW's static blocks all opponent spells on my turn (Run Away Together is dead; all opponents tapped out anyway). Attack NineTails with Cloud 12/9 first strike (kills Alela or Roaming Throne with first strike, or 12+ second combat via Tifa if unblocked); JW is goaded so it must attack megaz or bent (aim at megaz). Cloud's attack trigger draws 1 + makes 2 Treasures (Nettlecyst pumps Cloud to 14/11) and if draw is Path/Dispatch/Stroke I use leftover mana+Treasure to kill megaz's Snail or Wick in second main. Also message megaz: don't Wick-sac; point Cloud at NineTails.
+- **#59** (08:58:53Z): Cast Tifa (1RGW) to turn on the power-7 combat-damage trigger: if Cloud connects, untap all and get an extra combat phase.
+- **#60** (08:59:51Z): Cast Barret (2RG): 4/4 reach blocker whose begin-combat trigger attaches Hammer of Nazahn to himself (Human Rebel) making him a 6/4 indestructible reach wall vs NineTails's flyers, and gives a second blocker for megaz's rats.
+- **#61** (09:00:14Z): Attach Hammer of Nazahn to Barret (a Human Rebel): Barret becomes a 6/4 indestructible reach blocker and keeps Cloud's Nettlecyst + Bat intact.
+- **#62** (09:01:04Z): Cloud attacks NineTailsAo (first strike kills Alela or Roaming Throne if blocked; 12 + Tifa extra combat if not). Goaded JW must attack someone other than the goader NineTails, so it goes at bent (away from megaz whom I'm asking to hold the Snail).
+- **#63** (09:08:38Z): Block the 8/8 Snail with both Tifa (4/4) and Barret (6/4 indestructible); 10 damage kills the Snail. The five 1/1 Rats still get through for 5, which is lethal at 4 life, so kill the Snail on the way out.
+
+### Seat 1 - megaz (91 thoughts)
+
+- **#1** (07:38:08Z): Turn 2 (my first turn): deploy land, then curve into Arcane Signet and Rats. Wick needs 3B; prioritize black sources. Watch DevinG's Urza's Saga (seat 0) and Alela (seat 2) for early threats; avoid becoming the archenemy before Wick is online.
+- **#2** (07:38:10Z): Play Training Center to start developing mana; keeping Haunted Ridge for a later untapped drop.
+- **#3** (07:38:14Z): Cast Universal Automaton; changeling makes it a Rat for Wick synergy and it's a cheap body.
+- **#4** (07:39:30Z): Turn 2 plan: play Island, cast Arcane Signet. Next turn play Haunted Ridge (enters untapped with 2 other lands) and cast Wick with 3 lands + Signet. Table truce: focus DevinG/Saga, don't touch bent's Reservoir.
+- **#5** (07:39:31Z): Play Island to set up two-mana turn for Arcane Signet; Haunted Ridge later enters untapped for Wick.
+- **#6** (07:39:34Z): Cast Arcane Signet to ramp; next turn three lands plus Signet casts Wick.
+- **#7** (07:39:49Z): Use leftover Signet mana to cast Bog Rats; Signet untaps next turn and I still have four mana for Wick.
+- **#8** (07:39:54Z): Attack DevinG per table truce; chip damage on the Saga player.
+- **#9** (07:41:02Z): Turn 3 (round 3): play Haunted Ridge untapped (I control 2 other lands), then cast Wick for 3B using Ridge+Signet. Hold 1-drop rats to trigger Wick afterward. DevinG is archenemy with Sol Ring+Signet+Jennifer Walters; keep pressure on him.
+- **#10** (07:41:04Z): Play Haunted Ridge untapped (third land) to enable Wick this turn.
+- **#11** (07:41:08Z): Cast Wick on curve with four mana to start the snail engine.
+- **#12** (07:41:25Z): Attack DevinG with both legal attackers to keep the table's pressure on the archenemy.
+- **#13** (07:44:45Z): Turn 4: cast Taurean Mauler (2R, counts as Rat via changeling) and Muck Rats (B) to trigger Wick twice; Wick and Bog Rats attack DevinG (his Cloud/Walters are tapped, he attacked NineTailsAo). Keep Drainpipe Vermin/Sewer Rats for next turn with Signet.
+- **#14** (07:44:47Z): Cast Taurean Mauler; it grows whenever opponents cast spells and is a Rat for Wick.
+- **#15** (07:44:51Z): Cast Muck Rats to trigger Wick again and add a body.
+- **#16** (07:44:55Z): Attack DevinG with Wick and Bog Rats while his blockers are tapped.
+- **#17** (07:47:00Z): Take the +1/+1 counter on Taurean Mauler (grows to 5/5).
+- **#18** (07:49:55Z): Chump-block Cloud with Muck Rats: Cloud has no trample and is indestructible, so trading a 1/1 saves 6 life and keeps Mauler alive.
+- **#19** (07:50:37Z): Turn 5 plan: Changeling Taurean Mauler is a Snail, and Wick's act costs UBR + sac a Snail for power damage to each opponent and draw that many. Cast Sewer Rats (B) -> Wick trigger pumps Mauler to 6/6; activate Wick saccing Mauler for 6 to each opponent (DevinG 23, NineTailsAo 30, bent 34) and draw 6. No Snail remains afterward so future Rats will make a 1/1 Snail token.
+- **#20** (07:50:39Z): Cast Sewer Rats; Wick's trigger will put a +1/+1 counter on my changeling Snail (Taurean Mauler), growing it to 6/6 before I sacrifice it.
+- **#21** (07:51:24Z): Activate Wick ({U}{B}{R}, sac a Snail) sacrificing 6/6 changeling Taurean Mauler: 6 damage to each opponent and draw 6 cards.
+- **#22** (07:51:29Z): Pay {U}{B}{R} for Wick's ability (Training Center, Island, Arcane Signet).
+- **#23** (07:51:44Z): Play Steam Vents for a U/R source to enable future Wick activations and Corrupted Conscience; no need to pay 2 life since all mana is tapped.
+- **#24** (07:51:49Z): Let Steam Vents enter tapped; I have no mana to use this turn, and it untaps next turn anyway, so I keep 2 life.
+- **#25** (07:52:14Z): Attack DevinG with Wick and Bog Rats; his Cloud and Jennifer Walters are tapped.
+- **#26** (07:52:24Z): Discard Drainpipe Vermin as the lowest-impact card; keep lands, ramp, Swan Song, Lightning Greaves, and Corrupted Conscience.
+- **#27** (07:58:00Z): Order graveyard: Bog Rats, Sewer Rats, Wick on top.
+- **#28** (07:58:51Z): Move Wick to the command zone so it can be recast later.
+- **#29** (08:00:03Z): Round 6 turn 2: board wiped by DevinG's Chandra's Ignition. Plan: play Inkmoth Nexus, cast Corrupted Conscience on Cloud to steal the 8/4 indestructible and give it infect, keeping Island up for Swan Song to protect the aura. Wick returns from command zone next turn.
+- **#30** (08:00:05Z): Play Inkmoth Nexus for extra mana and a poison backup threat.
+- **#31** (08:00:09Z): Cast Corrupted Conscience on Cloud: gain control of the indestructible 8/4 and give it infect, a two-hit poison clock on any opponent.
+- **#32** (08:00:15Z): Tap Haunted Ridge for the last mana, leaving Island untapped for Swan Song.
+- **#33** (08:00:21Z): Add black mana from Haunted Ridge.
+- **#34** (08:06:04Z): Play Witch's Clinic for an extra mana source, setting up Wick with Swan Song mana open.
+- **#35** (08:06:08Z): Recast Wick from the command zone to rebuild my rat engine.
+- **#36** (08:06:14Z): Tap Steam Vents to finish paying for Wick.
+- **#37** (08:08:43Z): Chump-block Cloud with the 1/1 Snail to stop the 4 infect damage; keep Wick out of the fight.
+- **#38** (08:10:01Z): Accept the basic land search to replace my destroyed Inkmoth Nexus.
+- **#39** (08:10:05Z): Fetch a Swamp to replace the destroyed Inkmoth Nexus.
+- **#40** (08:12:01Z): Take the 4 damage rather than trade Wick (my commander) into the Germ for only 2 damage on it.
+- **#41** (08:12:32Z): Cast Talisman of Creativity to ramp toward Grafted Exoskeleton plus equip next turn.
+- **#42** (08:13:43Z): Cast Izzet Signet to ramp; next turn I'll have mana for Grafted Exoskeleton plus equip.
+- **#43** (08:13:58Z): Cast Shoreline Looter as a Rat body and future Grafted Exoskeleton carrier.
+- **#44** (08:14:34Z): Cast Prologue to Phyresis to put a poison counter on each opponent and draw a card.
+- **#45** (08:14:44Z): Don't attack into larger blockers with Wick; keep my commander safe and set up Grafted Exoskeleton next turn.
+- **#46** (08:16:36Z): Keep Wick in hand so I can recast it for 3B instead of paying the 2-mana command tax.
+- **#47** (08:23:52Z): Round 9, DevinG's turn (his 14/11 Cloud is the table's problem; I'm at 30, no board besides rocks). Plan on my turn: deploy Wick the Whorled Mind (3B) from hand, hold up Swan Song to counter anything targeting me or a lethal spell from DevinG, and use Grafted Exoskeleton/Staff of Compleation for the poison route. Keep pointing the table at DevinG's commander and stay out of the crosshairs.
+- **#48** (08:27:48Z): Rebuild turn: cast commander Wick (3B) first, then Patriarch's Bidding naming Rat to return six rat/changeling bodies from my graveyard while no opponent returns anything.
+- **#49** (08:28:58Z): Cast Patriarch's Bidding for 3BB and name Rat: returns my six rat/changeling cards (Mauler, Automaton, four rats) while no opponent's graveyard has a Rat creature type (their creatures are Human/Faerie/Goblin).
+- **#50** (08:29:24Z): Cast Patriarch's Bidding naming Rat to return six rat/changeling bodies from my graveyard.
+- **#51** (08:30:11Z): Cast Patriarch's Bidding naming Rat to return six rat/changeling bodies from my graveyard.
+- **#52** (08:31:13Z): Float mana for Patriarch's Bidding by tapping Training Center.
+- **#53** (08:31:33Z): Add red mana from Training Center to help pay for Patriarch's Bidding.
+- **#54** (08:31:47Z): Cast Patriarch's Bidding naming Rat to rebuild my board with six rat/changeling creatures and trigger Wick's Snail tokens.
+- **#55** (08:32:12Z): Choose Rat for Patriarch's Bidding: returns Taurean Mauler, Universal Automaton, Muck Rats, Drainpipe Vermin, Bog Rats and Sewer Rats from my graveyard.
+- **#56** (08:33:01Z): Timestamp order: Universal Automaton first, then Taurean Mauler.
+- **#57** (08:33:13Z): Order Wick's six identical Rat-entry triggers; whichever resolves first could make a Snail if I have none, the rest then see a Snail.
+- **#58** (08:33:23Z): Round 9 recap: Wick + Patriarch's Bidding (Rat) rebuilt me to Wick 2/4, one Snail token, and six rats/changelings (Mauler 2/2 plus 1/1s), all summoning sick and I'm fully tapped. Wick triggers on Rat entry only make a Snail if I control none, so Snails are capped at one — I need to learn Wick's activated ability (possibly sacrifice-Snail bomb) next turn. Watch NineTails' Sower of Temptation ETB steal. Next turn: attack DevinG (12 life, 1 poison) with the swarm, keep Swan Song up to stop board wipes, then deploy Grafted Exoskeleton/Lightning Greaves for a poison kill on the weakest player.
+- **#59** (08:36:36Z): Put the +1/+1 counter on Taurean Mauler to grow my biggest rat.
+- **#60** (08:37:45Z): Choose the Snail Token (not the Changeling Automaton) for Wick's Snail selection.
+- **#61** (08:38:06Z): Choose the Snail Token again for Wick's trigger; I already control Snails so no new token is made.
+- **#62** (08:38:25Z): Put the +1/+1 counter on the Snail Token to grow it into a huge toxic threat.
+- **#63** (08:38:39Z): Keep putting Wick's +1/+1 counters on the Snail Token.
+- **#64** (08:38:52Z): Keep putting Wick's +1/+1 counters on the Snail Token.
+- **#65** (08:39:06Z): Final Wick trigger: put the +1/+1 counter on the Snail Token, making it 6/6.
+- **#66** (09:05:16Z): Round 10, my turn: DevinG is at 4 life with 0 cards, Cloud/JW tapped, only Tifa 4/4 and Barret 6/4 as untapped blockers, and no relevant mana tricks. Woke up to: draw Marrow-Gnawer. Plan: cast Marrow-Gnawer (3BB) and Shoreline Looter (1U) pre-combat to make the Snail 9/9 via Wick triggers; attack DevinG with Snail + five 1/1s (14 power vs 2 blockers => at least 4 unblocked = lethal) while keeping Wick untapped; then in main 2 try Wick's activated ability on the Snail (deck is 'Toxic Snail Bomb' — if it sacrifices a Snail for poison/damage equal to power, 9 counters + their existing 1 = lethal poison to all opponents and an instant win). Keep Steam Vents/Izzet Signet mana for the ability or Swan Song. Next turn if needed: Marrow-Gnawer token swarm to add +1/+1 counters to the Snail, then Grafted Exoskeleton/infect or the Snail bomb.
+- **#67** (09:05:16Z): Cast Marrow-Gnawer (3BB): a Rat, so Wick's trigger puts a +1/+1 counter on the Snail (to 8/8), and Marrow-Gnawer gives my Rats fear plus a token-cranking activated ability for next turn.
+- **#68** (09:07:14Z): Put the +1/+1 counter on the Snail Token (to 8/8) from Marrow-Gnawer entering.
+- **#69** (09:08:00Z): Attack DevinG (4 life, empty hand, Cloud/JW tapped, only Tifa 4/4 and Barret 6/4 as blockers) with the 8/8 Snail and all five 1/1s. He can block two; at least four 1/1s get through for 4 = lethal. Keep Wick untapped for the post-combat Snail-bomb attempt.
+- **#70** (09:08:56Z): Assign lethal 4 to Tifa, Martial Artist (kills the 4/4) and the remaining 4 to Barret, Avalanche Leader (indestructible via Hammer); the five unblocked 1/1s deal 5 to DevinG at 4 life.
+- **#71** (09:10:29Z): Cast Swan Song to counter NineTailsAo's Leyline of Anticipation — denying them flash for the rest of the game and wasting 4 mana is worth giving them a 2/2 flying Bird token.
+- **#72** (09:10:45Z): Activate Wick's activated ability to learn what it does, using Universal Automaton (my only current Snail via changeling) as the Snail; the potential payoff (the deck's 'toxic snail bomb') is worth a 1/1.
+- **#73** (09:11:04Z): Pay the sacrifice component of Wick's {U}{B}{R}+sacrifice-a-permanent ability, using the 1/1 Universal Automaton.
+- **#74** (09:14:56Z): Marrow-Gnawer is my Rat-token engine (taps to make tokens, each one a Wick trigger to grow a Snail); losing it to stop 9 damage would kill my wincon. Take the 15, live at 14, and rebuild next turn.
+- **#75** (09:16:03Z): At 14 life, kept Marrow-Gnawer over blocking. On my turn: untap all 10 mana (incl. Morphic Pool), cast Shoreline Looter for a Snail token, activate Marrow-Gnawer sacrificing a 1/1 to make ~6 Rat tokens (each Wick trigger puts +1/+1 on the Snail), equip Grafted Exoskeleton for infect, and use Lightning Greaves for haste if mana allows. Watch for bent's sweeper and politick against NineTails' flyers.
+- **#76** (09:21:22Z): Play Morphic Pool for a 10th mana source this turn.
+- **#77** (09:21:27Z): Cast Shoreline Looter (a Rat) to trigger Wick and create a fresh Snail token, which I will grow and equip with infect.
+- **#78** (09:21:33Z): Tap Arcane Signet to pay for Shoreline Looter.
+- **#79** (09:21:39Z): Arcane Signet adds blue to complete the 1U cost for Shoreline Looter.
+- **#80** (09:23:24Z): Wick is goaded by NineTails so must swing at bent; keep all Rats and Marrow-Gnawer back so I keep 7 Rats for the Marrow-Gnawer token engine and don't trade Rats to Spellstutter Sprite.
+- **#81** (09:24:33Z): Activate Marrow-Gnawer, sacrificing a Rat to create a swarm of Rat tokens; each token triggers Wick to put a +1/+1 counter on my Snail.
+- **#82** (09:24:38Z): Sacrifice Muck Rats (least valuable 1/1) to Marrow-Gnawer to create a Rat token swarm.
+- **#83** (09:24:46Z): Six Rat tokens entered, so six Wick triggers; order is irrelevant since each will put a +1/+1 counter on my only Snail.
+- **#84** (09:25:14Z): Cast Grafted Exoskeleton to give my Snail +2/+2 and infect for a lethal poison attack next turn.
+- **#85** (09:25:42Z): Activate Grafted Exoskeleton's equip ability to attach it to my 7/7 Snail for +2/+2 and infect.
+- **#86** (09:25:47Z): Equip Grafted Exoskeleton to my 7/7 Snail Token so it becomes a 9/9 with infect and can kill a player with one hit next turn.
+- **#87** (09:27:04Z): Chump-block the 12/12 Taurean Mauler with a spare 1/1 Rat Token to prevent 12 damage and stay alive; the Snail stays home for the counterattack. Flyers get through for 6, leaving me at 8.
+- **#88** (09:30:32Z): My 9/9 infect Snail was bounced by Run Away Together and the token ceased to exist; Grafted Exoskeleton stays on the battlefield attached to nothing. I'm at 8 life. Plan next turn with 10 mana: activate Marrow-Gnawer (sac a Rat token) to make X Rat tokens; Wick's triggers will first create a new 1/1 Snail then put X-1 counters on it (power X). Equip Grafted Exoskeleton first, then cast Lightning Greaves (2) and equip at 0 for haste+shroud, and swing for lethal poison at the open player. Guard against bent's attack by chump-blocking with Rat tokens.
+- **#89** (09:37:37Z): Order my four dying Rats into the graveyard (no recursion effect currently cares about their order).
+- **#90** (09:38:05Z): Target NineTails with Drainpipe Vermin's death trigger; I have no black mana open, so the discard likely won't happen anyway.
+- **#91** (09:39:06Z): bent's Widespread Brutality wiped all my small Rats and tokens, but it also killed NineTails' Sower of Temptation, so my Taurean Mauler (14/14 with changeling = a Rat) is back under my control. I'm at low life with all creatures tapped. If I survive to my turn: untap, equip Grafted Exoskeleton to the 14/14 Mauler (16/16 infect), keep Marrow-Gnawer alive for its Rat lord effect, and look for a way to get poison damage through blockers; draw step may give me a Rat to trigger Wick.
+
+### Seat 2 - NineTailsAo (98 thoughts)
+
+- **#1** (07:38:26Z): Turn 3 plan: deploy tapped dual now, keep Command Tower for next turn to hit 2 mana and cast Bitterblossom. Ramp toward Alela (4 mana) using flash enablers and Faerie tokens. Stay quiet politically until I have a board.
+- **#2** (07:38:26Z): Play Path of Ancestry (enters tapped anyway); save Command Tower untapped for next turn so I can cast Bitterblossom on curve.
+- **#3** (07:40:02Z): Turn 3 (round 2) plan: play Command Tower then cast Bitterblossom as the engine. Next turn cast Faerie Mastermind, then ramp to Alela at 4 mana. Keep up the anti-DevinG pact narrative while building my own board quietly.
+- **#4** (07:40:02Z): Play Command Tower untapped to reach two mana this turn, enabling Bitterblossom.
+- **#5** (07:40:08Z): Cast Bitterblossom as the persistent Faerie engine; it fuels Alela's token generation and is harder to remove than a creature.
+- **#6** (07:42:22Z): Deploy Faerie Conclave as my third land; it enters tapped but gives me a manland and fixes my mana going forward.
+- **#7** (07:42:54Z): Cast Faerie Mastermind to put a flying body on board, draw cards off opponents' draws, and set up a Faerie attacker for Alela.
+- **#8** (07:43:07Z): Bottom Raise the Palisade to dig for a fourth land next turn so I can cast Alela on curve.
+- **#9** (07:44:08Z): No blocks. At 44 life I can absorb 6 damage; blocking with Faerie Mastermind would just trade it away for nothing, and I need it alive to attack DevinG next turn.
+- **#10** (07:45:08Z): Attack DevinG with Faerie Mastermind. He is tapped out from attacking me, so this is unblocked damage, and it honors the table's pact to keep pressure on him.
+- **#11** (07:47:54Z): Cast Run Away Together to bounce Cloud, Ex-SOLDIER and megaz's Taurean Mauler, resetting the two biggest threats and stopping the 6 damage at megaz.
+- **#12** (07:47:58Z): Add blue mana from Path of Ancestry to pay for Run Away Together.
+- **#13** (07:48:04Z): Tap Command Tower for the generic mana to pay for Run Away Together.
+- **#14** (07:48:08Z): Add blue from Command Tower to finish paying for Run Away Together.
+- **#15** (07:52:50Z): Turn 3 (round 5) plan: play Swamp as fourth land, cast Alela, Cunning Conqueror (4 mana), then attack DevinG with Faerie Mastermind (he is at 20 and tapped out). Keep Run Away Together for a big tempo swing. DevinG is the archenemy with Cloud equipped + Jennifer Walters; megaz and bent are chipping him. Build Faerie tokens and stay alive at 30.
+- **#16** (07:53:00Z): Play Swamp as my fourth land so I can cast Alela, Cunning Conqueror this turn.
+- **#17** (07:53:04Z): Cast Alela, Cunning Conqueror to establish my Faerie token engine and a flying body.
+- **#18** (07:53:13Z): Keep Reconnaissance Mission on top to draw next turn; it turns Faerie combat damage into card advantage.
+- **#19** (07:53:17Z): Swing at DevinG with Faerie Mastermind for unblocked damage, keeping our pact and triggering Alela's Faerie token from combat damage.
+- **#20** (07:53:24Z): Goad Cloud, Ex-SOLDIER so DevinG must attack with it each combat, cannot attack me with it, and cannot hold it back as a blocker.
+- **#21** (07:57:24Z): Round 6 plan: keep political pressure on DevinG whose board (6/4 indestructible goaded Cloud, Sol Ring, Signet) is the main threat. Hold mana up for Spellstutter Sprite / Run Away Together; develop with Sower of Temptation or Malleable Impostor when safe. Swing Faerie Mastermind at DevinG as promised to keep the truce with bent and megaz. Watch megaz's growing board next.
+- **#22** (07:58:48Z): Ordering graveyard cards: Faerie Mastermind first, Alela last; order has no practical impact here.
+- **#23** (07:58:56Z): Alela died to Chandra's Ignition; returning her to the command zone so I can recast her.
+- **#24** (08:01:42Z): Cast Sower of Temptation to steal megaz's Cloud (now an 8/4 indestructible infect threat via Corrupted Conscience). Removes the two-hit infect kill from the table's board and gives me a huge blocker/clock.
+- **#25** (08:01:49Z): Keep Distant Melody on top: with Faeries on board it's a solid draw spell for me.
+- **#26** (08:01:53Z): Steal Cloud from megaz with Sower's ETB — takes the 8/4 indestructible infect threat off the table and gives me a huge blocker.
+- **#27** (08:07:27Z): Cast Roaming Throne naming Faerie — doubles my Faerie triggered abilities (Alela's token/goad triggers, Spellstutter's counter) and gives a resilient ward-2 body. Then attack megaz with Cloud as promised.
+- **#28** (08:07:47Z): Name Faerie to double Alela's token/goad triggers and Spellstutter's counter.
+- **#29** (08:07:55Z): Cloud swings at megaz per the table deal; keep Sower home so it can't be killed and give Cloud back to megaz.
+- **#30** (08:15:35Z): Play Swamp for a fifth land; unlocks a 5-mana play this turn.
+- **#31** (08:16:19Z): Cast Raise the Palisade choosing Faerie: bounces every non-Faerie creature — DevinG's Barret/Tifa/Germ, bent's Azog, megaz's rats — while keeping Sower and Roaming Throne (Faerie) on my side. A one-sided board reset that makes me the only player with a board.
+- **#32** (08:16:25Z): Name Faerie: Sower and Roaming Throne stay, every non-Faerie creature (DevinG's Barret/Tifa/Germ, megaz's rats, bent's Azog) bounces.
+- **#33** (08:16:43Z): Board is clear of blockers; send both Faeries at DevinG, who has the deepest mana and his whole team (Cloud, Barret, Tifa) back in hand, to keep the biggest rebuilder under pressure.
+- **#34** (08:17:18Z): Round 8: Raise the Palisade (Faerie) bounced every non-Faerie creature including Cloud (Corrupted Conscience died), leaving me with Sower + Roaming Throne and 6 cards. Next turns: keep board small-but-strong, rebuild mana to cast Alela (6 with tax) and leverage Roaming Throne to double Faerie triggers; use Blightwing Bandit/Spellstutter + Run Away Together defensively. Watch DevinG recasting Cloud/Barret/Tifa and megaz recasting Wick.
+- **#35** (08:19:13Z): Chump-block the 14-power Cloud with the Goblin Army token to prevent 14 damage and put 4 damage on Cloud.
+- **#36** (08:23:49Z): Round 9 plan: Sit on 6 cards. Board: DevinG has 14/11 Cloud + Hammer + rocks, 12 life; bent has Azog 1/3; megaz has rats/rocks. I hold Spellstutter Sprite, Run Away Together, Blightwing Bandit, Malleable Impostor, Leyline, Reflections. Plan: keep mana open for Spellstutter, use Run Away Together to blow out a big attack or save a creature, deploy Blightwing Bandit (steals a top-deck/treasure) when safe, keep politicking DevinG as archenemy while he's lowest life.
+- **#37** (08:32:20Z): Choose Faerie: returns my Faerie Mastermind (2/1 flying, draws cards) and Sower of Temptation (flies in and steals Cloud or another bomb). No other graveyard has Faeries, so it's pure value for me.
+- **#38** (08:33:50Z): Both triggers are identical Sower of Temptation thefts; order doesn't matter. Next I'll target Cloud and Taurean Mauler.
+- **#39** (08:34:22Z): Steal DevinG's Cloud with Sower: disarms his 14/11 clock and gives me the biggest body on board (even shrunk to my artifact count).
+- **#40** (08:34:26Z): Steal megaz's Taurean Mauler: it's a changeling (so a Faerie), meaning Roaming Throne doubles its +1/+1 triggers on every opponent spell — it becomes my scaling threat and removes his.
+- **#41** (08:41:48Z): Round 9 turn 3: Drew Island. Play it (6 mana) and cast Alela (6 with tax) so she + Roaming Throne double goad/token triggers. Attack DevinG (12 life, Cloud phased out, Jennifer Walters tapped) with Sower, Faerie Mastermind, Taurean Mauler for 7 -> DevinG to 5. Then use doubled goad triggers to goad megaz's 7/7 Snail, Wick and rats so they must attack DevinG/bent on megaz's turn, not me. Keep Roaming Throne back as blocker.
+- **#42** (08:41:51Z): Play Island to reach six mana so I can cast Alela this turn.
+- **#43** (08:42:29Z): Cast Alela: with Roaming Throne on board her Faerie attack-goad triggers are doubled, letting me goad megaz's 7/7 Snail, Wick and rats off me this turn.
+- **#44** (08:42:37Z): Keep Brazen Borrower on top — a flash flying 3/1 with a bounce adventure is exactly what I want to draw next.
+- **#45** (08:43:18Z): Attack DevinG with 3 Faeries for 7 (he has no untapped blockers and Cloud is phased out) and trigger six doubled Alela goad effects to point megaz's board away from me.
+- **#46** (08:43:31Z): Identical doubled Alela goad triggers; order is irrelevant. I'll goad Jennifer Walters so DevinG's blocker has to attack.
+- **#47** (08:59:03Z): Order the two doubled Taurean Mauler triggers (identical) so I put two +1/+1 counters on it, growing it to a 5/5.
+- **#48** (08:59:15Z): Always grow the Mauler.
+- **#49** (09:00:03Z): Identical doubled Mauler triggers — order doesn't matter; take both counters.
+- **#50** (09:01:38Z): Block Cloud with Roaming Throne to prevent 14 damage rather than go to 9; keep Alela (my commander, avoids 8-mana recast tax) plus Mauler and flyers to kill DevinG at 4 next turn.
+- **#51** (09:05:40Z): Grow the Mauler to 8/8.
+- **#52** (09:09:45Z): Play Swamp to get to seven mana so I can cast Leyline of Anticipation and still hold up Spellstutter Sprite.
+- **#53** (09:09:49Z): Cast Leyline of Anticipation so every spell in my hand has flash; with Alela on board, each spell I cast on an opponent's turn makes a flying Faerie token, and I can deploy blockers at instant speed.
+- **#54** (09:11:11Z): Flash Spellstutter Sprite to counter megaz's Swan Song (MV1) on my Leyline of Anticipation — I have 3 Faeries so the ETB counter trigger covers it. Keeps Leyline, gets a 1/1 flyer, and denies megaz a 2/2 Bird token.
+- **#55** (09:11:15Z): Spellstutter's trigger counters Swan Song (MV1, and I control 5 Faeries now) so Leyline of Anticipation resolves.
+- **#56** (09:11:19Z): Always take the +1/+1 counter on Taurean Mauler — it makes my stolen beater even bigger.
+- **#57** (09:11:33Z): All in on megaz: three flyers (6 unblockable) plus the 9/9 Mauler. Either he takes 15 down to 14, or he chumps with Wick/Marrow-Gnawer and loses his board. Alela's goad trigger will point his remaining creatures at bent.
+- **#58** (09:12:39Z): Round 10 turn 3 plan: counter megaz's Swan Song with Spellstutter Sprite to save Leyline of Anticipation (now have 5 flyers/Faeries out, incl. the Sprite). Swing all-in on megaz — 9/9 Mauler plus 3 flyers for 15 unblockable-ish — to either drop him to 14 or trade away his untapped blockers (Wick/Marrow-Gnawer). Goads from Alela point his remaining board at bent. Postcombat: hold the 1 Swamp open; Leyline gives me flash so I can deploy Malleable Impostor / Blightwing Bandit / Reflections at end-of-opponent's-turn with counter backup later. Political line: megaz is the threat now that DevinG is gone; bent and I should focus him.
+- **#59** (09:15:01Z): Goad Wick, megaz's commander — forces it to attack bent next turn instead of holding back, and taps down his biggest blocker.
+- **#60** (09:20:03Z): Take the counter — Mauler grows to 10/10 off bent's commander cast.
+- **#61** (09:21:46Z): Take the counter — every megaz spell makes the stolen Mauler bigger, now 11/11.
+- **#62** (09:25:28Z): Take the counter — Mauler is now 12/12 and is my main lethal threat on megaz next turn.
+- **#63** (09:26:13Z): Run Away Together on megaz's 9/9 infect Snail Token (plus my expendable Spellstutter Sprite): bouncing the Snail makes Grafted Exoskeleton unattached and sacrificed, killing the poison threat before it ever swings at me.
+- **#64** (09:26:16Z): Bounce megaz's 9/9 infect Snail Token plus my Spellstutter Sprite. Snail leaves, Grafted Exoskeleton becomes unattached and is sacrificed, and I only give up a 1/1 flyer for it.
+- **#65** (09:26:27Z): Snail is bounced and Grafted Exoskeleton is about to be sacrificed, so the infect threat is gone. Now cast Blightwing Bandit for extra flying power to close out megaz at 14.
+- **#66** (09:26:32Z): Keep Glen Elendra Liege on top — it's a flying Faerie lord that pumps my whole blue/black Faerie board, great for closing out the game.
+- **#67** (09:26:44Z): Attack megaz with everything legal: 12/12 Mauler plus 6 flying damage. He either chumps the Mauler with a 1/1 rat (falling to 8) or dies, and my flyers are unblockable. Blightwing Bandit stays back (summoning sick).
+- **#68** (09:27:09Z): Goad Wick again — forces megaz's commander to swing at bent on his next turn instead of at me.
+- **#69** (09:33:03Z): Take the counter — Mauler grows to 13/13 off bent's spell.
+- **#70** (09:37:43Z): Widespread Brutality wiped my three 2-toughness Faeries — Mauler survives, but losing Sower means the Mauler reverts to megaz. Graveyard order barely matters; Bandit on top.
+- **#71** (09:39:18Z): megaz is eliminated; it's now a 1v1 vs bent (16 life). Cast Reflections of Littjara naming Faerie — my whole hand is Faeries, so every creature spell from here doubles, starting with Spellstutter Sprite this turn.
+- **#72** (09:39:57Z): Name Faerie for Reflections of Littjara — every Faerie spell I cast (Spellstutter Sprite, Faerie Bladecrafter, Malleable Impostor) gets copied from now on.
+- **#73** (09:40:02Z): Cast Spellstutter Sprite now that Reflections of Littjara is on the battlefield — Reflections copies it, giving me two 1/1 flying Faeries in addition to Alela, and it can counter a cheap spell later.
+- **#74** (09:40:17Z): Don't attack with Alela — keeping her untapped as a blocker with Spellstutter Sprite matters more than 2 damage. Next turn Reflections doubles both Faerie Bladecrafter and Malleable Impostor for a lethal swing.
+- **#75** (09:40:31Z): Round 12 plan: bent (16 life) and me (20, 1 poison) are the last two. I rebuilt with Reflections of Littjara (named Faerie) + Spellstutter Sprite, holding Alela untapped. Next turn: cast Faerie Bladecrafter (2B) and Malleable Impostor (3U) — both Faeries so Reflections copies them — then swing with my flyers. Keep holding mana/counters for bent's spells; his board is Zombie Army 4/4, Great Goblin 4/3, Azog 1/3 plus 6 cards.
+- **#76** (09:44:28Z): Chump the 7/4 Great Goblin with Spellstutter Sprite (prevents 7), and block Azog with Alela (prevents 1, Azog survives, Alela takes 1). I take 4 from the Zombie Army, staying at 10, and keep Alela alive to double Bladecrafter + Impostor next turn with Reflections.
+- **#77** (09:44:56Z): Road to lethal: cast Faerie Bladecrafter (2B) first — Reflections of Littjara named Faerie should copy it, and bent's whole board is tapped so my flyers can swing freely.
+- **#78** (09:45:07Z): Cast Malleable Impostor (3U) with my last four mana — it will also be copied by Reflections and can copy bent's biggest creature for a huge flying Faerie swing.
+- **#79** (09:45:13Z): Order Reflections copy trigger on top, then Path of Ancestry's scry — copy resolves first, scry after.
+- **#80** (09:45:23Z): Malleable Impostor copies The Great Goblin — the biggest base body on the board (3/2; the Zombie Army token would copy as a 0/0 and die, Azog is only 1/3).
+- **#81** (09:45:28Z): Put the Swamp on the bottom — I have seven lands in play and want to draw action spells.
+- **#82** (09:45:34Z): The Reflections token copy also enters as a copy of The Great Goblin — another 3/2 Faerie for the board.
+- **#83** (09:46:15Z): Both copies are identical 3/2 flying Faeries; keep 737, put 738 in graveyard.
+- **#84** (09:46:24Z): Round 12 turn 2 (my turn). Two players left: me at 12, bent at 15. My board: Alela 2/4, Great Goblin Faerie copy 3/2 flying, 2x Faerie Bladecrafter 2/2 flying, Reflections of Littjara (Faerie), Leyline. Hand: Keep Watch, Kindred Discovery. Bent's board all tapped. Plan: play land, deploy Kindred Discovery if mana allows (steady card draw with Faeries), swing Alela for 2 if unblocked, hold up Keep Watch if possible; be careful about bent's 6-card hand and possible sweeper/removal.
+- **#85** (09:46:26Z): Play my land for the turn to develop mana.
+- **#86** (09:46:31Z): Bent's creatures are all tapped so Alela is unblockable; attack for 2 and trigger her goad/attack effects.
+- **#87** (09:46:36Z): Order Alela's goad trigger on top, then the two Bladecrafter +1/+1 counter triggers; bent is at 13 and his board is tapped.
+- **#88** (09:46:40Z): Goad the small Azog instead of the 9-power Great Goblin so bent must attack with Azog and I can trade a Faerie into it.
+- **#89** (09:49:42Z): Great Goblin has no trample, so the 3/2 Faerie copy absorbs all 9 damage and dies. The two 3/3 Bladecrafters eat the 2/2 Zombie Army and 1/3 Azog and both survive, taking zero life loss.
+- **#90** (09:52:04Z): Round 12 turn 4 (my turn, upkeep). Me 6 life, bent 13. My board: Alela 2/4, 2x Bladecrafter 3/3 flying, Reflections (Faerie), Leyline, 8 lands untapped. Hand: Keep Watch, Kindred Discovery. Bent's flyers-none blockers; his engine: The Great Goblin (9/6, no flying) pings me 2 whenever counters go on his Goblin/Orc/Army; he has 2 Mutagen tokens + Churning Reservoir + Agatha's Cauldron, so I could die to pings next turn. Plan: cast Kindred Discovery naming Faerie for card draw, attack with all three flyers (8 dmg, bent to 5), draw from attack + creature casts, find lethal or a way to stop the pings.
+- **#91** (09:52:07Z): Cast Kindred Discovery naming Faerie so every Faerie entering and attacking draws a card; this engine wins long games.
+- **#92** (09:52:19Z): Name Faerie: Alela, both Bladecrafters, and every future Faerie token will draw a card on entering and attacking.
+- **#93** (09:52:56Z): All three flyers are unblockable (bent has no flyers/reach): 8 damage puts bent to 5, and each attacking Faerie draws off Kindred Discovery.
+- **#94** (09:52:59Z): Three identical Kindred Discovery draw triggers; any stack order is fine.
+- **#95** (09:53:04Z): Cast Keep Watch while 3 creatures are attacking to draw 3 cards; dig for answers to bent's counter-ping engine before his next turn.
+- **#96** (09:53:34Z): Order Alela's goad on top then the two Bladecrafter +1/+1 counter triggers; bent is at 5 and I'll goad Grub (2/1) not the huge Great Goblin.
+- **#97** (09:53:38Z): Goad Grub: forced to attack me next turn, where my 4/4 Faeries can eat it. Goading the 9/6 Great Goblin would be far more dangerous.
+- **#98** (09:54:20Z): Play an Island for blue mana; next turn I need instant-speed interaction while holding Frantic Search and Quickling.
+
+### Seat 3 - bent (90 thoughts)
+
+- **#1** (07:37:39Z): Turn 1 opener: 7 nonland cards (Reservoir, Trawler, Widespread Brutality, Mischief, Ugluk, Scavenger, Azog) - need to draw lands. Plan: ramp out cheaply, build goblin/orc board, use The Great Goblin for value, keep Widespread Brutality as a sweeper against token/Faerie decks, stay off the radar early while DevinG (Cloud) and NineTailsAo (Alela) draw removal.
+- **#2** (07:38:30Z): Play Mountain so I have mana and can cast Churning Reservoir this turn.
+- **#3** (07:38:35Z): Cast Churning Reservoir with my only mana; it is a cheap permanent to develop for value.
+- **#4** (07:40:11Z): Cast Skirk Prospector to get a Goblin body and red mana acceleration for future turns.
+- **#5** (07:43:13Z): Keep my word to the table: swing Skirk Prospector at DevinG, the biggest ramp threat.
+- **#6** (07:45:30Z): DevinG's creatures are tapped, so Skirk Prospector gets a free point of damage through while keeping my coalition promise.
+- **#7** (07:45:41Z): Discard Uncivil Unrest, the most expensive card, while stuck on one land; keep cheaper goblin bodies and interaction.
+- **#8** (07:53:31Z): Play Mount Doom for a second land; I badly need mana to deploy my hand.
+- **#9** (07:53:44Z): Cast my commander The Great Goblin using both lands plus sacrificing Skirk Prospector for mana, to finally get a real threat on board.
+- **#10** (07:57:23Z): Round 6, waiting on DevinG's turn. My board: The Great Goblin 3/2, Churning Reservoir mana rock, Mount Doom, Mountain (tapped). Hand is all gas: 7 goblin/orc creatures and removal/board wipes. DevinG at 18 with goaded 6/4 Cloud and Sol Ring/Signet — keep the table's focus on him. Plan: stay alive, deploy threats when I untap, keep politics steering attacks to DevinG until his rocks are gone.
+- **#11** (07:58:58Z): Return The Great Goblin to the command zone so I can recast my commander.
+- **#12** (08:02:46Z): Play Blightstep Pathway for a second colored source so I can deploy a 3-drop.
+- **#13** (08:04:01Z): Cast Azog, Moria's Ruin to rebuild board presence and have a blocker against the infect Cloud.
+- **#14** (08:04:13Z): Decline Azog's destroy trigger: Cloud is indestructible, and killing Sower would return the infect Cloud to megaz's poison deck — worse for me and breaks my word.
+- **#15** (08:04:23Z): Round 7: I'm at 20 life with Azog (1/3) out, 3 lands, Churning Reservoir, and The Great Goblin (tax 2) in the command zone. Hand: Boggart Trawler, Widespread Brutality, Boggart Mischief, Ugluk, Moria Scavenger, Sundering Eruption. Plan: keep rebuilding — cast 3-drops each turn, hold Widespread Brutality for a clogged board, keep politics pointing Cloud at DevinG. I declined Azog's destroy trigger (killing Sower hands megaz the infect Cloud). Beware NineTails's infect Cloud — chump block if it ever swings my way.
+- **#16** (08:09:03Z): Play Blood Crypt for a fourth land; entering tapped is fine since I want to spend my three untapped lands on Sundering Eruption for Inkmoth Nexus.
+- **#17** (08:09:08Z): Let Blood Crypt enter tapped — my three untapped lands are earmarked for Sundering Eruption, and no 1-drop needs the extra mana.
+- **#18** (08:09:15Z): Cast Sundering Eruption to destroy Inkmoth Nexus, keeping my public promise and removing megaz's poison land.
+- **#19** (08:09:18Z): Destroy Inkmoth Nexus: removes megaz's second poison route and keeps my public promise to the table.
+- **#20** (08:10:13Z): Hold Azog back: a 1/3 attack gets chumped by any untapped blocker and throws away my only creature; keep the truce and stay defensive.
+- **#21** (08:17:06Z): Recast Azog to put a blocker back and use its ETB destroy trigger on Roaming Throne, the biggest creature on the board.
+- **#22** (08:17:13Z): Destroy Sower of Temptation — Roaming Throne has ward {2} I can't pay with 1 mana left, and removing the 2/2 flyer weakens the only board at the table.
+- **#23** (08:17:54Z): Round 9: I'm at 19 life, 1 poison, Azog (1/3) is my only creature; hand is Boggart Trawler, Widespread Brutality, Boggart Mischief, Ugluk, Moria Scavenger, Agatha's Soul Cauldron. NineTails reset the board with a mass bounce and holds Roaming Throne 4/4 + Goblin Army 2/2; DevinG 12 life with Cloud/Barret/Tifa in hand; megaz 30 life with a fat hand. Plan: keep out of the crossfire, redeploy a 3/4-drop each turn, use Widespread Brutality if tokens clog the board, and remember The Great Goblin is 5 mana (tax 2) in command zone.
+- **#24** (08:32:29Z): Choose Goblin for Patriarch's Bidding: returns my Skirk Prospector, while megaz only gets his two changelings and neither DevinG (Human) nor NineTails (Faeries) gets anything extra.
+- **#25** (08:44:23Z): Put the Churning Reservoir counter on Azog to make him a 2/4; DevinG is at 5 with no untapped blockers, so bigger Azog keeps a lethal attack line open.
+- **#26** (08:47:04Z): Check Mount Doom's activated ability before committing my mana to a spell.
+- **#27** (08:47:30Z): Round 9, my turn 4: misplay — activated Mount Doom's 1BR drain-1 ability blindly and tapped out before casting anything. Board stays Azog (1/3, oil 1) + Skirk Prospector (1/1), 7 cards in hand (Widespread Brutality, Ugluk, Boggart Mischief, Boggart Trawler, Moria Scavenger, Agatha's Soul Cauldron, Valakut Awakening). DevinG down to 4 (Cloud phased out, returns on his turn), megaz 29 (Snail 7/7 + Wick + 5 rats), NineTails 23 (Roaming Throne 4/4, Alela 2/4, Faerie Mastermind, Sower holding stolen Mauler). No attacks this turn to keep DevinG aiming Cloud at NineTails/megaz and keep my word to NineTails about the sweeper. Next turn: untap 4 lands, cast Ugluk or Boggart Mischief for a real board; keep Widespread Brutality until the table commits into it or someone threatens me.
+- **#28** (08:48:07Z): No attacks: keep DevinG's deal intact so Cloud points at NineTails/megaz, and don't provoke megaz or NineTails while my board is small.
+- **#29** (09:01:45Z): Block goaded Jennifer Walters (2/3) with Azog (1/3): Azog survives the 2 damage, neither creature dies, and I prevent 2 damage to myself rather than losing Skirk Prospector.
+- **#30** (09:15:37Z): Stack the Churning Reservoir oil counter on Azog (bigger, and already has one) rather than the 1/1 Prospector.
+- **#31** (09:16:16Z): Play the Swamp drawn this turn for a fifth land, letting me cast my commander without sacrificing Skirk Prospector.
+- **#32** (09:16:22Z): Cast The Great Goblin from the command zone with my five lands, keeping Skirk Prospector alive and getting my commander's engine online alongside Azog.
+- **#33** (09:17:59Z): Round 10 turn 4: cast The Great Goblin with lands only (keep Skirk Prospector alive as a sac outlet/blocker). Hold Widespread Brutality as sweeper unless megaz or NineTails overextend into lethal. Keep Azog back as blocker. Politics: keep pointing at NineTails' 9/9 Taurean Mauler and megaz's low life total; stay small and non-threatening.
+- **#34** (09:18:01Z): Float red from Mountain first, using lands only so Skirk Prospector stays alive.
+- **#35** (09:18:43Z): Float black from Swamp for the commander.
+- **#36** (09:19:00Z): Float colorless from Mount Doom; lands alone cover the commander cost.
+- **#37** (09:19:17Z): Choose black for the hybrid commander pips.
+- **#38** (09:19:22Z): Float mana from Blightstep Pathway.
+- **#39** (09:19:49Z): Tap Blood Crypt for mana to finish paying for The Great Goblin.
+- **#40** (09:19:52Z): Cast The Great Goblin with the floated land mana, keeping Skirk Prospector alive as a Goblin body and sac outlet.
+- **#41** (09:20:26Z): No profitable attacks; keep Azog and Skirk untapped as blockers against Wick and the 10/10 Mauler.
+- **#42** (09:23:50Z): Block Wick with Azog: Azog survives the 2 damage and chips Wick for 1, preventing 2 damage to me while keeping The Great Goblin safe.
+- **#43** (09:27:44Z): Put the oil counter on Azog (a Goblin) to trigger The Great Goblin's 2 damage ping, which I'll aim at NineTails.
+- **#44** (09:27:53Z): Ping NineTails to 20 — keep megaz alive as a buffer against the 12/12 Mauler and flyers.
+- **#45** (09:32:03Z): Cast Agatha's Soul Cauldron to put a +1/+1 counter on The Great Goblin (4/3), trigger its 2-damage ping, and set up a Widespread Brutality that my commander survives.
+- **#46** (09:33:34Z): Activate Agatha's Soul Cauldron to exile a creature card from a graveyard, putting a +1/+1 counter on The Great Goblin (making it 4/3 so it survives Widespread Brutality) and triggering a 2-damage ping.
+- **#47** (09:33:38Z): Exile megaz's Universal Automaton (a creature card) so Cauldron puts a +1/+1 counter on The Great Goblin; also trims his changeling reanimation target.
+- **#48** (09:34:06Z): Put the +1/+1 counter on The Great Goblin (4/3), triggering its 2-damage ping and making it survive Widespread Brutality.
+- **#49** (09:35:12Z): Ping megaz to 6 so The Great Goblin's 4-power attack can finish him if unblocked.
+- **#50** (09:35:36Z): Activate Skirk Prospector, sacrificing itself for red mana to pay for Widespread Brutality; its death also triggers The Great Goblin's exile effect.
+- **#51** (09:35:40Z): Sacrifice Skirk Prospector itself for red mana; its death triggers The Great Goblin's exile-top-card ability.
+- **#52** (09:35:59Z): Cast Widespread Brutality: Amass Zombies 2 (ping megaz again to 4 via The Great Goblin) then deal 2 damage to each non-Army creature, wiping megaz's rat army and NineTails's small flyers while The Great Goblin (4/3) and Azog survive.
+- **#53** (09:37:46Z): Sweeper resolved and wiped the rat horde and Faeries; ping megaz down to 4 so The Great Goblin can finish him in combat.
+- **#54** (09:37:49Z): Round 11, turn 3 plan: Widespread Brutality swept the rat horde and Faeries; Sower died and handed the 14/14 Mauler back to megaz tapped. Ping megaz with the Goblin trigger to 4, then swing The Great Goblin + Azog at megaz for lethal (his team is tapped). If megaz dies, pivot to the 1v1 vs NineTails: hold Malakir Rebirth as protection, use the Cauldron each turn for counters and pings, and cast The Ooze from exile.
+- **#55** (09:38:20Z): megaz is at 4 with his whole team tapped out, so The Great Goblin (4 power) and Azog swing for lethal; the Zombie Army stays back since it's summoning sick.
+- **#56** (09:40:22Z): Put the Churning Reservoir counter on The Great Goblin: it makes him a 5/4 and triggers the ping at NineTails.
+- **#57** (09:41:48Z): Activate Agatha's Soul Cauldron to exile a graveyard creature, put a +1/+1 counter on The Great Goblin (making him 5/4) and trigger the ping at NineTails.
+- **#58** (09:41:54Z): Exile NineTails's Sower of Temptation from the graveyard so it can't be reanimated to steal a creature, and cash in the free +1/+1 counter.
+- **#59** (09:42:04Z): Counter goes on The Great Goblin, growing him to 5/4 and turning on his 2-damage trigger at NineTails.
+- **#60** (09:42:24Z): The Great Goblin exiled The Ooze and it expires at end of turn, so cast it now for 2 while the mana is available.
+- **#61** (09:42:40Z): Cast Skullclamp for 1 so I can draw cards off any creature that dies and pump an attacker.
+- **#62** (09:43:16Z): Activate The Ooze now that it's online to see what value it produces before combat.
+- **#63** (09:43:22Z): Exile NineTails's Blightwing Bandit with The Ooze's ability, denying recursion and seeing what the artifact converts it into.
+- **#64** (09:43:42Z): Equip Skullclamp to The Great Goblin for a 6/3 attacker and a card draw payoff if he ever dies.
+- **#65** (09:43:46Z): Attach Skullclamp to The Great Goblin, making him a 6/3 attacker with a draw-two rider if he dies.
+- **#66** (09:43:57Z): Use the Mutagen Token with my last mana to press the advantage before combat.
+- **#67** (09:44:02Z): Aim the Mutagen Token counters at The Great Goblin: it grows the attacker and triggers his 2-damage ping at NineTails.
+- **#68** (09:44:14Z): Swing with the whole team: the 7/4 Goblin, Azog and the Zombie Army force NineTails to either lose Alela or take a huge chunk.
+- **#69** (09:46:48Z): Stack the Churning Reservoir counter on The Great Goblin so his ability pings NineTails for 2 before combat.
+- **#70** (09:47:32Z): Activate Agatha's Soul Cauldron for a free +1/+1 counter on The Great Goblin and another 2-damage ping at NineTails.
+- **#71** (09:47:36Z): Exile NineTails's Malleable Impostor from the graveyard so they can't reanimate it to clone another threat.
+- **#72** (09:47:43Z): Counter on The Great Goblin: grows him and pings NineTails for 2.
+- **#73** (09:47:56Z): Activate The Ooze to exile NineTails's Faerie Mastermind and generate another Mutagen Token for a second counter-ping this turn.
+- **#74** (09:48:00Z): Exile NineTails's Faerie Mastermind for a fresh Mutagen Token, denying them a reanimation target too.
+- **#75** (09:48:08Z): Use the new Mutagen Token on The Great Goblin to push him to 9/6 and fire another 2-damage ping.
+- **#76** (09:48:13Z): Put the second Mutagen counter on The Great Goblin for 9 power and the follow-up ping.
+- **#77** (09:48:27Z): Cast Grub, Storied Matriarch before combat: a Goblin body that also feeds The Great Goblin's death-exile engine, leaving one mana up for Malakir Rebirth.
+- **#78** (09:48:36Z): Grub returns Skirk Prospector to hand: a cheap Goblin that ramps and feeds The Great Goblin's death trigger.
+- **#79** (09:49:06Z): Attack with The Great Goblin (9/6), Azog (must attack) and the Zombie Army: 12 damage threatens lethal on NineTails at 6, and any block costs them their blockers.
+- **#80** (09:50:17Z): Submit the three triggered abilities in resolution order: Ooze first, then the two Goblin exiles.
+- **#81** (09:51:18Z): Round 12 recap: three pings (Reservoir, Cauldron, Mutagen) dropped NineTails to 6 before combat; they blocked The Great Goblin's 9 damage with Malleable Impostor, and traded Bladecrafters for Azog and the Zombie Army. Post-combat I hold Great Goblin (9/6, Skullclamp), Grub (2/1), two fresh Mutagen tokens, Cauldron, Ooze, and two exiled cards (Goblin Recruiter 1R, Bloodsoaked Insight 5BRBR) playable until end of next turn. Plan for round 13: Churning Reservoir counter ping (6->4), Cauldron exile-a-creature ping (4->2), Ooze activation into another Mutagen token, then Mutagen counters for 2 each to finish NineTails; hold Malakir Rebirth against removal. If the game continues, cast Goblin Recruiter to stack Goblins on top of my library and keep the Cauldron/Ooze ping engine running every turn.
+- **#82** (09:51:39Z): End of round 12: NineTails is at 6. Next turn plan: upkeep Churning Reservoir counter on The Great Goblin triggers 2 damage (6->4); main phase activate Agatha's Soul Cauldron exiling a creature card from a graveyard (Azog is in my graveyard) to put a +1/+1 counter on The Great Goblin for another 2 damage (4->2); activate The Ooze exiling a creature card to make a Mutagen token; use Mutagen tokens for more counters for the final 2 damage. Hold Malakir Rebirth (B) as protection for the Goblin if they point removal at it.
+- **#83** (09:54:28Z): Round 13: NineTails at 6, I'm at 5. Upkeep Churning Reservoir counter on The Great Goblin -> ping 2 (6->4); main phase activate Agatha's Soul Cauldron exiling a creature card (Azog) -> counter -> ping (4->2); then a Mutagen token for the last 2. Hold Malakir Rebirth for Goblin protection. If they counter or disrupt, follow up with Goblin Recruiter from exile and another token.
+- **#84** (09:54:28Z): Put the Churning Reservoir counter on The Great Goblin so its counter trigger deals 2 to NineTails.
+- **#85** (09:55:18Z): Activate Agatha's Soul Cauldron now to exile a creature card (Azog is in my graveyard) and put a +1/+1 counter on The Great Goblin for another 2 damage ping.
+- **#86** (09:55:23Z): Exile Spellstutter Sprite (a creature card) from their graveyard so Cauldron puts a +1/+1 counter on The Great Goblin and triggers 2 damage.
+- **#87** (09:55:32Z): Put the Cauldron's +1/+1 counter on The Great Goblin to trigger 2 more damage to NineTails.
+- **#88** (09:56:13Z): Pay {R} for Grub's trigger; the extra value is worth one red.
+- **#89** (09:56:19Z): Activate a Mutagen Token to put a +1/+1 counter on The Great Goblin and deal the final 2 damage to NineTails.
+- **#90** (09:56:23Z): Put the Mutagen Token counter on The Great Goblin; its trigger deals the final 2 damage to NineTails.
+

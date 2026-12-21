@@ -1,0 +1,141 @@
+{
+  "metadata": {
+    "game_id": "fbdd427d-d3fb-4d69-9bf0-57ca7cef49c1",
+    "status": "finished",
+    "round": 13,
+    "turn": 1,
+    "phase": "first main phase",
+    "step": null,
+    "active_seat": 3,
+    "priority_seat": 3,
+    "pending_seat": null,
+    "seats": [
+      {
+        "seat": 0,
+        "player_name": "DevinG",
+        "deck_name": "Limit Break - Cloud",
+        "commanders": [
+          "Cloud, Ex-SOLDIER"
+        ]
+      },
+      {
+        "seat": 1,
+        "player_name": "megaz",
+        "deck_name": "Toxic Snail Bomb",
+        "commanders": [
+          "Wick, the Whorled Mind"
+        ]
+      },
+      {
+        "seat": 2,
+        "player_name": "NineTailsAo",
+        "deck_name": "Faerie",
+        "commanders": [
+          "Alela, Cunning Conqueror"
+        ]
+      },
+      {
+        "seat": 3,
+        "player_name": "bent",
+        "deck_name": "The Great Goblin",
+        "commanders": [
+          "The Great Goblin"
+        ]
+      }
+    ],
+    "outcome": {
+      "kind": "winner",
+      "seat": 3,
+      "reason": "last player remaining"
+    },
+    "error": null,
+    "created_at": "2026-12-20T07:37:18.502270996Z",
+    "updated_at": "2026-12-20T09:56:33.485747414Z"
+  },
+  "setup": {
+    "player_names": [
+      "DevinG",
+      "megaz",
+      "NineTailsAo",
+      "bent"
+    ],
+    "deck_names": [
+      "Limit Break - Cloud",
+      "Toxic Snail Bomb",
+      "Faerie",
+      "The Great Goblin"
+    ],
+    "commanders": [
+      [
+        "Cloud, Ex-SOLDIER"
+      ],
+      [
+        "Wick, the Whorled Mind"
+      ],
+      [
+        "Alela, Cunning Conqueror"
+      ],
+      [
+        "The Great Goblin"
+      ]
+    ],
+    "base_seed": 20261222,
+    "greetings": [
+      "Cloud is ready to break the limit.",
+      "Wick's snail bomb is ticking.",
+      "The fae have already stolen the initiative.",
+      "The Great Goblin is here to raid the table."
+    ],
+    "table_talk": "not exposed by remote API (observed round-boundary message clusters)",
+    "message_timeout_ms": "not exposed by remote API",
+    "decks": null,
+    "silent_seats": null
+  },
+  "final_state_summary": {
+    "round": 13,
+    "turn": 1,
+    "phase": "first main phase",
+    "players": [
+      {
+        "seat": 0,
+        "player_name": "DevinG",
+        "life": -1,
+        "poison_counters": 1,
+        "hand_size": 0,
+        "library_size": 0
+      },
+      {
+        "seat": 1,
+        "player_name": "megaz",
+        "life": -1,
+        "poison_counters": 0,
+        "hand_size": 0,
+        "library_size": 0
+      },
+      {
+        "seat": 2,
+        "player_name": "NineTailsAo",
+        "life": 0,
+        "poison_counters": 1,
+        "hand_size": 0,
+        "library_size": 0
+      },
+      {
+        "seat": 3,
+        "player_name": "bent",
+        "life": 5,
+        "poison_counters": 1,
+        "hand_size": 8,
+        "library_size": 75
+      }
+    ],
+    "battlefield_count": 12,
+    "stack_count": 0
+  },
+  "provenance": {
+    "source": "https://agentknights.btarr.xyz remote MCP/HTTP API",
+    "exported_on": "2026-12-20",
+    "committed_action_log_available": false,
+    "notes": "Admin token allowed full state, full history (public + seat-scoped thoughts), and messages. The committed game-action log is seat-scoped and not exposed for completed remote games; see logs/README.md."
+  }
+}

@@ -1,0 +1,275 @@
+# Private thought journals - game 6ebc60d2-6922-49a2-98a4-4d9ed283449f
+
+258 thoughts across 4 seats.
+
+## By seat
+
+### Seat 0 - Warlord (36 thoughts)
+
+- **#1** (22:18:00Z): Turn 1, 8 cards: Drana and Linvala, Razaketh, Balefire Dragon, Deadly Rollick, Night's Whisper, Lotus Petal, City of Brass, Dragonskull Summit. Plan: lead City of Brass untapped (any color), keep Lotus Petal in hand as the 4th mana so I can slam Kaalia on turn 3 (T2 play Summit tapped, T3 third land + City + Summit + Petal = 1RWB). Rejected casting Petal + Night's Whisper T1: early cards are nice, but losing Petal delays Kaalia to turn 4 and tempo is everything for this deck. Hold Deadly Rollick for the first real threat. T1: City of Brass, pass.
+- **#2** (22:18:03Z): Lead City of Brass untapped for color access; keep Petal and Summit for a turn-3 Kaalia.
+- **#3** (22:18:50Z): Play Summit tapped now so it's untapped next turn; keep Petal so City+Summit+Petal+any land makes 4 mana for turn-3 Kaalia. Rejected Night's Whisper now: spending Petal delays Kaalia.
+- **#4** (22:20:22Z): Two untapped lands with nothing else to spend them on; Whisper digs for a land or fast mana to power out Kaalia next turn. Petal stays for the 4th mana.
+- **#5** (22:20:33Z): Hall of the Bandit Lord is the third land and grants haste: next turn City+Summit+Hall+Petal = 1RWB, and Kaalia can attack the turn she lands with Master of Cruelties.
+- **#6** (22:20:39Z): Cast Petal for free so my hand drops to 7 (no cleanup discard) and it sits ready as the fourth mana for hasted Kaalia next turn.
+- **#7** (22:22:38Z): Accept the free basic land to replace Hall of the Bandit Lord — keeps my mana at three sources so Kaalia can land next turn.
+- **#8** (22:22:44Z): Take Plains: white is my scarcest color (City of Brass is the only other W source) for Swords, Drana, and Kaalia's W pip.
+- **#9** (22:23:27Z): Cast Kaalia with all four mana (City, Summit, Plains, Petal). No haste now, but she forces an answer immediately and unlocks free Deadly Rollick. Rejected Arena first: pressure beats durdling.
+- **#10** (22:23:45Z): Discard Razaketh: 8 mana is uncastable, and Master of Cruelties plus Balefire Dragon already cover Kaalia's cheat targets. Keep removal, Arena, and Living Death.
+- **#11** (22:29:51Z): Blasphemous Act wiped the board as expected. Send Kaalia back to the command zone so I can rebuild with her.
+- **#12** (22:30:41Z): Turn 4 cycle: board wiped by Instigator's Blasphemous Act, Kaalia back in command zone (tax 2). My hand is intact: Drana and Linvala, Deadly Rollick, Balefire Dragon, Master of Cruelties, Swords to Plowshares, Phyrexian Arena, Living Death, Faithless Looting. Lands: City of Brass, Dragonskull Summit, Plains = 3 mana, no land in hand. Plan: cast Phyrexian Arena (1BB) this turn to convert unused mana into two draws per turn and dig for lands/threats. Hold Swords to Plowshares for Instigator's Scrawling Crawler or a real threat; hold Deadly Rollick. Living Death is a trap now — Sentinel has 12 creatures in the graveyard and I have only Razaketh. Next: deploy Master of Cruelties/Drana/Balefire once I reach 5-6 mana.
+- **#13** (22:30:59Z): Cast Phyrexian Arena with all three lands: converts unused mana into two draws a turn to rebuild and find lands. Swords stays in hand for Scrawling Crawler or a real threat.
+- **#14** (22:33:48Z): Turn plan (Round 6, my T6): Board is three lands + Phyrexian Arena, no creatures, life 27ish and bleeding to Instigator's Crawler and Valgavoth. First main: play Arena of Glory as my 4th land, then Swords to Plowshares Valgavoth (pay the 2-life ward) — it's a growing flyer that draws Instigator cards and I publicly promised it. If Arena of Glory enters untapped I have 4 mana, so follow with Kaalia, Zenith Seeker (RWB) for a 3/3 flying vigilance body and a top-6 dig for a Demon/Dragon/Angel. Reject: Faithless Looting over Zenith Seeker (bodies matter now), Living Death (would rebirthing Sentinel's Ocelot Pride/Soul Warden engine), tapping City of Brass needlessly (1 life). Hold Deadly Rollick and Swords follow-up for the Crawler; re-cast Kaalia of the Vast next turn when I untap to 5-6 mana.
+- **#15** (22:34:00Z): Play Arena of Glory as the fourth land drop — I need mana to climb out of the hole and re-cast Kaalia.
+- **#16** (22:34:09Z): Swords Valgavoth: a growing flyer that draws Instigator cards and punishes my own life loss. Ward's 2 life is cheap; keeping my word publicly matters too.
+- **#17** (22:34:14Z): Valgavoth over Delney/Crawler: it grows and draws Instigator cards every time I lose life, and it's the flyer I can't block.
+- **#18** (22:34:47Z): Two life is nothing next to a growing flyer that draws Instigator cards. Pay it.
+- **#19** (22:34:59Z): Cast Faithless Looting with Summit: I need lands and cheap action, and its flashback makes the discard cheap.
+- **#20** (22:35:19Z): Discard Living Death (rebirths Sentinel's Ocelot Pride/Soul Warden and Broker's angels) and Avacyn (8 mana, slowest card). Keep Minas Tirith land, Rising of the Day, Zenith Seeker, Rollick, Master of Cruelties, Balefire.
+- **#21** (22:35:24Z): Order irrelevant here; both discarded cards go to my graveyard.
+- **#22** (22:45:13Z): No creatures to sacrifice anyway; eat the 2 from Mogis and move on.
+- **#23** (22:47:17Z): Turn 7 at 14 life with an empty board and 10 cards. Instigator's Mogis and Scrawling Crawler bleed me every cycle, and Kaalia costs 6 in the command zone. Line: play Minas Tirith tapped now and cast Rising of the Day with Arena of Glory, Dragonskull Summit and Plains. Next turn untap five lands, play Clifftop Retreat untapped for six mana, cast hasty Kaalia and swing at Instigator, cheating in Balefire Dragon to kill the Crawler and take a chunk out of his 42. Rejected Deadly Rollick on the Crawler now: it saves a little life but burns my best removal and delays Kaalia a full turn. Master of Cruelties stays in hand as a ground blocker for now.
+- **#24** (22:47:18Z): Play Minas Tirith now since it enters tapped; save Clifftop Retreat for next turn so it untaps for a turn-8 hasty Kaalia.
+- **#25** (22:48:03Z): Cast Rising of the Day so next turn's six-mana Kaalia has haste and attacks immediately.
+- **#26** (22:49:07Z): Discard Diresight: the two life and three mana are worse than keeping the lands and the cheap Zenith Seeker backup.
+- **#27** (23:08:44Z): No creatures on board; take the two and move on.
+- **#28** (23:10:44Z): Turn 8 plan, 4 life, no blockers. Draw triggers drop me to 2 life. Main phase: play Clifftop Retreat untapped for 6 mana. Cast Kaalia (tax 2, total 6 mana) with RWB. Combat: attack Instigator (42 life, owns Crawler + Underworld Dreams). Kaalia trigger puts Balefire Dragon onto the battlefield tapped and attacking; its combat damage wipes Crawler and Instigator's board. Hold Deadly Rollick as backup removal for Crawler/blockers if Balefire line fails. Do not trigger Phyrexian Arena or any extra draw at 2 life. Keep hammering Instigator, keep contract with Sentinel/Broker.
+- **#29** (23:11:36Z): Play Clifftop Retreat untapped — six mana unlocks Kaalia (tax 2) and a Balefire Dragon via her attack trigger.
+- **#30** (23:11:58Z): Cast Kaalia with all six lands. Attack Instigator next, drop Balefire Dragon tapped and attacking to wipe Crawler and his board.
+- **#31** (23:13:34Z): Vona's Hunger kills Kaalia anyway, so cast Deadly Rollick free while I still control a commander — exile Scrawling Crawler before it bleeds me out.
+- **#32** (23:13:38Z): Exile Scrawling Crawler — without it, the draw bleed drops from 2 to 1 and I survive the next draw step at 2 life.
+- **#33** (23:13:59Z): Kaalia returns to the command zone rather than staying in the graveyard.
+- **#34** (23:14:50Z): Discard Flamekin Village — redundant red land and its haste is covered by Rising of the Day. Keeping Command Beacon to dodge Kaalia's commander tax.
+- **#35** (23:24:09Z): Eliminated at two life by Broker's nine flying — no blockers, no instant answers, nothing to do about it. The lesson is blunt: I let my life get ground down by Mogis's toll and Underworld Dreams and never got a body on the field to sacrifice or threaten. Next time the dragon lands before I'm the smallest number at the table.
+- **#36** (00:17:46Z): Final report: eliminated in the combat phase of round 8, turn 2, when Broker's nine flying angels hit me at two life with no blockers and no instant answers. I had let life drain from Mogis's upkeep toll and Underworld Dreams, and never kept a creature on the board to sacrifice or apply pressure. Broker then swept the table — his board grew to dozens of +1/+1 counters and he eliminated Instigator, then Sentinel, winning as last player remaining. Lesson: the Warlord has to land a threat before the table's passive bleed whittles him to nothing.
+
+### Seat 1 - Broker (73 thoughts)
+
+- **#1** (22:18:15Z): Turn 2 on the play (after Warlord's turn 1). Hand: Isolated Chapel, Orzhov Signet, Angelic Renewal, Swords to Plowshares, Dazzling Angel, Wojek Investigator, Archangel of Tithes, Battle Angels of Tyr. Only land in hand is Isolated Chapel, enters tapped; that's my whole mana this turn, so no spells. Plan: drop Chapel, pass. Hold Swords for the first real threat (Kaalia/Mogis) — the only leverage I have until I can deploy. Next turns: prioritize Signet or Renewal at 2 mana, then angels. Avoid being first aggressor; nobody has a board yet.
+- **#2** (22:18:16Z): Only land in hand; play it to start my mana.
+- **#3** (22:19:07Z): Round 2, my turn 2. Board: Isolated Chapel only; opponents have City of Brass, Ocelot Pride+Plains, Blood Crypt. Drew Concealed Courtyard (untapped with 1 land). Plan: play Courtyard, cast Orzhov Signet to ramp to 4 mana next turn. Hold Swords to Plowshares for Kaalia if Warlord casts her. Next turn target: Battle Angels of Tyr or Dazzling Angel depending on draws.
+- **#4** (22:19:10Z): Play Concealed Courtyard untapped to get to two mana.
+- **#5** (22:19:18Z): Ramp with Orzhov Signet so I can deploy the angels and hold Swords next turn.
+- **#6** (22:21:06Z): Round 3, my turn 3. Board: 2 lands + Orzhov Signet; drew Bojuka Bog. Opponents: Warlord has 3 lands + Lotus Petal + Hall of the Bandit Lord and will likely cast Kaalia with haste next turn; Sentinel has Ocelot Pride, Charming Prince, Cat token; Instigator only lands. Plan: play Bojuka Bog (exile Warlord's Night's Whisper graveyard), then cast Dazzling Angel with 3 mana (flyer + lifegain engine). Keep Swords to Plowshares in hand for Kaalia; next turn aim for Battle Angels of Tyr with 4 mana. Renegotiate only if Warlord points Kaalia at me.
+- **#7** (22:21:10Z): Play Bojuka Bog as land drop and exile Warlord's graveyard.
+- **#8** (22:21:15Z): Exile Warlord's graveyard — the only graveyard with cards.
+- **#9** (22:21:29Z): Deploy Dazzling Angel as a flying blocker and lifegain engine before Kaalia lands.
+- **#10** (22:24:48Z): Round 4, my turn 4. Board: Dazzling Angel, 3 lands + Signet; drew Swamp. Warlord has Kaalia on board (summoning sick) and binned Razaketh. Plan: play Swamp, cast Battle Angels of Tyr (2WW) using Courtyard + Bog + Swamp + Signet so Isolated Chapel stays untapped and I can still cast Swords if Kaalia swings at me next turn. Next turn aim for Shilgengar (5 mana) or Archangel of Tithes. Hold Swords for Kaalia unless someone else's board threatens me; avoid being first aggressor.
+- **#11** (22:24:49Z): Play Swamp as my land drop for a fourth land and access to Shilgengar next turn.
+- **#12** (22:24:54Z): Deploy Battle Angels of Tyr with my mana base while keeping Isolated Chapel untapped as Swords insurance.
+- **#13** (22:25:08Z): No attacks; my deals hold and I keep Dazzling Angel home as a blocker.
+- **#14** (22:29:32Z): Order graveyard: Dazzling Angel beneath Battle Angels of Tyr.
+- **#15** (22:31:27Z): Round 5, my turn 5. Blasphemous Act wiped every creature; I have only lands + Signet, 5 mana, and hand: Wojek Investigator, Swords, Angelic Renewal, Archangel of Tithes, Black Market Connections (just drawn). Plan: cast Black Market Connections (2B) for a per-turn card/token/Treasure engine, aiming to leave a white source + Signet untapped for Swords if affordable. Next turn: BmC trigger (draw, Treasure, 2/2 changeling), then Shilgengar (3BB) or Archangel of Tithes. Warlord has Phyrexian Arena; Sentinel has Assemble the Players; I need my own engine now. Hold Swords; no attacks this turn.
+- **#16** (22:31:28Z): Cast Black Market Connections — my rebuild engine to match Warlord's Arena and Sentinel's Assemble the Players.
+- **#17** (22:35:49Z): Round 6, my turn: board is lands + Signet + Black Market Connections, hand holds Archangel of Tithes, Renegade Reaper, Wojek Investigator, Angelic Renewal, and Swords. Mana available is 6 (four lands + Signet). Plan: upkeep pass; draw; play a land if drawn; at first main choose Black Market Connections mode (draw if no land, changeling for a body if I have a land — changeling also feeds sacrifice engines later). Deal terms hold: Sentinel fence stays, Warlord's swings go at Instigator, my Swords is priced for whoever swings at me first. Rebuild board with Archangel of Tithes if white mana allows; keep Swords up as the table's one credible threat, and don't be first aggressor.
+- **#18** (22:36:33Z): BMC all three modes: 6 life buys a Treasure, a card, and a 3/2 changeling body at 38 life — fuel for Archangel next.
+- **#19** (22:38:13Z): Play the drawn Swamp to reach 8 mana, then lay down cheap defensive value while keeping Swords mana up.
+- **#20** (22:38:17Z): Archangel of Tithes taxes every attack aimed at me and adds a 3/5 flyer; then Pointed Discussion digs while Treasure stays up for Swords.
+- **#21** (22:38:37Z): Archangel is down; spend remaining mana on Pointed Discussion to dig two cards despite the Crawler tax.
+- **#22** (22:49:20Z): Decline Mogis's sacrifice: 2 life is cheaper than losing my 3/2 Shapeshifter or 3/5 Archangel, and I have no sacrifice payoff on board yet.
+- **#23** (22:50:06Z): All three BMC modes: 6 life buys a Treasure, a card, and a 3/2 changeling Angel; with the Treasure I can cast Shilgengar plus Angelic Renewal and still hold up Swords.
+- **#24** (22:50:36Z): Round 7, my turn at 16 life (BMC cost 6 plus Crawler bleed). Board: Archangel of Tithes, two 3/2 changelings, BMC, Treasure, Blood token, six mana sources. Hand: Swords, Angelic Renewal, Renegade Reaper, Wojek Investigator, Angelic Sell-Sword, Fellwar Stone, Ghost Quarter, Nesting Grounds, Seraph Sanctuary. Plan: play Seraph Sanctuary (+1 life, seventh land); cast Shilgengar (3BB) for a 4/4 flier and Angel engine; cast Angelic Renewal for recursion; keep W open for Swords to honor my Sentinel fence and deter Warlord's Kaalia. At 16 I stay second-lowest, so no attacks — build value and let Warlord (14) and Instigator's Mogis bleed each other. Ghost Quarter stays in hand for Arena of Glory or Bojuka Bog.
+- **#25** (22:50:38Z): Play Seraph Sanctuary for a seventh land and 1 life; it also gains life off future Angel ETBs. Ghost Quarter stays in hand for a key nonbasic later.
+- **#26** (22:50:55Z): Cast Shilgengar (3BB) from command: 4/4 flier and Angel/Demon engine. With seven lands plus Treasure and Signet I can still cast Angelic Renewal and hold W for Swords.
+- **#27** (22:51:43Z): Cast Angelic Renewal to protect the 6/6 Shilgengar and recur my Angels; Signet + Treasure + Courtyard still leave one W open for Swords.
+- **#28** (22:52:17Z): Activate Shilgengar while I have Treasure and spare changelings — likely the deck's recursion engine for the Angels in my graveyard.
+- **#29** (22:52:39Z): Sacrifice the fresh 3/2 changeling token: it is an Angel and Demon, and Shilgengar's ability should turn it into recursion for my graveyard Angels.
+- **#30** (22:53:21Z): Decline: the sacrificed creature was a token that ceased to exist, so Angelic Renewal cannot return it. Save Renewal for a real Angel.
+- **#31** (22:54:34Z): Hold the fence: no attacks. My word says my angels stay home; Warlord is already bleeding from Arena, Mogis, and Crawler, and keeping Archangel untapped taxes attacks against me.
+- **#32** (23:13:54Z): Vona's Hunger forces an edict. Feed it the 3/2 Shapeshifter token; keep Shilgengar (engine) and Archangel of Tithes (attack tax) alive.
+- **#33** (23:14:11Z): Decline Angelic Renewal: the Shapeshifter token ceased to exist, so there's no card to return. Save the enchantment for a real Angel.
+- **#34** (23:15:00Z): Decline Mogis's edict: 2 life is cheaper than losing Archangel of Tithes or Shilgengar. Life 16→14 is affordable.
+- **#35** (23:15:27Z): Round 8, my turn (seat 1), 13 life. Board: Shilgengar 6/6, Archangel of Tithes (keep untapped for attack tax), Angelic Renewal, Black Market Connections, 3 Blood tokens, Treasure, 7 lands + Signet. Crawler is exiled; only Underworld Dreams (1/draw) taxes me now. Hand: Swords, Wojek Investigator, Renegade Reaper, Angelic Sell-Sword, Fellwar Stone, plus lands (Marsh Flats, Shineshadow Snarl, Nesting Grounds, Ghost Quarter). Plan: first main — land drop Marsh Flats (fetch a W/B source), cast Fellwar Stone for ramp, then Wojek Investigator and Renegade Reaper to rebuild a board. Hold Swords live as the priced deterrrence; I won't swing while the Sentinel fence holds. Postcombat: take BMC modes (draw + Treasure + Shapeshifter) as life allows (at 13, paying 6 is risky — likely draw + token, maybe Treasure). No attacks. Keep 1 W available if possible.
+- **#36** (23:15:51Z): Paying 4 life for Treasure and a 3/2 Shapeshifter; skipping the draw since Underworld Dreams taxes every card and my hand is already nine. Need the body for Shilgengar and Mogis sacrifices.
+- **#37** (23:16:47Z): Shineshadow Snarl enters untapped for free; Marsh Flats would cost a life I don't want to pay at 10, and I need white mana to cast up while holding Swords.
+- **#38** (23:16:59Z): Fellwar Stone first to widen my mana so future turns can cast up while holding Swords. Wojek Investigator and Renegade Reaper follow for board presence.
+- **#39** (23:17:20Z): Wojek Investigator adds an Angel body and card advantage on entry, and another Angel feeds Seraph Sanctuary. Renegade Reaper follows; Swords stays in hand as leverage.
+- **#40** (23:18:30Z): Renegade Reaper joins the board for 2B — another Angel body for the Shilgengar sacrifice ledger and another Seraph Sanctuary trigger. Swords stays in hand as leverage.
+- **#41** (23:19:11Z): Both triggers are mine; Reaper's ETB on top, then Seraph Sanctuary's gain. Order barely matters — stack the new effect first.
+- **#42** (23:20:33Z): All four milled cards are Angels; Archangel of Thune to the top, since lifegain recursion makes it the best reanimation target.
+- **#43** (23:22:39Z): Warlord is at 2 with no blockers and threatened to aim his next untap at my house; sending both fliers pressures lethal through a single removal, and the Sentinel fence stays untouched.
+- **#44** (23:39:33Z): Swordsing Gray Merchant before its ETB trigger resolves cuts Instigator's black devotion from 7 to 4, saving me 3 life and exiling the body.
+- **#45** (23:39:39Z): Exile Gray Merchant now; its drain trigger checks devotion on resolution, so removing its BBB cuts the loss from 7 to 4.
+- **#46** (23:42:07Z): Round 9, turn 1 (Broker). Life 12; board: Shilgengar 6/6 flyer, Archangel of Tithes 3/5 flyer, Wojek Investigator, Renegade Reaper, Shapeshifter token 3/2, BMC, Angelic Renewal, Blood x3, Treasure x1, Signet/Fellwar, 7 lands. Hand: Angelic Sell-Sword, Ghost Quarter, Nesting Grounds, Marsh Flats (+1 draw). Sentinel 70 (huge board, fence holds), Instigator 52 (no creatures; Mogis + Underworld Dreams tax engine). Plan: upkeep — sacrifice Shapeshifter token to Mogis (keep 12 life vs 10); draw step costs 1 to Underworld Dreams; land drop Nesting Grounds/Ghost Quarter; cast Angelic Sell-Sword (4W, mana plentiful) and keep up Blood tokens/Blood Artists; BMC precombat triggers: keep life, maybe take Shapeshifter only if safe; attack with flyers at Instigator (no blockers, 9-11 damage) since he broke no fence but is the threat; hold removal/answers for whatever Instigator deploys.
+- **#47** (23:42:24Z): At 12 life, paying 2 to Mogis is worse than feeding the Shapeshifter token; the Angels and value engines stay intact.
+- **#48** (23:42:27Z): Sacrifice the Shapeshifter token to Mogis. Angelic Renewal won't bring back a token.
+- **#49** (23:42:49Z): A sacrificed token ceases to exist, so don't cash in Angelic Renewal for nothing.
+- **#50** (23:44:31Z): Only mode 0: a Treasure for 1 life. Drawing costs 3 life with Underworld Dreams and the 3/2 costs 3 life; at 11 life I conserve unless it wins.
+- **#51** (23:45:57Z): Play Nesting Grounds: colorless utility land, keeping versatile lands for later; mana for Angelic Sell-Sword is already covered.
+- **#52** (23:46:06Z): Cast Angelic Sell-Sword: adds an Angel body and value engine; mana is plentiful.
+- **#53** (23:46:44Z): Activate Shilgengar's sacrifice ability on Wojek Investigator (toughness 4) to mint 4 Blood tokens; Angelic Renewal will return it, bringing me to 6 Blood tokens to reanimate the graveyard.
+- **#54** (23:46:48Z): Sacrifice Wojek Investigator for 4 Blood tokens; Angelic Renewal returns it, so I keep Archangel's defensive tax and reach 7 Blood tokens for the mass reanimation.
+- **#55** (23:46:59Z): Sacrifice Angelic Renewal to return Wojek Investigator; the 4 Blood tokens plus my existing 3 fund Shilgengar's reanimation of the whole graveyard.
+- **#56** (23:48:17Z): Activate Shilgengar's reanimation ability: pay {W/B}{W/B}{W/B} and sacrifice six Blood tokens to return six Angels from my graveyard.
+- **#57** (23:48:31Z): Sacrifice six Blood tokens to return six Angels from my graveyard as Vampires.
+- **#58** (23:48:54Z): Order the 18 ETB triggers with Angel of the Ruins and Angel of Indemnity resolving first.
+- **#59** (23:49:00Z): Exile Underworld Dreams and Mogis: both taxes bleed me (11 life) and Sentinel; removing them is leverage, and Sentinel's board stays untouched per our fence.
+- **#60** (23:56:33Z): Order the four ETB triggers; all are beneficial and independent.
+- **#61** (23:58:33Z): Crack Clue for a card before combat; free value from spare mana.
+- **#62** (23:59:10Z): Use Blood token to loot away a spare land for a new card before combat.
+- **#63** (23:59:23Z): Pay the Blood token's loot cost by discarding a spare land.
+- **#64** (23:59:27Z): Discard the Plains; keep utility lands Ghost Quarter and Marsh Flats.
+- **#65** (00:01:59Z): All three eligible attackers hit Instigator for 53 total, lethal against his 52 life; he has no blockers.
+- **#66** (00:12:16Z): Turn 3, 7 life vs Sentinel at 96. My flyers are huge (16-20 power each), all untapped after their 18-damage swing. Plan: in precombat main choose Black Market Connections mode for mana/defense, cast Serra's Emissary naming CREATURE and keep it back so I'm immune to creature damage even if the attack gets fogged/exiled; cast Firemane Commando as extra body/insurance. Then attack with the 8-10 non-Emissary flyers for well over 96 damage. Hold Emissary and Commando back as insurance in case of Settle the Wreckage. Watch for instant removal on Emissary; if they remove it, still swing for lethal through their nonexistent blockers.
+- **#67** (00:13:00Z): Sell Contraband for a Treasure; cheapest life cost and fuels Emissary plus Commando this main phase.
+- **#68** (00:13:39Z): Cast Serra's Emissary, naming Creature so Sentinel's board can't damage me if my attack gets blown out.
+- **#69** (00:14:32Z): Name creature: Sentinel's board is all creatures, so protection makes their attacks harmless and my flyers unblockable.
+- **#70** (00:14:37Z): Ordering Emissary ETB triggers; life gain first pumps the board via Archangel of Thune, token last.
+- **#71** (00:17:29Z): All ten flyers swing for 185 unblocked (Emissary gives protection from creatures); keeps lethal even through instant removal.
+- **#72** (00:17:33Z): Order attack triggers; draw triggers, then move toward damage.
+- **#73** (00:17:53Z): FINAL: Broker (seat 1) wins as last player remaining. Round 9 turn 1 killed Instigator with 53 flying damage after the Shilgengar reanimation combo; Sentinel then swung 18 damage and exiles (Fiend Hunter took Youthful Valkyrie, Phelia took a Mercenary), leaving me at 7. Turn 3 I drew Tainted Field, chose Sell Contraband from Black Market Connections, cast Serra's Emissary naming CREATURE for protection from creatures, then swung with all ten non-sick flyers (185+ damage vs Sentinel at 100) for lethal. Anomalies: 'order' payload rejected, 'objects' works; BMC trigger re-prompted once per stack item; huge view echoes on every submit; terminal status appeared while waiting after attackers were declared.
+
+### Seat 2 - Sentinel (108 thoughts)
+
+- **#1** (22:18:20Z): Turn 3, my first turn. Hand: five Plains, Charming Prince, Assemble the Players, fresh Ocelot Pride. Nobody has established a board yet (Warlord has City of Brass, Broker an Isolated Chapel). Plan: play a Plains, then Ocelot Pride as my turn-one play — it is the cheapest piece of my engine and grows into a token swarm if I gain life. Holding Assemble the Players and Charming Prince for turns 4-5 when I have two lands up. No attacks to make this turn; stay defensive and hold my removal in hand. Mana budget: 1 land, all in on Ocelot Pride.
+- **#2** (22:18:23Z): Play a Plains for mana, keeping Charming Prince and Assemble the Players for later turns.
+- **#3** (22:18:26Z): Cast Ocelot Pride for W; it is my cheapest engine piece and a lifelink body that sets up future token triggers.
+- **#4** (22:19:27Z): Round 2, turn 3 (mine). Board: one Plains, Ocelot Pride. Hand: five Plains, Charming Prince, Assemble the Players. Warlord has two lands and threatens Kaalia; Broker has two lands plus Orzhov Signet; Instigator has Blood Crypt. Plan: play my second Plains, cast Charming Prince choosing gain 3 life. The lifegain turns on Ocelot Pride's end-step trigger for a 1/1 lifelink Cat token, giving me two bodies and 43 life. I will not attack with the cat — my word was that it stays home unless provoked. Hold Assemble the Players for next turn when three mana lets me deploy Delney or the enchantment. Mana: all 2 lands this turn.
+- **#5** (22:19:28Z): Play second Plains to reach two mana for Charming Prince.
+- **#6** (22:19:32Z): Cast Charming Prince for 1W; gained life turns on Ocelot Pride's end-step token trigger.
+- **#7** (22:19:34Z): Gain 3 life; it turns on Ocelot Pride's end-step Cat token trigger.
+- **#8** (22:19:37Z): No attacks: keeping my word that the cat stays home while nobody has swung at me.
+- **#9** (22:21:54Z): Round 3, turn 3 (mine). Board: 2 Plains, Ocelot Pride, Charming Prince, 1/1 Cat token. Hand: 4 Plains, Assemble the Players, fresh Soul Warden. Life 43. Warlord untaps with three lands plus Lotus Petal and Hall of the Bandit Lord — Kaalia will land with haste next turn, likely aimed elsewhere but I must assume my chair is possible. Broker has a Dazzling Angel and untapped mana. Plan: play my third Plains and cast Delney, my commander. Delney doubles triggered abilities of my small creatures, turning Charming Prince's ETB into two modes and Ocelot Pride's end step into two Cat tokens whenever I gain life. I won't attack; my word holds. Hold Soul Warden and Assemble the Players for next turn when four mana can deploy both. Mana: all three lands.
+- **#10** (22:21:55Z): Play third Plains for three mana; Delney needs 2W.
+- **#11** (22:21:58Z): Cast Delney for 2W; doubling my small creatures' triggers is the engine everything else feeds.
+- **#12** (22:22:04Z): No attacks; my pledge to stay defensive holds and I want no one provoked before Kaalia lands.
+- **#13** (22:25:54Z): Round 4, turn 3 (mine). Board: 3 Plains, Ocelot Pride, Charming Prince, Cat token, Delney. Hand: 4 Plains, Assemble the Players, Soul Warden, fresh Esper Sentinel. Life 43. Warlord has Kaalia untapped and has promised to swing only at Instigator; Broker has two angels and a truce with me. Plan: play my fourth Plains, cast Soul Warden, then Esper Sentinel, then Assemble the Players using all four mana. Soul Warden before Sentinel so its enter-trigger is doubled by Delney for 2 life; that life turns on Ocelot Pride's doubled end-step trigger for two Cat tokens (possibly more if the ten-permanent city's blessing counts). Esper Sentinel under Delney taxes opponents' first noncreature spell twice. No attacks; my word stands.
+- **#14** (22:25:56Z): Play fourth Plains so I have four mana for three spells this turn.
+- **#15** (22:25:59Z): Cast Soul Warden first so Esper Sentinel entering gains doubled life via Delney.
+- **#16** (22:26:09Z): Cast Esper Sentinel; its enter triggers Soul Warden twice via Delney for 2 life, and its tax doubles too.
+- **#17** (22:26:19Z): Order the two identical Soul Warden life-gain triggers; either order gains 2 life.
+- **#18** (22:26:24Z): Cast Assemble the Players for the last two mana; it gives a steady stream of small creatures from the top of my library.
+- **#19** (22:26:29Z): No attacks; keep the peace I promised and let the end-step Cat tokens grow the board.
+- **#20** (22:26:32Z): Order the two identical Ocelot Pride end-step triggers; order doesn't matter since both create Cats.
+- **#21** (22:26:37Z): Order the four identical Soul Warden triggers from the two new Cats entering; all gain 1 life.
+- **#22** (22:27:14Z): Order the eight identical Soul Warden triggers from four more Cats entering; each gains 1 life.
+- **#23** (22:28:27Z): Blasphemous Act is coming and I have no answer; order the two doubled Esper Sentinel tax triggers so Instigator must pay twice or I draw.
+- **#24** (22:29:48Z): Blasphemous Act killed my whole board; order irrelevant, graveyard stack only. Rebuild next turn.
+- **#25** (22:29:52Z): Delney goes back to the command zone so I can rebuild with him.
+- **#26** (22:31:55Z): Round 5, turn 3 (mine). Board after Instigator's Blasphemous Act reset: 4 Plains and Assemble the Players only. Hand: four Plains and Kinscaer Sentry. Life 56. Warlord has Phyrexian Arena, Broker Black Market Connections, Instigator Scrawling Crawler; all three are rebuilding card engines. Plan: play my fifth Plains and cast Delney from the command zone for 4W (including the two commander tax). Delney is the cheapest he will ever be and turns Assemble the Players into a card-advantage engine with double triggers once creatures arrive. Kinscaer Sentry waits for next turn. No attacks; stay defensive and rebuild quietly behind the fence.
+- **#27** (22:31:57Z): Play fifth Plains so five mana is available to recast Delney with commander tax.
+- **#28** (22:32:00Z): Recast Delney from command zone for 4W including tax; it's the engine that makes my small creatures and top-of-library casts pay off.
+- **#29** (22:41:42Z): No attacks. Delney stays home; I gave my word that the board stays quiet until someone swings at me. Rejected swinging at Warlord, whose chair is off my list.
+- **#30** (22:42:37Z): Cast Phelia via Assemble the Players. Flash 2/2 gives me a protected body and a blink engine with Delney doubling her attack trigger. Rejected holding mana: no instants in hand, so instant-speed value now is free.
+- **#31** (22:55:28Z): Take the 2 damage. Sacrificing Delney or Phelia for 2 life at 53 is a terrible trade; my creatures are the engine.
+- **#32** (22:55:37Z): Turn 7, my turn 3. Board: five Plains, Delney (2/2), Phelia (2/2), Assemble the Players. Hand: four Plains, Kinscaer Sentry (1W), Oltec Matterweaver (2W), Soul's Attendant (W). Life 53; taking 2 from Mogis and 1 from Crawler on the draw is fine. Warlord has Rising of the Day plus Arena at 14; Broker has Shilgengar and Archangel at 17; Instigator sits on Mogis and Crawler. Plan: play a Plains, cast Soul's Attendant and Oltec Matterweaver, then Kinscaer Sentry if mana allows, building a wide lifegain board with Delney doubling small-creature triggers. Keep Phelia home for defense and blink tricks; no attacks unless someone swings at my porch.
+- **#33** (22:55:45Z): Cast Rhys off Assemble the Players now; it is a free extra body at no tempo cost, and I still have mana for Oltec Matterweaver and Soul's Attendant after my land drop. Rejected passing: the Assemble cast is use-it-or-lose-it this turn.
+- **#34** (22:56:22Z): Identical Rhys triggers from Delney; order is irrelevant as long as both are kept, so submitting as objects list per fallback.
+- **#35** (22:56:34Z): Rhys gives persist until end of turn; Delney doubles the trigger, so give persist to Delney and the second to Phelia. Target Delney first.
+- **#36** (22:56:37Z): Second Rhys trigger gives Phelia persist until end of turn as well, protecting both core pieces against removal or a wipe.
+- **#37** (22:58:23Z): Play a Plains to reach six lands total and four mana available this main phase for Oltec Matterweaver plus Soul's Attendant.
+- **#38** (22:58:29Z): Cast Oltec Matterweaver. It is a 2/4 body whose cast trigger doubles off Delney, making two 1/1 Gnomes per future creature spell. Rejected Cosmogrand Zenith: its one-shot tokens are weaker than Oltec's ongoing engine.
+- **#39** (22:58:50Z): Cast Soul's Attendant with the last mana. It gives a 1/1 lifegain body and, while Oltec is out, its cast trigger fires twice off Delney into two Gnome tokens.
+- **#40** (22:59:28Z): Two identical Oltec cast triggers from Delney; order is irrelevant, keep both. Using objects fallback since order payload was rejected earlier.
+- **#41** (23:00:27Z): No attacks. No lethal and no runaway engine on the table worth breaking my word over; Delney and Phelia stay home behind the fence.
+- **#42** (23:12:42Z): Two identical Soul's Attendant lifegain triggers doubled by Delney from Kaalia entering; both gain life. Order is irrelevant.
+- **#43** (23:13:57Z): Instigator's Vona's Hunger forces a sacrifice; I give up a Gnome token, keeping every real engine piece and the lifegain core intact.
+- **#44** (23:14:17Z): Take the free life from Soul's Attendant; it's what keeps my fortress out of reach.
+- **#45** (23:16:05Z): Two identical Soul's Attendant triggers from Broker's new Shapeshifter; ordering doesn't matter, keep both.
+- **#46** (23:16:14Z): Take the life; free buffer against the field's tax effects.
+- **#47** (23:17:33Z): Another pair of identical Soul's Attendant triggers off Broker's Wojek Investigator; order is irrelevant, keep both.
+- **#48** (23:19:16Z): Pair of identical Soul's Attendant triggers from Broker's Renegade Reaper; keep both, ordering irrelevant.
+- **#49** (23:25:00Z): Sacrifice a token rather than take Mogis's 2 damage; keeps real creatures and costs only the Gnome.
+- **#50** (23:25:04Z): Sacrifice the Gnome token to Mogis; it is the cheapest body to part with and the rest of the board is the engine.
+- **#51** (23:25:07Z): Turn 3 of round 8, my turn. Board: Delney, Phelia, Rhys, Oltec, Soul's Attendant, Assemble the Players, six Plains. Gnome token paid Mogis's upkeep tax; Underworld Dreams will ping me for the draw, buffer is 57 life. Plan: land drop first, then main phase cast Kindly Customer (1W), Cosmogrand Zenith (2W), and Kinscaer Sentry (1W) using all seven mana. Delney doubles the small-creature triggers and Soul's Attendant gains stack up as bodies hit. Stay defensive: no attacks unless lethal or someone breaks the fence. Hold nothing back on board development — Warlord is out, Broker at 16 with fliers, Instigator at 42 with Mogis and Underworld Dreams. Watch who points at me; retaliate proportionally if the fence is crossed.
+- **#52** (23:25:49Z): Play a Plains to reach seven mana this turn; board development first, no attacks.
+- **#53** (23:25:52Z): Cast Cloud Key naming creature so the three creatures still fit in the same turn and every future small creature gets cheaper.
+- **#54** (23:26:16Z): Name creature: my entire deck is cheap creatures, so the discount applies every turn.
+- **#55** (23:26:49Z): Cast Cosmogrand Zenith discounted by Cloud Key; build the board and trigger Soul's Attendant.
+- **#56** (23:26:55Z): Order the doubled Oltec Matterweaver triggers; both resolve, order is immaterial for token creation.
+- **#57** (23:27:12Z): Order the two Soul's Attendant triggers; both gain life, order is irrelevant.
+- **#58** (23:27:27Z): Take the free life from Soul's Attendant.
+- **#59** (23:28:21Z): Order the second pair of Soul's Attendant triggers from the new Gnome token.
+- **#60** (23:29:19Z): Cosmogrand Zenith entered; order the doubled Soul's Attendant triggers from its ETB.
+- **#61** (23:29:44Z): Cast Kinscaer Sentry at the discounted one mana; more bodies, more Sol's Attendant life and Oltec tokens.
+- **#62** (23:30:21Z): Order the doubled Oltec triggers from casting Kinscaer Sentry.
+- **#63** (23:30:24Z): Take the Gnome token; copying a Gnome gives the same 1/1 body anyway.
+- **#64** (23:30:28Z): Second Oltec trigger: another Gnome token for the wall.
+- **#65** (23:30:44Z): Order the doubled Soul's Attendant triggers from the new Gnome token.
+- **#66** (23:31:24Z): Order the doubled Soul's Attendant triggers from the second Gnome token.
+- **#67** (23:32:05Z): Kinscaer Sentry entered; order the doubled Soul's Attendant triggers.
+- **#68** (23:32:31Z): Use the last mana on Kindly Customer for another body and another round of lifegain triggers.
+- **#69** (23:32:39Z): Order the doubled Oltec triggers from casting Kindly Customer.
+- **#70** (23:32:42Z): Gnome token from the Oltec trigger.
+- **#71** (23:32:45Z): Second Gnome token from the doubled Oltec trigger.
+- **#72** (23:32:59Z): Order the doubled Soul's Attendant triggers from the new Gnome token.
+- **#73** (23:33:52Z): Order the Soul's Attendant triggers from the second Gnome token.
+- **#74** (23:34:51Z): Order Soul's Attendant life triggers and Kindly Customer draw triggers; all resolve, order doesn't matter materially.
+- **#75** (23:36:51Z): No lethal available and neither opponent is a runaway engine; the fence stays up. Hold the board back.
+- **#76** (23:39:00Z): Order the two Soul's Attendant triggers; both gain me life regardless of order.
+- **#77** (23:40:33Z): Accept the life gain from Soul's Attendant.
+- **#78** (23:47:02Z): Order the two Soul's Attendant triggers; both gain me life.
+- **#79** (23:47:13Z): Accept the life gain.
+- **#80** (23:49:02Z): Order all twelve Soul's Attendant triggers; gain 12 life total.
+- **#81** (23:56:36Z): Order the two Soul's Attendant life triggers.
+- **#82** (23:56:50Z): Accept the life gain.
+- **#83** (23:58:23Z): Order the two Soul's Attendant triggers from the Mercenary token entering.
+- **#84** (00:03:15Z): Round 9, my turn. Instigator is dead; it is now heads-up against Broker at 25 life with an enormous Angel board, while I'm at 88. Broker gave notice he attacks me next turn, so passive defense won't save me — but Delney makes every creature I control with power 2 or less unblockable against his power-7+ creatures. My board has 20 power; only his 2/2 Mercenary token can block. Plan: play a Plains, check what Rhys's activation does (pump or tokens?), cast Fiend Hunter to exile the Mercenary and a key Angel (Delney doubles its ETB), then attack with everything for as close to lethal as possible. Hold Flawless Maneuver in hand for the swing back if needed. If I can push through 25, I win this turn; otherwise leave Broker as low as possible and hope to survive or topdeck.
+- **#85** (00:03:18Z): Play a Plains to reach 8 mana for Fiend Hunter and Rhys activation.
+- **#86** (00:03:23Z): Activate Rhys to see what it adds; if it makes tokens or pumps, it changes the lethal math against Broker at 25.
+- **#87** (00:03:31Z): Target a Gnome token for Rhys's counter-removal ability since none of my creatures carry counters.
+- **#88** (00:05:36Z): Cast Fiend Hunter: with Delney its ETB triggers twice to exile Broker's Mercenary (only blocker) and Youthful Valkyrie (biggest flyer), and Oltec adds more Gnomes and life.
+- **#89** (00:06:13Z): Order the two doubled Oltec Matterweaver triggers; order doesn't matter.
+- **#90** (00:06:16Z): Create a Gnome token; more bodies and more life triggers.
+- **#91** (00:06:20Z): Make the second Gnome token from the doubled Oltec trigger.
+- **#92** (00:06:35Z): Order the two Soul's Attendant life triggers.
+- **#93** (00:07:36Z): Accept the life gain.
+- **#94** (00:08:58Z): Both triggers are identical life gain; order doesn't matter.
+- **#95** (00:09:33Z): Resolve the two Fiend Hunter exile triggers before the life-gain triggers; both are independent.
+- **#96** (00:09:40Z): Exile the Mercenary Token: it's the only creature Broker controls that can block my power-2-or-less attackers, so opening the fence clears my whole swing.
+- **#97** (00:09:48Z): Second trigger exiles Youthful Valkyrie, the largest flyer in Broker's attack force, in case the swing isn't lethal.
+- **#98** (00:09:54Z): Yes, exile the Mercenary Token so my small creatures are unblockable this combat.
+- **#99** (00:09:58Z): Accept the life gain; free life never hurts.
+- **#100** (00:10:28Z): Attack with everything: Mercenary Token is exiled and Delney makes all my power-2-or-less creatures unblockable by his Angels. 18 unblocked damage puts him to 7 and forces the issue; passive defense loses to his flyers anyway.
+- **#101** (00:10:31Z): Resolve Phelia's exile triggers first so I can pick targets, then Kinscaer Sentry's triggers.
+- **#102** (00:10:41Z): Exile Broker's Treasure Token: tokens exiled never return, trimming a mana source. Non-token exiles would just come back at my end step.
+- **#103** (00:10:45Z): Decline the second exile: every remaining legal target is a non-token that returns before Broker's turn, so there's no gain.
+- **#104** (00:11:19Z): Identical end-step return triggers; the exiled token no longer exists so order is irrelevant.
+- **#105** (00:14:39Z): Two identical Soul's Attendant life-gain triggers; ordering is arbitrary.
+- **#106** (00:15:31Z): Accept the life gain trigger.
+- **#107** (00:16:00Z): Two identical life-gain triggers; order doesn't matter.
+- **#108** (00:17:48Z): Game over: Broker won by last player remaining in round 9, turn 3 combat. Final recap: my Fiend Hunter doubled trigger exiled his Mercenary Token (the only creature that could block my power-2-or-less board) and Youthful Valkyrie; all 13 attackers got through for 18, taking him from 25 to 7. But 18 was not lethal, and on his turn he answered with Serra's Emissary plus an Archangel of Thune lifegain/counter engine that pumped his entire Angel board, then swung with ten flyers for 195 against my 100 life. Flawless Maneuver protects creatures, not players, so it had no answer to a flyer alpha strike. Lesson: should have looked for main-phase lines (Assemble the Players top-of-library casts, extra Gnome bodies, or holding Rhys) to push the first swing from 18 to 25 before giving him a turn to reinforce. Engine quirks noted: order prompts require objects form; Phelia's attack exile is not filtered by mana value; delayed return triggers fire even when declined/no card exists; Kinscaer Sentry attack triggers still prompt with no creature cards in hand. Fence held; no betrayals; GG to Broker.
+
+### Seat 3 - Instigator (41 thoughts)
+
+- **#1** (22:18:34Z): Turn 1. Hand: 4 lands, Sundering Eruption, Blasphemous Act, Prosper, Gray Merchant. Board: only Sentinel has Ocelot Pride + Plains; Warlord and Broker are just on lands. Plan: play Blood Crypt untapped (2 life is thematic), hold the rest. T2 add land, T3 land #3 lets me cast Sundering Eruption if Sentinel's token engine or a scary land needs hitting. T4+ aim for Prosper into Gray Merchant drain, keeping Blasphemous Act as the reset button for when the board clogs. No need to posture early — let Warlord's Kaalia draw the removal while I bleed the table with Mogis later. Body language: friendly chaos, point at whoever develops fastest.
+- **#2** (22:18:35Z): Blood Crypt untapped for both colors; 2 life is a bargain.
+- **#3** (22:18:37Z): Pay 2 life — untapped black/red now beats a tapped land later.
+- **#4** (22:20:02Z): Turn 2 (R2T4). Board: Sentinel has Ocelot Pride, Charming Prince, a Cat token at 43 life; Broker has Orzhov Signet; Warlord's still on lands. I drew Scrawling Crawler. Only 2 mana available this turn, so just a land drop: play Swamp, hold Bloodstained Mire as fixing. Next turn I'll have 3 mana and a choice between Sundering Eruption (pick off a key land, maybe Warlord's Dragonskull Summit to delay Kaalia or Sentinel's second Plains) and Scrawling Crawler for card draw/treasures. T4+ curve into Prosper then Gray Merchant, with Blasphemous Act held for the inevitable board swarm. Let the others trade answers first; keep the target painted on Warlord's commander.
+- **#5** (22:20:05Z): Play Swamp for a clean black source; save Mire for later fixing.
+- **#6** (22:22:23Z): Turn 3 (R3T4). My board: Blood Crypt, Swamp; 3 mana after land drop. Board: Sentinel has Delney + Ocelot Pride + Charming Prince + Cat token, Broker has Dazzling Angel + Signet, Warlord has City of Brass, Dragonskull Summit, Lotus Petal, and Hall of the Bandit Lord. Warlord said they knock on the empty board's door and Hall gives Kaalia haste — so the priority is killing Hall now with Sundering Eruption (2R) to deny a hasty Kaalia next turn, rather than developing Crawler/Mindcrank. Play Snow-Covered Mountain for the red, cast Eruption at Hall, hold Crawler/Prosper/Gray Merchant/Blasphemous Act. Next turns: 4 lands for Prosper or Crawler, 5-6 for Gray Merchant drain while Blasphemous Act waits for a clogged board.
+- **#7** (22:22:25Z): Mountain gives the red for Sundering Eruption; Mire stays as later fixing.
+- **#8** (22:22:27Z): Sundering Eruption to kill Hall of the Bandit Lord before Kaalia gets haste.
+- **#9** (22:22:30Z): Kill Hall of the Bandit Lord — no haste for Kaalia next turn.
+- **#10** (22:27:31Z): Turn 4 (R4T4). Board: 15 creatures total — Sentinel has Delney, Ocelot Pride, Charming Prince, Soul Warden, Esper Sentinel, 7 cats; Broker has Dazzling Angel + Battle Angels of Tyr; Warlord has Kaalia. Warlord and the table agreed Kaalia swings at me next turn, and Broker/Sentinel won't answer her. Blasphemous Act costs {R} with 15 creatures. Plan: play Bloodstained Mire, fetch a Swamp (double black for later), cast Blasphemous Act to wipe the board before Kaalia ever attacks, then spend the remaining 3 black mana on Scrawling Crawler as my rebuild body/draw engine. Hold Prosper, Gray Merchant, Valgavoth, Mindcrank for turns 5-6. Wipe first, then deploy, so my own creature survives.
+- **#11** (22:27:32Z): Play Mire for a fourth land and fetch double black.
+- **#12** (22:27:35Z): Crack Mire for a Swamp to have triple black after the wipe.
+- **#13** (22:28:18Z): Fetch a Swamp — triple black for the post-wipe rebuild, no life cost.
+- **#14** (22:28:23Z): 15 creatures on board make Blasphemous Act cost just {R} — wipe before Kaalia swings and before deploying my own creatures.
+- **#15** (22:28:45Z): Decline to pay — keeping 3 mana for Scrawling Crawler after the wipe beats denying Sentinel one draw.
+- **#16** (22:29:55Z): Post-wipe, spend the remaining 3 mana on Scrawling Crawler — my rebuild body plus draw/treasure engine.
+- **#17** (22:32:24Z): Order prompt rejected the order kind; retrying with objects in order.
+- **#18** (22:32:37Z): Turn 5 (R5T4). My board: 4 lands, Scrawling Crawler (3/2; opponents lose 1 life whenever they draw). Drew Vona's Hunger, kept Kalitas from last draw. Opponents: Warlord 33 life with Phyrexian Arena; Broker 39 with Black Market Connections + Signet; Sentinel 55 with Delney + Assemble the Players. The Arena/Connections draw triggers Crawler every turn. Plan: 4 mana — cast Valgavoth, Harrower of Souls (4/4 flyer, ward 2 life; grows and draws me a card when an opponent first loses life each turn, which Crawler now guarantees). Hold Vona's Hunger as instant-speed edict for whatever Warlord cheats out or a hexproof threat. Next turn 5 lands: Mogis or Prosper, then Gray Merchant; attack with Valgavoth when clear.
+- **#19** (22:32:38Z): Valgavoth pairs with Scrawling Crawler: every opponent's draw bleeds them and triggers Valgavoth for counters and cards. Mogis can wait a turn.
+- **#20** (22:32:46Z): Attack Warlord — no blockers there, and Broker has Swords, Sentinel has Delney to block. Bleed the seat that's gunning for me.
+- **#21** (22:33:04Z): Valgavoth trigger first (counter + draw), then the Crawler drain; order is otherwise equivalent.
+- **#22** (22:35:32Z): Two identical Crawler drains — order irrelevant.
+- **#23** (22:38:47Z): Identical Crawler drains on Broker — order irrelevant.
+- **#24** (22:42:09Z): Turn 6.4 upkeep: Crawler trigger on stack, let it resolve and see the draw. Board: Crawler 3/2, four untapped lands (BBB+R) plus Bojuka Bog in hand. Hand has Mogis in command zone, Kalitas, Prosper, Gray Merchant, Mindcrank, Vona's Hunger. Warlord at 23 with Kaalia taxed to 6; Broker at 27 with Archangel; Sentinel at 54 with Delney. Plan: drop Bojuka Bog to strip Warlord's graveyard (Living Death, Razaketh, Avacyn) and land a 4-drop. Default is Mogis to start the upkeep bleed; Kalitas if I expect a creature-heavy board fight. Hold Vona's Hunger as the edict answer for Kaalia or Archangel. Budget all 4 mana, no attacks unless Crawler is free to swing safely.
+- **#25** (22:42:17Z): All three Crawler drains are identical, order is irrelevant.
+- **#26** (22:44:06Z): Bojuka Bog strips Warlord's Living Death/Razaketh/Avacyn graveyard before any reanimation; then Mogis starts the upkeep bleed. Passed on Painful Quandary to avoid tapping out with no graveyard hate.
+- **#27** (22:44:11Z): Exile Warlord's graveyard to strip Living Death, Razaketh and Avacyn before they can reanimate anything.
+- **#28** (22:44:31Z): Cast Mogis to start draining each opponent's upkeep; with Crawler out the whole table bleeds. Kept Vona's Hunger in hand as the answer to Kaalia.
+- **#29** (22:44:46Z): Attack Warlord, my declared enemy with no blockers; force removal or bleed him toward Mogis/Crawler range. Not Sentinel (peace deal) or Broker (Archangel).
+- **#30** (23:01:45Z): Turn 7.4 upkeep: resolve Crawler draw (everyone draws, opponents lose 1 each). Board: Mogis + Crawler, five untapped lands plus Mountain in hand (six mana). Lifetotals: Warlord 14, Broker 17 (Shilgengar 6/6, Archangel, tokens), Sentinel 50 (wide small board), me 42. Warlord added Rising of the Day, so Kaalia may have haste next turn; I want Vona's Hunger mana up. Plan: play Mountain, cast Mindcrank (2) leaving 3 mana open to Vona's Hunger on Warlord's turn (Kaalia or the cheated creature, plus Shilgengar and a Sentinel 2-drop). Attack Warlord with Crawler for 3. Next turn deploy Painful Quandary or Gray Merchant once the Kaalia threat is answered.
+- **#31** (23:02:01Z): Three identical Crawler drains; order irrelevant.
+- **#32** (23:03:19Z): Play Mountain for a sixth land so I can cast Underworld Dreams (BBB) and still hold 3 mana for Vona's Hunger on Warlord's turn.
+- **#33** (23:03:50Z): Underworld Dreams pairs with Crawler and Mogis to drain the table on every draw, especially Warlord's Arena draws. Keep 3 lands untapped for Vona's Hunger on Warlord's turn.
+- **#34** (23:05:56Z): Swing Crawler at Warlord: he's at 13 with no blockers and keeps threatening my board. Leave Sentinel alone to keep his fence up.
+- **#35** (23:09:04Z): Order Crawler then Underworld Dreams — both bleed Warlord equally at seven, and the pair leaves him on a very short clock.
+- **#36** (23:09:49Z): Another draw, another pair of triggers — Warlord sits at five and these two take him to three before his main phase begins.
+- **#37** (23:13:20Z): Cast Vona's Hunger now that Kaalia's on the battlefield: Warlord must sac his only creature, and Broker and Sentinel lose one too. Waiting for combat risks protection or a cheaper attack.
+- **#38** (23:38:03Z): Round 8, turn 4 (my turn). Warlord is gone; Broker sits at 16 with the only lethal fliers (Shilgengar 6, Archangel 3) and Sentinel is at 72 with a wide token swarm plus Delney engine. My board: Mogis (taxing), Underworld Dreams, six untapped lands. Hand: Prosper, Gray Merchant, Mindcrank, Kalitas, Painful Quandary, Malakir Rebirth. Plan: play a land if I draw one, then cast Gray Merchant of Asphodel (3BB) — black devotion is 6 (Mogis 1, Dreams 3, Merchant 2), draining 6 from both and gaining 12 (42 to 54), which pressures Broker toward single digits and builds a blocker. After that, keep 1 mana open for Malakir Rebirth. Next turns: Painful Quandary to punish Sentinel's token-spell spam and Kalitas/removal for defense. Don't aim at Sentinel's porch; let Broker and Sentinel keep eyeing each other.
+- **#39** (23:38:32Z): Gray Merchant: 6 black devotion drains 6 from Broker (16->10) and Sentinel (72->66), gains 12 (42->54), and gives a blocker. Rejected Painful Quandary as slow vs Sentinel's life total.
+- **#40** (23:50:27Z): Mogis belongs in the command zone, not Broker's exile pile. He spent a whole Angel to banish my taxes; now let him explain that flying choir to Sentinel.
+- **#41** (00:18:16Z): Final summary: Broker takes it as the last seat standing, wiping Sentinel in round 9 turn 3 combat. I went out in Broker's round 9 turn 1 combat — Shilgengar, Archangel of Tithes, and Renegade Reaper hit my empty board for 53 while I sat at 52. My pain plan (Bojuka Bog, Vona's Hunger on Kaalia, Underworld Dreams plus Mogis, Gray Merchant) was decent, but I never deployed Painful Quandary or a blocker, and Broker's Archangel of Thune lifegain loop snowballed his board into lethal fliers. Next time: put a body in the way before narrating the choir.
