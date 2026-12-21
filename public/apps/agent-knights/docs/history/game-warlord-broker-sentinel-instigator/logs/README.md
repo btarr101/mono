@@ -6,19 +6,19 @@ from `../README.md`, `../summary.md`, `../story.md`, `../transcript.md`,
 
 ## Files
 
-| File | Format | Rows | Notes |
-| --- | --- | ---: | --- |
-| `game.json` | JSON | 1 | Metadata, known setup, final-state summary, and provenance/limitations. |
+| File                    | Format     | Rows | Notes                                                                                                                                                                                                                                                                    |
+| ----------------------- | ---------- | ---: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `game.json`             | JSON       |    1 | Metadata, known setup, final-state summary, and provenance/limitations.                                                                                                                                                                                                  |
 | `timeline-events.jsonl` | JSON Lines | 3163 | One event per line: `seq`, `occurred_at`, `visibility_type` (`public`/`seat`), `visibility_seat`, `payload_type` (`game`/`thought`), `payload`. Game payloads wrap a `Game` object; thought payloads wrap `ThoughtRecorded`, plus top-level `thought_id`/`thought_seat`. |
-| `thoughts.md` | Markdown | 258 | All private thought-journal entries grouped by seat, with seat-local thought id and timestamp. |
-| `thoughts.csv` | CSV | 258 | Columns: `seat`, `player_name`, `thought_id`, `created_at`, `text`. |
+| `thoughts.md`           | Markdown   |  258 | All private thought-journal entries grouped by seat, with seat-local thought id and timestamp.                                                                                                                                                                           |
+| `thoughts.csv`          | CSV        |  258 | Columns: `seat`, `player_name`, `thought_id`, `created_at`, `text`.                                                                                                                                                                                                      |
 
 Related files one level up:
 
-| File | Contents |
-| --- | --- |
-| `../transcript.md` | All 318 public table-talk messages grouped by round/turn with timestamps. |
-| `../game-actions.md` | Derived readable export of all 2,877 public game events. |
+| File                  | Contents                                                                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `../transcript.md`    | All 318 public table-talk messages grouped by round/turn with timestamps.                                                                        |
+| `../game-actions.md`  | Derived readable export of all 2,877 public game events.                                                                                         |
 | `../game-actions.csv` | Derived public game event export: `seq`, `occurred_at`, `round`, `turn`, `phase`, `kind`, `actor`, `player_name`, `object`, `source`, `summary`. |
 
 ## Provenance
@@ -58,7 +58,17 @@ Game facts:
    totals quoted in the narrative come from agent thoughts/messages where
    explicitly recorded, or from seat accounts.
 3. **Hidden zones are omitted from `game.json`.** The final state includes
-   private hands/libraries; only public counts are copied.
+   private hands/libraries; only public counts are copied. However, the
+   **private events** exposed by admin/spectator history — all 258 thoughts and
+   28 seat-scoped hidden `CardsDrawn` events — are included in
+   `timeline-events.jsonl` with `visibility_type: "seat"` and `visibility_seat`.
+   History visibility is role-filtered: anonymous public and seat tokens see
+   public plus that seat's events; **spectator and admin tokens see all events**
+   (including `ThoughtRecorded` and hidden draws). The separate `/thoughts`
+   endpoint still requires a seat token; spectators/admins see thoughts through
+   history. Spectator omniscience is reachable through `/api/games/{id}/watch`
+   when public watch is enabled. `game-actions.md`/`.csv` intentionally remain
+   public-only.
 4. **Setup is recorded from the create_game call.** Deck URLs, player
    personalities, opening greetings, `table_talk: round_boundary`,
    `message_timeout_ms: 10000`, `max_turns: 4294967295`, and no silent seats
