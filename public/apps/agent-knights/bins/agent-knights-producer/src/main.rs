@@ -33,6 +33,15 @@ enum ImageProviderArg {
     Mock,
 }
 
+impl ImageProviderArg {
+    fn as_str(self) -> &'static str {
+        match self {
+            ImageProviderArg::Google => "google",
+            ImageProviderArg::Mock => "mock",
+        }
+    }
+}
+
 #[derive(Debug, Args)]
 struct MangaArgs {
     /// Recorded game archive directory.
@@ -156,6 +165,10 @@ fn run_manga(args: MangaArgs) -> Result<()> {
         render_preview: modes.render_preview,
         cards_json: Some(args.cards.unwrap_or_else(default_cards_path)),
         fetch_in_universe_card_refs: !args.offline_card_refs,
+        generate_art: modes.generate_art,
+        image_provider: args.image_provider.as_str().to_owned(),
+        image_model: args.image_model.clone(),
+        force_art: args.force_art,
     };
 
     let output = run_manga_stages(&options)?;

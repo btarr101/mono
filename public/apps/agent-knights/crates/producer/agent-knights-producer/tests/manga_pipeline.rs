@@ -43,6 +43,10 @@ fn options(out_dir: &Path, directors_cut: bool, include_storyboard: bool, includ
         render_preview: include_art,
         cards_json: None,
         fetch_in_universe_card_refs: false,
+        generate_art: false,
+        image_provider: "google".to_owned(),
+        image_model: "gemini-3.1-flash-image".to_owned(),
+        force_art: false,
     }
 }
 
@@ -132,6 +136,10 @@ fn table_cut_pipeline_writes_inspectable_artifacts() {
     assert_eq!(run["flags"]["include_storyboard"], true);
     assert_eq!(run["flags"]["include_art"], true);
     assert_eq!(run["flags"]["render_preview"], true);
+    assert_eq!(run["flags"]["generate_art"], false);
+    assert_eq!(run["flags"]["image_provider"], "google");
+    assert_eq!(run["flags"]["image_model"], "gemini-3.1-flash-image");
+    assert_eq!(run["flags"]["force_art"], false);
     assert_eq!(run["counts"]["beats"], canon.beats.len());
     assert_eq!(run["counts"]["panels"], panel_count(&script));
     assert_eq!(run["counts"]["pages"], storyboard.pages.len());

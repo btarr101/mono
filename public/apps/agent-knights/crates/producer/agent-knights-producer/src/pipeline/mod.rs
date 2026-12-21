@@ -39,6 +39,11 @@ pub struct MangaStageOptions {
     pub cards_json: Option<PathBuf>,
     /// Query Scryfall printings preferring in-universe versions when online.
     pub fetch_in_universe_card_refs: bool,
+    /// Recorded in `run.json`; the model-art stage is run by the CLI.
+    pub generate_art: bool,
+    pub image_provider: String,
+    pub image_model: String,
+    pub force_art: bool,
 }
 
 pub struct MangaStageOutput {
@@ -181,6 +186,10 @@ pub fn write_stage_artifacts(options: &MangaStageOptions, output: &MangaStageOut
             "include_art": options.include_art,
             "render_preview": options.render_preview,
             "fetch_in_universe_card_refs": options.fetch_in_universe_card_refs,
+            "generate_art": options.generate_art,
+            "image_provider": options.image_provider,
+            "image_model": options.image_model,
+            "force_art": options.force_art,
         },
         "counts": {
             "beats": output.canon.beats.len(),
