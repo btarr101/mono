@@ -33,7 +33,7 @@ This crate owns the types, auth rules, timeline contract, and storage traits sha
 | `scope`      | `SeatScope`                                                                                                                       |
 | `roles`      | `TokenRole`, `ViewerRole`                                                                                                         |
 | `pagination` | Page request types and `next_offset`                                                                                              |
-| `setup`      | `GameSetup` (including optional message/action timeouts, `greetings`, `silent_seats`, `table_talk`, and `priority_prompt_policy`) |
+| `setup`      | `GameSetup` (including optional message/action timeouts, `greetings`, `silent_seats`, `table_talk`, `priority_prompt_policy`, and `lazy_priority_seats`) |
 | `metadata`   | `GameStatus`, `GameOutcome`, `GameMetadata`, `GameListPage`, `turn_position`                                                      |
 | `state`      | Role-filtered game state view structures                                                                                          |
 | `actions`    | Pending actions, choice shapes, typed payloads, significance, `GameActionsView`                                                   |
