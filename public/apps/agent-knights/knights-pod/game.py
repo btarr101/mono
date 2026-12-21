@@ -14,6 +14,12 @@ from mcp import Simulator, ToolError
 from seat import SeatPilot
 
 
+def target_wire(t):
+    if t['kind'] == 'player':
+        return {'kind': 'player', 'seat': t['seat']}
+    return {'kind': t['kind'], 'object_id': t['object_id']}
+
+
 def fallback(pa):
     """A legal low-impact answer for when a pilot's choice is rejected."""
     ch = pa['choices']
@@ -22,23 +28,15 @@ def fallback(pa):
         a = next((a for a in ch['actions'] if a['kind'] in ('pass_priority', 'keep_opening_hand')), ch['actions'][0])
         return {'action_index': a['index']}
     if k == 'mana_payment':
-        return {'kind': 'mana_payment', 'action': 'auto'}
+        return {'kind': 'mana_payment', 'action': 'auto' if ch.get('payable') else 'cancel'}
     if k == 'boolean':
         return {'kind': 'boolean', 'value': False}
     if k == 'attackers':
-        return {
-            'kind': 'attackers',
-            'attackers': [
-                {
-                    'creature': o['creature']['object_id'],
-                    'target': {'kind': 'player', 'seat': o['valid_targets'][0]['seat']}
-                    if o['valid_targets'][0]['kind'] == 'player'
-                    else {'kind': o['valid_targets'][0]['kind'], 'object_id': o['valid_targets'][0]['object_id']},
-                }
-                for o in ch['options']
-                if o['must_attack']
-            ],
-        }
+        attackers = []
+        for o in ch['options']:
+            if o['must_attack'] and o['valid_targets']:
+                attackers.append({'creature': o['creature']['object_id'], 'target': target_wire(o['valid_targets'][0])})
+        return {'kind': 'attackers', 'attackers': attackers}
     if k == 'blockers':
         return {'kind': 'blockers', 'blockers': []}
     if k == 'objects':
@@ -49,17 +47,49 @@ def fallback(pa):
         out = []
         for r in ch['requirements']:
             legal = r['legal_targets'] or (r['legal_target_sets'][0] if r['legal_target_sets'] else [])
-            out += [
-                {'kind': 'player', 'seat': t['seat']}
-                if t['kind'] == 'player'
-                else {'kind': 'object', 'object_id': t['object_id']}
-                for t in legal[: r['min_targets']]
-            ]
+            out += [target_wire(t) for t in legal[: r['min_targets']]]
         return {'kind': 'targets', 'targets': out}
     if k == 'number':
         return {'kind': 'number', 'value': ch['min']}
+    if k == 'text':
+        names = ch.get('allowed_names') or []
+        return {'kind': 'text', 'text': names[0] if names else ch.get('initial_value') or ''}
     if k == 'order':
         return {'kind': 'objects', 'object_ids': [i['object_id'] for i in ch['items']]}
+    if k == 'colors':
+        avail = list(dict.fromkeys(ch['available_colors']))
+        count = ch['count']
+        if not avail or not count:
+            colors = []
+        elif ch.get('same_color'):
+            colors = [avail[0]] * count
+        else:
+            colors = [avail[i % len(avail)] for i in range(count)]
+        return {'kind': 'colors', 'colors': colors}
+    if k == 'counters':
+        left = ch['min_total']
+        alloc = []
+        for c in ch['available']:
+            n = min(left, c['available'])
+            if n:
+                alloc.append({'index': c['index'], 'count': n})
+                left -= n
+        return {'kind': 'counters', 'counters': alloc}
+    if k == 'distribution':
+        targets = ch['targets']
+        remaining = ch['total']
+        dist = []
+        for i, target in enumerate(targets):
+            reserved = ch['min_per_target'] * (len(targets) - i - 1)
+            amount = min(max(remaining - reserved, 0), remaining)
+            if amount:
+                dist.append({'target': target_wire(target['target']), 'amount': amount})
+            remaining -= amount
+        return {'kind': 'distribution', 'distribution': dist}
+    if k == 'partition':
+        return {'kind': 'partition', 'object_ids': []}
+    if k == 'proliferate':
+        return {'kind': 'proliferate', 'permanents': [], 'players': []}
     return None
 
 
@@ -68,6 +98,17 @@ def thought(rec):
     what = rec.get('selection') or rec.get('why', '')
     text = f"{rec['kind'][:70]}: {what[:80]} ({rec['route']}).{plan}"
     return ' '.join(text.split()[:40])
+
+
+def all_thoughts(sim, seat_token):
+    thoughts = []
+    after = None
+    while True:
+        page = sim.call('get_thoughts', seat_token=seat_token, after=after, limit=200)
+        thoughts += page.get('thoughts', [])
+        after = page.get('next')
+        if after is None:
+            return thoughts
 
 
 # Seat.priority passes in every window except its own main phase with an empty stack and a response to another
@@ -251,9 +292,7 @@ def play(folder, seed, seating, paths, cfg, servers=None, replace=None, sim=None
         with (folder / 'history.jsonl').open('w', encoding='utf8') as f:
             for e in history:
                 f.write(json.dumps(e, ensure_ascii=False) + '\n')
-        journals = {
-            seating[i]: sim.call('get_thoughts', seat_token=tokens[i], limit=200).get('thoughts', []) for i in range(len(seating))
-        }
+        journals = {seating[i]: all_thoughts(sim, tokens[i]) for i in range(len(seating))}
         (folder / 'thoughts.json').write_text(json.dumps(journals, indent=1, ensure_ascii=False), 'utf8')
     out = meta.get('outcome') or {}
     result.update(

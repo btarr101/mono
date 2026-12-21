@@ -96,7 +96,7 @@ impl CardCatalog {
             .map_err(|error| MtgError::Catalog(format!("parse card catalog {}: {error}", self.cards_json.display())))?;
 
         let mut pending = Vec::with_capacity(records.len());
-        for loaded in compile_records(&records, &missing) {
+        for loaded in compile_records(&records, &missing)? {
             if let Some(loaded) = loaded? {
                 pending.push(loaded);
             }
@@ -168,6 +168,7 @@ fn register_loaded(state: &mut CatalogState, loaded: LoadedCard) {
 /// Stack for compile workers: the card compiler recurses deeply and guards it with `stacker` red zones of
 /// several MiB, which re-map a fresh stack on every guarded call when the thread's own stack is small.
 const COMPILE_STACK_SIZE: usize = 256 * 1024 * 1024;
+const MAX_COMPILE_WORKERS: usize = 16;
 
 /// The cheap checks `load_card_record` makes before compiling, so pass 1 keeps exactly the records it would.
 fn compilable_record(card: &Value, requested: &BTreeSet<String>) -> bool {
@@ -176,30 +177,42 @@ fn compilable_record(card: &Value, requested: &BTreeSet<String>) -> bool {
 
 /// Compile `records` on worker threads; results keep input order, so the first error reported is the
 /// first in catalog order, as with sequential loading.
-fn compile_records(records: &[Value], requested: &BTreeSet<String>) -> Vec<MtgResult<Option<LoadedCard>>> {
-    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(records.len()).max(1);
+fn compile_records(records: &[Value], requested: &BTreeSet<String>) -> MtgResult<Vec<MtgResult<Option<LoadedCard>>>> {
+    if records.is_empty() {
+        return Ok(Vec::new());
+    }
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(records.len())
+        .min(MAX_COMPILE_WORKERS);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut results: Vec<Option<MtgResult<Option<LoadedCard>>>> = (0..records.len()).map(|_| None).collect();
     let slots = std::sync::Mutex::new(&mut results);
-    std::thread::scope(|scope| {
+    std::thread::scope(|scope| -> MtgResult<()> {
         for index in 0..workers {
             let (next, slots) = (&next, &slots);
             std::thread::Builder::new()
                 .name(format!("agent-knights-compile-{index}"))
                 .stack_size(COMPILE_STACK_SIZE)
-                .spawn_scoped(scope, move || loop {
-                    let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(card) = records.get(at) else { return };
-                    let loaded = load_card_record(card, requested);
-                    slots.lock().expect("compile results lock poisoned")[at] = Some(loaded);
+                .spawn_scoped(scope, move || {
+                    loop {
+                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(card) = records.get(at) else { return };
+                        let loaded = catch_unwind(AssertUnwindSafe(|| load_card_record(card, requested)))
+                            .unwrap_or_else(|_| Err(MtgError::Catalog("card compile worker panicked".to_owned())));
+                        let Ok(mut slots) = slots.lock() else { return };
+                        slots[at] = Some(loaded);
+                    }
                 })
-                .expect("spawn card compile worker");
+                .map_err(|error| MtgError::Catalog(format!("spawn card compile worker: {error}")))?;
         }
-    });
-    results
+        Ok(())
+    })?;
+    Ok(results
         .into_iter()
         .map(|result| result.unwrap_or_else(|| Err(MtgError::Catalog("card compile worker exited early".to_owned()))))
-        .collect()
+        .collect())
 }
 
 fn load_card_record(card: &Value, requested: &BTreeSet<String>) -> MtgResult<Option<LoadedCard>> {

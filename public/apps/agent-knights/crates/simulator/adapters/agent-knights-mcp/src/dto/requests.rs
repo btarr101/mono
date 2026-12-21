@@ -31,7 +31,8 @@ pub struct CreateGameRequest {
     /// stack, or when another player controls the top of the stack. In most other windows the
     /// engine passes for these seats without computing their menus. The game is the same as long
     /// as the client really does pass in those windows. Only builds with the `ironsmith-menu-skip`
-    /// feature skip menus; other builds accept this field and ask as usual.
+    /// feature skip menus; other builds accept this field and ask as usual. Requires an auto-pass
+    /// simulator revision (`AutoResolveV1` or newer); out-of-range indices fail creation.
     pub lazy_priority_seats: Option<Vec<usize>>,
 }
 

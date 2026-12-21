@@ -4,7 +4,7 @@
 
 Knights-Pod plays four-seat Commander campaigns on the Agent Knights simulator: a tested deck (Zur the Enchanter by default) against public Moxfield decks from megaz, DevinG and bent. Each seat is a pilot: a local Qwen3.5 9B through llama.cpp votes twice over shuffled named menus, with a strategic plan memory and a knockout projection. The pilots came from Zur Lab, where they ran the same campaigns on Forge.
 
-Python 3.11+, standard library only. It talks to the simulator over MCP stdio, the same way a seat agent does, so it needs no changes to the Rust crates beyond `--result-format json`.
+Python 3.11+, standard library only, managed with [uv](https://docs.astral.sh/uv/) (`pyproject.toml` and `.python-version`). It talks to the simulator over MCP stdio, the same way a seat agent does, so it needs no changes to the Rust crates beyond `--result-format json`.
 
 ## Who decides what
 
@@ -34,6 +34,7 @@ Python 3.11+, standard library only. It talks to the simulator over MCP stdio, t
 | `report.py`   | Summarizes a campaign folder                                                                |
 | `replay.py`   | Replays a finished game on any simulator build, without the model, and times the engine     |
 | `setup.py`    | Downloads pinned llama.cpp and model files into `work/llm`                                  |
+| `test_knights_pod.py` | Unit tests for the pure helpers (`python knights-pod/test_knights_pod.py`)           |
 | `decks/`      | Tested decks (`Zur.dck`, `Zur-Control.dck`)                                                 |
 
 `work/` (model, llama.cpp, the Moxfield pool) and `runs/` are git-ignored.
@@ -42,7 +43,8 @@ Python 3.11+, standard library only. It talks to the simulator over MCP stdio, t
 
 Run everything from `public/apps/agent-knights`.
 
-1. `python knights-pod/setup.py` downloads llama.cpp and the model (Windows; `--backend cuda12 | vulkan | cpu` for other GPUs, `--skip-model` to skip the 5.7 GB model). Elsewhere, put `llama-server` in `knights-pod/work/llm/llama/` and the model in `knights-pod/work/llm/`.
+0. `uv sync --project knights-pod` creates the Python 3.11 virtualenv.
+1. `uv run --project knights-pod python knights-pod/setup.py` downloads llama.cpp and the model (Windows; `--backend cuda12 | vulkan | cpu` for other GPUs, `--skip-model` to skip the 5.7 GB model). Elsewhere, put `llama-server` in `knights-pod/work/llm/llama/` and the model in `knights-pod/work/llm/`.
 2. Build the simulator and fetch the card file:
 
    ```powershell
@@ -59,10 +61,10 @@ The first campaign fetches the opponents' decks from Moxfield's public API into 
 ## Running
 
 ```powershell
-python knights-pod/campaign.py --games 1 --workers 1 --shared-server
-python knights-pod/campaign.py --games 20 --workers 4 --shared-server --deck Zur-Control.dck
-python knights-pod/campaign.py --games 4 --no-llm
-python knights-pod/report.py knights-pod/runs/campaign-<timestamp>
+uv run --project knights-pod python knights-pod/campaign.py --games 1 --workers 1 --shared-server
+uv run --project knights-pod python knights-pod/campaign.py --games 20 --workers 4 --shared-server --deck Zur-Control.dck
+uv run --project knights-pod python knights-pod/campaign.py --games 4 --no-llm
+uv run --project knights-pod python knights-pod/report.py knights-pod/runs/campaign-<timestamp>
 ```
 
 Model choice:
@@ -70,7 +72,7 @@ Model choice:
 - `--model <file>` runs another local GGUF: a file name in `knights-pod/work/llm` or an absolute path (default `Qwen3.5-9B-Q4_K_M.gguf`).
 - `--backend deepseek` sends the votes to DeepSeek's hosted API instead of a local llama-server. Set `DEEPSEEK_API_KEY` first; `KNIGHTS_DEEPSEEK_MODEL` (default `deepseek-chat`) and `KNIGHTS_DEEPSEEK_HOST` override the model and host. The API has no grammar, so the client asks for the bare option name and matches the reply back to the menu (exact, then without quotes or markup, then ignoring case); a reply that names no option is rejected like any other bad vote. Game state goes to DeepSeek with every vote, hosted models change over time, and games are not exactly repeatable.
 
-Other switches: `KNIGHTS_LAZY_PRIORITY=0` turns off `lazy_priority_seats`, and `KNIGHTS_CACHE_PROMPT=0` stops the second vote from reusing the first vote's prompt cache.
+Other switches: `KNIGHTS_LAZY_PRIORITY=0` turns off `lazy_priority_seats`, and `KNIGHTS_CACHE_PROMPT=0` stops the second vote from reusing the first vote's prompt cache. Lazy seats require a simulator revision with auto passes (`AutoResolveV1` or newer); setups and replayed action logs on `LegacyV1`/`SkipPolicyV1` are rejected.
 
 Each game folder holds the following:
 
@@ -86,6 +88,8 @@ Each game folder holds the following:
 Treat the run folder as private: it holds every seat's hidden information.
 
 `replay.py` replays a finished game on any simulator build without the model, reports the slow steps and checks that the replayed history matches the original apart from phase labels.
+
+Run the unit tests from `public/apps/agent-knights` with `uv run --project knights-pod python knights-pod/test_knights_pod.py`.
 
 ## Card coverage
 

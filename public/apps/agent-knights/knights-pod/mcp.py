@@ -32,8 +32,6 @@ class Simulator:
         self.lock = threading.Lock()
         self.log = open(log_path, 'wb')
         env = dict(os.environ, AGENT_KNIGHTS_RESULT_FORMAT='json', AGENT_KNIGHTS_CARDS_PATH=str(cards))
-        # No store path: games live in memory for the lifetime of this process.
-        env.pop('AGENT_KNIGHTS_STORE_PATH', None)
         self.proc = subprocess.Popen(
             [str(exe), 'server', '--result-format', 'json', '--cards-path', str(cards)],
             stdin=subprocess.PIPE,

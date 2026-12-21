@@ -51,7 +51,7 @@ Persistent storage selection is `--database-url` (Postgres) > `--store-path` (SQ
 
 ### Cargo features
 
-- `ironsmith-menu-skip` (forwards to `agent-knights-mtg`): lets `create_game`'s `lazy_priority_seats` skip building priority menus. It needs an Ironsmith build with `patches/ironsmith-payment-speedups.patch` applied; see [`patches/README.md`](../../patches/README.md). Without it the field is accepted and ignored.
+- `ironsmith-menu-skip` (forwards to `agent-knights-mtg`): lets `create_game`'s `lazy_priority_seats` skip building priority menus. It needs an Ironsmith build with `patches/ironsmith-payment-speedups.patch` applied; see [`patches/README.md`](../../patches/README.md). Without it the field is accepted and ignored. Lazy seats are only valid on auto-pass simulator revisions (`AutoResolveV1` or newer).
 
 ## Local Zed multi-agent setup
 

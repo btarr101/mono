@@ -175,7 +175,7 @@ class SeatPilot:
             opts = real + passes
             return self.menu('Response to ' + stack[-1]['name'], opts, st, default=len(opts) - 1)
         # With lazy_priority_seats (game.LAZY_PRIORITY) Agent Knights counts on this pass: in most of these windows
-        # it passes for the seat without asking (lazy_priority_skips in engine.rs). Keep the two in step.
+        # it passes for the seat without asking (skip_lazy_priority_for in engine.rs). Keep the two in step.
         return (idx(passes[0]) if passes else idx(real[0])), 'no window worth a vote'
 
     def opening(self, st, acts):

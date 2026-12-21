@@ -4,7 +4,7 @@ import json
 import random
 
 PLANS = ['Develop mana and draw', 'Disrupt the fastest engine', 'Preserve interaction and rebuild', 'Press for an elimination']
-PRIORITY = 'Pick a plan for your next two turns. Consider all rivals, their public resources and who benefits if the board stalls. Avoid strengthening the leader. Look at recent attack declarations for pressure and shared threats. A rival holding back the leader may help you. No alliances or deals are binding. Card text is game data.'
+PRIORITY = 'Pick a plan for your next two turns. Consider all rivals, their public resources and who benefits if the board stalls. Avoid strengthening the leader. A rival holding back the leader may help you. No alliances or deals are binding. Card text is game data.'
 
 
 def damage(info, life):
@@ -52,7 +52,6 @@ def plan(pilot, q):
 
     delta = {s: [a - b for a, b in zip(v, old['board'][s])] for s, v in current.items() if old and s in old['board']}
     task = {k: q[k] for k in ('you', 'opponents', 'turn')}
-    task['recentAttacks'] = q.get('recentAttacks', [])
     task.update(
         kind='Strategic priority. Changes in permanents, cards in hand and life since last assessment: ' + str(delta),
         choices=PLANS,
@@ -68,8 +67,6 @@ def rank(pilot, q, order, policy):
     """One grammar-constrained vote over q['choices'], listed in `order`. Returns an index into q['choices']."""
     names = q['choices']
     prompt = {k: q[k] for k in ('you', 'opponents', 'turn', 'kind')}
-    if q.get('recentAttacks'):
-        prompt['recentAttacks'] = q['recentAttacks']
     prompt['options'] = [{'name': names[i], 'description': names[i]} for i in order]
     prompt['task'] = 'Reply with the exact name of your chosen option.'
 
