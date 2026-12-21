@@ -1,0 +1,77 @@
+{
+  "schema": "ak.art_bible.v1",
+  "game_id": "6ebc60d2-6922-49a2-98a4-4d9ed283449f",
+  "style": "black-and-white manga screentone, bold ink lines, dynamic shonen staging, high-contrast tones",
+  "palette": [
+    "ink black",
+    "paper white",
+    "screentone grey",
+    "accent crimson"
+  ],
+  "characters": [
+    {
+      "seat": 0,
+      "player_name": "Warlord",
+      "design": "Warlord: pilot of the Kaalia v2 deck; commander Kaalia of the Vast as signature visual anchor; personality: proud, direct, dominance-minded; attacks the strongest board and declares targets openly; bold ink silhouette and expressive face",
+      "palette": [
+        "ink black",
+        "paper white",
+        "screentone grey",
+        "crimson accent"
+      ],
+      "motifs": [
+        "Kaalia of the Vast",
+        "Kaalia v2",
+        "Warlord signature silhouette"
+      ]
+    },
+    {
+      "seat": 1,
+      "player_name": "Broker",
+      "design": "Broker: pilot of the Shilgengar deck; commander Shilgengar, Sire of Famine as signature visual anchor; personality: polite, precise, transactional; treats table talk as contracts and honors the letter of deals; bold ink silhouette and expressive face",
+      "palette": [
+        "ink black",
+        "paper white",
+        "screentone grey",
+        "cobalt accent"
+      ],
+      "motifs": [
+        "Shilgengar, Sire of Famine",
+        "Shilgengar",
+        "Broker signature silhouette"
+      ]
+    },
+    {
+      "seat": 2,
+      "player_name": "Sentinel",
+      "design": "Sentinel: pilot of the Delney deck; commander Delney, Streetwise Lookout as signature visual anchor; personality: patient, defensive, principled; states boundaries and retaliates proportionally; bold ink silhouette and expressive face",
+      "palette": [
+        "ink black",
+        "paper white",
+        "screentone grey",
+        "emerald accent"
+      ],
+      "motifs": [
+        "Delney, Streetwise Lookout",
+        "Delney",
+        "Sentinel signature silhouette"
+      ]
+    },
+    {
+      "seat": 3,
+      "player_name": "Instigator",
+      "design": "Instigator: pilot of the Life is Pain 💀⛓️ deck; commander Mogis, God of Slaughter as signature visual anchor; personality: mischievous, provocative, opportunistic; stirs fights and uses group-slug pressure; bold ink silhouette and expressive face",
+      "palette": [
+        "ink black",
+        "paper white",
+        "screentone grey",
+        "amber accent"
+      ],
+      "motifs": [
+        "Mogis, God of Slaughter",
+        "Life is Pain 💀⛓️",
+        "Instigator signature silhouette"
+      ]
+    }
+  ]
+}

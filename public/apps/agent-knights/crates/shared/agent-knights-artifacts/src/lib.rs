@@ -1,4 +1,447 @@
 //! Versioned artifact schemas shared across simulator, producer, and renderer
-//! (recordings, episode scripts, animation timelines, visibility flags).
+//! (recordings, canon ledgers, episode scripts, stories/panels, render plans).
 //!
 //! This crate must not depend on subsystem crates.
+
+use serde::{Deserialize, Serialize};
+
+pub const SCHEMA_VERSION: &str = "1";
+
+/// How a fact is known. Only `Observed`/`Derived` may be asserted as objective
+/// game truth; `Reported` always carries attribution, `Unknown` is never
+/// invented, and `Editorial` is dramatization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FactClass {
+    Observed,
+    Derived,
+    Reported,
+    Editorial,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibilityChannel {
+    Public,
+    PrivateCommentary,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CutMode {
+    Table,
+    DirectorsCut,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BeatKind {
+    Opening,
+    Spell,
+    Combat,
+    Elimination,
+    Talk,
+    Setup,
+    Background,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fact {
+    pub id: String,
+    pub class: FactClass,
+    pub statement: String,
+    #[serde(default)]
+    pub evidence: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<VisibilityChannel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Beat {
+    pub id: String,
+    pub kind: BeatKind,
+    pub title: String,
+    pub summary: String,
+    pub round: u32,
+    pub turn: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    pub seq_start: u64,
+    pub seq_end: u64,
+    #[serde(default)]
+    pub actors: Vec<usize>,
+    #[serde(default)]
+    pub cards: Vec<String>,
+    #[serde(default)]
+    pub facts: Vec<Fact>,
+    #[serde(default)]
+    pub message_ids: Vec<u64>,
+    pub visibility: VisibilityChannel,
+    pub significance: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LifeTotal {
+    pub seat: usize,
+    pub life: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeatInfo {
+    pub seat: usize,
+    pub player_name: String,
+    pub deck_name: String,
+    pub commander: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personality: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceCapabilities {
+    pub has_committed_actions: bool,
+    pub has_life_amounts: bool,
+    pub has_snapshots: bool,
+    pub has_targets: bool,
+    pub has_full_zone_changes: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuoteMessage {
+    pub message_id: u64,
+    pub seat: usize,
+    pub player_name: String,
+    pub round: u32,
+    pub turn: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<String>,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanonStats {
+    pub public_events: u64,
+    pub seat_events: u64,
+    pub thoughts: u64,
+    pub hidden_draws: u64,
+    pub messages: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanonLedger {
+    pub schema: String,
+    pub game_id: String,
+    pub cut: CutMode,
+    pub source: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub winner: Option<usize>,
+    #[serde(default)]
+    pub final_lives: Vec<LifeTotal>,
+    pub seats: Vec<SeatInfo>,
+    #[serde(default)]
+    pub capabilities: SourceCapabilities,
+    #[serde(default)]
+    pub stats: CanonStats,
+    pub beats: Vec<Beat>,
+    #[serde(default)]
+    pub messages: Vec<QuoteMessage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreatmentChapter {
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+    #[serde(default)]
+    pub beat_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoryTreatment {
+    pub schema: String,
+    pub game_id: String,
+    pub title: String,
+    pub logline: String,
+    pub page_budget: u32,
+    pub chapters: Vec<TreatmentChapter>,
+    #[serde(default)]
+    pub selected_beat_ids: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelWeight {
+    Low,
+    Normal,
+    Climax,
+    Splash,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelCharacter {
+    pub seat: usize,
+    pub expression: String,
+    pub action: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardDepiction {
+    pub card: String,
+    pub role: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DialogueKind {
+    Quote,
+    DramatizedDialogue,
+    Narration,
+    InnerMonologue,
+    Sfx,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialogueLine {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_seat: Option<usize>,
+    pub kind: DialogueKind,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_ref: Option<u64>,
+    #[serde(default)]
+    pub beat_refs: Vec<String>,
+    #[serde(default)]
+    pub evidence_refs: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MangaPanel {
+    pub panel_id: String,
+    pub scene_id: String,
+    #[serde(default)]
+    pub beat_refs: Vec<String>,
+    pub weight: PanelWeight,
+    pub setting: String,
+    #[serde(default)]
+    pub characters: Vec<PanelCharacter>,
+    #[serde(default)]
+    pub cards_depicted: Vec<CardDepiction>,
+    #[serde(default)]
+    pub narration: Vec<DialogueLine>,
+    #[serde(default)]
+    pub dialogue: Vec<DialogueLine>,
+    #[serde(default)]
+    pub sfx: Vec<DialogueLine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visual_notes: Option<String>,
+    #[serde(default)]
+    pub dramatized: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MangaScene {
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+    #[serde(default)]
+    pub beat_ids: Vec<String>,
+    pub panels: Vec<MangaPanel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MangaScript {
+    pub schema: String,
+    pub game_id: String,
+    pub title: String,
+    /// Shared scene/dialogue spine; the manga route adds panels over it.
+    pub scenes: Vec<MangaScene>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StoryboardFrame {
+    pub panel_id: String,
+    pub reading_order: u32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StoryboardPage {
+    pub page_number: u32,
+    pub frames: Vec<StoryboardFrame>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Storyboard {
+    pub schema: String,
+    pub game_id: String,
+    pub title: String,
+    pub pages: Vec<StoryboardPage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CharacterBible {
+    pub seat: usize,
+    pub player_name: String,
+    pub design: String,
+    #[serde(default)]
+    pub palette: Vec<String>,
+    #[serde(default)]
+    pub motifs: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtBible {
+    pub schema: String,
+    pub game_id: String,
+    pub style: String,
+    #[serde(default)]
+    pub palette: Vec<String>,
+    pub characters: Vec<CharacterBible>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelPrompt {
+    pub panel_id: String,
+    pub positive: String,
+    pub negative: String,
+    pub seed: u64,
+    pub aspect_ratio: String,
+    #[serde(default)]
+    pub references: Vec<String>,
+    pub prompt_hash: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelPrompts {
+    pub schema: String,
+    pub game_id: String,
+    pub style: String,
+    pub panels: Vec<PanelPrompt>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenderedPanel {
+    pub panel_id: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenderManifest {
+    pub schema: String,
+    pub game_id: String,
+    pub backend: String,
+    pub panels: Vec<RenderedPanel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QaCheck {
+    pub id: String,
+    pub passed: bool,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QaReport {
+    pub schema: String,
+    pub game_id: String,
+    pub passed: bool,
+    pub checks: Vec<QaCheck>,
+}
+
+impl QaReport {
+    pub fn from_checks(game_id: impl Into<String>, checks: Vec<QaCheck>) -> Self {
+        let passed = checks.iter().all(|check| check.passed);
+        Self {
+            schema: format!("ak.qa.v{SCHEMA_VERSION}"),
+            game_id: game_id.into(),
+            passed,
+            checks,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canon_ledger_round_trips_through_json() {
+        let ledger = CanonLedger {
+            schema: format!("ak.canon.v{SCHEMA_VERSION}"),
+            game_id: "game-1".to_owned(),
+            cut: CutMode::Table,
+            source: "fixture".to_owned(),
+            title: "Test".to_owned(),
+            winner: Some(1),
+            final_lives: vec![LifeTotal { seat: 1, life: 51 }],
+            seats: vec![SeatInfo {
+                seat: 1,
+                player_name: "Broker".to_owned(),
+                deck_name: "Shilgengar".to_owned(),
+                commander: "Shilgengar, Sire of Famine".to_owned(),
+                personality: None,
+            }],
+            capabilities: SourceCapabilities::default(),
+            stats: CanonStats::default(),
+            beats: vec![Beat {
+                id: "b1".to_owned(),
+                kind: BeatKind::Spell,
+                title: "Blasphemous Act".to_owned(),
+                summary: "Board wipe".to_owned(),
+                round: 4,
+                turn: 4,
+                phase: Some("first main phase".to_owned()),
+                seq_start: 649,
+                seq_end: 661,
+                actors: vec![3],
+                cards: vec!["Blasphemous Act".to_owned()],
+                facts: vec![Fact {
+                    id: "f1".to_owned(),
+                    class: FactClass::Observed,
+                    statement: "Instigator casts Blasphemous Act.".to_owned(),
+                    evidence: vec!["event:649".to_owned()],
+                    channel: None,
+                }],
+                message_ids: vec![76],
+                visibility: VisibilityChannel::Public,
+                significance: 90,
+            }],
+            messages: Vec::new(),
+        };
+        let json = serde_json::to_string(&ledger).unwrap();
+        let decoded: CanonLedger = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, ledger);
+    }
+
+    #[test]
+    fn qa_report_fails_when_any_check_fails() {
+        let report = QaReport::from_checks(
+            "game-1",
+            vec![
+                QaCheck {
+                    id: "a".to_owned(),
+                    passed: true,
+                    message: "ok".to_owned(),
+                },
+                QaCheck {
+                    id: "b".to_owned(),
+                    passed: false,
+                    message: "nope".to_owned(),
+                },
+            ],
+        );
+        assert!(!report.passed);
+    }
+}

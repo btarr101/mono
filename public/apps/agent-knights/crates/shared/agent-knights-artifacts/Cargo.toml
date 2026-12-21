@@ -6,3 +6,9 @@ license.workspace = true
 repository.workspace = true
 publish = false
 description = "Versioned artifact schemas shared across simulator, producer, and renderer"
+
+[dependencies]
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

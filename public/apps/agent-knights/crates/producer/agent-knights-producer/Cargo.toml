@@ -13,3 +13,8 @@ agent-knights-narrative = { path = "../stages/agent-knights-narrative" }
 agent-knights-story = { path = "../stages/agent-knights-story" }
 agent-knights-director = { path = "../stages/agent-knights-director" }
 agent-knights-timeline-compiler = { path = "../stages/agent-knights-timeline-compiler" }
+anyhow = { workspace = true }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }

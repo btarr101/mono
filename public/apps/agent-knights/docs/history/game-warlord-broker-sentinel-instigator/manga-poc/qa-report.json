@@ -1,0 +1,217 @@
+{
+  "schema": "ak.qa.v1",
+  "game_id": "6ebc60d2-6922-49a2-98a4-4d9ed283449f",
+  "passed": true,
+  "checks": [
+    {
+      "id": "canon.schema",
+      "passed": true,
+      "message": "schema ak.canon.v1"
+    },
+    {
+      "id": "canon.beat_ids_unique",
+      "passed": true,
+      "message": "beat ids are unique"
+    },
+    {
+      "id": "canon.fact_evidence",
+      "passed": true,
+      "message": "observed and derived facts carry evidence"
+    },
+    {
+      "id": "canon.table_cut_privacy",
+      "passed": true,
+      "message": "table cut excludes private facts and evidence"
+    },
+    {
+      "id": "canon.beats_chronological",
+      "passed": true,
+      "message": "non-opening beats are ordered by seq_start"
+    },
+    {
+      "id": "treatment.schema",
+      "passed": true,
+      "message": "schema ak.treatment.v1"
+    },
+    {
+      "id": "treatment.selected_beat_ids_nonempty",
+      "passed": true,
+      "message": "treatment selects 16 beats"
+    },
+    {
+      "id": "treatment.selected_beat_ids_unique",
+      "passed": true,
+      "message": "selected beat ids are unique"
+    },
+    {
+      "id": "treatment.selected_beat_ids_known",
+      "passed": true,
+      "message": "selected beats exist in canon"
+    },
+    {
+      "id": "treatment.selected_beats_chronological",
+      "passed": true,
+      "message": "selected beats are chronological with opening first"
+    },
+    {
+      "id": "treatment.chapters_nonempty",
+      "passed": true,
+      "message": "treatment has 4 chapters"
+    },
+    {
+      "id": "treatment.chapter_ids_unique",
+      "passed": true,
+      "message": "chapter ids are unique"
+    },
+    {
+      "id": "treatment.chapter_beats_partition_selected",
+      "passed": true,
+      "message": "chapters partition the selected beats"
+    },
+    {
+      "id": "script.schema",
+      "passed": true,
+      "message": "schema ak.script.v1"
+    },
+    {
+      "id": "script.scene_ids_unique",
+      "passed": true,
+      "message": "scene ids are unique"
+    },
+    {
+      "id": "script.panel_ids_unique",
+      "passed": true,
+      "message": "panel ids are unique"
+    },
+    {
+      "id": "script.panel_scene_matches",
+      "passed": true,
+      "message": "panel scene ids match owning scenes"
+    },
+    {
+      "id": "script.scene_beats_exist",
+      "passed": true,
+      "message": "scene beats exist in canon"
+    },
+    {
+      "id": "script.panel_beat_refs",
+      "passed": true,
+      "message": "every panel references selected treatment beats"
+    },
+    {
+      "id": "script.selected_beats_covered",
+      "passed": true,
+      "message": "every selected beat is covered by a panel"
+    },
+    {
+      "id": "script.quotes_match_messages",
+      "passed": true,
+      "message": "quotes match canon messages and speakers"
+    },
+    {
+      "id": "script.non_quote_message_refs",
+      "passed": true,
+      "message": "non-quote lines carry no message_ref"
+    },
+    {
+      "id": "script.quote_evidence_refs",
+      "passed": true,
+      "message": "quotes cite their message evidence"
+    },
+    {
+      "id": "script.table_cut_privacy",
+      "passed": true,
+      "message": "table cut script excludes private lines and evidence"
+    },
+    {
+      "id": "script.card_names_grounded",
+      "passed": true,
+      "message": "mentioned cards are grounded in panel beats or commanders"
+    },
+    {
+      "id": "script.numbers_grounded",
+      "passed": true,
+      "message": "all narration and dialogue numbers are grounded in canon"
+    },
+    {
+      "id": "script.post_elimination_characters",
+      "passed": true,
+      "message": "eliminated seats do not appear in later panels"
+    },
+    {
+      "id": "script.post_elimination_dialogue",
+      "passed": true,
+      "message": "eliminated seats have no post-elimination dramatized dialogue"
+    },
+    {
+      "id": "storyboard.schema",
+      "passed": true,
+      "message": "schema ak.storyboard.v1"
+    },
+    {
+      "id": "storyboard.pages_nonempty",
+      "passed": true,
+      "message": "storyboard has 15 pages"
+    },
+    {
+      "id": "storyboard.page_numbers",
+      "passed": true,
+      "message": "page numbers are sequential from 1"
+    },
+    {
+      "id": "storyboard.panel_coverage",
+      "passed": true,
+      "message": "every script panel is placed exactly once"
+    },
+    {
+      "id": "storyboard.unknown_panels",
+      "passed": true,
+      "message": "storyboard only places script panels"
+    },
+    {
+      "id": "storyboard.frame_bounds",
+      "passed": true,
+      "message": "all frames fit within unit bounds"
+    },
+    {
+      "id": "storyboard.no_overlap",
+      "passed": true,
+      "message": "frames do not overlap within a page"
+    },
+    {
+      "id": "storyboard.reading_order",
+      "passed": true,
+      "message": "reading order is unique and positive per page"
+    },
+    {
+      "id": "prompts.schema",
+      "passed": true,
+      "message": "schema ak.panel_prompts.v1"
+    },
+    {
+      "id": "prompts.panel_coverage",
+      "passed": true,
+      "message": "one prompt per script panel"
+    },
+    {
+      "id": "prompts.prompt_fields",
+      "passed": true,
+      "message": "prompt fields are non-empty"
+    },
+    {
+      "id": "prompts.prompt_hash_format",
+      "passed": true,
+      "message": "prompt hashes are sha256 hex digests"
+    },
+    {
+      "id": "prompts.negative_excludes_text",
+      "passed": true,
+      "message": "negative prompts forbid text and lettering"
+    },
+    {
+      "id": "prompts.no_dialogue_text",
+      "passed": true,
+      "message": "positive prompts contain no dialogue text"
+    }
+  ]
+}

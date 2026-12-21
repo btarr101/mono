@@ -1,0 +1,103 @@
+{
+  "schema": "ak.render_manifest.v1",
+  "game_id": "6ebc60d2-6922-49a2-98a4-4d9ed283449f",
+  "backend": "mock-svg-preview",
+  "panels": [
+    {
+      "panel_id": "p-1-1",
+      "path": "pages/page-01.svg",
+      "prompt_hash": "0576a4eb3a574004b3dbdb26eb3bfc0ea4f5d8160e5ab12d5ea212a1eed74dba",
+      "seed": 14730123913723810159
+    },
+    {
+      "panel_id": "p-1-2",
+      "path": "pages/page-01.svg",
+      "prompt_hash": "187980d00d943e026ccc1577ca1324b857a21a1a1b3879d3ab9b1b83c44751af",
+      "seed": 13653787561730385273
+    },
+    {
+      "panel_id": "p-1-3",
+      "path": "pages/page-02.svg",
+      "prompt_hash": "183361d5070115ad9d4caa26bad172e197e262184a6e1b948cd0a623eba73e4e",
+      "seed": 10662853877546309102
+    },
+    {
+      "panel_id": "p-1-4",
+      "path": "pages/page-03.svg",
+      "prompt_hash": "b24bbd1d2bf28a4470f49e380c769e3693c71872a63a30dcf7c9caf9bc767964",
+      "seed": 12177520255647848273
+    },
+    {
+      "panel_id": "p-2-1",
+      "path": "pages/page-04.svg",
+      "prompt_hash": "5f8596d99e6d2bb394ad77ba6a463667d515230731a95dea65dc3bd752f35712",
+      "seed": 17011477299839060624
+    },
+    {
+      "panel_id": "p-2-2",
+      "path": "pages/page-05.svg",
+      "prompt_hash": "c3e894fe82914c8f4fbe080004ceb4a854f3042ac8ba4ecf0eda4371f5142d93",
+      "seed": 2092963978907307878
+    },
+    {
+      "panel_id": "p-2-3",
+      "path": "pages/page-06.svg",
+      "prompt_hash": "bcb7e1ce43ceae94f833894670a532a807a9b52d55a69b6d0ac4e325b3749391",
+      "seed": 260928275930186723
+    },
+    {
+      "panel_id": "p-2-4",
+      "path": "pages/page-07.svg",
+      "prompt_hash": "d746a04277f4533f1ca1760822b731ac7400d589293ce31c088b60c924148b4f",
+      "seed": 10389722578568703776
+    },
+    {
+      "panel_id": "p-3-1",
+      "path": "pages/page-08.svg",
+      "prompt_hash": "94b19077fa2222d913fe61a1c41d9257714d0092b4edf558b90d5f96cc1eafa0",
+      "seed": 2947447210530049556
+    },
+    {
+      "panel_id": "p-3-2",
+      "path": "pages/page-09.svg",
+      "prompt_hash": "6ebece1aacf5412446f77a8183135b9ee4f7f1320d123ad0f22d7f700676959c",
+      "seed": 3436285236339904992
+    },
+    {
+      "panel_id": "p-3-3",
+      "path": "pages/page-10.svg",
+      "prompt_hash": "d6ae030fcae901ef6172bbc80ba216c09eab8d8c46232cf2be668d765e8c6679",
+      "seed": 2660503999416847924
+    },
+    {
+      "panel_id": "p-3-4",
+      "path": "pages/page-11.svg",
+      "prompt_hash": "4db33e701f676d9c69341682114300179dd14baa4d4e4698d5f7982bbcdaba69",
+      "seed": 16857178692965513975
+    },
+    {
+      "panel_id": "p-4-1",
+      "path": "pages/page-12.svg",
+      "prompt_hash": "8e059338dfff36fd22eddfe1f1a22cceb3ca7fa5e1bcc20ab07c3e51fb056590",
+      "seed": 15475942229539236152
+    },
+    {
+      "panel_id": "p-4-2",
+      "path": "pages/page-13.svg",
+      "prompt_hash": "36926560f6008de835d1a23cddf7c65daeb3518e13ddcccc18503bd02ed78498",
+      "seed": 5599858710724246361
+    },
+    {
+      "panel_id": "p-4-3",
+      "path": "pages/page-14.svg",
+      "prompt_hash": "65ae6374070660056557003996b919771bd3555708aba5300b1fd296c19e6be8",
+      "seed": 16068376807218682424
+    },
+    {
+      "panel_id": "p-4-4",
+      "path": "pages/page-15.svg",
+      "prompt_hash": "5ea0f37af801853ca99660631bcff543bbe8d9fc91f5fa6f3a9657a72f52a368",
+      "seed": 10193956420600030670
+    }
+  ]
+}
