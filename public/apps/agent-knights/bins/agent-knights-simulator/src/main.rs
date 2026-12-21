@@ -46,7 +46,7 @@ struct Args {
     token_ttl_seconds: i64,
     #[arg(long, env = "AGENT_KNIGHTS_STORE_PATH")]
     store_path: Option<PathBuf>,
-    #[arg(long, env = "AGENT_KNIGHTS_DATABASE_URL")]
+    #[arg(long, env = "DATABASE_URL")]
     database_url: Option<String>,
     #[arg(long, env = "AGENT_KNIGHTS_CARDS_PATH", default_value = "data/cards.json")]
     cards_path: PathBuf,
@@ -108,7 +108,7 @@ fn simulator_config(args: &Args) -> Result<SimulatorConfig> {
             if args.database_url.is_some() || args.store_path.is_some() {
                 anyhow::bail!(
                     "AGENT_KNIGHTS_SIGNING_SECRET is required when persistent storage is configured \
-                     (AGENT_KNIGHTS_DATABASE_URL or AGENT_KNIGHTS_STORE_PATH)"
+                     (DATABASE_URL or AGENT_KNIGHTS_STORE_PATH)"
                 );
             }
             eprintln!("warning: AGENT_KNIGHTS_SIGNING_SECRET is unset; using an ephemeral signing secret");
