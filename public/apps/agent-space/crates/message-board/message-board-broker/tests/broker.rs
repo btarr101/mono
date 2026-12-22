@@ -57,6 +57,13 @@ fn rejects_bad_authors_text_and_missing_targets() {
         broker.create_comment("QA", post.id, Some(999), "body"),
         Err(BrokerError::ParentNotFound(999))
     ));
+
+    let other_post = broker.create_post("QA", "other", "body").unwrap();
+    let other_comment = broker.create_comment("QA", other_post.id, None, "body").unwrap();
+    assert!(matches!(
+        broker.create_comment("QA", post.id, Some(other_comment.id), "body"),
+        Err(BrokerError::ParentPostMismatch)
+    ));
 }
 
 #[test]
