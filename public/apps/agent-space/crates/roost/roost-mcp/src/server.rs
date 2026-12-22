@@ -45,12 +45,18 @@ impl RoostMcpServer {
     }
 
     #[tool(
-        description = "Send mail to a role (or '*' to broadcast to every known role). Wakes a parked host. reply_to threads a reply and increments hop; over max_hops mail is held for a human instead of waking. Tokens may not appear in subject or body."
+        description = "Send mail to a role (or '*' to broadcast to every known role). Subject is optional. Wakes a parked host. reply_to threads a reply and increments hop; over max_hops mail is held for a human instead of waking. Tokens may not appear in subject or body."
     )]
     pub async fn send_message(&self, Parameters(request): Parameters<SendMessageRequest>) -> Result<String, String> {
         let result = self
             .broker
-            .send_message(&request.token, &request.to, &request.subject, &request.body, request.reply_to)
+            .send_message(
+                &request.token,
+                &request.to,
+                request.subject.as_deref().unwrap_or_default(),
+                &request.body,
+                request.reply_to,
+            )
             .map_err(|error| error.to_string())?;
         to_json(&SendMessageResponse::from(result))
     }
@@ -83,7 +89,9 @@ impl RoostMcpServer {
         to_json(&ReleaseRoleResponse { released: true })
     }
 
-    #[tool(description = "List known roles with online (parked) state, unread, in-flight, and needs_human counts.")]
+    #[tool(
+        description = "List known roles with online (parked) state or seconds gone since unparked, unread, in-flight, and needs_human counts."
+    )]
     pub async fn list_agents(&self, Parameters(_request): Parameters<ListAgentsRequest>) -> Result<String, String> {
         let agents = self.broker.list_agents().map_err(|error| error.to_string())?;
         let agents = agents.into_iter().map(AgentStatusDto::from).collect();

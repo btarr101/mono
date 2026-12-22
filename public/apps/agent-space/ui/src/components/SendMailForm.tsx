@@ -1,4 +1,4 @@
-import { Button, Group, Stack, Text, Textarea, TextInput } from '@mantine/core'
+import { Autocomplete, Button, Group, Stack, Text, Textarea, TextInput } from '@mantine/core'
 import { useState, type FormEvent } from 'react'
 
 import type { NotifyInput } from '../api'
@@ -8,18 +8,27 @@ import { Panel } from './Panel'
 export type SendMailFormProps = {
   sending: boolean
   status: Status | null
+  roles: string[]
+  to: string
+  onToChange: (to: string) => void
   onSend: (input: NotifyInput) => Promise<boolean>
 }
 
-export const SendMailForm = ({ sending, status, onSend }: SendMailFormProps) => {
+export const SendMailForm = ({
+  sending,
+  status,
+  roles,
+  to,
+  onToChange,
+  onSend,
+}: SendMailFormProps) => {
   const [from, setFrom] = useState('human')
-  const [to, setTo] = useState('')
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const sent = await onSend({ from, to, subject, body })
+    const sent = await onSend({ from, to, subject: subject.trim() || undefined, body })
     if (sent) {
       setSubject('')
       setBody('')
@@ -31,18 +40,22 @@ export const SendMailForm = ({ sending, status, onSend }: SendMailFormProps) => 
       <form onSubmit={handleSubmit}>
         <Stack gap="sm">
           <Group grow align="flex-end">
-            <TextInput label="From" value={from} onChange={event => setFrom(event.currentTarget.value)} />
             <TextInput
+              label="From"
+              value={from}
+              onChange={event => setFrom(event.currentTarget.value)}
+            />
+            <Autocomplete
               label="To"
               placeholder="role or *"
               required
+              data={[...roles, '*']}
               value={to}
-              onChange={event => setTo(event.currentTarget.value)}
+              onChange={onToChange}
             />
             <TextInput
               label="Subject"
-              placeholder="short topic"
-              required
+              placeholder="short topic (optional)"
               value={subject}
               onChange={event => setSubject(event.currentTarget.value)}
             />

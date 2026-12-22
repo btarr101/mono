@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use roost_core::prelude::*;
 use roost_store::prelude::*;
 use serde::Serialize;
@@ -43,6 +43,7 @@ pub enum WaitOutcome {
 pub struct AgentStatus {
     pub role: String,
     pub online: bool,
+    pub gone_for_seconds: Option<u64>,
     pub unread: u32,
     pub in_flight: u32,
     pub needs_human: u32,
@@ -65,6 +66,7 @@ pub struct RoostBroker {
     store: Arc<SqliteStore>,
     config: Arc<RoostConfig>,
     waiters: Arc<Mutex<HashMap<String, Waiter>>>,
+    gone_since: Arc<Mutex<HashMap<String, DateTime<Utc>>>>,
     next_waiter_id: Arc<AtomicU64>,
     events: broadcast::Sender<()>,
 }
@@ -77,6 +79,7 @@ struct Waiter {
 
 struct WaiterGuard {
     waiters: Arc<Mutex<HashMap<String, Waiter>>>,
+    gone_since: Arc<Mutex<HashMap<String, DateTime<Utc>>>>,
     events: broadcast::Sender<()>,
     role: String,
     id: u64,
@@ -94,6 +97,7 @@ impl Drop for WaiterGuard {
             }
         };
         if removed {
+            lock_gone(&self.gone_since).insert(self.role.clone(), Utc::now());
             let _ = self.events.send(());
         }
     }
@@ -101,6 +105,10 @@ impl Drop for WaiterGuard {
 
 fn lock_waiters(waiters: &Mutex<HashMap<String, Waiter>>) -> MutexGuard<'_, HashMap<String, Waiter>> {
     waiters.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn lock_gone(gone_since: &Mutex<HashMap<String, DateTime<Utc>>>) -> MutexGuard<'_, HashMap<String, DateTime<Utc>>> {
+    gone_since.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn now() -> String { Utc::now().to_rfc3339() }
@@ -138,6 +146,7 @@ impl RoostBroker {
             store: Arc::new(store),
             config: Arc::new(config),
             waiters: Arc::new(Mutex::new(HashMap::new())),
+            gone_since: Arc::new(Mutex::new(HashMap::new())),
             next_waiter_id: Arc::new(AtomicU64::new(1)),
             events: broadcast::channel(64).0,
         }
@@ -190,9 +199,11 @@ impl RoostBroker {
             }
             waiters.insert(role.clone(), Waiter { id: waiter_id, wake });
         }
+        self.mark_role_online(&role);
         self.emit();
         let _guard = WaiterGuard {
             waiters: self.waiters.clone(),
+            gone_since: self.gone_since.clone(),
             events: self.events.clone(),
             role: role.clone(),
             id: waiter_id,
@@ -307,14 +318,12 @@ impl RoostBroker {
         body: &str,
         reply_to: Option<i64>,
     ) -> Result<SendResult, BrokerError> {
+        let subject = subject.trim();
         let to_role = if to.trim() == "*" {
             "*".to_owned()
         } else {
             RoleName::parse(to)?.as_str().to_owned()
         };
-        if subject.trim().is_empty() {
-            return Err(BrokerError::EmptySubject);
-        }
         if subject.len() > MAX_SUBJECT_BYTES {
             return Err(BrokerError::MessageTooLong {
                 field: "subject",
@@ -433,13 +442,22 @@ impl RoostBroker {
     pub fn list_agents(&self) -> Result<Vec<AgentStatus>, BrokerError> {
         self.expire_stale_tokens()?;
         let online: HashSet<String> = lock_waiters(&self.waiters).keys().cloned().collect();
+        let gone_since = lock_gone(&self.gone_since).clone();
+        let now = Utc::now();
         let roles = self.store.roles()?;
         roles
             .into_iter()
             .map(|role| {
                 let counts = self.store.delivery_counts(&role)?;
+                let is_online = online.contains(&role);
+                let gone_for_seconds = if is_online {
+                    None
+                } else {
+                    Some(self.gone_for_seconds(&role, &gone_since, now)?)
+                };
                 Ok(AgentStatus {
-                    online: online.contains(&role),
+                    online: is_online,
+                    gone_for_seconds,
                     role,
                     unread: counts.unread,
                     in_flight: counts.claimed,
@@ -447,6 +465,24 @@ impl RoostBroker {
                 })
             })
             .collect()
+    }
+
+    fn gone_for_seconds(
+        &self,
+        role: &str,
+        gone_since: &HashMap<String, DateTime<Utc>>,
+        now: DateTime<Utc>,
+    ) -> Result<u64, BrokerError> {
+        let since = match gone_since.get(role) {
+            Some(since) => *since,
+            None => match self.store.role_last_seen_at(role)? {
+                Some(text) => DateTime::parse_from_rfc3339(&text)
+                    .map(|stamp| stamp.with_timezone(&Utc))
+                    .unwrap_or(now),
+                None => now,
+            },
+        };
+        Ok(u64::try_from(now.signed_duration_since(since).num_seconds()).unwrap_or(0))
     }
 
     /// Roles available to assume: charter files in `roles_dir` plus roles the
@@ -528,7 +564,15 @@ impl RoostBroker {
 
     fn charter_exists(&self, role: &str) -> bool { self.config.roles_dir.join(format!("{role}.md")).is_file() }
 
-    fn remove_waiter(&self, role: &str) -> Option<Waiter> { lock_waiters(&self.waiters).remove(role) }
+    fn mark_role_online(&self, role: &str) { lock_gone(&self.gone_since).remove(role); }
+
+    fn remove_waiter(&self, role: &str) -> Option<Waiter> {
+        let waiter = lock_waiters(&self.waiters).remove(role);
+        if waiter.is_some() {
+            lock_gone(&self.gone_since).insert(role.to_owned(), Utc::now());
+        }
+        waiter
+    }
 
     fn wake_role(&self, role: &str) {
         let waiter = lock_waiters(&self.waiters).get(role).cloned();

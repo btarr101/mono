@@ -21,7 +21,7 @@ impl Default for ControlTowerConfig {
             roost_roles_dir: PathBuf::from(".roost/roles"),
             max_hops: DEFAULT_ROOST_MAX_HOPS,
             token_idle_timeout_secs: DEFAULT_ROOST_TOKEN_IDLE_TIMEOUT_SECS,
-            web_addr: "127.0.0.1:0".to_owned(),
+            web_addr: "127.0.0.1:8787".to_owned(),
             server_info_path: PathBuf::from(".control-tower/server.json"),
         }
     }

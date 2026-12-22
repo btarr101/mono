@@ -3,6 +3,7 @@ export type DeliveryState = 'unread' | 'claimed' | 'acked' | 'needs_human'
 export type AgentStatus = {
   role: string
   online: boolean
+  gone_for_seconds: number | null
   unread: number
   in_flight: number
   needs_human: number
@@ -29,7 +30,7 @@ export type TowerState = {
 export type NotifyInput = {
   from?: string
   to: string
-  subject: string
+  subject?: string
   body: string
 }
 

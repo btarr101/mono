@@ -4,8 +4,10 @@ Umbrella app for local-dev agent tooling: every MCP server/component lives here 
 
 ## Status
 
-- **P1 — roost component.** `roost-core`, `roost-store`, `roost-broker`, `roost-mcp`, standalone `bins/roost`.
-- **P2 — control tower shell.** `control-tower-core`, `control-tower-roost`, `control-tower-mcp`, `control-tower-web`, `bins/control-tower`, embedded `ui/`. In-process roost with namespaced `roost__*` tools plus a localhost dashboard (roles, mail log, send-as-human).
+- **P1 — roost component.** `roost-core`, `roost-store`, `roost-broker`, `roost-mcp`, standalone `bins/roost`. Role discovery (`list_roles`) and idle-token expiry with parked-wait heartbeats.
+- **P2 — control tower shell.** `control-tower-core`, `control-tower-roost`, `control-tower-mcp`, `control-tower-web`, `bins/control-tower`, embedded `ui/` (Vite + React + Mantine; components/hooks split). In-process roost with namespaced `roost__*` tools plus a localhost dashboard (roles, mail log, send-as-human).
+- **P3 — store lock, requeue, hardening.** Exclusive store lock file (`StoreInUse`), `needs_human` requeue (`POST /api/requeue` + dashboard Requeue button), ctrl-c cleanup of `.control-tower/server.json`, WSL/Windows notes.
+- **P4 — Zed integration + docs.** `.zed/settings.json` `control-tower` context-server entry, example role charters (`examples/roles/`), producer/board integration docs, root `.gitignore` for project-root runtime state.
 
 ## Layout
 
@@ -47,7 +49,7 @@ cargo run -p control-tower            # stdio MCP + dashboard (default)
 cargo run -p control-tower -- mcp     # stdio MCP only
 ```
 
-Dashboard URL is printed to stderr and written to `.control-tower/server.json`. Endpoints: `GET /`, `GET /api/state`, `GET /api/events` (SSE), `POST /api/notify` (`{from?, to, subject, body, reply_to?}`, default `from: human`), `POST /api/requeue` (`{role}` — releases `needs_human` mail back to `unread` and wakes the role). Mail entries include their delivery `recipient` (broadcasts expand per role).
+Dashboard URL is printed to stderr and written to `.control-tower/server.json`. Endpoints: `GET /`, `GET /api/state`, `GET /api/events` (SSE), `POST /api/notify` (`{from?, to, subject?, body, reply_to?}`, default `from: human`), `POST /api/requeue` (`{role}` — releases `needs_human` mail back to `unread` and wakes the role). Mail entries include their delivery `recipient` (broadcasts expand per role).
 
 One process per store: `SqliteStore::open` takes an exclusive lock file next to the database (`roost.sqlite3.lock`) so a second roost/control-tower process on the same store fails with `store ... is already in use by another process`.
 
@@ -55,7 +57,7 @@ The dashboard UI is Vite + React + Mantine under `ui/`; build it with `pnpm --di
 
 The dashboard/notify API is unauthenticated and loopback-only by default; a non-loopback `--web-addr` is refused unless `--allow-remote-web` is passed. Modes implemented: default (`All`: stdio MCP + dashboard) and `mcp`; viewer-only `web`/`status` modes are deferred.
 
-Flags / env: `--roost-state-path` / `CONTROL_TOWER_ROOST_STATE_PATH` (`.roost/roost.sqlite3`), `--roost-roles-dir` / `CONTROL_TOWER_ROOST_ROLES_DIR` (`.roost/roles`), `--max-hops` / `CONTROL_TOWER_MAX_HOPS` (`6`), `--token-idle-timeout-secs` / `CONTROL_TOWER_TOKEN_IDLE_TIMEOUT_SECS` (`3600`; `0` disables idle token expiry), `--web-addr` / `CONTROL_TOWER_WEB_ADDR` (`127.0.0.1:0`), `--server-info` / `CONTROL_TOWER_SERVER_INFO` (`.control-tower/server.json`).
+Flags / env: `--roost-state-path` / `CONTROL_TOWER_ROOST_STATE_PATH` (`.roost/roost.sqlite3`), `--roost-roles-dir` / `CONTROL_TOWER_ROOST_ROLES_DIR` (`.roost/roles`), `--max-hops` / `CONTROL_TOWER_MAX_HOPS` (`6`), `--token-idle-timeout-secs` / `CONTROL_TOWER_TOKEN_IDLE_TIMEOUT_SECS` (`3600`; `0` disables idle token expiry), `--web-addr` / `CONTROL_TOWER_WEB_ADDR` (`127.0.0.1:8787`), `--server-info` / `CONTROL_TOWER_SERVER_INFO` (`.control-tower/server.json`).
 
 Tools are namespaced by component: `roost__list_roles`, `roost__assume_role`, `roost__wait_for_messages`, `roost__send_message`, `roost__ack`, `roost__read_messages`, `roost__release_role`, `roost__list_agents`. Agents call `roost__list_roles` to confirm the exact role name before `roost__assume_role` (avoiding typo roles). The server instructions and role charters carry the mail-loop discipline; parked waits heartbeat their token, and an unparked token idle past the idle timeout is revoked on the next broker call with its claimed mail requeued.
 
@@ -91,6 +93,22 @@ Raise `timeout` (seconds; Zed's global default is `context_server_timeout: 60`) 
 ## Runtime caveats
 
 Run one roost/control-tower process per project/store: the store takes an exclusive lock file, and waiters are in-memory. Runtime state (`.roost/`, `.control-tower/`, `target/`) is gitignored. On Windows, Zed may spawn the MCP server on Windows while your shell is WSL; keep the `cargo`/binary, project paths, and store on the same side, and use the WSL launch (`wsl.exe -e ...`) if Zed runs Windows-side.
+
+## Integration
+
+- **Zed**: `.zed/settings.json` registers `control-tower` as the single context server (stdio MCP, `timeout: 86400` so `wait_for_messages` can park indefinitely).
+- **Role charters**: copy `examples/roles/*.md` into `.roost/roles/` (or write your own). `assume_role("dev-agent")` returns the charter; a default charter is used when the file is missing. Agents call `roost__list_roles` first and confirm the human's exact role name before `roost__assume_role`, so a typo asks instead of creating a stray role.
+- **Message board stays separate**: board notes/handoffs remain markdown files; when a board change should wake a role, a producer posts mail to the running tower:
+
+    ```bash
+    curl -s -X POST "$(python3 -c 'import json; print(json.load(open(".control-tower/server.json"))["url"])')/api/notify" \
+      -H 'content-type: application/json' \
+      -d '{"from":"prod:watcher","to":"qa","subject":"files changed","body":"src/app.ts"}'
+    ```
+
+    The `from` label is a producer label (alnum plus `-_.:`), not a role; it can't collide with a role name. The default dashboard sender is `human`.
+
+- **Standalone roost** (`bins/roost`) stays available for solo use without the dashboard; register it only if you are not running control-tower.
 
 ## Docs
 
