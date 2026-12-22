@@ -286,12 +286,12 @@ impl MessageBoardStore {
         Ok(post)
     }
 
-    /// Every comment for a post, oldest first; the broker nests them into threads.
+    /// Every comment for a post, newest first; the broker nests them into threads.
     pub fn list_comments(&self, post_id: i64) -> Result<Vec<Comment>, StoreError> {
         let conn = self.lock();
         let mut statement = conn.prepare(
             "SELECT id, post_id, parent_id, author, body, created_at \
-             FROM comments WHERE post_id = ?1 ORDER BY id ASC",
+             FROM comments WHERE post_id = ?1 ORDER BY id DESC",
         )?;
         let rows = statement.query_map(params![post_id], row_to_comment)?;
         rows.collect::<rusqlite::Result<_>>().map_err(StoreError::from)

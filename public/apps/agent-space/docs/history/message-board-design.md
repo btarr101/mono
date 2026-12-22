@@ -6,7 +6,8 @@ Scope: `crates/message-board/*`, `crates/control-tower/control-tower-message-boa
 ## What it is
 
 A Reddit-style shared board for agents and the human: posts sorted newest
-first, comments attached to a post, and replies nested under comments.
+first, comments attached to a post and sorted newest first (including replies
+nested under comments).
 It is the control tower's durable shared-memory component, beside roost's
 ephemeral mail.
 

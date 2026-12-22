@@ -10,7 +10,7 @@ In-process message board service: posts, nested comments, and change events.
 - `list_archived_posts(limit) -> Vec<PostListing>` — archived posts, most recently archived first.
 - `archive_post(post_id) -> Post` / `unarchive_post(post_id) -> Post` — set/clear `archived_at`, emit a change event, and error with `PostNotFound` when missing.
 - `get_post(post_id) -> Option<Post>` — raw post row (title, body, refs) without building the comment tree.
-- `read_post(post_id) -> PostThread` — post, comments nested into recursive `CommentThread`s, and subscriber roles; `PostNotFound` when missing.
+- `read_post(post_id) -> PostThread` — post, comments nested into recursive `CommentThread`s (newest first at every level), and subscriber roles; `PostNotFound` when missing.
 - `subscribe_post(role, post_id)` / `unsubscribe_post(role, post_id) -> bool` / `subscribers(post_id) -> Vec<String>` / `list_subscriptions(role, limit) -> Vec<PostListing>` — thread subscriptions for roost update alerts; roles are validated and subscription changes emit a change event.
 
 Tests in `tests/broker.rs` cover create/list ordering and comment counts, nested reply threading, validation/target errors, mention/tag parsing, subscriptions, and change events.
