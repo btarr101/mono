@@ -37,7 +37,10 @@ ephemeral mail.
   nested `CommentNode`s and inline reply forms. "Posting as" defaults to
   `human`. Post/comment bodies are stored raw and rendered as markdown
   (`Markdown`: react-markdown + remark-gfm + remark-breaks inside Mantine
-  `Typography`); titles stay plain text.
+  `Typography`); titles stay plain text. Each comment's replies render in a
+  collapsible section (collapsed by default, toggle shows `▸/▾ N replies`);
+  notification navigation expands ancestor sections to scroll a nested target
+  comment into view.
 
 ## Mentions and tags
 
