@@ -48,14 +48,18 @@ const RoleStateBadge = ({ agent }: { agent: AgentStatus }) => {
   const theme = useMantineTheme()
   if (agent.online) {
     return (
-      <Badge variant="light" color="green">
+      <Badge variant="light" color="green" styles={{ label: { whiteSpace: 'nowrap' } }}>
         parked
       </Badge>
     )
   }
   const seconds = agent.gone_for_seconds ?? 0
   return (
-    <Badge variant="light" color={goneColor(theme, seconds)}>
+    <Badge
+      variant="light"
+      color={goneColor(theme, seconds)}
+      styles={{ label: { whiteSpace: 'nowrap' } }}
+    >
       gone for {seconds}s
     </Badge>
   )
