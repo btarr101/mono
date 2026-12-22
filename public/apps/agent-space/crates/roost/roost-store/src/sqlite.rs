@@ -1,6 +1,7 @@
 use std::{
     path::Path,
     sync::{Mutex, MutexGuard},
+    time::Duration,
 };
 
 use roost_core::prelude::*;
@@ -66,6 +67,32 @@ pub struct DeliveryCounts {
     pub needs_human: u32,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeliveryMode {
+    Waking,
+    NeedsHuman,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct NewMessage<'a> {
+    pub token_hash: Option<&'a [u8; 32]>,
+    pub from_role: &'a str,
+    pub to_role: &'a str,
+    pub subject: &'a str,
+    pub body: &'a str,
+    pub reply_to: Option<i64>,
+    pub hop: u32,
+    pub mode: DeliveryMode,
+}
+
+#[derive(Clone, Debug)]
+pub enum ClaimOutcome {
+    Messages(Vec<Message>),
+    Empty,
+    Revoked,
+    InvalidToken,
+}
+
 fn row_to_message(row: &Row<'_>) -> rusqlite::Result<Message> {
     Ok(Message {
         id: row.get(0)?,
@@ -85,6 +112,9 @@ impl SqliteStore {
     pub fn open_in_memory() -> Result<Self, StoreError> { Self::init(Connection::open_in_memory()?) }
 
     fn init(conn: Connection) -> Result<Self, StoreError> {
+        conn.busy_timeout(Duration::from_millis(5000))?;
+        // journal_mode returns a row ("wal" or "memory"), so query_row rather than execute_batch.
+        let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         conn.execute_batch(SCHEMA)?;
         Ok(Self { conn: Mutex::new(conn) })
@@ -174,34 +204,52 @@ impl SqliteStore {
         Ok(Some(role))
     }
 
-    pub fn insert_message(
-        &self,
-        from_role: &str,
-        to_role: &str,
-        subject: &str,
-        body: &str,
-        reply_to: Option<i64>,
-        hop: u32,
-        needs_human: bool,
-        now: &str,
-    ) -> Result<SentMessage, StoreError> {
+    /// Inserts one message plus its deliveries in a single transaction. When
+    /// `message.token_hash` is present the token must still be active in the same
+    /// transaction, so a revocation/takeover can't race a send; returns `None`
+    /// when the token was revoked first.
+    pub fn insert_message(&self, message: NewMessage<'_>, now: &str) -> Result<Option<SentMessage>, StoreError> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
 
-        let recipients: Vec<String> = if to_role == "*" {
+        if let Some(token_hash) = message.token_hash {
+            let active: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM tokens WHERE token_hash = ?1 AND revoked_at IS NULL",
+                    params![&token_hash[..]],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if active.is_none() {
+                return Ok(None);
+            }
+        }
+
+        let recipients: Vec<String> = if message.to_role == "*" {
             let mut statement = tx.prepare("SELECT name FROM roles WHERE name <> ?1 ORDER BY name")?;
-            let rows = statement.query_map(params![from_role], |row| row.get(0))?;
+            let rows = statement.query_map(params![message.from_role], |row| row.get(0))?;
             rows.collect::<rusqlite::Result<_>>()?
         } else {
-            vec![to_role.to_owned()]
+            vec![message.to_role.to_owned()]
         };
 
         tx.execute(
             "INSERT INTO messages (from_role, to_role, subject, body, reply_to, hop, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![from_role, to_role, subject, body, reply_to, i64::from(hop), now],
+            params![
+                message.from_role,
+                message.to_role,
+                message.subject,
+                message.body,
+                message.reply_to,
+                i64::from(message.hop),
+                now
+            ],
         )?;
         let id = tx.last_insert_rowid();
-        let state = if needs_human { "needs_human" } else { "unread" };
+        let state = match message.mode {
+            DeliveryMode::Waking => "unread",
+            DeliveryMode::NeedsHuman => "needs_human",
+        };
         for recipient in &recipients {
             tx.execute(
                 "INSERT INTO deliveries (message_id, recipient_role, state) VALUES (?1, ?2, ?3)",
@@ -210,7 +258,7 @@ impl SqliteStore {
         }
 
         tx.commit()?;
-        Ok(SentMessage { id, recipients })
+        Ok(Some(SentMessage { id, recipients }))
     }
 
     /// Only the sender or a recipient of a message may reply to it; otherwise a
@@ -230,9 +278,24 @@ impl SqliteStore {
         Ok(hop.map(|value| u32::try_from(value).unwrap_or(0)))
     }
 
-    pub fn claim_unread(&self, role: &str, token_hash: &[u8; 32], now: &str) -> Result<Vec<Message>, StoreError> {
+    /// Token validation and claiming happen in one transaction: a waiter whose
+    /// token was revoked/taken over can never claim the requeued mail.
+    pub fn claim_unread(&self, role: &str, token_hash: &[u8; 32], now: &str) -> Result<ClaimOutcome, StoreError> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
+
+        let revoked_at: Option<Option<String>> = tx
+            .query_row(
+                "SELECT revoked_at FROM tokens WHERE token_hash = ?1",
+                params![&token_hash[..]],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match revoked_at {
+            None => return Ok(ClaimOutcome::InvalidToken),
+            Some(Some(_)) => return Ok(ClaimOutcome::Revoked),
+            Some(None) => {}
+        }
 
         let messages: Vec<Message> = {
             let mut statement = tx.prepare(
@@ -243,6 +306,10 @@ impl SqliteStore {
             let rows = statement.query_map(params![role], row_to_message)?;
             rows.collect::<rusqlite::Result<_>>()?
         };
+        if messages.is_empty() {
+            return Ok(ClaimOutcome::Empty);
+        }
+
         for message in &messages {
             tx.execute(
                 "UPDATE deliveries SET state = 'claimed', claimed_by = ?1, claimed_at = ?2 \
@@ -252,7 +319,7 @@ impl SqliteStore {
         }
 
         tx.commit()?;
-        Ok(messages)
+        Ok(ClaimOutcome::Messages(messages))
     }
 
     pub fn ack(&self, role: &str, token_hash: &[u8; 32], ids: &[i64], now: &str) -> Result<u32, StoreError> {
@@ -284,13 +351,16 @@ impl SqliteStore {
         query: Option<&str>,
     ) -> Result<Vec<MailboxEntry>, StoreError> {
         let conn = self.lock();
-        let pattern = query.map(|value| format!("%{value}%"));
+        let pattern = query.map(|value| {
+            let escaped = value.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+            format!("%{escaped}%")
+        });
         let mut statement = conn.prepare(
             "SELECT m.id, m.from_role, m.to_role, m.subject, m.body, m.reply_to, m.hop, m.created_at, d.state \
              FROM messages m JOIN deliveries d ON d.message_id = m.id \
              WHERE d.recipient_role = ?1 \
                AND (?2 IS NULL OR m.id > ?2) \
-               AND (?3 IS NULL OR m.subject LIKE ?3 OR m.body LIKE ?3) \
+               AND (?3 IS NULL OR m.subject LIKE ?3 ESCAPE '\\' OR m.body LIKE ?3 ESCAPE '\\') \
              ORDER BY m.id ASC LIMIT ?4",
         )?;
         let raw_rows: Vec<(Message, String)> = statement

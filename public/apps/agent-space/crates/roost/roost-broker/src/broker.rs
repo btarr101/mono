@@ -80,6 +80,16 @@ fn lock_waiters(waiters: &Mutex<HashMap<String, Waiter>>) -> MutexGuard<'_, Hash
 
 fn now() -> String { Utc::now().to_rfc3339() }
 
+fn wait_deadline(timeout_ms: Option<u64>) -> Option<tokio::time::Instant> {
+    match timeout_ms {
+        Some(milliseconds) if milliseconds > 0 => {
+            let clamped = milliseconds.min(MAX_WAIT_TIMEOUT_MS);
+            tokio::time::Instant::now().checked_add(Duration::from_millis(clamped))
+        }
+        Some(_) | None => None,
+    }
+}
+
 fn default_charter(role: &str) -> String {
     format!(
         "You are acting as the `{role}` role in a multi-agent workspace.\n\n\
@@ -147,20 +157,14 @@ impl RoostBroker {
             id: waiter_id,
         };
 
-        let deadline = match timeout_ms {
-            Some(milliseconds) if milliseconds > 0 => Some(tokio::time::Instant::now() + Duration::from_millis(milliseconds)),
-            Some(_) | None => None,
-        };
+        let deadline = wait_deadline(timeout_ms);
 
         loop {
-            let status = self.store.token_status(&hash)?.ok_or(BrokerError::InvalidToken)?;
-            if status.revoked {
-                return Ok(WaitOutcome::Revoked);
-            }
-
-            let messages = self.store.claim_unread(&role, &hash, &now())?;
-            if !messages.is_empty() {
-                return Ok(WaitOutcome::Messages(messages));
+            match self.store.claim_unread(&role, &hash, &now())? {
+                ClaimOutcome::Messages(messages) => return Ok(WaitOutcome::Messages(messages)),
+                ClaimOutcome::Revoked => return Ok(WaitOutcome::Revoked),
+                ClaimOutcome::InvalidToken => return Err(BrokerError::InvalidToken),
+                ClaimOutcome::Empty => {}
             }
 
             let woken = match deadline {
@@ -184,7 +188,7 @@ impl RoostBroker {
         body: &str,
         reply_to: Option<i64>,
     ) -> Result<SendResult, BrokerError> {
-        let (from, _) = self.authenticate(token)?;
+        let (from, hash) = self.authenticate(token)?;
         let to_role = if to.trim() == "*" {
             "*".to_owned()
         } else {
@@ -213,15 +217,33 @@ impl RoostBroker {
 
         let hop = match reply_to {
             Some(parent_id) => match self.store.message_hop_for_role(parent_id, from.as_str())? {
-                Some(parent_hop) => parent_hop.checked_add(1).unwrap_or(u32::MAX),
+                Some(parent_hop) => parent_hop.saturating_add(1),
                 None => return Err(BrokerError::ReplyTargetNotFound(parent_id)),
             },
             None => 0,
         };
         let needs_human = hop > self.config.max_hops;
+        let mode = if needs_human {
+            DeliveryMode::NeedsHuman
+        } else {
+            DeliveryMode::Waking
+        };
         let sent = self
             .store
-            .insert_message(from.as_str(), &to_role, subject, body, reply_to, hop, needs_human, &now())?;
+            .insert_message(
+                NewMessage {
+                    token_hash: Some(&hash),
+                    from_role: from.as_str(),
+                    to_role: &to_role,
+                    subject,
+                    body,
+                    reply_to,
+                    hop,
+                    mode,
+                },
+                &now(),
+            )?
+            .ok_or_else(|| BrokerError::TokenRevoked(from.as_str().to_owned()))?;
 
         if !needs_human {
             for recipient in &sent.recipients {
@@ -258,10 +280,11 @@ impl RoostBroker {
         let hash = token_hash(normalize_token(token));
         match self.store.token_status(&hash)? {
             None => return Err(BrokerError::InvalidToken),
-            Some(status) => match status.revoked {
-                true => return Err(BrokerError::TokenRevoked(status.role)),
-                false => {}
-            },
+            Some(status) => {
+                if status.revoked {
+                    return Err(BrokerError::TokenRevoked(status.role));
+                }
+            }
         }
 
         let role = self.store.revoke_token(&hash, &now())?.ok_or(BrokerError::InvalidToken)?;
@@ -293,10 +316,12 @@ impl RoostBroker {
         let hash = token_hash(normalize_token(token));
         match self.store.token_status(&hash)? {
             None => Err(BrokerError::InvalidToken),
-            Some(status) => match status.revoked {
-                true => Err(BrokerError::TokenRevoked(status.role)),
-                false => Ok((RoleName::parse(&status.role)?, hash)),
-            },
+            Some(status) => {
+                if status.revoked {
+                    return Err(BrokerError::TokenRevoked(status.role));
+                }
+                Ok((RoleName::parse(&status.role)?, hash))
+            }
         }
     }
 

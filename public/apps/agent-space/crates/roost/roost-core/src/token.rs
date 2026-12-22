@@ -16,7 +16,8 @@ pub fn token_hash(token: &str) -> [u8; 32] {
 /// Messages and notes are visible to other agents, so a pasted token would leak
 /// the sender's identity. Reject anything that looks like one instead of storing it.
 pub fn contains_token_like(text: &str) -> bool {
-    for (start, _) in text.match_indices(TOKEN_PREFIX) {
+    let lowercase = text.to_ascii_lowercase();
+    for (start, _) in lowercase.match_indices(TOKEN_PREFIX) {
         let rest = &text[start + TOKEN_PREFIX.len()..];
         let len = rest
             .bytes()
@@ -37,6 +38,7 @@ mod tests {
     fn recognizes_pasted_tokens() {
         let token = new_token();
         assert!(contains_token_like(&format!("use {token}")));
+        assert!(contains_token_like("USE RK1.ABCDEFGH1234"));
         assert!(!contains_token_like("rk1. is just a prefix"));
     }
 }

@@ -5,6 +5,7 @@ pub const DEFAULT_READ_LIMIT: u32 = 50;
 pub const MAX_READ_LIMIT: u32 = 200;
 pub const MAX_SUBJECT_BYTES: usize = 256;
 pub const MAX_BODY_BYTES: usize = 16_384;
+pub const MAX_WAIT_TIMEOUT_MS: u64 = 3_600_000;
 
 #[derive(Clone, Debug)]
 pub struct RoostConfig {

@@ -14,3 +14,8 @@ roost-core = { path = "../roost-core" }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+roost-core = { path = "../roost-core" }
+roost-store = { path = "../roost-store" }
+tokio = { workspace = true, features = ["test-util"] }
