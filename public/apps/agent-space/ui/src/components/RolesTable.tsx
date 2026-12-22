@@ -1,11 +1,4 @@
-import {
-  Button,
-  Group,
-  Table,
-  Text,
-  UnstyledButton,
-  useMantineTheme,
-} from '@mantine/core'
+import { Button, Group, Table, Text, UnstyledButton, useMantineTheme } from '@mantine/core'
 
 import type { AgentStatus } from '../api'
 import { Panel } from './Panel'
@@ -47,14 +40,10 @@ function goneColor(theme: ReturnType<typeof useMantineTheme>, seconds: number): 
 const RoleStateBadge = ({ agent }: { agent: AgentStatus }) => {
   const theme = useMantineTheme()
   if (agent.online) {
-    return (
-      <StateBadge color="green">parked</StateBadge>
-    )
+    return <StateBadge color="green">parked</StateBadge>
   }
   const seconds = agent.gone_for_seconds ?? 0
-  return (
-    <StateBadge color={goneColor(theme, seconds)}>gone for {seconds}s</StateBadge>
-  )
+  return <StateBadge color={goneColor(theme, seconds)}>gone for {seconds}s</StateBadge>
 }
 
 export type RolesTableProps = {
