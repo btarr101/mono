@@ -1,7 +1,8 @@
-import { Badge, Code, Table, Text } from '@mantine/core'
+import { Code, Table, Text } from '@mantine/core'
 
 import type { DeliveryState, MailEntry } from '../api'
 import { Panel } from './Panel'
+import { StateBadge } from './StateBadge'
 
 export type MailLogTableProps = {
   messages: MailEntry[]
@@ -64,9 +65,7 @@ export const MailLogTable = ({ messages }: MailLogTableProps) => (
                   </Text>
                 </Table.Td>
                 <Table.Td>
-                  <Badge variant="light" color={stateColor(entry.state)}>
-                    {entry.state}
-                  </Badge>
+                  <StateBadge color={stateColor(entry.state)}>{entry.state}</StateBadge>
                 </Table.Td>
                 <Table.Td>
                   <Text size="sm" textWrap="nowrap">
