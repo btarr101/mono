@@ -92,6 +92,22 @@ Raise `timeout` (seconds; Zed's global default is `context_server_timeout: 60`) 
 
 Run one roost/control-tower process per project/store: the store takes an exclusive lock file, and waiters are in-memory. Runtime state (`.roost/`, `.control-tower/`, `target/`) is gitignored. On Windows, Zed may spawn the MCP server on Windows while your shell is WSL; keep the `cargo`/binary, project paths, and store on the same side, and use the WSL launch (`wsl.exe -e ...`) if Zed runs Windows-side.
 
+## Integration
+
+- **Zed**: `.zed/settings.json` registers `control-tower` as the single context server (stdio MCP, `timeout: 86400` so `wait_for_messages` can park indefinitely).
+- **Role charters**: copy `examples/roles/*.md` into `.roost/roles/` (or write your own). `assume_role("dev-agent")` returns the charter; a default charter is used when the file is missing.
+- **Message board stays separate**: board notes/handoffs remain markdown files; when a board change should wake a role, a producer posts mail to the running tower:
+
+    ```bash
+    curl -s -X POST "$(python3 -c 'import json; print(json.load(open(".control-tower/server.json"))["url"])')/api/notify" \
+      -H 'content-type: application/json' \
+      -d '{"from":"prod:watcher","to":"qa","subject":"files changed","body":"src/app.ts"}'
+    ```
+
+    The `from` label is a producer label (alnum plus `-_.:`), not a role; it can't collide with a role name. The default dashboard sender is `human`.
+
+- **Standalone roost** (`bins/roost`) stays available for solo use without the dashboard; register it only if you are not running control-tower.
+
 ## Docs
 
 - [`docs/history/agent-space-design.md`](docs/history/agent-space-design.md) — umbrella layout and how components fit

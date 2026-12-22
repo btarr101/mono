@@ -44,6 +44,20 @@
                 "AGENT_KNIGHTS_STORE_PATH": "public/apps/agent-knights/data/manual-smoke.sqlite3",
                 "AGENT_KNIGHTS_SIGNING_SECRET": "agent-knights-local-dev"
             }
+        },
+        "control-tower": {
+            "command": "cargo",
+            "args": [
+                "run",
+                "--release",
+                "--quiet",
+                "--manifest-path",
+                "public/apps/agent-space/Cargo.toml",
+                "-p",
+                "control-tower"
+            ],
+            "timeout": 86400,
+            "remote": true
         }
     }
 }
