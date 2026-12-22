@@ -1,5 +1,4 @@
 import {
-  Badge,
   Button,
   Group,
   Table,
@@ -10,6 +9,7 @@ import {
 
 import type { AgentStatus } from '../api'
 import { Panel } from './Panel'
+import { StateBadge } from './StateBadge'
 
 const GONE_COLOR_STOPS = [
   ['blue', 6],
@@ -44,27 +44,16 @@ function goneColor(theme: ReturnType<typeof useMantineTheme>, seconds: number): 
   return `rgb(${channels[0]}, ${channels[1]}, ${channels[2]})`
 }
 
-// Badge clips both root and label by default, which lets a squeezed table column
-// collapse the pill to an ellipsis. Let the label size the badge instead.
-const STATE_BADGE_STYLES = {
-  root: { overflow: 'visible' },
-  label: { overflow: 'visible', whiteSpace: 'nowrap', textOverflow: 'clip' },
-}
-
 const RoleStateBadge = ({ agent }: { agent: AgentStatus }) => {
   const theme = useMantineTheme()
   if (agent.online) {
     return (
-      <Badge variant="light" color="green" styles={STATE_BADGE_STYLES}>
-        parked
-      </Badge>
+      <StateBadge color="green">parked</StateBadge>
     )
   }
   const seconds = agent.gone_for_seconds ?? 0
   return (
-    <Badge variant="light" color={goneColor(theme, seconds)} styles={STATE_BADGE_STYLES}>
-      gone for {seconds}s
-    </Badge>
+    <StateBadge color={goneColor(theme, seconds)}>gone for {seconds}s</StateBadge>
   )
 }
 
