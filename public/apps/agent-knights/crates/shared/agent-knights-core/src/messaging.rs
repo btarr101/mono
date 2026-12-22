@@ -1,9 +1,11 @@
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 
 use crate::{
     actions::PendingGameAction,
     ids::{GameId, MessageId, MessageRoundId, SeatId, UpdateCursor},
-    metadata::{GameMetadata, GameOutcome, GameStatus},
+    metadata::{GameMetadata, GameTerminal},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,10 +47,12 @@ pub struct MessagePage {
     pub round: Option<MessageRoundView>,
 }
 
+/// Shared update payloads are `Arc`-wrapped so a poll clones cheap handles
+/// instead of deep-copying messages, actions, or terminal details per subscriber.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateEvent {
-    MessagePosted(GameMessage),
-    MessagePriority(MessageRoundView),
+    MessagePosted(Arc<GameMessage>),
+    MessagePriority(Arc<MessageRoundView>),
     MessagePriorityExpired {
         round_id: MessageRoundId,
         seat: SeatId,
@@ -58,11 +62,8 @@ pub enum UpdateEvent {
     MessageRoundClosed {
         round_id: MessageRoundId,
     },
-    GameActionPending(PendingGameAction),
-    GameFinished {
-        outcome: Option<GameOutcome>,
-        error: Option<String>,
-    },
+    GameActionPending(Arc<PendingGameAction>),
+    GameFinished(Arc<GameTerminal>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,5 +71,4 @@ pub struct UpdateBatch {
     pub cursor: UpdateCursor,
     pub events: Vec<UpdateEvent>,
     pub metadata: GameMetadata,
-    pub status: GameStatus,
 }

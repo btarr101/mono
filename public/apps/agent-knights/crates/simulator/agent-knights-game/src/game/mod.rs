@@ -8,7 +8,7 @@ use std::{
 
 use agent_knights_core::{
     CommittedGameAction, CoreError, FullGameState, GameActionId, GameActionPayload, GameActionsView, GameHistoryEvent, GameId,
-    GameMessage, GameMetadata, GameStateView, GameStatus, GameStore, GameTimeline, HistoryPage, HistoryPageRequest,
+    GameMessage, GameMetadata, GameStateView, GameStore, GameTerminal, GameTimeline, HistoryPage, HistoryPageRequest,
     HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundTrigger, MessageRoundView,
     MessageStore, NewHistoryEvent, PendingGameAction, PriorityPromptPolicy, SeatGameState, SeatId, SeatMetadata, SeatToken,
     SimulatorRevision, SubmissionOutcome, TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner, UpdateBatch, UpdateCursor,
@@ -190,10 +190,9 @@ impl Game {
         let cursor = {
             let mut inner = self.state.lock();
             for message in messages {
-                inner
-                    .updates
-                    .append(UpdateAudience::All, UpdateEvent::MessagePosted(message.clone()));
-                inner.messages.push(message);
+                let posted = Arc::new(message);
+                inner.messages.push((*posted).clone());
+                inner.updates.append(UpdateAudience::All, UpdateEvent::MessagePosted(posted));
             }
             inner.updates.latest()
         };
@@ -280,11 +279,11 @@ impl Game {
         let inner = self.state.lock();
         let pending = inner.pending_view();
         let state = match &inner.snapshot {
-            Some(snapshot) => seat_state(self.id, inner.metadata.status, snapshot, seat, pending.as_ref()),
+            Some(snapshot) => seat_state(self.id, inner.metadata.status(), snapshot, seat, pending.as_ref()),
             None => SeatGameState {
                 seat,
                 public: self.build_public_state(&inner, Some(seat)),
-                hand: Vec::new(),
+                hand: Arc::from([]),
                 pending_game_action: pending.filter(|action| action.seat == seat),
             },
         };
@@ -295,7 +294,7 @@ impl Game {
         let inner = self.state.lock();
         let pending = inner.pending_view();
         let state = match &inner.snapshot {
-            Some(snapshot) => full_state(self.id, inner.metadata.status, snapshot, pending.as_ref(), Some(inner.seed)),
+            Some(snapshot) => full_state(self.id, inner.metadata.status(), snapshot, pending.as_ref(), Some(inner.seed)),
             None => FullGameState {
                 public: self.build_public_state(&inner, None),
                 hidden: Vec::new(),
@@ -309,13 +308,13 @@ impl Game {
     fn build_public_state(&self, inner: &GameInner, seat: Option<SeatId>) -> agent_knights_core::PublicGameState {
         if let Some(snapshot) = &inner.snapshot {
             match seat {
-                Some(seat) => public_state_for_seat(self.id, inner.metadata.status, snapshot, seat),
-                None => public_state(self.id, inner.metadata.status, snapshot),
+                Some(seat) => public_state_for_seat(self.id, inner.metadata.status(), snapshot, seat),
+                None => public_state(self.id, inner.metadata.status(), snapshot),
             }
         } else {
             empty_public_state(
                 self.id,
-                inner.metadata.status,
+                inner.metadata.status(),
                 &inner.metadata.seats,
                 inner.metadata.round,
                 inner.metadata.turn,
@@ -361,11 +360,8 @@ impl Game {
 
     pub fn get_game_actions(&self, seat: SeatId) -> GameActionsView {
         let inner = self.state.lock();
-        if inner.metadata.status.is_terminal() {
-            return GameActionsView::Terminal {
-                outcome: inner.metadata.outcome.clone(),
-                error: inner.metadata.error.clone(),
-            };
+        if let Some(terminal) = &inner.metadata.terminal {
+            return GameActionsView::Terminal(terminal.clone());
         }
         let eliminated = eliminated_seats(inner.snapshot.as_ref());
         match inner.pending.as_ref() {
@@ -380,7 +376,7 @@ impl Game {
     }
 
     fn verified_pending(inner: &GameInner, seat: SeatId, action_id: GameActionId) -> GameResult<&PendingActionState> {
-        if inner.metadata.status.is_terminal() {
+        if inner.metadata.is_terminal() {
             return Err(CoreError::GameFinished.into());
         }
         let pending = inner.pending.as_ref().ok_or(CoreError::NoPendingGameAction)?;
@@ -479,7 +475,7 @@ impl Game {
         let now = Utc::now();
         let (created, cursor) = {
             let mut inner = self.state.lock();
-            if inner.metadata.status.is_terminal() {
+            if inner.metadata.is_terminal() {
                 return Err(CoreError::GameFinished.into());
             }
             if !inner.metadata.seats.iter().any(|entry| entry.seat == seat) {
@@ -531,10 +527,11 @@ impl Game {
                 created_at: now,
             };
 
-            inner.messages.push(created.clone());
+            let posted = Arc::new(created);
+            inner.messages.push((*posted).clone());
             inner
                 .updates
-                .append(UpdateAudience::All, UpdateEvent::MessagePosted(created.clone()));
+                .append(UpdateAudience::All, UpdateEvent::MessagePosted(posted.clone()));
             if !sender_eliminated {
                 match next {
                     Some(next) => {
@@ -566,7 +563,7 @@ impl Game {
                     }
                 }
             }
-            (created, inner.updates.latest())
+            (posted, inner.updates.latest())
         };
         self.update_notify.send_replace(cursor);
         if let Some(store) = &self.message_store {
@@ -576,7 +573,7 @@ impl Game {
                 return Err(error.into());
             }
         }
-        Ok(created)
+        Ok(created.as_ref().clone())
     }
 
     /// Open a server-initiated table-talk window. Does nothing when a round is
@@ -585,7 +582,7 @@ impl Game {
         let now = Utc::now();
         let cursor = {
             let mut inner = self.state.lock();
-            if inner.metadata.status.is_terminal() || inner.round.is_some() {
+            if inner.metadata.is_terminal() || inner.round.is_some() {
                 return false;
             }
             let eliminated = eliminated_seats(inner.snapshot.as_ref());
@@ -616,7 +613,7 @@ impl Game {
         let now = Utc::now();
         let (next_view, cursor) = {
             let mut inner = self.state.lock();
-            if inner.metadata.status.is_terminal() {
+            if inner.metadata.is_terminal() {
                 return Err(CoreError::GameFinished.into());
             }
             if !inner.metadata.seats.iter().any(|entry| entry.seat == seat) {
@@ -658,7 +655,7 @@ impl Game {
     fn activate_message_round(self: &Arc<Self>, inner: &mut GameInner, advance: RoundAdvance) {
         inner.updates.append(
             UpdateAudience::Seat(advance.timer.seat),
-            UpdateEvent::MessagePriority(advance.view),
+            UpdateEvent::MessagePriority(Arc::new(advance.view)),
         );
         self.schedule_message_timer_locked(inner, advance.timer);
     }
@@ -712,7 +709,7 @@ impl Game {
         let now = Utc::now();
         let cursor = {
             let mut inner = self.state.lock();
-            if inner.metadata.status.is_terminal() {
+            if inner.metadata.is_terminal() {
                 return;
             }
             let eliminated = eliminated_seats(inner.snapshot.as_ref());
@@ -774,7 +771,6 @@ impl Game {
                             cursor: latest,
                             events,
                             metadata: inner.metadata.clone(),
-                            status: inner.metadata.status,
                         })
                     };
                     let scan = if latest.raw() > cursor.raw() { latest } else { cursor };
@@ -797,10 +793,10 @@ impl Game {
         let eliminated = eliminated_seats(inner.snapshot.as_ref());
         if !eliminated.contains(&seat) {
             if let Some(pending) = inner.pending.as_ref().filter(|pending| pending.seat() == seat) {
-                events.push(UpdateEvent::GameActionPending(pending.view()));
+                events.push(UpdateEvent::GameActionPending(Arc::new(pending.view())));
             }
             if let Some(round) = inner.round.as_ref().filter(|round| round.current_responder() == seat) {
-                events.push(UpdateEvent::MessagePriority(round.view()));
+                events.push(UpdateEvent::MessagePriority(Arc::new(round.view())));
             }
         }
         events
@@ -812,7 +808,6 @@ impl Game {
         UpdateBatch {
             cursor: latest,
             events: Self::bootstrap_events(inner, seat),
-            status: metadata.status,
             metadata,
         }
     }
@@ -883,7 +878,7 @@ impl Game {
     async fn accept_decision(self: &Arc<Self>, request: EngineDecisionRequest) -> bool {
         let (cursor, open_table_talk_for, metadata) = {
             let mut inner = self.state.lock();
-            if inner.metadata.status.is_terminal() {
+            if inner.metadata.is_terminal() {
                 return false;
             }
             let EngineDecisionRequest {
@@ -916,9 +911,10 @@ impl Game {
             let action_seat = view.seat;
             let action_timer = pending.timer();
             inner.snapshot = Some(snapshot);
-            inner
-                .updates
-                .append(UpdateAudience::Seat(action_seat), UpdateEvent::GameActionPending(view));
+            inner.updates.append(
+                UpdateAudience::Seat(action_seat),
+                UpdateEvent::GameActionPending(Arc::new(view)),
+            );
             inner.pending = Some(pending);
             match action_timer {
                 Some(timer) => self.schedule_action_timer_locked(&mut inner, timer),
@@ -960,9 +956,10 @@ impl Game {
             pending.view()
         };
         Self::abort_action_timer(inner);
-        inner
-            .updates
-            .append(UpdateAudience::Seat(action.seat), UpdateEvent::GameActionPending(action));
+        inner.updates.append(
+            UpdateAudience::Seat(action.seat),
+            UpdateEvent::GameActionPending(Arc::new(action)),
+        );
     }
 
     fn resume_pending_action(self: &Arc<Self>, inner: &mut GameInner, now: DateTime<Utc>) {
@@ -975,9 +972,10 @@ impl Game {
             };
             (pending.view(), timer)
         };
-        inner
-            .updates
-            .append(UpdateAudience::Seat(action.seat), UpdateEvent::GameActionPending(action));
+        inner.updates.append(
+            UpdateAudience::Seat(action.seat),
+            UpdateEvent::GameActionPending(Arc::new(action)),
+        );
         self.schedule_action_timer_locked(inner, timer);
     }
 
@@ -1024,7 +1022,7 @@ impl Game {
         };
         let payload = {
             let mut inner = self.state.lock();
-            if inner.metadata.status.is_terminal() {
+            if inner.metadata.is_terminal() {
                 return;
             }
             let payload = match inner.pending.as_ref() {
@@ -1049,7 +1047,7 @@ impl Game {
     async fn note_turn_completed(self: &Arc<Self>, turn: u32) {
         let (open_for, metadata) = {
             let mut inner = self.state.lock();
-            if inner.metadata.status.is_terminal() {
+            if inner.metadata.is_terminal() {
                 return;
             }
             let seat_count = inner.metadata.seats.len();
@@ -1122,47 +1120,24 @@ impl Game {
 
     fn apply_terminal(&self, terminal: TerminalState) -> Option<(UpdateCursor, GameMetadata)> {
         let mut inner = self.state.lock();
-        if inner.metadata.status.is_terminal() {
+        if inner.metadata.is_terminal() {
             return None;
         }
         Self::clear_timers(&mut inner);
-        let mut status = GameStatus::Aborted;
-        let outcome;
-        let error;
-        match terminal {
-            TerminalState::Finished {
-                outcome: outcome_event,
-                snapshot,
-            } => {
+        let game_terminal = match terminal {
+            TerminalState::Finished { outcome, snapshot } => {
                 apply_snapshot_metadata(&mut inner.metadata, &snapshot);
                 inner.snapshot = Some(snapshot);
-                let EngineOutcome {
-                    outcome: outcome_value,
-                    error: error_value,
-                } = outcome_event;
-                status = match &error_value {
-                    Some(_) => GameStatus::Aborted,
-                    None => GameStatus::Finished,
-                };
-                inner.metadata.outcome = outcome_value.clone();
-                inner.metadata.error = error_value.clone();
-                outcome = outcome_value;
-                error = error_value;
+                outcome
             }
-            TerminalState::Aborted {
-                error: error_value,
-                replay_failure,
-            } => {
-                inner.metadata.outcome = None;
-                inner.metadata.error = Some(error_value.clone());
+            TerminalState::Aborted { error, replay_failure } => {
                 if let Some(failure) = replay_failure {
                     inner.replay_failure = Some(failure);
                 }
-                outcome = None;
-                error = Some(error_value);
+                GameTerminal::Aborted { error }
             }
-        }
-        inner.metadata.status = status;
+        };
+        inner.metadata.terminal = Some(game_terminal.clone());
         inner.metadata.pending_seat = None;
         inner.metadata.updated_at = Utc::now();
         inner.pending = None;
@@ -1176,7 +1151,7 @@ impl Game {
         }
         inner
             .updates
-            .append(UpdateAudience::All, UpdateEvent::GameFinished { outcome, error });
+            .append(UpdateAudience::All, UpdateEvent::GameFinished(Arc::new(game_terminal)));
         Some((inner.updates.latest(), inner.metadata.clone()))
     }
 
@@ -1237,7 +1212,7 @@ impl Game {
         let now = Utc::now();
         let (cleared, cursor) = {
             let mut inner = self.state.lock();
-            if inner.metadata.status.is_terminal() {
+            if inner.metadata.is_terminal() {
                 return Err(CoreError::GameFinished.into());
             }
             let Some(round) = inner.round.take() else {
@@ -1317,13 +1292,11 @@ impl UpdateStream {
             return None;
         }
         let metadata = inner.metadata.clone();
-        let status = metadata.status;
         self.cursor = latest;
         Some(UpdateBatch {
             cursor: latest,
             events,
             metadata,
-            status,
         })
     }
 }

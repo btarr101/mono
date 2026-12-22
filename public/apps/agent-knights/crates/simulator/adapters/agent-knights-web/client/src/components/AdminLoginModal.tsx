@@ -1,3 +1,5 @@
+import { Text } from '@mantine/core'
+
 import { AdminLoginForm } from './AdminLoginForm'
 import { GameSheet } from './GameSheet'
 
@@ -8,16 +10,10 @@ interface AdminLoginModalProps {
 }
 
 export const AdminLoginModal = ({ opened, onClose, onSuccess }: AdminLoginModalProps) => (
-  <GameSheet
-    centered
-    className="login-sheet"
-    opened={opened}
-    title="Admin sign in"
-    onClose={onClose}
-  >
-    <p className="sheet-sub">
+  <GameSheet centered opened={opened} title="Admin sign in" onClose={onClose}>
+    <Text c="dimmed" mb="sm" size="xs">
       Spectating is open to everyone. Sign in to create and administer games.
-    </p>
+    </Text>
     <AdminLoginForm
       onCancel={onClose}
       onSuccess={() => {

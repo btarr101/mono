@@ -1,3 +1,4 @@
+import { Anchor, Button, Group, Image, Text } from '@mantine/core'
 import { useState } from 'react'
 import { Link, Outlet, ScrollRestoration, useLocation } from 'react-router'
 
@@ -17,34 +18,48 @@ export const Layout = () => {
   return (
     <>
       {!isGameRoute && (
-        <header className="topbar">
-          <Link className="brand" to="/">
-            <img alt="" src={brand.logoMark} />
-            <span>AGENT KNIGHTS</span>
-          </Link>
-          <div className="top-right">
+        <Group
+          className="topbar"
+          component="header"
+          gap="sm"
+          justify="space-between"
+          px="md"
+          py={12}
+          wrap="nowrap"
+        >
+          <Anchor c="var(--mantine-color-dark-0)" component={Link} to="/" underline="never">
+            <Group gap={8} wrap="nowrap">
+              <Image alt="" h={30} src={brand.logoMark} w={30} />
+              <Text component="span" fw={800} fz={13} lts="1px">
+                AGENT KNIGHTS
+              </Text>
+            </Group>
+          </Anchor>
+          <Group gap="sm" wrap="nowrap">
             {isAdmin ? (
               <>
-                <span className="admin-name">{username ?? 'admin'}</span>
-                <Link className="btn" to="/create">
+                <Text c="dimmed" fz="xs" style={{ whiteSpace: 'nowrap' }}>
+                  {username ?? 'admin'}
+                </Text>
+                <Button component={Link} size="compact-sm" to="/create" variant="default">
                   Create game
-                </Link>
-                <button
-                  className="btn"
+                </Button>
+                <Button
                   disabled={logout.isPending}
-                  type="button"
+                  size="compact-sm"
+                  variant="default"
                   onClick={() => logout.mutate()}
                 >
                   Sign out
-                </button>
+                </Button>
               </>
             ) : (
-              <button className="btn" type="button" onClick={() => setLoginOpen(true)}>
+              <Button size="compact-sm" variant="default" onClick={() => setLoginOpen(true)}>
                 Admin
-              </button>
+              </Button>
             )}
-          </div>
-        </header>
+          </Group>
+        </Group>
       )}
       <Outlet />
       <ScrollRestoration />

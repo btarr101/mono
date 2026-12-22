@@ -31,7 +31,7 @@ async fn simulator_memory_mode_creates_game_runs_thoughts_and_shuts_down() {
         .await
         .unwrap();
     assert_eq!(created.seat_tokens.len(), 2);
-    assert_eq!(created.metadata.status, GameStatus::Running);
+    assert_eq!(created.metadata.status(), GameStatus::Running);
 
     let journal = simulator.thought_service().journal(&created.seat_tokens[0]).unwrap();
     let thought = journal.record("watch the board".to_owned()).await.unwrap();
@@ -46,9 +46,12 @@ async fn simulator_memory_mode_creates_game_runs_thoughts_and_shuts_down() {
 
     simulator.shutdown();
     let game = simulator.game_service().game(created.metadata.game_id).unwrap();
-    let metadata = game.metadata().unwrap();
-    assert_eq!(metadata.status, GameStatus::Aborted);
-    assert_eq!(metadata.error.as_deref(), Some("server shutdown"));
+    let metadata = game.metadata();
+    assert_eq!(metadata.status(), GameStatus::Aborted);
+    assert_eq!(
+        metadata.terminal.as_ref().and_then(agent_knights_core::GameTerminal::error),
+        Some("server shutdown")
+    );
 }
 
 #[tokio::test]

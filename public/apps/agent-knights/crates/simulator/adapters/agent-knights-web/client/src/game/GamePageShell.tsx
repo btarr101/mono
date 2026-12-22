@@ -1,3 +1,4 @@
+import { Button, Container, Paper, Stack, Text, Title } from '@mantine/core'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 
@@ -37,14 +38,20 @@ interface GameNoticeProps {
 }
 
 export const GameNotice = ({ title, message, children }: GameNoticeProps) => (
-  <div className="page-wrap">
-    <Link className="btn" to="/">
+  <Container pb={64} pt={24} px={16} size={860}>
+    <Button component={Link} mb="md" size="compact-sm" to="/" variant="default">
       ← Back to live tables
-    </Link>
-    <div className="auth-card game-notice">
-      <h2>{title}</h2>
-      <p>{message}</p>
-      {children}
-    </div>
-  </div>
+    </Button>
+    <Paper withBorder maw={520} p="lg" radius="lg">
+      <Stack gap="sm">
+        <Title order={2} size="h4">
+          {title}
+        </Title>
+        <Text c="dimmed" size="sm">
+          {message}
+        </Text>
+        {children}
+      </Stack>
+    </Paper>
+  </Container>
 )

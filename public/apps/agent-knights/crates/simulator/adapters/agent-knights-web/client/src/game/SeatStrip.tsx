@@ -1,3 +1,5 @@
+import { Avatar, Badge, Box, Group, Text, UnstyledButton } from '@mantine/core'
+
 import type { FullPlayerHiddenState, PublicPlayerState } from '../api/types'
 import { seatAvatar } from '../brand'
 import { summarizeSeats } from './seatSummaries'
@@ -19,35 +21,57 @@ export const SeatStrip = ({
 }: SeatStripProps) => {
   const summaries = summarizeSeats(players, hiddenBySeat, activeSeat, pendingSeat)
   return (
-    <div aria-label="Seats" className="seat-strip narrow-only">
+    <Group aria-label="Seats" className="seat-strip" gap="xs" hiddenFrom="lg" pb={10} wrap="nowrap">
       {summaries.map(summary => {
         const { player, tone, hand, library, graveyard, isActive, isThinking } = summary
+        const dimmed = player.eliminated ? 0.55 : 1
         return (
-          <button
+          <UnstyledButton
             aria-label={`${player.player_name}'s thoughts`}
-            className={`seat-chip ${isActive ? 'active' : ''}${player.eliminated ? ' eliminated' : ''}`}
+            bd={isActive ? '1px solid var(--mantine-color-accent-3)' : '1px solid transparent'}
+            bdrs="xl"
+            bg="var(--mantine-color-dark-7)"
             key={player.seat}
+            mih={44}
+            pl={4}
+            pr={10}
+            py={4}
             title={`View ${player.player_name}'s thoughts`}
             type="button"
             onClick={() => onOpenThoughts(player.seat)}
           >
-            <img alt="" src={seatAvatar(player.seat)} />
-            <span className={`nm pn pn-${tone}`}>{player.player_name}</span>
-            <span className="life">{player.life}</span>
-            {player.eliminated && <span className="defeated-tag">Defeated</span>}
-            {isThinking && (
-              <span aria-hidden className="dots">
-                <i />
-                <i />
-                <i />
-              </span>
-            )}
-            <span className="extra">
-              hand {hand} · lib {library} · gy {graveyard}
-            </span>
-          </button>
+            <Group gap={6} wrap="nowrap">
+              <Avatar alt="" opacity={dimmed} size={34} src={seatAvatar(player.seat)} />
+              <Text className={`pn pn-${tone}`} fw={600} opacity={dimmed} size="sm">
+                {player.player_name}
+              </Text>
+              <Text
+                c={isActive ? 'var(--mantine-color-dark-0)' : 'var(--mantine-color-dark-3)'}
+                opacity={dimmed}
+                size="sm"
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+              >
+                {player.life}
+              </Text>
+              {player.eliminated && (
+                <Badge color="danger" size="xs" tt="uppercase" variant="outline">
+                  Defeated
+                </Badge>
+              )}
+              {isThinking && (
+                <Box aria-hidden className="dots">
+                  <i />
+                  <i />
+                  <i />
+                </Box>
+              )}
+              <Text c="dimmed" display={{ base: 'none', sm: 'inline' }} fz={11}>
+                hand {hand} · lib {library} · gy {graveyard}
+              </Text>
+            </Group>
+          </UnstyledButton>
         )
       })}
-    </div>
+    </Group>
   )
 }

@@ -1,3 +1,5 @@
+import { Box, Tabs } from '@mantine/core'
+
 import type { GameMessage, HistoryEvent, MessageRoundView, PublicPlayerState } from '../api/types'
 import { HistoryList } from '../components/HistoryList'
 import { MessageList } from '../components/MessageList'
@@ -32,81 +34,47 @@ export const StoryPanel = ({
   hasOlder,
   loadingOlder,
   onLoadOlder,
-}: StoryPanelProps) => {
-  const moveTab = (direction: -1 | 1) => {
-    const index = STORY_TABS.findIndex(candidate => candidate.tab === tab)
-    const next = STORY_TABS[(index + direction + STORY_TABS.length) % STORY_TABS.length]
-    if (next) onTabChange(next.tab)
-  }
-
-  return (
-    <aside aria-label="Table talk and log" className="story wide-only">
-      <div
-        aria-label="Table talk and log"
-        className="story-tabs"
-        role="tablist"
-        onKeyDown={event => {
-          if (event.key === 'ArrowLeft') {
-            event.preventDefault()
-            moveTab(-1)
-          } else if (event.key === 'ArrowRight') {
-            event.preventDefault()
-            moveTab(1)
-          }
-        }}
-      >
+}: StoryPanelProps) => (
+  <Box aria-label="Table talk and log" className="story" component="aside" visibleFrom="lg">
+    <Tabs
+      className="story-tabs-root"
+      keepMounted={false}
+      value={tab}
+      variant="unstyled"
+      onChange={value => {
+        if (value === 'talk' || value === 'log') onTabChange(value)
+      }}
+    >
+      <Tabs.List aria-label="Table talk and log" className="story-tabs">
         {STORY_TABS.map(({ tab: candidate, label }) => (
-          <button
-            aria-controls={`story-panel-${candidate}`}
-            aria-selected={tab === candidate}
-            className={tab === candidate ? 'on' : ''}
-            id={`story-tab-${candidate}`}
-            key={candidate}
-            role="tab"
-            tabIndex={tab === candidate ? 0 : -1}
-            type="button"
-            onClick={() => onTabChange(candidate)}
-          >
+          <Tabs.Tab className="story-tab" key={candidate} value={candidate}>
             {label}
-          </button>
+          </Tabs.Tab>
         ))}
-      </div>
-      {tab === 'talk' ? (
-        <div
-          aria-labelledby="story-tab-talk"
-          className="story-panel"
-          id="story-panel-talk"
-          role="tabpanel"
-        >
-          <div className="story-scroll">
-            <MessageList messages={messages} players={players} />
-          </div>
-          <RoundCard
-            key={`${round?.round_id ?? 'idle'}-${round?.expires_at ?? ''}`}
+      </Tabs.List>
+      <Tabs.Panel className="story-panel" value="talk">
+        <div className="story-scroll">
+          <MessageList messages={messages} players={players} />
+        </div>
+        <RoundCard
+          key={`${round?.round_id ?? 'idle'}-${round?.expires_at ?? ''}`}
+          players={players}
+          round={round}
+        />
+      </Tabs.Panel>
+      <Tabs.Panel className="story-panel" value="log">
+        <div className="story-scroll">
+          <HistoryList
+            allowThoughtToggle={false}
+            events={events}
+            hasOlder={hasOlder}
+            loadingOlder={loadingOlder}
             players={players}
-            round={round}
+            showThoughts={false}
+            onLoadOlder={onLoadOlder}
           />
         </div>
-      ) : (
-        <div
-          aria-labelledby="story-tab-log"
-          className="story-panel"
-          id="story-panel-log"
-          role="tabpanel"
-        >
-          <div className="story-scroll">
-            <HistoryList
-              allowThoughtToggle={false}
-              events={events}
-              hasOlder={hasOlder}
-              loadingOlder={loadingOlder}
-              players={players}
-              showThoughts={false}
-              onLoadOlder={onLoadOlder}
-            />
-          </div>
-        </div>
-      )}
-    </aside>
-  )
-}
+      </Tabs.Panel>
+    </Tabs>
+  </Box>
+)

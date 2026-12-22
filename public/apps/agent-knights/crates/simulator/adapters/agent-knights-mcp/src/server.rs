@@ -102,14 +102,12 @@ fn recent_message_context(game: &GameHandle, round: &MessageRoundView) -> Vec<Ga
     messages
 }
 
-fn empty_update_batch(game: &GameHandle, cursor: Option<UpdateCursor>) -> Result<UpdateBatch, ToolError> {
-    let metadata = game.metadata()?;
-    Ok(UpdateBatch {
+fn empty_update_batch(game: &GameHandle, cursor: Option<UpdateCursor>) -> UpdateBatch {
+    UpdateBatch {
         cursor: cursor.unwrap_or_else(|| UpdateCursor::from_raw(0)),
         events: Vec::new(),
-        status: metadata.status,
-        metadata,
-    })
+        metadata: game.metadata(),
+    }
 }
 
 fn normalize_token_arg(raw: String) -> String {
@@ -160,7 +158,7 @@ fn event_triggers_seat_state(event: &UpdateEvent) -> bool {
         UpdateEvent::MessagePosted(_)
         | UpdateEvent::MessagePriorityExpired { .. }
         | UpdateEvent::MessageRoundClosed { .. }
-        | UpdateEvent::GameFinished { .. } => false,
+        | UpdateEvent::GameFinished(_) => false,
     }
 }
 
@@ -344,7 +342,7 @@ impl AgentKnightsMcpServer {
     pub async fn get_game_state(&self, Parameters(request): Parameters<GetGameStateRequest>) -> Result<String, ToolError> {
         let (game, token) = self.resolve_viewer_game(request.game_id, request.token)?;
         let viewer = game.viewer(token.as_ref())?;
-        let state = viewer.state()?;
+        let state = viewer.state();
         to_toon(&GameStateViewDto::from(&state))
     }
 
@@ -371,10 +369,10 @@ impl AgentKnightsMcpServer {
     )]
     pub async fn get_game_actions(&self, Parameters(request): Parameters<GetGameActionsRequest>) -> Result<String, ToolError> {
         let (_, game, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
-        let actions = seat.get_game_actions()?;
+        let actions = seat.get_game_actions();
         let recent = match &actions {
             GameActionsView::MessagePending(round) => recent_message_context(&game, round),
-            GameActionsView::Pending(_) | GameActionsView::Waiting | GameActionsView::Terminal { .. } => Vec::new(),
+            GameActionsView::Pending(_) | GameActionsView::Waiting | GameActionsView::Terminal(_) => Vec::new(),
         };
         to_toon(&GameActionsViewDto::from_view_with_messages(&actions, &recent))
     }
@@ -425,12 +423,12 @@ impl AgentKnightsMcpServer {
         let mut stream = seat.subscribe_updates(after)?;
         let batch = match tokio::time::timeout(timeout, stream.next()).await {
             Ok(Some(batch)) => batch,
-            Ok(None) => empty_update_batch(&game, after)?,
-            Err(_) => empty_update_batch(&game, after)?,
+            Ok(None) => empty_update_batch(&game, after),
+            Err(_) => empty_update_batch(&game, after),
         };
         let has_pending = batch.events.iter().any(event_triggers_seat_state);
         let seat_state = if has_pending {
-            match seat.state()? {
+            match seat.state() {
                 GameStateView::Seat(state) => Some(state),
                 GameStateView::Public(_) | GameStateView::Full(_) => None,
             }
@@ -460,9 +458,9 @@ impl AgentKnightsMcpServer {
         let (token, _, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
         let action_id = parse_action_id(&request.action_id)?;
         let payload = request.action.into_core();
-        let pending = match seat.get_game_actions()? {
+        let pending = match seat.get_game_actions() {
             GameActionsView::Pending(action) => Some(action),
-            GameActionsView::MessagePending(_) | GameActionsView::Waiting | GameActionsView::Terminal { .. } => None,
+            GameActionsView::MessagePending(_) | GameActionsView::Waiting | GameActionsView::Terminal(_) => None,
         };
         let thought = request
             .thought
@@ -494,9 +492,11 @@ impl AgentKnightsMcpServer {
             Ok(outcome) => outcome,
             Err(GameError::Core(CoreError::ActionRejected(rejection))) => {
                 let retry = match seat.get_game_actions() {
-                    Ok(GameActionsView::Pending(action)) => to_toon(&PendingGameActionDto::from(&action))
+                    GameActionsView::Pending(action) => to_toon(&PendingGameActionDto::from(&action))
                         .unwrap_or_else(|_| "call get_game_actions to see the unchanged pending action".to_owned()),
-                    _ => "call get_game_actions to see the unchanged pending action".to_owned(),
+                    GameActionsView::MessagePending(_) | GameActionsView::Waiting | GameActionsView::Terminal(_) => {
+                        "call get_game_actions to see the unchanged pending action".to_owned()
+                    }
                 };
                 return Err(ToolError::ActionRejected { rejection, retry });
             }
@@ -518,7 +518,7 @@ impl AgentKnightsMcpServer {
         if let Some(error) = &thought_error {
             eprintln!("warning: action {action_id} committed but thought journaling failed: {error}");
         }
-        let view = seat.state()?;
+        let view = seat.state();
         to_toon(&SubmitGameActionResponse {
             outcome: SubmissionOutcomeDto::from(&outcome),
             view: GameStateViewDto::from(&view),

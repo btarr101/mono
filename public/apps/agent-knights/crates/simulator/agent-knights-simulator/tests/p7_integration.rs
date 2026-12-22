@@ -40,12 +40,11 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
             snapshot: Some(snapshot.clone()),
         },
         FakeEngineStep::Finish {
-            outcome: EngineOutcome {
-                outcome: Some(agent_knights_core::GameOutcome::Winner {
+            outcome: EngineOutcome::Finished {
+                outcome: agent_knights_core::GameOutcome::Winner {
                     seat: SeatId::from_index(0),
                     reason: "test".to_owned(),
-                }),
-                error: None,
+                },
             },
             snapshot: Some(snapshot),
             events: vec![
@@ -89,19 +88,20 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
     let created = simulator
         .game_service()
         .create_game(agent_knights_core::GameSetup {
-            decks: vec![DECK.to_owned(); 4],
-            deck_names: None,
-            player_names: Some(["Alice", "Bob", "Carol", "Dave"].into_iter().map(str::to_owned).collect()),
+            seats: ["Alice", "Bob", "Carol", "Dave"]
+                .into_iter()
+                .map(|player_name| agent_knights_core::SeatSetup {
+                    player_name: Some(player_name.to_owned()),
+                    ..agent_knights_core::SeatSetup::new(DECK)
+                })
+                .collect(),
             base_seed: Some(7),
             max_turns: Some(3),
             message_timeout: None,
             action_timeout: None,
-            greetings: None,
-            silent_seats: None,
             table_talk: None,
             priority_prompt_policy: None,
             simulator_revision: None,
-            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         })
@@ -167,17 +167,17 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
         .unwrap();
 
     wait_for_terminal(&created.game).await;
-    let metadata = created.game.metadata().unwrap();
-    assert_eq!(metadata.status, GameStatus::Finished);
+    let metadata = created.game.metadata();
+    assert_eq!(metadata.status(), GameStatus::Finished);
     assert_eq!(
-        metadata.outcome,
-        Some(agent_knights_core::GameOutcome::Winner {
+        metadata.terminal.as_ref().and_then(agent_knights_core::GameTerminal::outcome),
+        Some(&agent_knights_core::GameOutcome::Winner {
             seat: SeatId::from_index(0),
             reason: "test".to_owned(),
         })
     );
 
-    match created.game.viewer(None).unwrap().state().unwrap() {
+    match created.game.viewer(None).unwrap().state() {
         GameStateView::Public(state) => {
             assert_eq!(state.players.len(), 4);
             assert!(state.battlefield.is_empty());
@@ -185,7 +185,7 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
         GameStateView::Seat(_) => panic!("expected public state"),
         GameStateView::Full(_) => panic!("expected public state"),
     }
-    match seats[0].state().unwrap() {
+    match seats[0].state() {
         GameStateView::Seat(state) => {
             assert_eq!(state.hand.len(), 1);
             assert_eq!(state.hand[0].name, "Seat 0 Secret");
@@ -193,7 +193,7 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
         GameStateView::Public(_) => panic!("expected seat state"),
         GameStateView::Full(_) => panic!("expected seat state"),
     }
-    match seats[1].state().unwrap() {
+    match seats[1].state() {
         GameStateView::Seat(state) => {
             assert_eq!(state.hand.len(), 1);
             assert_eq!(state.hand[0].name, "Seat 1 Secret");
@@ -202,7 +202,7 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
         GameStateView::Full(_) => panic!("expected seat state"),
     }
     for token in [created.spectator_token.as_token(), created.admin_token.as_token()] {
-        match created.game.viewer(Some(token)).unwrap().state().unwrap() {
+        match created.game.viewer(Some(token)).unwrap().state() {
             GameStateView::Full(state) => {
                 assert_eq!(state.hidden.len(), 4);
                 for index in 0..4 {
@@ -300,19 +300,14 @@ async fn message_timeout_auto_passes_through_facade() {
     let created = simulator
         .game_service()
         .create_game(agent_knights_core::GameSetup {
-            decks: vec![DECK.to_owned(), DECK.to_owned()],
-            deck_names: None,
-            player_names: None,
+            seats: vec![agent_knights_core::SeatSetup::new(DECK); 2],
             base_seed: Some(7),
             max_turns: Some(1),
             message_timeout: None,
             action_timeout: None,
-            greetings: None,
-            silent_seats: None,
             table_talk: None,
             priority_prompt_policy: None,
             simulator_revision: None,
-            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         })

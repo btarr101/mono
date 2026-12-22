@@ -42,19 +42,23 @@ fn config(store: StoreConfig) -> SimulatorConfig {
 
 fn setup() -> GameSetup {
     GameSetup {
-        decks: vec![DECK.to_owned(), DECK.to_owned()],
-        deck_names: None,
-        player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
+        seats: vec![
+            SeatSetup {
+                player_name: Some("Alice".to_owned()),
+                ..SeatSetup::new(DECK)
+            },
+            SeatSetup {
+                player_name: Some("Bob".to_owned()),
+                ..SeatSetup::new(DECK)
+            },
+        ],
         base_seed: Some(7),
         max_turns: Some(5),
         message_timeout: None,
         action_timeout: None,
-        greetings: None,
-        silent_seats: None,
         table_talk: None,
         priority_prompt_policy: None,
         simulator_revision: None,
-        deck_sources: None,
         simulator_revision_segments: None,
         lazy_priority_seats: None,
     }
@@ -129,7 +133,8 @@ fn snapshot_with_hands(seats: usize) -> EngineSnapshot {
                         attachments: Vec::new(),
                         buffs: Vec::new(),
                         command_tax: 0,
-                    }],
+                    }]
+                    .into(),
                     library: vec![GameObjectView {
                         object_id: GameObjectId::from_raw(index as u64 * 10 + 2),
                         name: format!("Seat {index} Top"),
@@ -148,7 +153,8 @@ fn snapshot_with_hands(seats: usize) -> EngineSnapshot {
                         attachments: Vec::new(),
                         buffs: Vec::new(),
                         command_tax: 0,
-                    }],
+                    }]
+                    .into(),
                 }
             })
             .collect(),
@@ -252,7 +258,7 @@ async fn wait_for_pending(seat: &SeatHandle) -> PendingGameAction {
         let batch = stream.next().await.expect("update stream closed");
         for event in batch.events {
             if let UpdateEvent::GameActionPending(action) = event {
-                return action;
+                return action.as_ref().clone();
             }
         }
     }
@@ -747,7 +753,11 @@ async fn admin_resume_persisted_game_reports_progress_and_tokens() {
 
     let (status, body) = get_json(&web, post(&resume_uri, Some(&admin_token))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(matches!(body["state"].as_str(), Some("resuming" | "ready")), "{body}");
+    let state_ok = match body["state"].as_str() {
+        Some("resuming" | "ready") => true,
+        Some(_) | None => false,
+    };
+    assert!(state_ok, "{body}");
 
     let deadline = Instant::now() + StdDuration::from_secs(5);
     let ready = loop {
@@ -1016,12 +1026,11 @@ async fn finished_game_export_setup_history_and_list_classification() {
         },
         FakeEngineStep::Events { events: vec![loss] },
         FakeEngineStep::Finish {
-            outcome: EngineOutcome {
-                outcome: Some(GameOutcome::Winner {
+            outcome: EngineOutcome::Finished {
+                outcome: GameOutcome::Winner {
                     seat: SeatId::from_index(0),
                     reason: "test victory".to_owned(),
-                }),
-                error: None,
+                },
             },
             snapshot: Some(final_snapshot),
             events: Vec::new(),
@@ -1044,7 +1053,7 @@ async fn finished_game_export_setup_history_and_list_classification() {
             .game_metadata(created.metadata.game_id)
             .await
             .unwrap()
-            .status
+            .status()
             == GameStatus::Finished
         {
             break;
@@ -1112,7 +1121,7 @@ async fn game_detail_sanitizes_file_deck_sources() {
     }])
     .await;
     let mut game_setup = setup();
-    game_setup.decks = vec![deck_path_text.clone(), DECK.to_owned()];
+    game_setup.seats = vec![SeatSetup::new(deck_path_text.clone()), SeatSetup::new(DECK)];
     let created = env.simulator.game_service().create_game(game_setup).await.unwrap();
     let game_id = created.metadata.game_id.to_string();
 

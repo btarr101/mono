@@ -1,3 +1,4 @@
+import { Alert, Button, Group, Stack, TextInput } from '@mantine/core'
 import type { FormEvent } from 'react'
 import { useState } from 'react'
 
@@ -28,42 +29,38 @@ export const AdminLoginForm = ({ onSuccess, onCancel }: AdminLoginFormProps) => 
 
   return (
     <form onSubmit={event => void submit(event)}>
-      <div className="form-field">
-        <label className="field-label" htmlFor="admin-username">
-          Username
-        </label>
-        <input
+      <Stack gap="sm">
+        <TextInput
           autoComplete="username"
-          className="field-input"
           id="admin-username"
+          label="Username"
           value={username}
           onChange={event => setUsername(event.target.value)}
         />
-      </div>
-      <div className="form-field">
-        <label className="field-label" htmlFor="admin-password">
-          Password
-        </label>
-        <input
+        <TextInput
           autoComplete="current-password"
-          className="field-input"
           id="admin-password"
+          label="Password"
           type="password"
           value={password}
           onChange={event => setPassword(event.target.value)}
         />
-      </div>
-      {error && <div className="auth-error">{error}</div>}
-      <div className="auth-card-row">
-        {onCancel && (
-          <button className="btn" disabled={login.isPending} type="button" onClick={onCancel}>
-            Cancel
-          </button>
+        {error && (
+          <Alert color="danger" p="xs" variant="light">
+            {error}
+          </Alert>
         )}
-        <button className="btn primary grow" disabled={login.isPending} type="submit">
-          {login.isPending ? 'Signing in…' : 'Sign in'}
-        </button>
-      </div>
+        <Group gap="sm" mt="sm" wrap="nowrap">
+          {onCancel && (
+            <Button disabled={login.isPending} variant="default" onClick={onCancel}>
+              Cancel
+            </Button>
+          )}
+          <Button disabled={login.isPending} flex={1} type="submit" variant="filled">
+            {login.isPending ? 'Signing in…' : 'Sign in'}
+          </Button>
+        </Group>
+      </Stack>
     </form>
   )
 }

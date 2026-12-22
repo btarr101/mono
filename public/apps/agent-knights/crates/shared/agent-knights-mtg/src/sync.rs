@@ -13,7 +13,7 @@ use serde::{
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::error::{MtgError, MtgResult};
+use crate::error::{CatalogError, IoError, MtgError, MtgResult};
 
 const BULK_DATA_URL: &str = "https://api.scryfall.com/bulk-data";
 
@@ -45,37 +45,39 @@ pub async fn sync_oracle_cards(output: &Path, user_agent: &str) -> MtgResult<Car
     let client = reqwest::Client::builder()
         .user_agent(user_agent)
         .build()
-        .map_err(|error| MtgError::Catalog(format!("build Scryfall HTTP client: {error}")))?;
+        .map_err(|error| MtgError::Catalog(CatalogError::BuildScryfallClient(error)))?;
     let list = client
         .get(BULK_DATA_URL)
         .header(reqwest::header::ACCEPT, "application/json")
         .send()
         .await
-        .map_err(|error| MtgError::Catalog(format!("request Scryfall bulk-data list: {error}")))?
+        .map_err(|error| MtgError::Catalog(CatalogError::RequestScryfallBulkData(error)))?
         .error_for_status()
-        .map_err(|error| MtgError::Catalog(format!("fetch Scryfall bulk-data list: {error}")))?
+        .map_err(|error| MtgError::Catalog(CatalogError::FetchScryfallBulkData(error)))?
         .json::<BulkDataList>()
         .await
-        .map_err(|error| MtgError::Catalog(format!("parse Scryfall bulk-data list: {error}")))?;
+        .map_err(|error| MtgError::Catalog(CatalogError::ParseScryfallBulkData(error)))?;
 
     let entry = list
         .data
         .into_iter()
         .find(|entry| entry.kind == "oracle_cards")
-        .ok_or_else(|| MtgError::Catalog("Scryfall bulk-data list has no oracle_cards entry".to_owned()))?;
+        .ok_or_else(|| MtgError::Catalog(CatalogError::MissingOracleCardsEntry))?;
     let (source_url, gzipped) = match entry.jsonl_download_uri {
         Some(url) => (url, true),
         None if !entry.download_uri.is_empty() => (entry.download_uri, false),
         None => {
-            return Err(MtgError::Catalog(
-                "Scryfall oracle_cards entry has no download URI".to_owned(),
-            ));
+            return Err(MtgError::Catalog(CatalogError::MissingOracleCardsDownloadUri));
         }
     };
 
     let parent = output.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent)
-        .map_err(|error| MtgError::Io(format!("create card catalog directory {}: {error}", parent.display())))?;
+    std::fs::create_dir_all(parent).map_err(|source| {
+        MtgError::Io(IoError::CreateCatalogDirectory {
+            path: parent.to_path_buf(),
+            source,
+        })
+    })?;
     let token = Uuid::new_v4();
     let download_path = parent.join(format!(".cards-{token}.download"));
     let temp_output = parent.join(format!(".cards-{token}.tmp"));
@@ -92,11 +94,14 @@ pub async fn sync_oracle_cards(output: &Path, user_agent: &str) -> MtgResult<Car
             }
         })
         .await
-        .map_err(|error| MtgError::Io(format!("card catalog conversion task failed: {error}")))??;
+        .map_err(|error| MtgError::Io(IoError::ConversionTask(error)))??;
 
-        tokio::fs::rename(&temp_output, output)
-            .await
-            .map_err(|error| MtgError::Io(format!("replace card catalog {}: {error}", output.display())))?;
+        tokio::fs::rename(&temp_output, output).await.map_err(|source| {
+            MtgError::Io(IoError::ReplaceCatalog {
+                path: output.to_path_buf(),
+                source,
+            })
+        })?;
         Ok::<usize, MtgError>(count)
     }
     .await;
@@ -124,72 +129,121 @@ async fn download_to_file(client: &reqwest::Client, url: &str, destination: &Pat
         )
         .send()
         .await
-        .map_err(|error| MtgError::Io(format!("request Scryfall bulk data {url}: {error}")))?
+        .map_err(|source| {
+            MtgError::Io(IoError::RequestScryfallBulkData {
+                url: url.to_owned(),
+                source,
+            })
+        })?
         .error_for_status()
-        .map_err(|error| MtgError::Io(format!("fetch Scryfall bulk data {url}: {error}")))?;
+        .map_err(|source| {
+            MtgError::Io(IoError::FetchScryfallBulkData {
+                url: url.to_owned(),
+                source,
+            })
+        })?;
 
     let mut stream = response.bytes_stream();
-    let mut file = tokio::fs::File::create(destination)
-        .await
-        .map_err(|error| MtgError::Io(format!("create temp download {}: {error}", destination.display())))?;
+    let mut file = tokio::fs::File::create(destination).await.map_err(|source| {
+        MtgError::Io(IoError::CreateTempDownload {
+            path: destination.to_path_buf(),
+            source,
+        })
+    })?;
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|error| MtgError::Io(format!("download Scryfall bulk data {url}: {error}")))?;
+        let chunk = chunk.map_err(|source| {
+            MtgError::Io(IoError::DownloadScryfallBulkData {
+                url: url.to_owned(),
+                source,
+            })
+        })?;
         tokio::io::AsyncWriteExt::write_all(&mut file, &chunk)
             .await
-            .map_err(|error| MtgError::Io(format!("write temp card download: {error}")))?;
+            .map_err(|error| MtgError::Io(IoError::WriteTempDownload(error)))?;
     }
     tokio::io::AsyncWriteExt::flush(&mut file)
         .await
-        .map_err(|error| MtgError::Io(format!("flush temp card download: {error}")))?;
+        .map_err(|error| MtgError::Io(IoError::FlushTempDownload(error)))?;
     Ok(())
 }
 
 fn convert_gzip_jsonl(source: &Path, destination: &Path) -> MtgResult<usize> {
-    let file = File::open(source).map_err(|error| MtgError::Io(format!("open {}: {error}", source.display())))?;
+    let file = File::open(source).map_err(|source_error| {
+        MtgError::Io(IoError::OpenFile {
+            path: source.to_path_buf(),
+            source: source_error,
+        })
+    })?;
     let reader = BufReader::new(GzDecoder::new(file));
-    let mut writer = BufWriter::new(
-        File::create(destination).map_err(|error| MtgError::Io(format!("create {}: {error}", destination.display())))?,
-    );
-    writer
-        .write_all(b"[\n")
-        .map_err(|error| MtgError::Io(format!("write {}: {error}", destination.display())))?;
+    let mut writer = BufWriter::new(File::create(destination).map_err(|source_error| {
+        MtgError::Io(IoError::CreateFile {
+            path: destination.to_path_buf(),
+            source: source_error,
+        })
+    })?);
+    writer.write_all(b"[\n").map_err(|source_error| {
+        MtgError::Io(IoError::WriteFile {
+            path: destination.to_path_buf(),
+            source: source_error,
+        })
+    })?;
 
     let mut count = 0usize;
     for line in reader.lines() {
-        let line = line.map_err(|error| MtgError::Io(format!("read Scryfall JSONL: {error}")))?;
+        let line = line.map_err(|error| MtgError::Io(IoError::ReadJsonl(error)))?;
         let line = line.trim();
         if line.is_empty() {
             continue;
         }
         let card: Value = serde_json::from_str(line)
-            .map_err(|error| MtgError::Catalog(format!("parse Scryfall card line {}: {error}", count + 1)))?;
+            .map_err(|source| MtgError::Catalog(CatalogError::ParseScryfallCardLine { line: count + 1, source }))?;
         if count > 0 {
-            writer
-                .write_all(b",\n")
-                .map_err(|error| MtgError::Io(format!("write {}: {error}", destination.display())))?;
+            writer.write_all(b",\n").map_err(|source| {
+                MtgError::Io(IoError::WriteFile {
+                    path: destination.to_path_buf(),
+                    source,
+                })
+            })?;
         }
         serde_json::to_writer(&mut writer, &card)
-            .map_err(|error| MtgError::Catalog(format!("serialize Scryfall card: {error}")))?;
+            .map_err(|error| MtgError::Catalog(CatalogError::SerializeScryfallCard(error)))?;
         count += 1;
     }
 
-    writer
-        .write_all(b"\n]\n")
-        .map_err(|error| MtgError::Io(format!("write {}: {error}", destination.display())))?;
-    writer
-        .flush()
-        .map_err(|error| MtgError::Io(format!("flush {}: {error}", destination.display())))?;
+    writer.write_all(b"\n]\n").map_err(|source| {
+        MtgError::Io(IoError::WriteFile {
+            path: destination.to_path_buf(),
+            source,
+        })
+    })?;
+    writer.flush().map_err(|source| {
+        MtgError::Io(IoError::FlushFile {
+            path: destination.to_path_buf(),
+            source,
+        })
+    })?;
     Ok(count)
 }
 
 fn convert_json_array(source: &Path, destination: &Path) -> MtgResult<usize> {
-    let file = File::open(source).map_err(|error| MtgError::Io(format!("open {}: {error}", source.display())))?;
-    let mut writer = BufWriter::new(
-        File::create(destination).map_err(|error| MtgError::Io(format!("create {}: {error}", destination.display())))?,
-    );
-    writer
-        .write_all(b"[\n")
-        .map_err(|error| MtgError::Io(format!("write {}: {error}", destination.display())))?;
+    let file = File::open(source).map_err(|source_error| {
+        MtgError::Io(IoError::OpenFile {
+            path: source.to_path_buf(),
+            source: source_error,
+        })
+    })?;
+    let mut writer = BufWriter::new(File::create(destination).map_err(|source_error| {
+        MtgError::Io(IoError::CreateFile {
+            path: destination.to_path_buf(),
+            source: source_error,
+        })
+    })?);
+    writer.write_all(b"[\n").map_err(|source_error| {
+        MtgError::Io(IoError::WriteFile {
+            path: destination.to_path_buf(),
+            source: source_error,
+        })
+    })?;
 
     let mut deserializer = serde_json::Deserializer::from_reader(BufReader::new(file));
     let count = Deserializer::deserialize_seq(
@@ -201,21 +255,30 @@ fn convert_json_array(source: &Path, destination: &Path) -> MtgResult<usize> {
     )
     .map_err(|error| {
         if error.is_data() {
-            MtgError::Catalog(format!("parse Scryfall card array: {error}"))
+            MtgError::Catalog(CatalogError::ParseScryfallCardArray(error))
         } else {
-            MtgError::Io(format!("write {}: {error}", destination.display()))
+            MtgError::Io(IoError::WriteCatalogJson {
+                path: destination.to_path_buf(),
+                source: error,
+            })
         }
     })?;
     deserializer
         .end()
-        .map_err(|error| MtgError::Catalog(format!("parse Scryfall card array: {error}")))?;
+        .map_err(|error| MtgError::Catalog(CatalogError::ParseScryfallCardArray(error)))?;
 
-    writer
-        .write_all(b"\n]\n")
-        .map_err(|error| MtgError::Io(format!("write {}: {error}", destination.display())))?;
-    writer
-        .flush()
-        .map_err(|error| MtgError::Io(format!("flush {}: {error}", destination.display())))?;
+    writer.write_all(b"\n]\n").map_err(|source| {
+        MtgError::Io(IoError::WriteFile {
+            path: destination.to_path_buf(),
+            source,
+        })
+    })?;
+    writer.flush().map_err(|source| {
+        MtgError::Io(IoError::FlushFile {
+            path: destination.to_path_buf(),
+            source,
+        })
+    })?;
     Ok(count)
 }
 

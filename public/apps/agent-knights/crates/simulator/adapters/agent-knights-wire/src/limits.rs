@@ -31,10 +31,10 @@ mod tests {
     #[test]
     fn page_limit_policy_defaults_rejects_zero_and_clamps() {
         assert_eq!(resolve_page_limit(None).unwrap(), DEFAULT_PAGE_LIMIT);
-        assert!(matches!(
+        assert_eq!(
             resolve_page_limit(Some(0)),
             Err(CoreError::InvalidPagination(PaginationError::ZeroLimit))
-        ));
+        );
         assert_eq!(resolve_page_limit(Some(25)).unwrap(), 25);
         assert_eq!(resolve_page_limit(Some(MAX_PAGE_LIMIT + 10)).unwrap(), MAX_PAGE_LIMIT);
     }

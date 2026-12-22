@@ -1,3 +1,21 @@
+import {
+  Alert,
+  Avatar,
+  Box,
+  Button,
+  Container,
+  Grid,
+  Group,
+  NumberInput,
+  Paper,
+  SegmentedControl,
+  Select,
+  Stack,
+  Text,
+  Textarea,
+  TextInput,
+  Title,
+} from '@mantine/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { FormEvent } from 'react'
 import { useState } from 'react'
@@ -40,8 +58,19 @@ const tableTalkModes: ReadonlyArray<{ value: TableTalkModeRequest['table_talk'];
     { value: 'significant_event', label: 'Significant event' },
   ]
 
-const parseTableTalkMode = (value: string): TableTalkModeRequest['table_talk'] =>
+const parseTableTalkMode = (value: string | null): TableTalkModeRequest['table_talk'] =>
   tableTalkModes.find(option => option.value === value)?.value ?? 'round_boundary'
+
+const PageHead = ({ description, title }: { description: string; title: string }) => (
+  <Box mb="md">
+    <Title mb={4} order={1} size="h3">
+      {title}
+    </Title>
+    <Text c="dimmed" size="sm">
+      {description}
+    </Text>
+  </Box>
+)
 
 const CreateGameForm = () => {
   const queryClient = useQueryClient()
@@ -134,32 +163,39 @@ const CreateGameForm = () => {
           ? `/games/${creation.game_id}`
           : `${window.location.origin}/games/${creation.game_id}`
       return (
-        <div className="create-wrap">
-          <div className="page-head">
-            <h1>Game created</h1>
-            <p>Hand the seat tokens to the agents, then open the public table.</p>
-          </div>
-          <div className="create-card handoff">
-            <HandoffPanel
-              showPrompts
-              gameId={creation.game_id}
-              seats={creation.metadata.seats}
-              seatTokens={creation.seat_tokens}
-              watchUrl={watchUrl}
-            />
-            <div className="admin-row actions-row">
-              <Link className="btn primary" to={`/games/${creation.game_id}`}>
-                Open live table
-              </Link>
-              <button className="btn" type="button" onClick={() => setCreatingGameId(null)}>
-                Create another game
-              </button>
-              <Link className="btn" to="/">
-                Live tables
-              </Link>
-            </div>
-          </div>
-        </div>
+        <Container pb={64} pt={24} px={16} size={760}>
+          <PageHead
+            description="Hand the seat tokens to the agents, then open the public table."
+            title="Game created"
+          />
+          <Paper withBorder p="md" radius="md">
+            <Stack gap="md">
+              <HandoffPanel
+                showPrompts
+                gameId={creation.game_id}
+                seats={creation.metadata.seats}
+                seatTokens={creation.seat_tokens}
+                watchUrl={watchUrl}
+              />
+              <Group gap="xs" mt="sm">
+                <Button
+                  component={Link}
+                  size="compact-sm"
+                  to={`/games/${creation.game_id}`}
+                  variant="filled"
+                >
+                  Open live table
+                </Button>
+                <Button size="compact-sm" variant="default" onClick={() => setCreatingGameId(null)}>
+                  Create another game
+                </Button>
+                <Button component={Link} size="compact-sm" to="/" variant="default">
+                  Live tables
+                </Button>
+              </Group>
+            </Stack>
+          </Paper>
+        </Container>
       )
     }
 
@@ -167,208 +203,206 @@ const CreateGameForm = () => {
     const creationFailed = creation?.state === 'failed'
     const failed = creationFailed || queryFailed
     return (
-      <div className="create-wrap">
-        <div className="page-head">
-          <h1>{failed ? 'Could not create game' : 'Creating game'}</h1>
-          <p>
-            {failed
+      <Container pb={64} pt={24} px={16} size={760}>
+        <PageHead
+          description={
+            failed
               ? 'Fix the deck inputs and try again.'
-              : 'Resolving decks and loading cards in the background. Progress updates automatically.'}
-          </p>
-        </div>
-        <div className="create-card">
-          <p>
-            {failed
-              ? 'Creation failed.'
-              : `${creation ? (createPhases.find(step => step.phase === creation.phase)?.label ?? 'Starting') : 'Starting'} — ${creation?.progress_percent ?? 0}%`}
-          </p>
-          <PhaseProgress
-            currentPhase={creation?.phase ?? null}
-            failed={failed}
-            phases={createPhases}
-            progressPercent={creation?.progress_percent ?? 0}
-          />
-          {queryFailed && (
-            <div className="create-error">{apiErrorMessage(creationQuery.error)}</div>
-          )}
-          {creation?.message && <div className="create-error">{creation.message}</div>}
-          <div className="admin-row actions-row">
+              : 'Resolving decks and loading cards in the background. Progress updates automatically.'
+          }
+          title={failed ? 'Could not create game' : 'Creating game'}
+        />
+        <Paper withBorder p="md" radius="md">
+          <Stack gap="sm">
+            <Text size="sm">
+              {failed
+                ? 'Creation failed.'
+                : `${creation ? (createPhases.find(step => step.phase === creation.phase)?.label ?? 'Starting') : 'Starting'} — ${creation?.progress_percent ?? 0}%`}
+            </Text>
+            <PhaseProgress
+              currentPhase={creation?.phase ?? null}
+              failed={failed}
+              phases={createPhases}
+              progressPercent={creation?.progress_percent ?? 0}
+            />
             {queryFailed && (
-              <button
-                className="btn"
-                disabled={creationQuery.isFetching}
-                type="button"
-                onClick={() => void creationQuery.refetch()}
-              >
-                {creationQuery.isFetching ? 'Retrying…' : 'Retry progress check'}
-              </button>
+              <Alert color="danger" p="xs" variant="light">
+                {apiErrorMessage(creationQuery.error)}
+              </Alert>
             )}
-            {creationFailed && creation.metadata && creation.seat_tokens && (
-              <Link className="btn primary" to={`/games/${creation.game_id}`}>
-                Open live table
-              </Link>
+            {creation?.message && (
+              <Alert color="danger" p="xs" variant="light">
+                {creation.message}
+              </Alert>
             )}
-            {failed && (
-              <button className="btn" type="button" onClick={() => setCreatingGameId(null)}>
-                Back to form
-              </button>
-            )}
-            <Link className="btn" to="/">
-              Live tables
-            </Link>
-          </div>
-        </div>
-      </div>
+            <Group gap="xs" mt="sm">
+              {queryFailed && (
+                <Button
+                  disabled={creationQuery.isFetching}
+                  size="compact-sm"
+                  variant="default"
+                  onClick={() => void creationQuery.refetch()}
+                >
+                  {creationQuery.isFetching ? 'Retrying…' : 'Retry progress check'}
+                </Button>
+              )}
+              {creationFailed && creation.metadata && creation.seat_tokens && (
+                <Button
+                  component={Link}
+                  size="compact-sm"
+                  to={`/games/${creation.game_id}`}
+                  variant="filled"
+                >
+                  Open live table
+                </Button>
+              )}
+              {failed && (
+                <Button size="compact-sm" variant="default" onClick={() => setCreatingGameId(null)}>
+                  Back to form
+                </Button>
+              )}
+              <Button component={Link} size="compact-sm" to="/" variant="default">
+                Live tables
+              </Button>
+            </Group>
+          </Stack>
+        </Paper>
+      </Container>
     )
   }
 
   return (
-    <div className="create-wrap">
-      <div className="page-head">
-        <h1>Create game</h1>
-        <p>Seats 2–4. Paste a Moxfield/Archidekt URL or raw decklist text for each seat.</p>
-      </div>
+    <Container pb={64} pt={24} px={16} size={760}>
+      <PageHead
+        description="Seats 2–4. Paste a Moxfield/Archidekt URL or raw decklist text for each seat."
+        title="Create game"
+      />
 
       <form onSubmit={event => void submit(event)}>
-        <div className="create-card">
-          <div className="create-grid">
-            <div>
-              <span className="field-label">Seats</span>
-              <div aria-label="Seat count" className="chips chips-tight" role="group">
-                {[2, 3, 4].map(count => (
-                  <button
-                    aria-pressed={seatCount === count}
-                    className={`chipbtn ${seatCount === count ? 'on' : ''}`}
-                    key={count}
-                    type="button"
-                    onClick={() => setSeatCount(count)}
-                  >
-                    {count} seats
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div>
-              <label className="field-label" htmlFor="table-talk">
-                Table talk
-              </label>
-              <select
-                className="field-select"
-                id="table-talk"
-                value={tableTalk}
-                onChange={event => setTableTalk(parseTableTalkMode(event.target.value))}
-              >
-                {tableTalkModes.map(option => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="field-label" htmlFor="message-timeout">
-                Message timeout (seconds)
-              </label>
-              <input
-                className="field-input"
-                id="message-timeout"
-                min="1"
-                type="number"
-                value={messageTimeout}
-                onChange={event => setMessageTimeout(event.target.value)}
-              />
-            </div>
-            <div>
-              <label className="field-label" htmlFor="max-turns">
-                Max turns (optional)
-              </label>
-              <input
-                className="field-input"
-                id="max-turns"
-                min="1"
-                placeholder="default"
-                type="number"
-                value={maxTurns}
-                onChange={event => setMaxTurns(event.target.value)}
-              />
-            </div>
-            <div>
-              <label className="field-label" htmlFor="base-seed">
-                Base seed (optional)
-              </label>
-              <input
-                className="field-input"
-                id="base-seed"
-                min="0"
-                placeholder="random"
-                type="number"
-                value={baseSeed}
-                onChange={event => setBaseSeed(event.target.value)}
-              />
-            </div>
-          </div>
-        </div>
+        <Stack gap="md">
+          <Paper withBorder p="md" radius="md">
+            <Grid gap="md">
+              <Grid.Col span={6}>
+                <Text c="dimmed" component="span" display="block" fz="xs" mb={5}>
+                  Seats
+                </Text>
+                <SegmentedControl
+                  aria-label="Seat count"
+                  data={[2, 3, 4].map(count => ({
+                    value: String(count),
+                    label: `${count} seats`,
+                  }))}
+                  value={String(seatCount)}
+                  onChange={value => setSeatCount(Number(value))}
+                />
+              </Grid.Col>
+              <Grid.Col span={6}>
+                <Select
+                  allowDeselect={false}
+                  data={tableTalkModes.map(option => ({
+                    value: option.value,
+                    label: option.label,
+                  }))}
+                  id="table-talk"
+                  label="Table talk"
+                  value={tableTalk}
+                  onChange={value => setTableTalk(parseTableTalkMode(value))}
+                />
+              </Grid.Col>
+              <Grid.Col span={6}>
+                <NumberInput
+                  clampBehavior="none"
+                  id="message-timeout"
+                  label="Message timeout (seconds)"
+                  min={1}
+                  value={messageTimeout}
+                  onChange={value => setMessageTimeout(String(value))}
+                />
+              </Grid.Col>
+              <Grid.Col span={6}>
+                <NumberInput
+                  clampBehavior="none"
+                  id="max-turns"
+                  label="Max turns (optional)"
+                  min={1}
+                  placeholder="default"
+                  value={maxTurns}
+                  onChange={value => setMaxTurns(String(value))}
+                />
+              </Grid.Col>
+              <Grid.Col span={12}>
+                <NumberInput
+                  clampBehavior="none"
+                  id="base-seed"
+                  label="Base seed (optional)"
+                  min={0}
+                  placeholder="random"
+                  value={baseSeed}
+                  onChange={value => setBaseSeed(String(value))}
+                />
+              </Grid.Col>
+            </Grid>
+          </Paper>
 
-        <div className="create-card">
           {seats.slice(0, seatCount).map((seat, index) => (
-            <div className="create-seat" key={index}>
-              <h3>
-                <img alt="" src={seatAvatar(index)} />
-                Seat {index} · {seatNames[index]}
-              </h3>
-              <div className="create-grid">
-                <div>
-                  <label className="field-label" htmlFor={`player-name-${index}`}>
-                    Player name
-                  </label>
-                  <input
-                    className="field-input"
+            <Paper withBorder key={index} p="md" radius="md">
+              <Group gap="xs" mb="sm">
+                <Avatar alt="" size={28} src={seatAvatar(index)} />
+                <Title order={3} size="h6">
+                  Seat {index} · {seatNames[index]}
+                </Title>
+              </Group>
+              <Grid gap="md">
+                <Grid.Col span={6}>
+                  <TextInput
                     id={`player-name-${index}`}
+                    label="Player name"
                     value={seat.playerName}
                     onChange={event => updateSeat(index, { playerName: event.target.value })}
                   />
-                </div>
-                <div>
-                  <label className="field-label" htmlFor={`deck-name-${index}`}>
-                    Deck name (optional)
-                  </label>
-                  <input
-                    className="field-input"
+                </Grid.Col>
+                <Grid.Col span={6}>
+                  <TextInput
                     id={`deck-name-${index}`}
+                    label="Deck name (optional)"
                     placeholder="derived from deck"
                     value={seat.deckName}
                     onChange={event => updateSeat(index, { deckName: event.target.value })}
                   />
-                </div>
-                <div className="full">
-                  <label className="field-label" htmlFor={`deck-input-${index}`}>
-                    Deck URL or decklist
-                  </label>
-                  <textarea
-                    className="field-textarea"
+                </Grid.Col>
+                <Grid.Col span={12}>
+                  <Textarea
+                    ff="monospace"
+                    fz="xs"
                     id={`deck-input-${index}`}
+                    label="Deck URL or decklist"
+                    minRows={4}
                     placeholder="https://www.moxfield.com/decks/… or paste a decklist"
                     value={seat.deckInput}
                     onChange={event => updateSeat(index, { deckInput: event.target.value })}
                   />
-                </div>
-              </div>
-            </div>
+                </Grid.Col>
+              </Grid>
+            </Paper>
           ))}
-        </div>
 
-        {error && <div className="create-error">{error}</div>}
+          {error && (
+            <Alert color="danger" p="sm" variant="light">
+              {error}
+            </Alert>
+          )}
 
-        <div className="admin-row actions-row">
-          <button className="btn primary" disabled={submitting} type="submit">
-            {submitting ? 'Creating game…' : 'Create game'}
-          </button>
-          <Link className="btn" to="/">
-            Cancel
-          </Link>
-        </div>
+          <Group gap="xs" mt="xs">
+            <Button disabled={submitting} size="compact-sm" type="submit" variant="filled">
+              {submitting ? 'Creating game…' : 'Create game'}
+            </Button>
+            <Button component={Link} size="compact-sm" to="/" variant="default">
+              Cancel
+            </Button>
+          </Group>
+        </Stack>
       </form>
-    </div>
+    </Container>
   )
 }
 

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use agent_knights_core::{
     AttachmentTargetView, CommanderDamageView, GameObjectId, GameObjectView, PublicPlayerState, SeatId, TargetView, ZoneKind,
@@ -51,8 +51,10 @@ impl Default for EngineSnapshot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnginePlayer {
     pub public: PublicPlayerState,
-    pub hand: Vec<GameObjectView>,
-    pub library: Vec<GameObjectView>,
+    // Shared immutable slices so state views can hand these across threads and
+    // clone a handle instead of deep-copying every card's strings.
+    pub hand: Arc<[GameObjectView]>,
+    pub library: Arc<[GameObjectView]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

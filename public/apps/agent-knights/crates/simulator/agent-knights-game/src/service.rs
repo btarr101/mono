@@ -4,9 +4,9 @@ use std::{
 };
 
 use agent_knights_core::{
-    AdminToken, CommittedGameAction, CoreError, GameId, GameListPage, GameMetadata, GameRecord, GameSetup, GameStatus, GameStore,
-    GameTimeline, ListGamesRequest, MessageStore, PriorityPromptPolicy, SeatHandleToken, SeatId, SeatMetadata, SeatScope,
-    SeatToken, SimulatorRevision, SpectatorToken, TableTalkMode, Token, TokenClaims, TokenSigner,
+    AdminToken, CommittedGameAction, CoreError, GameId, GameListPage, GameMetadata, GameRecord, GameSetup, GameStore,
+    GameTerminal, GameTimeline, ListGamesRequest, MessageStore, PriorityPromptPolicy, SeatHandleToken, SeatId, SeatMetadata,
+    SeatScope, SeatSetup, SeatToken, SimulatorRevision, SpectatorToken, TableTalkMode, Token, TokenClaims, TokenSigner,
     pagination::{MAX_PAGE_LIMIT, next_offset},
 };
 use agent_knights_mtg::{
@@ -156,6 +156,7 @@ impl GameService {
         job: Option<&Arc<CreateJob>>,
     ) -> GameResult<CreatedGame> {
         apply_create_defaults(&mut setup);
+        setup.validate()?;
         let progress_job = job.cloned();
         let mut engine_setup = prepare_engine_setup_with_progress(
             self.inner.config.catalog.clone(),
@@ -171,9 +172,7 @@ impl GameService {
         let runtime = RuntimeSettings::resolve(&self.inner.config, &setup);
         engine_setup.max_turns = runtime.max_turns;
         let priority_prompt_policy = engine_setup.priority_prompt_policy;
-        let seat_count = engine_setup.seats.len();
-        let silent_seats = validate_silent_seats(&setup, seat_count)?;
-        validate_greetings(&setup, seat_count)?;
+        let silent_seats = silent_seat_ids(&setup);
         if let Some(job) = job {
             job.set_starting_engine();
         }
@@ -200,8 +199,13 @@ impl GameService {
             priority_prompt_policy,
             None,
         );
-        if let Some(greetings) = &setup.greetings {
-            game.seed_greetings(greetings).await?;
+        if setup.seats.iter().any(|seat| seat.greeting.is_some()) {
+            let greetings: Vec<String> = setup
+                .seats
+                .iter()
+                .map(|seat| seat.greeting.clone().unwrap_or_default())
+                .collect();
+            game.seed_greetings(&greetings).await?;
         }
         let session = self.inner.config.engine_driver.spawn(engine_setup)?;
         self.inner.games.write().insert(game_id, game.clone());
@@ -322,7 +326,7 @@ impl GameService {
             .await
             .map_err(GameError::Core)?
             .ok_or(CoreError::GameNotFound(game_id))?;
-        if record.metadata.status != GameStatus::Running && !is_recoverable_legacy_abort(&record.metadata) {
+        if record.metadata.is_terminal() && !is_recoverable_legacy_abort(&record.metadata) {
             return Err(CoreError::GameNotResumable(game_id).into());
         }
         Ok(record)
@@ -369,6 +373,7 @@ impl GameService {
             .as_ref()
             .ok_or_else(|| CoreError::GameNotResumable(game_id))?;
         let GameRecord { metadata, setup } = self.load_resume_record(game_id).await?;
+        setup.validate()?;
         let setup_policy = setup.resolved_priority_prompt_policy();
         job.set_loading_action_log();
         let (metadata, committed) = self.load_or_recover_actions(game_id, store, metadata).await?;
@@ -380,7 +385,7 @@ impl GameService {
             prepare_engine_setup(self.inner.config.catalog.clone(), &self.inner.config.importer, &setup).await?;
         engine_setup.max_turns = runtime.max_turns;
         let priority_prompt_policy = engine_setup.priority_prompt_policy;
-        let silent_seats = validate_silent_seats(&setup, engine_setup.seats.len())?;
+        let silent_seats = silent_seat_ids(&setup);
 
         job.set_replaying(total_actions);
         let replay = build_replay_actions(&setup, setup_policy, committed);
@@ -452,8 +457,7 @@ impl GameService {
                 .remove_events_after(game_id, abort_cutoff)
                 .await
                 .map_err(GameError::Core)?;
-            metadata.status = GameStatus::Running;
-            metadata.error = None;
+            metadata.terminal = None;
             metadata.pending_seat = None;
             store.update_game_metadata(&metadata).await.map_err(GameError::Core)?;
         }
@@ -600,7 +604,7 @@ fn initial_metadata(game_id: GameId, engine_setup: &EngineSetup, now: DateTime<U
         .collect();
     GameMetadata {
         game_id,
-        status: GameStatus::Running,
+        terminal: None,
         round: 0,
         turn: 0,
         phase: String::new(),
@@ -609,8 +613,6 @@ fn initial_metadata(game_id: GameId, engine_setup: &EngineSetup, now: DateTime<U
         priority_seat: None,
         pending_seat: None,
         seats,
-        outcome: None,
-        error: None,
         created_at: now,
         updated_at: now,
     }
@@ -643,62 +645,48 @@ fn build_replay_actions(
 }
 
 fn is_recoverable_legacy_abort(metadata: &agent_knights_core::GameMetadata) -> bool {
-    metadata.status == GameStatus::Aborted
-        && metadata
-            .error
-            .as_deref()
-            .is_some_and(|error| error.starts_with("engine error: Response error:"))
+    match metadata.terminal.as_ref() {
+        Some(GameTerminal::Aborted { error }) => error.starts_with("engine error: Response error:"),
+        Some(GameTerminal::Finished { .. }) | None => false,
+    }
 }
 
-fn validate_greetings(setup: &GameSetup, seat_count: usize) -> GameResult<()> {
-    if let Some(greetings) = &setup.greetings {
-        if greetings.len() != seat_count {
-            return Err(CoreError::InvalidGameSetup {
-                reason: format!(
-                    "greetings must have one entry per seat ({seat_count}), got {}",
-                    greetings.len()
-                ),
-            }
-            .into());
-        }
-    }
-    Ok(())
-}
-
-fn validate_silent_seats(setup: &GameSetup, seat_count: usize) -> GameResult<BTreeSet<SeatId>> {
-    match &setup.silent_seats {
-        Some(indices) => {
-            let mut seats = BTreeSet::new();
-            for index in indices {
-                if *index >= seat_count {
-                    return Err(CoreError::InvalidGameSetup {
-                        reason: format!("silent seat {index} is out of range for {seat_count} seats"),
-                    }
-                    .into());
-                }
-                seats.insert(SeatId::from_index(*index));
-            }
-            Ok(seats)
-        }
-        None => Ok(BTreeSet::new()),
-    }
+fn silent_seat_ids(setup: &GameSetup) -> BTreeSet<SeatId> {
+    setup
+        .seats
+        .iter()
+        .enumerate()
+        .filter(|(_, seat)| seat.silent)
+        .map(|(index, _)| SeatId::from_index(index))
+        .collect()
 }
 
 fn resolved_setup(setup: &GameSetup, engine_setup: &EngineSetup, runtime: &RuntimeSettings) -> GameSetup {
+    let seats = engine_setup
+        .seats
+        .iter()
+        .enumerate()
+        .map(|(index, engine_seat)| {
+            let requested = setup.seats.get(index);
+            SeatSetup {
+                deck: engine_seat.deck.to_decklist(),
+                deck_name: Some(engine_seat.deck.name.clone()),
+                player_name: Some(engine_seat.player_name.clone()),
+                greeting: requested.and_then(|seat| seat.greeting.clone()),
+                silent: requested.is_some_and(|seat| seat.silent),
+                deck_source: engine_seat.deck.source.clone(),
+            }
+        })
+        .collect();
     GameSetup {
-        decks: engine_setup.seats.iter().map(|seat| seat.deck.to_decklist()).collect(),
-        deck_names: Some(engine_setup.seats.iter().map(|seat| seat.deck.name.clone()).collect()),
-        player_names: Some(engine_setup.seats.iter().map(|seat| seat.player_name.clone()).collect()),
+        seats,
         base_seed: Some(engine_setup.seed),
         max_turns: Some(engine_setup.max_turns),
         message_timeout: Some(runtime.message_timeout),
         action_timeout: Some(runtime.action_timeout),
-        greetings: setup.greetings.clone(),
-        silent_seats: setup.silent_seats.clone(),
         table_talk: Some(runtime.table_talk),
         priority_prompt_policy: Some(engine_setup.priority_prompt_policy),
         simulator_revision: Some(setup.resolved_simulator_revision()),
-        deck_sources: Some(engine_setup.seats.iter().map(|seat| seat.deck.source.clone()).collect()),
         simulator_revision_segments: setup.simulator_revision_segments.clone(),
         lazy_priority_seats: setup.lazy_priority_seats.clone(),
     }

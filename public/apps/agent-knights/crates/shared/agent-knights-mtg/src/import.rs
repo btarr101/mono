@@ -1,5 +1,5 @@
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -7,7 +7,7 @@ use std::{
 use reqwest::Url;
 use serde_json::Value;
 
-use crate::error::{MtgError, MtgResult};
+use crate::error::{DeckImportError, IoError, MtgError, MtgResult};
 
 const MOXFIELD_SPACING: Duration = Duration::from_secs(2);
 const MAX_DECK_FILE_BYTES: u64 = 1_000_000;
@@ -42,7 +42,7 @@ impl DeckImporter {
         let client = reqwest::Client::builder()
             .user_agent(user_agent)
             .build()
-            .map_err(|error| MtgError::DeckImport(format!("build deck importer client: {error}")))?;
+            .map_err(|error| MtgError::DeckImport(DeckImportError::BuildClient(error)))?;
         Ok(Self {
             client,
             next_moxfield_request: Arc::new(Mutex::new(Instant::now())),
@@ -66,13 +66,17 @@ impl DeckImporter {
             && metadata.as_ref().is_some_and(|metadata| metadata.is_file());
         if is_file {
             if metadata.as_ref().is_some_and(|metadata| metadata.len() > MAX_DECK_FILE_BYTES) {
-                return Err(MtgError::DeckImport(format!(
-                    "deck file {trimmed} exceeds {MAX_DECK_FILE_BYTES} bytes"
-                )));
+                return Err(MtgError::DeckImport(DeckImportError::FileTooLarge {
+                    path: PathBuf::from(trimmed),
+                    max_bytes: MAX_DECK_FILE_BYTES,
+                }));
             }
-            let text = tokio::fs::read_to_string(trimmed)
-                .await
-                .map_err(|error| MtgError::Io(format!("read {trimmed}: {error}")))?;
+            let text = tokio::fs::read_to_string(trimmed).await.map_err(|source| {
+                MtgError::Io(IoError::ReadFile {
+                    path: PathBuf::from(trimmed),
+                    source,
+                })
+            })?;
             let suggested_name = Path::new(trimmed)
                 .file_stem()
                 .and_then(|stem| stem.to_str())
@@ -94,10 +98,15 @@ impl DeckImporter {
     }
 
     async fn import_url(&self, url: &str) -> MtgResult<(String, String)> {
-        let parsed = Url::parse(url).map_err(|error| MtgError::DeckImport(format!("parse deck URL {url}: {error}")))?;
+        let parsed = Url::parse(url).map_err(|error| {
+            MtgError::DeckImport(DeckImportError::ParseUrl {
+                url: url.to_owned(),
+                reason: error.to_string(),
+            })
+        })?;
         let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
-        let deck_id =
-            deck_id_from_url(&parsed).ok_or_else(|| MtgError::DeckImport(format!("could not find a deck id in URL: {url}")))?;
+        let deck_id = deck_id_from_url(&parsed)
+            .ok_or_else(|| MtgError::DeckImport(DeckImportError::MissingDeckId { url: url.to_owned() }))?;
 
         match host.as_str() {
             "moxfield.com" | "www.moxfield.com" => {
@@ -111,7 +120,7 @@ impl DeckImporter {
                 let payload = self.fetch_json(&api_url).await?;
                 Ok((parse_archidekt_payload(&payload)?, format!("archidekt-{deck_id}")))
             }
-            _ => Err(MtgError::UnsupportedDeckSource(host)),
+            _ => Err(MtgError::UnsupportedDeckSource { host }),
         }
     }
 
@@ -138,13 +147,25 @@ impl DeckImporter {
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
-            .map_err(|error| MtgError::DeckImport(format!("request {url}: {error}")))?
+            .map_err(|source| {
+                MtgError::DeckImport(DeckImportError::Request {
+                    url: url.to_owned(),
+                    source,
+                })
+            })?
             .error_for_status()
-            .map_err(|error| MtgError::DeckImport(format!("fetch {url}: {error}")))?;
-        response
-            .json()
-            .await
-            .map_err(|error| MtgError::DeckImport(format!("parse JSON from {url}: {error}")))
+            .map_err(|source| {
+                MtgError::DeckImport(DeckImportError::Fetch {
+                    url: url.to_owned(),
+                    source,
+                })
+            })?;
+        response.json().await.map_err(|source| {
+            MtgError::DeckImport(DeckImportError::ParseJson {
+                url: url.to_owned(),
+                source,
+            })
+        })
     }
 }
 
@@ -159,12 +180,12 @@ fn parse_moxfield_payload(payload: &Value) -> MtgResult<String> {
     let mut commander_lines = Vec::new();
     collect_board_entries(commanders, &mut commander_lines);
     if commander_lines.is_empty() {
-        return Err(MtgError::DeckImport("Moxfield deck has no Commander board".to_owned()));
+        return Err(MtgError::DeckImport(DeckImportError::MoxfieldNoCommanderBoard));
     }
     let mut mainboard_lines = Vec::new();
     collect_board_entries(mainboard, &mut mainboard_lines);
     if mainboard_lines.is_empty() {
-        return Err(MtgError::DeckImport("Moxfield deck has no mainboard cards".to_owned()));
+        return Err(MtgError::DeckImport(DeckImportError::MoxfieldNoMainboard));
     }
     Ok(join_sections(&commander_lines, &mainboard_lines))
 }
@@ -218,7 +239,7 @@ fn parse_archidekt_payload(payload: &Value) -> MtgResult<String> {
     let cards = payload
         .get("cards")
         .and_then(Value::as_array)
-        .ok_or_else(|| MtgError::DeckImport("Archidekt payload has no cards array".to_owned()))?;
+        .ok_or_else(|| MtgError::DeckImport(DeckImportError::ArchidektNoCardsArray))?;
     let mut commander_lines = Vec::new();
     let mut mainboard_lines = Vec::new();
 
@@ -260,10 +281,10 @@ fn parse_archidekt_payload(payload: &Value) -> MtgResult<String> {
     }
 
     if commander_lines.is_empty() {
-        return Err(MtgError::DeckImport("Archidekt deck has no Commander category".to_owned()));
+        return Err(MtgError::DeckImport(DeckImportError::ArchidektNoCommanderCategory));
     }
     if mainboard_lines.is_empty() {
-        return Err(MtgError::DeckImport("Archidekt deck has no mainboard cards".to_owned()));
+        return Err(MtgError::DeckImport(DeckImportError::ArchidektNoMainboard));
     }
     Ok(join_sections(&commander_lines, &mainboard_lines))
 }

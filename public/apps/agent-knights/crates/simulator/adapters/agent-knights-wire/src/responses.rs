@@ -97,17 +97,17 @@ pub struct CreateStatusResponse {
     pub message: Option<String>,
     pub updated_at: DateTime<Utc>,
     pub ready: Option<CreatedGameReadyDto>,
-    include_core_token_fields: bool,
+    exposure: CoreTokenExposure,
 }
 
 impl CreateStatusResponse {
     /// Browser projection: seat tokens only, never spectator/admin core tokens.
-    pub fn browser(status: &CreateStatus) -> Self { Self::from_status(status, CoreTokenExposure::Omit, false) }
+    pub fn browser(status: &CreateStatus) -> Self { Self::from_status(status, CoreTokenExposure::Omit) }
 
     /// MCP projection: includes spectator/admin tokens once ready.
-    pub fn with_core_tokens(status: &CreateStatus) -> Self { Self::from_status(status, CoreTokenExposure::Include, true) }
+    pub fn with_core_tokens(status: &CreateStatus) -> Self { Self::from_status(status, CoreTokenExposure::Include) }
 
-    fn from_status(status: &CreateStatus, exposure: CoreTokenExposure, include_core_token_fields: bool) -> Self {
+    fn from_status(status: &CreateStatus, exposure: CoreTokenExposure) -> Self {
         let ready = match (status.state, status.created.as_ref()) {
             (CreateState::Ready, Some(created)) => Some(CreatedGameReadyDto::from_created(created, exposure)),
             _ => None,
@@ -120,7 +120,7 @@ impl CreateStatusResponse {
             message: status.message.clone(),
             updated_at: status.updated_at,
             ready,
-            include_core_token_fields,
+            exposure,
         }
     }
 }
@@ -140,15 +140,12 @@ impl Serialize for CreateStatusResponse {
         map.serialize_entry("metadata", &self.ready.as_ref().map(|ready| &ready.metadata))?;
         map.serialize_entry("seat_tokens", &self.ready.as_ref().map(|ready| &ready.seat_tokens))?;
         map.serialize_entry("seat_handles", &self.ready.as_ref().map(|ready| &ready.seat_handles))?;
-        if self.include_core_token_fields {
-            map.serialize_entry(
-                "spectator_token",
-                &self.ready.as_ref().and_then(|ready| ready.spectator_token.as_ref()),
-            )?;
-            map.serialize_entry(
-                "admin_token",
-                &self.ready.as_ref().and_then(|ready| ready.admin_token.as_ref()),
-            )?;
+        match (self.exposure, self.ready.as_ref()) {
+            (CoreTokenExposure::Include, Some(ready)) => {
+                map.serialize_entry("spectator_token", &ready.spectator_token)?;
+                map.serialize_entry("admin_token", &ready.admin_token)?;
+            }
+            (CoreTokenExposure::Omit, _) | (CoreTokenExposure::Include, None) => {}
         }
         map.end()
     }
@@ -346,9 +343,14 @@ pub struct GameMetadataDto {
 
 impl From<&GameMetadata> for GameMetadataDto {
     fn from(metadata: &GameMetadata) -> Self {
+        let (status, outcome, error) = match &metadata.terminal {
+            None => (GameStatusDto::Running, None, None),
+            Some(GameTerminal::Finished { outcome }) => (GameStatusDto::Finished, Some(GameOutcomeDto::from(outcome)), None),
+            Some(GameTerminal::Aborted { error }) => (GameStatusDto::Aborted, None, Some(error.clone())),
+        };
         Self {
             game_id: metadata.game_id.to_string(),
-            status: GameStatusDto::from(metadata.status),
+            status,
             round: metadata.round,
             turn: metadata.turn,
             phase: metadata.phase.clone(),
@@ -357,8 +359,8 @@ impl From<&GameMetadata> for GameMetadataDto {
             priority_seat: metadata.priority_seat.map(seat_index),
             pending_seat: metadata.pending_seat.map(seat_index),
             seats: metadata.seats.iter().map(SeatMetadataDto::from).collect(),
-            outcome: metadata.outcome.as_ref().map(GameOutcomeDto::from),
-            error: metadata.error.clone(),
+            outcome,
+            error,
             created_at: metadata.created_at,
             updated_at: metadata.updated_at,
         }
@@ -442,14 +444,24 @@ pub struct GameSetupSummaryDto {
 
 impl From<&GameSetup> for GameSetupSummaryDto {
     fn from(setup: &GameSetup) -> Self {
+        let seats = &setup.seats;
+        let uniform = |field: fn(&SeatSetup) -> Option<String>| {
+            (!seats.iter().all(|seat| field(seat).is_none()))
+                .then(|| seats.iter().map(|seat| field(seat).unwrap_or_default()).collect())
+        };
         Self {
             table_talk: setup.table_talk.map(TableTalkModeDto::from),
             message_timeout_ms: setup.message_timeout.map(|timeout| timeout.num_milliseconds()),
             action_timeout_ms: setup.action_timeout.map(|timeout| timeout.num_milliseconds()),
-            silent_seats: setup.silent_seats.clone().unwrap_or_default(),
+            silent_seats: seats
+                .iter()
+                .enumerate()
+                .filter(|(_, seat)| seat.silent)
+                .map(|(index, _)| index)
+                .collect(),
             deck_sources: setup.public_deck_sources(),
-            deck_names: setup.deck_names.clone(),
-            player_names: setup.player_names.clone(),
+            deck_names: uniform(|seat| seat.deck_name.clone()),
+            player_names: uniform(|seat| seat.player_name.clone()),
             base_seed: setup.base_seed,
             max_turns: setup.max_turns,
             priority_prompt_policy: setup.priority_prompt_policy.map(PriorityPromptPolicyDto::from),
@@ -1353,9 +1365,9 @@ impl GameActionsViewDto {
                 submission_template: message_priority_template(),
             },
             GameActionsView::Waiting => GameActionsViewDto::Waiting,
-            GameActionsView::Terminal { outcome, error } => GameActionsViewDto::Terminal {
-                outcome: outcome.as_ref().map(GameOutcomeDto::from),
-                error: error.clone(),
+            GameActionsView::Terminal(terminal) => GameActionsViewDto::Terminal {
+                outcome: terminal.outcome().map(GameOutcomeDto::from),
+                error: terminal.error().map(str::to_owned),
             },
         }
     }
@@ -1746,12 +1758,12 @@ impl UpdateEventDto {
     pub fn from_with_messages(event: &UpdateEvent, recent_messages: &[GameMessage]) -> Self {
         match event {
             UpdateEvent::MessagePosted(message) => UpdateEventDto::MessagePosted {
-                message: GameMessageDto::from(message),
+                message: GameMessageDto::from(message.as_ref()),
             },
             UpdateEvent::MessagePriority(round) => UpdateEventDto::MessagePriority {
-                round: MessageRoundViewDto::from(round),
+                round: MessageRoundViewDto::from(round.as_ref()),
                 recent_messages: recent_messages.iter().map(GameMessageDto::from).collect(),
-                next_step: message_priority_next_step(round, recent_messages),
+                next_step: message_priority_next_step(round.as_ref(), recent_messages),
                 submission_template: message_priority_template(),
             },
             UpdateEvent::MessagePriorityExpired {
@@ -1769,11 +1781,11 @@ impl UpdateEventDto {
                 round_id: round_id.to_string(),
             },
             UpdateEvent::GameActionPending(action) => UpdateEventDto::GameActionPending {
-                action: PendingGameActionDto::from(action),
+                action: PendingGameActionDto::from(action.as_ref()),
             },
-            UpdateEvent::GameFinished { outcome, error } => UpdateEventDto::GameFinished {
-                outcome: outcome.as_ref().map(GameOutcomeDto::from),
-                error: error.clone(),
+            UpdateEvent::GameFinished(terminal) => UpdateEventDto::GameFinished {
+                outcome: terminal.outcome().map(GameOutcomeDto::from),
+                error: terminal.error().map(str::to_owned),
             },
         }
     }
@@ -1834,4 +1846,106 @@ impl UpdateBatchDto {
 
 impl From<&UpdateBatch> for UpdateBatchDto {
     fn from(batch: &UpdateBatch) -> Self { Self::from_batch(batch, None) }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use agent_knights_core::{
+        GameId, GameMetadata, GameTimeline, InMemoryGameTimeline, PriorityPromptPolicy, SeatId, SeatMetadata, SimulatorRevision,
+        TableTalkMode, TokenSigner,
+    };
+    use agent_knights_game::{Game, GameConfig, GameHandle};
+
+    use super::*;
+
+    fn game_metadata(game_id: GameId, now: DateTime<Utc>) -> GameMetadata {
+        GameMetadata {
+            game_id,
+            terminal: None,
+            round: 0,
+            turn: 0,
+            phase: String::new(),
+            step: None,
+            active_seat: None,
+            priority_seat: None,
+            pending_seat: None,
+            seats: vec![SeatMetadata {
+                seat: SeatId::from_index(0),
+                player_name: "Alice".to_owned(),
+                deck_name: "Deck".to_owned(),
+                commanders: Vec::new(),
+            }],
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn ready_status() -> CreateStatus {
+        let game_id = GameId::new();
+        let signer = TokenSigner::ephemeral();
+        let now = Utc::now();
+        let metadata = game_metadata(game_id, now);
+        let timeline: Arc<dyn GameTimeline> = Arc::new(InMemoryGameTimeline::new());
+        let game = Arc::new(Game::new(GameConfig {
+            id: game_id,
+            token_signer: signer.clone(),
+            timeline,
+            game_store: None,
+            message_store: None,
+            metadata: metadata.clone(),
+            seed: 1,
+            message_timeout: chrono::Duration::seconds(60),
+            action_timeout: chrono::Duration::seconds(120),
+            silent_seats: Default::default(),
+            table_talk: TableTalkMode::Off,
+            simulator_revision: SimulatorRevision::CURRENT,
+            priority_prompt_policy: PriorityPromptPolicy::CURRENT,
+            replay_progress: None,
+        }));
+        let seat = SeatId::from_index(0);
+        let created = CreatedGame {
+            game: GameHandle::new(game),
+            metadata,
+            seat_tokens: vec![signer.issue_seat(game_id, seat).unwrap()],
+            seat_handles: vec![signer.issue_seat_handle(game_id, seat).unwrap()],
+            spectator_token: signer.issue_spectator(game_id).unwrap(),
+            admin_token: signer.issue_admin(game_id).unwrap(),
+        };
+        CreateStatus::ready(game_id, created)
+    }
+
+    #[test]
+    fn create_status_browser_projection_omits_core_tokens() {
+        let status = ready_status();
+        let value = serde_json::to_value(CreateStatusResponse::browser(&status)).unwrap();
+        assert_eq!(value["state"], "ready");
+        assert!(value.get("spectator_token").is_none(), "{value}");
+        assert!(value.get("admin_token").is_none(), "{value}");
+        assert_eq!(value["seat_tokens"].as_array().unwrap().len(), 1);
+        assert_eq!(value["seat_handles"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn create_status_mcp_projection_includes_core_tokens_only_when_ready() {
+        let status = ready_status();
+        let ready = serde_json::to_value(CreateStatusResponse::with_core_tokens(&status)).unwrap();
+        assert!(ready["spectator_token"].is_string(), "{ready}");
+        assert!(ready["admin_token"].is_string(), "{ready}");
+
+        let pending = CreateStatus {
+            game_id: GameId::new(),
+            state: CreateState::Creating,
+            phase: CreatePhase::ResolvingDecks,
+            progress_percent: 0,
+            message: None,
+            updated_at: Utc::now(),
+            created: None,
+        };
+        let creating = serde_json::to_value(CreateStatusResponse::with_core_tokens(&pending)).unwrap();
+        assert!(creating.get("spectator_token").is_none(), "{creating}");
+        assert!(creating.get("admin_token").is_none(), "{creating}");
+        assert!(creating["metadata"].is_null(), "{creating}");
+    }
 }

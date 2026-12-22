@@ -1,3 +1,5 @@
+import { Group, Paper, Progress, Text } from '@mantine/core'
+
 import type { MessageRoundTrigger, MessageRoundView, PublicPlayerState } from '../api/types'
 import { playerDisplayName } from '../game/game-format'
 import { useCountdown } from '../hooks/useCountdown'
@@ -19,7 +21,13 @@ export const RoundCard = ({ round, players }: RoundCardProps) => {
   const countdown = useCountdown(round?.expires_at)
 
   if (!round) {
-    return <div className="round-card round-idle">Board idle</div>
+    return (
+      <Paper withBorder mt="auto" p="sm" radius="md">
+        <Text c="dimmed" size="sm">
+          Board idle
+        </Text>
+      </Paper>
+    )
   }
 
   const remainingSeconds = countdown?.remainingSeconds ?? 0
@@ -27,18 +35,27 @@ export const RoundCard = ({ round, players }: RoundCardProps) => {
   const responderName = playerDisplayName(players, round.current_responder)
 
   return (
-    <div className="round-card">
-      <div className="round-head">
-        <strong>Table talk open</strong>
-        <span className="round-timer">{remainingSeconds}s left</span>
-      </div>
-      <div className="round-detail">
+    <Paper withBorder mt="auto" p="sm" radius="md">
+      <Group align="baseline" gap="xs" justify="space-between">
+        <Text c="var(--mantine-color-dark-0)" fw={600} size="sm">
+          Table talk open
+        </Text>
+        <Text
+          c="var(--mantine-color-dark-0)"
+          fw={600}
+          size="xs"
+          style={{ fontVariantNumeric: 'tabular-nums' }}
+        >
+          {remainingSeconds}s left
+        </Text>
+      </Group>
+      <Text c="dimmed" mt={4} size="xs">
         Waiting on <ProseText players={players} text={responderName} />
-      </div>
-      <div className="bar">
-        <i style={{ width: `${percent}%` }} />
-      </div>
-      <div className="round-meta">{triggerLabels[round.trigger]} window</div>
-    </div>
+      </Text>
+      <Progress color="seat0" mt="sm" size={3} transitionDuration={900} value={percent} />
+      <Text c="dimmed" mt={6} size="xs">
+        {triggerLabels[round.trigger]} window
+      </Text>
+    </Paper>
   )
 }

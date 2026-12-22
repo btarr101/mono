@@ -1,3 +1,5 @@
+import { Group, Progress, Text } from '@mantine/core'
+
 import { useCountdown } from '../hooks/useCountdown'
 
 interface ActionTimerProps {
@@ -10,12 +12,25 @@ const ActionTimerBasis = ({ expiresAt, className }: ActionTimerProps) => {
   if (!countdown) return null
 
   return (
-    <span className={`action-timer${className ? ` ${className}` : ''}`}>
-      <span className="action-timer-label">{countdown.remainingSeconds}s left</span>
-      <span className="bar">
-        <i style={{ width: `${countdown.percent}%` }} />
-      </span>
-    </span>
+    <Group className={`action-timer${className ? ` ${className}` : ''}`} gap={8} wrap="nowrap">
+      <Text
+        c="var(--mantine-color-dark-0)"
+        component="span"
+        fw={600}
+        fz="xs"
+        style={{ fontVariantNumeric: 'tabular-nums' }}
+      >
+        {countdown.remainingSeconds}s left
+      </Text>
+      <Progress
+        aria-label={`${countdown.remainingSeconds} seconds left`}
+        className="bar"
+        color="seat0"
+        size={3}
+        transitionDuration={900}
+        value={countdown.percent}
+      />
+    </Group>
   )
 }
 

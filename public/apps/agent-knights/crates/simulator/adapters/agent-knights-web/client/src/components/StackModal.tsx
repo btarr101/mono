@@ -1,3 +1,5 @@
+import { Badge, Box, Button, Group, Stack, Text } from '@mantine/core'
+
 import type { PublicPlayerState, StackObjectView } from '../api/types'
 import { playerDisplayName, targetDisplayName } from '../game/game-format'
 import { CardArt } from './CardArt'
@@ -18,36 +20,54 @@ export const StackModal = ({ onClose, stack, players, objectNames }: StackModalP
     <GameSheet
       opened
       headerExtra={
-        <button className="btn stack-hide" type="button" onClick={onClose}>
+        <Button size="compact-xs" variant="default" onClick={onClose}>
           Hide
-        </button>
+        </Button>
       }
       title="Stack"
       onClose={onClose}
     >
       {ordered.length === 0 && <EmptyZone text="The stack is empty." />}
-      <div className="stack-list">
+      <Stack gap="md">
         {ordered.map((item, index) => {
           const controller = playerDisplayName(players, item.controller)
           return (
-            <div className="stack-item" key={item.object_id}>
+            <Group align="center" gap="sm" key={item.object_id} wrap="nowrap">
               <div className="stack-art">
                 <CardArt name={item.name} />
               </div>
-              <span>
-                <b>
-                  {item.name}
-                  <span className={`stack-kind ${item.is_ability ? 'ability' : ''}`}>
+              <Box flex={1} miw={0}>
+                <Group align="center" gap={6} wrap="wrap">
+                  <Text component="b" fw={600} size="sm">
+                    {item.name}
+                  </Text>
+                  <Badge
+                    color={item.is_ability ? 'accent' : 'gray'}
+                    size="xs"
+                    tt="uppercase"
+                    variant="light"
+                  >
                     {item.is_ability ? 'Ability' : 'Spell'}
-                  </span>
-                  {index === 0 && <span className="stack-kind ability">Top of stack</span>}
-                </b>
+                  </Badge>
+                  {index === 0 && (
+                    <Badge color="accent" size="xs" tt="uppercase" variant="light">
+                      Top of stack
+                    </Badge>
+                  )}
+                </Group>
                 {item.ability_text && (
-                  <p className="stack-ability-text">
+                  <Text
+                    c="var(--mantine-color-dark-0)"
+                    lh={1.35}
+                    mb={3}
+                    mt={2}
+                    size="xs"
+                    style={{ whiteSpace: 'pre-line' }}
+                  >
                     <ProseText players={players} text={item.ability_text} />
-                  </p>
+                  </Text>
                 )}
-                <em>
+                <Text c="dimmed" size="xs">
                   <ProseText players={players} text={controller} />
                   {item.targets.length > 0 && (
                     <>
@@ -63,12 +83,12 @@ export const StackModal = ({ onClose, stack, players, objectNames }: StackModalP
                       ))}
                     </>
                   )}
-                </em>
-              </span>
-            </div>
+                </Text>
+              </Box>
+            </Group>
           )
         })}
-      </div>
+      </Stack>
     </GameSheet>
   )
 }

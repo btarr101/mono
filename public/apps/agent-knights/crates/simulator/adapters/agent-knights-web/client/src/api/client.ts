@@ -13,6 +13,15 @@ export const apiUrl = (path: string) => {
   return API_BASE_URL === '/' ? `/${normalizedPath}` : `${API_BASE_URL}/${normalizedPath}`
 }
 
+export const parseResponse = <T>(
+  value: unknown,
+  guard: (value: unknown) => value is T,
+  label: string,
+): T => {
+  if (!guard(value)) throw new Error(`The server returned an invalid ${label}.`)
+  return value
+}
+
 export const api = ky.create({
   prefix: API_BASE_URL,
   credentials: 'same-origin',

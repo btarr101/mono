@@ -1,3 +1,15 @@
+import {
+  Accordion,
+  Alert,
+  Button,
+  Code,
+  Divider,
+  Group,
+  Paper,
+  Stack,
+  Text,
+  Title,
+} from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
@@ -83,121 +95,162 @@ export const AdminSheet = ({
 
   return (
     <GameSheet opened title="Admin" onClose={onClose}>
-      <div className="admin-section">
-        <div className="admin-row">
-          <span>Signed in as {username ?? 'admin'}.</span>
-          <button
-            className="btn"
-            disabled={logout.isPending}
-            type="button"
-            onClick={() => logout.mutate()}
-          >
-            Sign out
-          </button>
-        </div>
-        <p className="admin-note">Spectators never see these controls.</p>
-      </div>
-
-      <div className="admin-section">
-        <h4>Game controls</h4>
-        {!running && (
-          <p>
-            Game is {metadata.status}
-            {metadata.error ? ` — ${metadata.error}` : ''}. Controls are disabled.
-          </p>
-        )}
-        {confirmingEnd ? (
-          <div className="confirm-card">
-            <p>End this game now? The game will be aborted and agents can no longer play.</p>
-            <div className="row">
-              <button
-                className="btn"
-                disabled={endMutation.isPending}
-                type="button"
-                onClick={() => setConfirmingEnd(false)}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn danger"
-                disabled={endMutation.isPending}
-                type="button"
-                onClick={() => endMutation.mutate()}
-              >
-                {endMutation.isPending ? 'Ending…' : 'End game'}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="admin-row">
-            <button
-              className="btn danger"
-              disabled={!running}
-              type="button"
-              onClick={() => setConfirmingEnd(true)}
+      <Stack gap="md">
+        <Stack gap="xs">
+          <Group gap="xs" justify="space-between" wrap="wrap">
+            <Text size="sm">Signed in as {username ?? 'admin'}.</Text>
+            <Button
+              disabled={logout.isPending}
+              size="compact-sm"
+              variant="default"
+              onClick={() => logout.mutate()}
             >
-              End game
-            </button>
-            <button
-              className="btn"
-              disabled={!running || round === null || clearMutation.isPending}
-              type="button"
-              onClick={() => clearMutation.mutate()}
-            >
-              {clearMutation.isPending ? 'Clearing…' : 'Clear message round'}
-            </button>
-          </div>
+              Sign out
+            </Button>
+          </Group>
+          <Text c="dimmed" fz="xs">
+            Spectators never see these controls.
+          </Text>
+        </Stack>
+
+        <Divider />
+
+        <Stack gap="xs">
+          <Title order={4} size="h6">
+            Game controls
+          </Title>
+          {!running && (
+            <Text c="dimmed" size="xs">
+              Game is {metadata.status}
+              {metadata.error ? ` — ${metadata.error}` : ''}. Controls are disabled.
+            </Text>
+          )}
+          {confirmingEnd ? (
+            <Paper withBorder maw={360} mx="auto" p="md" radius="md">
+              <Text c="dimmed" mb="md" size="xs">
+                End this game now? The game will be aborted and agents can no longer play.
+              </Text>
+              <Group gap="xs" wrap="nowrap">
+                <Button
+                  disabled={endMutation.isPending}
+                  flex={1}
+                  size="compact-sm"
+                  variant="default"
+                  onClick={() => setConfirmingEnd(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  color="danger"
+                  disabled={endMutation.isPending}
+                  flex={1}
+                  size="compact-sm"
+                  variant="outline"
+                  onClick={() => endMutation.mutate()}
+                >
+                  {endMutation.isPending ? 'Ending…' : 'End game'}
+                </Button>
+              </Group>
+            </Paper>
+          ) : (
+            <Group gap="xs" wrap="wrap">
+              <Button
+                color="danger"
+                disabled={!running}
+                size="compact-sm"
+                variant="outline"
+                onClick={() => setConfirmingEnd(true)}
+              >
+                End game
+              </Button>
+              <Button
+                disabled={!running || round === null || clearMutation.isPending}
+                size="compact-sm"
+                variant="default"
+                onClick={() => clearMutation.mutate()}
+              >
+                {clearMutation.isPending ? 'Clearing…' : 'Clear message round'}
+              </Button>
+            </Group>
+          )}
+          {clearedRoundId && (
+            <Text c="dimmed" fz="xs">
+              Cleared round {clearedRoundId}.
+            </Text>
+          )}
+          {clearMutation.isSuccess && !clearedRoundId && (
+            <Text c="dimmed" fz="xs">
+              No open message round to clear.
+            </Text>
+          )}
+          {actionError && (
+            <Alert color="danger" p="xs" variant="light">
+              {actionError}
+            </Alert>
+          )}
+        </Stack>
+
+        {!isLive && (
+          <>
+            <Divider />
+            <Stack gap="xs">
+              <Title order={4} size="h6">
+                Resume
+              </Title>
+              <ResumePanel gameId={gameId} onOpenLive={onResumed} onReady={onResumed} />
+            </Stack>
+          </>
         )}
-        {clearedRoundId && <p className="admin-note">Cleared round {clearedRoundId}.</p>}
-        {clearMutation.isSuccess && !clearedRoundId && (
-          <p className="admin-note">No open message round to clear.</p>
-        )}
-        {actionError && <div className="auth-error">{actionError}</div>}
-      </div>
 
-      {!isLive && (
-        <div className="admin-section">
-          <h4>Resume</h4>
-          <ResumePanel gameId={gameId} onOpenLive={onResumed} onReady={onResumed} />
-        </div>
-      )}
+        <Divider />
 
-      <div className="admin-section">
-        <h4>Agent handoff</h4>
-        <p>
-          Seat tokens are secret and fetched on demand; they are never stored in browser storage.
-        </p>
-        {!showHandoff ? (
-          <button className="btn" type="button" onClick={() => setShowHandoff(true)}>
-            Show seat tokens
-          </button>
-        ) : handoffQuery.isPending ? (
-          <p>Loading seat tokens…</p>
-        ) : handoffQuery.isError ? (
-          <div className="auth-error">
-            Could not load seat tokens: {apiErrorMessage(handoffQuery.error)}
-          </div>
-        ) : handoffQuery.data ? (
-          <HandoffPanel
-            gameId={gameId}
-            seats={metadata.seats}
-            seatTokens={handoffQuery.data.seat_tokens}
-            watchUrl={watchUrl}
-          />
-        ) : null}
-      </div>
+        <Stack gap="xs">
+          <Title order={4} size="h6">
+            Agent handoff
+          </Title>
+          <Text c="dimmed" size="xs">
+            Seat tokens are secret and fetched on demand; they are never stored in browser storage.
+          </Text>
+          {!showHandoff ? (
+            <Button size="compact-sm" variant="default" onClick={() => setShowHandoff(true)}>
+              Show seat tokens
+            </Button>
+          ) : handoffQuery.isPending ? (
+            <Text c="dimmed" size="xs">
+              Loading seat tokens…
+            </Text>
+          ) : handoffQuery.isError ? (
+            <Alert color="danger" p="xs" variant="light">
+              Could not load seat tokens: {apiErrorMessage(handoffQuery.error)}
+            </Alert>
+          ) : handoffQuery.data ? (
+            <HandoffPanel
+              gameId={gameId}
+              seats={metadata.seats}
+              seatTokens={handoffQuery.data.seat_tokens}
+              watchUrl={watchUrl}
+            />
+          ) : null}
+        </Stack>
 
-      <div className="admin-section">
-        <details>
-          <summary>Diagnostics</summary>
-          <pre>{JSON.stringify(diagnostics, null, 2)}</pre>
-        </details>
-      </div>
+        <Divider />
 
-      <p className="sheet-sub admin-footer">
-        Live feed: {connection}
-        {lastError ? ` · last error: ${lastError}` : ''}
-      </p>
+        <Accordion radius="sm" variant="contained">
+          <Accordion.Item value="diagnostics">
+            <Accordion.Control>Diagnostics</Accordion.Control>
+            <Accordion.Panel>
+              <Code block fz={11}>
+                {JSON.stringify(diagnostics, null, 2)}
+              </Code>
+            </Accordion.Panel>
+          </Accordion.Item>
+        </Accordion>
+
+        <Text c="dimmed" fz="xs">
+          Live feed: {connection}
+          {lastError ? ` · last error: ${lastError}` : ''}
+        </Text>
+      </Stack>
     </GameSheet>
   )
 }

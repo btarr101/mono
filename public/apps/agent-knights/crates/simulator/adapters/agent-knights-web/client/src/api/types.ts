@@ -388,7 +388,7 @@ export interface GameMessage {
   text: string
   round: number
   turn: number
-  phase: string
+  phase: string | null
   created_at: string
 }
 

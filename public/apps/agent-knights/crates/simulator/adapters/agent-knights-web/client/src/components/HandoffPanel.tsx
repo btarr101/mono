@@ -1,3 +1,6 @@
+import { Alert, Box, Button, Code, Collapse, Group, Paper, Stack, Text } from '@mantine/core'
+import { useState } from 'react'
+
 import type { SeatMetadata } from '../api/types'
 import { CopyButton } from './CopyButton'
 
@@ -39,49 +42,104 @@ export const HandoffPanel = ({
   seats,
   watchUrl,
   showPrompts = false,
-}: HandoffPanelProps) => (
-  <div className="handoff">
-    {watchUrl && (
-      <div className="handoff-link">
-        <span>{watchUrl}</span>
-        <CopyButton value={watchUrl} />
-      </div>
-    )}
-    <div className="handoff-warning">
-      <b>Seat tokens are secrets.</b> Anyone with a seat token can play that seat. The watch link is
-      public — share it freely.
-    </div>
-    {seatTokens.map((token, index) => {
-      const seat = seats[index]
-      return (
-        <div className="token-row" key={`${token.slice(0, 8)}-${index}`}>
-          <b>
-            Seat {index}
-            {seat ? ` · ${seat.player_name}` : ''}
-          </b>
-          <span className="token-value" title={token}>
-            {token}
-          </span>
-          <CopyButton value={token} />
-        </div>
-      )
-    })}
-    <details open={showPrompts}>
-      <summary>Agent prompt snippets</summary>
-      {seatTokens.map((token, index) => {
-        const seat = seats[index]
-        const prompt = seatAgentPrompt(gameId, seat, index, token)
-        return (
-          <div className="prompt-row" key={`prompt-${index}`}>
-            <div className="prompt-label">
-              Seat {index}
-              {seat ? ` · ${seat.player_name}` : ''}
-              <CopyButton label="Copy prompt" value={prompt} />
-            </div>
-            <pre className="prompt-block">{prompt}</pre>
-          </div>
-        )
-      })}
-    </details>
-  </div>
-)
+}: HandoffPanelProps) => {
+  const [promptsOpen, setPromptsOpen] = useState(showPrompts)
+
+  return (
+    <Stack gap="sm">
+      {watchUrl && (
+        <Paper withBorder bg="var(--mantine-color-dark-6)" p="xs" radius="sm">
+          <Group gap="xs" wrap="nowrap">
+            <Text
+              c="var(--mantine-color-accent-3)"
+              ff="monospace"
+              fz="xs"
+              style={{ flex: 1, overflowWrap: 'anywhere' }}
+            >
+              {watchUrl}
+            </Text>
+            <CopyButton value={watchUrl} />
+          </Group>
+        </Paper>
+      )}
+      <Alert color="seat0" p="sm" variant="light">
+        <Text c="dimmed" size="xs">
+          <Text c="var(--mantine-color-dark-0)" component="b" fw={700}>
+            Seat tokens are secrets.
+          </Text>{' '}
+          Anyone with a seat token can play that seat. The watch link is public — share it freely.
+        </Text>
+      </Alert>
+      <Stack gap="xs">
+        {seatTokens.map((token, index) => {
+          const seat = seats[index]
+          return (
+            <Group
+              bg="var(--mantine-color-dark-7)"
+              gap="xs"
+              key={`${token.slice(0, 8)}-${index}`}
+              p="xs"
+              style={{ borderRadius: 'var(--mantine-radius-sm)' }}
+              wrap="nowrap"
+            >
+              <Text fw={600} size="xs" style={{ flex: 'none' }}>
+                Seat {index}
+                {seat ? ` · ${seat.player_name}` : ''}
+              </Text>
+              <Text
+                c="dimmed"
+                ff="monospace"
+                fz="xs"
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+                title={token}
+              >
+                {token}
+              </Text>
+              <CopyButton value={token} />
+            </Group>
+          )
+        })}
+      </Stack>
+      <Box>
+        <Button
+          aria-expanded={promptsOpen}
+          justify="flex-start"
+          px={0}
+          size="compact-sm"
+          variant="subtle"
+          onClick={() => setPromptsOpen(open => !open)}
+        >
+          Agent prompt snippets
+        </Button>
+        <Collapse expanded={promptsOpen}>
+          <Stack gap="sm" pt="xs">
+            {seatTokens.map((token, index) => {
+              const seat = seats[index]
+              const prompt = seatAgentPrompt(gameId, seat, index, token)
+              return (
+                <Stack gap={4} key={`prompt-${index}`}>
+                  <Group gap="xs" justify="space-between" wrap="nowrap">
+                    <Text c="dimmed" fw={600} fz={11}>
+                      Seat {index}
+                      {seat ? ` · ${seat.player_name}` : ''}
+                    </Text>
+                    <CopyButton label="Copy prompt" value={prompt} />
+                  </Group>
+                  <Code block fz={11} style={{ whiteSpace: 'pre-wrap' }}>
+                    {prompt}
+                  </Code>
+                </Stack>
+              )
+            })}
+          </Stack>
+        </Collapse>
+      </Box>
+    </Stack>
+  )
+}

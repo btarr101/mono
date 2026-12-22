@@ -1,36 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { Button, CopyButton as MantineCopyButton } from '@mantine/core'
 
 interface CopyButtonProps {
   value: string
   label?: string
-  className?: string
 }
 
-export const CopyButton = ({ value, label = 'Copy', className = 'copy' }: CopyButtonProps) => {
-  const [copied, setCopied] = useState(false)
-  const timerRef = useRef<number | null>(null)
-
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    },
-    [],
-  )
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopied(true)
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-      timerRef.current = window.setTimeout(() => setCopied(false), 1500)
-    } catch {
-      setCopied(false)
-    }
-  }
-
-  return (
-    <button className={className} type="button" onClick={() => void copy()}>
-      {copied ? 'Copied' : label}
-    </button>
-  )
-}
+export const CopyButton = ({ value, label = 'Copy' }: CopyButtonProps) => (
+  <MantineCopyButton timeout={1500} value={value}>
+    {({ copied, copy }) => (
+      <Button color="accent" size="compact-xs" variant="subtle" onClick={copy}>
+        {copied ? 'Copied' : label}
+      </Button>
+    )}
+  </MantineCopyButton>
+)

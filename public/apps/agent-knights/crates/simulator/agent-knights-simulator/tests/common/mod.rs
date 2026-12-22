@@ -7,7 +7,7 @@ use std::{
 
 use agent_knights_core::{
     GameActionChoices, GameActionId, GameMetadata, GameSetup, HistoryPage, HistoryPayload, PendingGameAction, PriorityActionView,
-    SeatId, TokenConfig, UpdateEvent,
+    SeatId, SeatSetup, TokenConfig, UpdateEvent,
 };
 use agent_knights_game::{GameHandle, SeatHandle};
 use agent_knights_mtg::{EnginePlayer, EngineSnapshot, RawGameEvent};
@@ -47,19 +47,14 @@ pub fn simulator_config(store: StoreConfig, secret: &str, message_timeout: Durat
 
 pub fn setup(decks: Vec<String>) -> GameSetup {
     GameSetup {
-        decks,
-        deck_names: None,
-        player_names: None,
+        seats: decks.into_iter().map(SeatSetup::new).collect(),
         base_seed: Some(7),
         max_turns: Some(1),
         message_timeout: None,
         action_timeout: None,
-        greetings: None,
-        silent_seats: None,
         table_talk: None,
         priority_prompt_policy: None,
         simulator_revision: None,
-        deck_sources: None,
         simulator_revision_segments: None,
         lazy_priority_seats: None,
     }
@@ -162,8 +157,9 @@ pub fn snapshot_with_hands(seats: usize) -> EngineSnapshot {
                         attachments: Vec::new(),
                         buffs: Vec::new(),
                         command_tax: 0,
-                    }],
-                    library: Vec::new(),
+                    }]
+                    .into(),
+                    library: Vec::new().into(),
                 }
             })
             .collect(),
@@ -186,8 +182,8 @@ pub async fn wait_for_pending(seat: &SeatHandle) -> PendingGameAction {
 pub async fn wait_for_terminal(game: &GameHandle) -> GameMetadata {
     let deadline = Instant::now() + StdDuration::from_secs(2);
     loop {
-        let metadata = game.metadata().unwrap();
-        if metadata.status.is_terminal() {
+        let metadata = game.metadata();
+        if metadata.is_terminal() {
             return metadata;
         }
         assert!(Instant::now() < deadline, "game did not reach a terminal state");
@@ -208,11 +204,11 @@ pub fn summaries(history: &HistoryPage) -> Vec<String> {
 
 pub fn pending_action_in(events: &[UpdateEvent]) -> Option<PendingGameAction> {
     events.iter().find_map(|event| match event {
-        UpdateEvent::GameActionPending(action) => Some(action.clone()),
+        UpdateEvent::GameActionPending(action) => Some(action.as_ref().clone()),
         UpdateEvent::MessagePosted(_)
         | UpdateEvent::MessagePriority(_)
         | UpdateEvent::MessagePriorityExpired { .. }
         | UpdateEvent::MessageRoundClosed { .. }
-        | UpdateEvent::GameFinished { .. } => None,
+        | UpdateEvent::GameFinished(_) => None,
     })
 }

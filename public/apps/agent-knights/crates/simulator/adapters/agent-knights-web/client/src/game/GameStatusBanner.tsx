@@ -1,3 +1,5 @@
+import { Alert, Flex, Paper, Text } from '@mantine/core'
+
 import type { GameMetadata, PublicGameState } from '../api/types'
 import { ProseText } from '../components/ProseText'
 import type { LiveConnection } from '../hooks/useGameLive'
@@ -32,63 +34,93 @@ export const GameStatusBanner = ({
 
   return (
     <>
-      <div className="statusbar">
-        <strong>{turnLabel(publicState)}</strong>
+      <Flex
+        align="center"
+        c="var(--mantine-color-dark-3)"
+        className="statusbar"
+        columnGap={8}
+        flex="none"
+        fz="xs"
+        pb={12}
+        px="md"
+        rowGap={2}
+        wrap="wrap"
+      >
+        <Text c="var(--mantine-color-dark-0)" component="strong" fw={600}>
+          {turnLabel(publicState)}
+        </Text>
         {terminal && (
           <>
-            <span className="sep">·</span>
-            <span>Final</span>
+            <Text c="var(--mantine-color-dark-5)" component="span">
+              ·
+            </Text>
+            <Text component="span">Final</Text>
           </>
         )}
         {!terminal && activeName && (
           <>
-            <span className="sep">·</span>
-            <span>
+            <Text c="var(--mantine-color-dark-5)" component="span">
+              ·
+            </Text>
+            <Text component="span">
               <ProseText players={players} text={`${activeName}'s turn`} />
-            </span>
+            </Text>
             {turnStartedAt !== null && (
               <>
-                <span className="sep">·</span>
-                <TurnTimer className="turn-timer" prefix="Turn time " startedAt={turnStartedAt} />
+                <Text c="var(--mantine-color-dark-5)" component="span">
+                  ·
+                </Text>
+                <TurnTimer prefix="Turn time " startedAt={turnStartedAt} />
               </>
             )}
           </>
         )}
         {!terminal && priorityName && (
           <>
-            <span className="sep">·</span>
-            <span>
+            <Text c="var(--mantine-color-dark-5)" component="span">
+              ·
+            </Text>
+            <Text component="span">
               Priority: <ProseText players={players} text={priorityName} />
-            </span>
+            </Text>
           </>
         )}
-      </div>
+      </Flex>
 
       {connection === 'reconnecting' && (
-        <div className="reconnect-banner" role="status">
+        <Alert color="seat0" flex="none" mb="sm" mx="md" p="xs" role="status" variant="light">
           Reconnecting… showing the last snapshot while the live feed recovers.
-        </div>
+        </Alert>
       )}
 
       {terminal && (
-        <div className="outcome-banner" role="status">
-          {outcome?.kind === 'winner' ? (
-            <>
-              <b>Winner:</b> <ProseText players={players} text={outcomeSeatName ?? ''} /> —{' '}
-              {outcome.reason}
-              {outcomeSeatLife !== undefined ? ` · final life ${outcomeSeatLife}` : ''}
-            </>
-          ) : outcome?.kind === 'draw' ? (
-            <>
-              <b>Draw</b> — {outcome.reason}
-            </>
-          ) : (
-            <>
-              <b>{statusLabel(metadata.status)}</b>
-              {metadata.error ? ` — ${metadata.error}` : ''}
-            </>
-          )}
-        </div>
+        <Paper withBorder flex="none" mb="sm" mx="md" p="sm" radius="md" role="status">
+          <Text c="dimmed" fz="xs">
+            {outcome?.kind === 'winner' ? (
+              <>
+                <Text c="var(--mantine-color-dark-0)" component="b" fw={700}>
+                  Winner:
+                </Text>{' '}
+                <ProseText players={players} text={outcomeSeatName ?? ''} /> — {outcome.reason}
+                {outcomeSeatLife !== undefined ? ` · final life ${outcomeSeatLife}` : ''}
+              </>
+            ) : outcome?.kind === 'draw' ? (
+              <>
+                <Text c="var(--mantine-color-dark-0)" component="b" fw={700}>
+                  Draw
+                </Text>{' '}
+                — {outcome.reason}
+              </>
+            ) : (
+              <>
+                <Text c="var(--mantine-color-dark-0)" component="b" fw={700}>
+                  {statusLabel(metadata.status)}
+                </Text>
+                {metadata.error ? ` — ${metadata.error}` : ''}
+              </>
+            )}
+          </Text>
+        </Paper>
       )}
     </>
   )

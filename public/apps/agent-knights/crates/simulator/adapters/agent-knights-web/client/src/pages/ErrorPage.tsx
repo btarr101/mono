@@ -1,3 +1,4 @@
+import { Button, Code, Container, Paper, Stack, Text, Title } from '@mantine/core'
 import { Link, useRouteError } from 'react-router'
 
 import { apiErrorMessage } from '../api/client'
@@ -6,17 +7,23 @@ export const ErrorPage = () => {
   const error = useRouteError()
 
   return (
-    <div className="page-wrap">
-      <div className="auth-card narrow-card">
-        <h1>Something went wrong</h1>
-        <p>The requested screen failed to load.</p>
-        <pre className="prompt-block">{apiErrorMessage(error)}</pre>
-        <div className="auth-actions">
-          <Link className="btn" to="/">
+    <Container pb={64} pt={24} px={16} size={860}>
+      <Paper withBorder maw={520} p="lg" radius="lg">
+        <Stack gap="sm">
+          <Title order={1} size="h4">
+            Something went wrong
+          </Title>
+          <Text c="dimmed" size="sm">
+            The requested screen failed to load.
+          </Text>
+          <Code block fz="xs">
+            {apiErrorMessage(error)}
+          </Code>
+          <Button component={Link} mt="xs" to="/" variant="default">
             ← Live tables
-          </Link>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </Stack>
+      </Paper>
+    </Container>
   )
 }

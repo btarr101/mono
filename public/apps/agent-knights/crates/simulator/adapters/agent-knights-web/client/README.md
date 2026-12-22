@@ -21,14 +21,19 @@ src/
 ├── game/             # table pieces: GameTable, SeatMat, GamePageShell/GameSheets, game-state selectors, SeatStrip/Rail, StoryPanel, BottomBar, format helpers
 ├── hooks/            # auth, card lookup, SSE live feed, incremental history, timed bubbles, countdown
 ├── pages/            # HomePage, GamePage, CreateGamePage, AdminLoginPage, ErrorPage
-├── styles/app.css    # flat ink/surface tokens, tabletop/bubble/card/sheet styles, responsive breakpoints
+├── styles/app.css    # bespoke tabletop/card/bubble/sheet geometry (Mantine CSS variables only)
 ├── App.tsx           # providers, router
 ├── Layout.tsx        # header/login modal for non-game routes
-├── layout.ts         # shared wide-layout breakpoint constants
-├── palette.ts        # shared theme palette values
-├── theme.ts          # Mantine theme (accent + dark palette)
+├── theme.ts          # single source of truth: Mantine theme + brand color scales
 └── main.tsx
 ```
+
+## Styling
+
+- **Mantine first.** Pages, chrome, header/nav, modals/sheets, lists, forms, buttons, badges, chips, tabs, progress bars, alerts, and skeletons use Mantine components and props. `GameSheet` wraps Mantine `Modal` (portal, focus trap, escape/overlay close, scroll lock, focus return).
+- **Single token source.** `src/theme.ts` defines the brand palette (accent, dark scale, live, danger, seat tones) and typography; Mantine exposes it as CSS variables (`--mantine-color-dark-9`, `--mantine-color-accent-3`, `--mantine-color-seat0-5`, …). `styles/app.css` references those variables directly instead of keeping a second hardcoded palette.
+- **Raw CSS scope.** `src/styles/app.css` only holds geometry/brand pieces Mantine can't express: tabletop/mat/board layout, card tiles and attachment offsets, hand fan math, thought/speech bubble tails and animations, card thumbnails, modal bottom-sheet/centered positioning, the fixed bottom tab bar, and seat accent outlines.
+- **Breakpoints.** The 1200px wide layout is Mantine's `lg` breakpoint (`75em`): JS uses `useMatches`/`visibleFrom`/`hiddenFrom`, and CSS uses the `$mantine-breakpoint-*` PostCSS variables.
 
 ## Development
 
@@ -58,4 +63,4 @@ pnpm build
 cargo build -p agent-knights-simulator-cli
 ```
 
-Lint with `pnpm lint`. Design tokens and tabletop styles live in `src/styles/app.css`; brand assets are copied from `docs/history/ui-design/`.
+Lint with `pnpm lint`. Brand theme tokens live in `src/theme.ts`; bespoke tabletop geometry lives in `src/styles/app.css`; brand assets are copied from `docs/history/ui-design/`.

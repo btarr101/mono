@@ -1,3 +1,5 @@
+import { Text } from '@mantine/core'
+
 import { useNow } from '../hooks/useCountdown'
 
 const formatElapsed = (startedAt: number, now: number) => {
@@ -13,19 +15,32 @@ const formatElapsed = (startedAt: number, now: number) => {
 
 interface TurnTimerProps {
   startedAt: number | null
-  className?: string
+  size?: string | number
+  color?: string
   prefix?: string
 }
 
-export const TurnTimer = ({ startedAt, className, prefix = '' }: TurnTimerProps) => {
+export const TurnTimer = ({
+  startedAt,
+  size = 'xs',
+  color = 'var(--mantine-color-dark-0)',
+  prefix = '',
+}: TurnTimerProps) => {
   const now = useNow(1000, startedAt !== null)
   if (startedAt === null) return null
 
   const elapsed = formatElapsed(startedAt, now)
   return (
-    <span className={className} title="Elapsed time this turn">
+    <Text
+      c={color}
+      component="span"
+      fw={700}
+      fz={size}
+      style={{ fontVariantNumeric: 'tabular-nums' }}
+      title="Elapsed time this turn"
+    >
       {prefix}
       {elapsed}
-    </span>
+    </Text>
   )
 }

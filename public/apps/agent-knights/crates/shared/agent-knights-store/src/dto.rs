@@ -2,9 +2,9 @@ use std::str::FromStr;
 
 use agent_knights_core::{
     AttackTargetInput, AttackerInput, BlockerInput, CoreError, CounterAllocationInput, DistributionInput, GameActionPayload,
-    GameHistoryEvent, GameId, GameMetadata, GameObjectId, GameOutcome, GameSetup, GameStatus, HistoryPayload, ManaPaymentAction,
-    ManaPaymentInput, PassUntil, PriorityPromptPolicy, ProliferateInput, SeatId, SeatMetadata, SimulatorRevision,
-    SimulatorRevisionSegment, TableTalkMode, TargetInput, ThoughtId, ThoughtRecorded,
+    GameHistoryEvent, GameId, GameMetadata, GameObjectId, GameOutcome, GameSetup, GameStatus, GameTerminal, HistoryPayload,
+    ManaPaymentAction, ManaPaymentInput, PassUntil, PriorityPromptPolicy, ProliferateInput, SeatId, SeatMetadata, SeatSetup,
+    SimulatorRevision, SimulatorRevisionSegment, TableTalkMode, TargetInput, ThoughtId, ThoughtRecorded,
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -121,9 +121,14 @@ pub struct GameMetadataDto {
 
 impl From<&GameMetadata> for GameMetadataDto {
     fn from(metadata: &GameMetadata) -> Self {
+        let (status, outcome, error) = match &metadata.terminal {
+            None => (GameStatusDto::Running, None, None),
+            Some(GameTerminal::Finished { outcome }) => (GameStatusDto::Finished, Some(GameOutcomeDto::from(outcome)), None),
+            Some(GameTerminal::Aborted { error }) => (GameStatusDto::Aborted, None, Some(error.clone())),
+        };
         Self {
             game_id: metadata.game_id.to_string(),
-            status: GameStatusDto::from(metadata.status),
+            status,
             round: metadata.round,
             turn: metadata.turn,
             phase: metadata.phase.clone(),
@@ -132,8 +137,8 @@ impl From<&GameMetadata> for GameMetadataDto {
             priority_seat: metadata.priority_seat.map(SeatId::index),
             pending_seat: metadata.pending_seat.map(SeatId::index),
             seats: metadata.seats.iter().map(SeatMetadataDto::from).collect(),
-            outcome: metadata.outcome.as_ref().map(GameOutcomeDto::from),
-            error: metadata.error.clone(),
+            outcome,
+            error,
             created_at: metadata.created_at,
             updated_at: metadata.updated_at,
         }
@@ -144,9 +149,23 @@ impl TryFrom<GameMetadataDto> for GameMetadata {
     type Error = CoreError;
 
     fn try_from(metadata: GameMetadataDto) -> Result<Self, Self::Error> {
+        let terminal = match (metadata.status, metadata.outcome, metadata.error) {
+            (GameStatusDto::Running, None, None) => None,
+            (GameStatusDto::Finished, Some(outcome), None) => Some(GameTerminal::Finished {
+                outcome: GameOutcome::from(outcome),
+            }),
+            (GameStatusDto::Aborted, None, Some(error)) => Some(GameTerminal::Aborted { error }),
+            (status, outcome, error) => {
+                return Err(dto_error(format!(
+                    "inconsistent game metadata: status={status:?}, outcome={}, error={}",
+                    outcome.is_some(),
+                    error.is_some()
+                )));
+            }
+        };
         Ok(Self {
             game_id: GameId::from_str(&metadata.game_id).map_err(dto_error)?,
-            status: GameStatus::from(metadata.status),
+            terminal,
             round: metadata.round,
             turn: metadata.turn,
             phase: metadata.phase,
@@ -155,8 +174,6 @@ impl TryFrom<GameMetadataDto> for GameMetadata {
             priority_seat: metadata.priority_seat.map(SeatId::from_index),
             pending_seat: metadata.pending_seat.map(SeatId::from_index),
             seats: metadata.seats.into_iter().map(SeatMetadata::from).collect(),
-            outcome: metadata.outcome.map(GameOutcome::from),
-            error: metadata.error,
             created_at: metadata.created_at,
             updated_at: metadata.updated_at,
         })
@@ -313,20 +330,31 @@ impl From<TableTalkModeDto> for TableTalkMode {
 
 impl From<&GameSetup> for GameSetupDto {
     fn from(setup: &GameSetup) -> Self {
+        let seats = &setup.seats;
+        let uniform = |field: fn(&SeatSetup) -> Option<String>| {
+            (!seats.iter().all(|seat| field(seat).is_none()))
+                .then(|| seats.iter().map(|seat| field(seat).unwrap_or_default()).collect())
+        };
+        let silent_seats: Vec<usize> = seats
+            .iter()
+            .enumerate()
+            .filter(|(_, seat)| seat.silent)
+            .map(|(index, _)| index)
+            .collect();
         Self {
-            decks: setup.decks.clone(),
-            deck_names: setup.deck_names.clone(),
-            player_names: setup.player_names.clone(),
+            decks: seats.iter().map(|seat| seat.deck.clone()).collect(),
+            deck_names: uniform(|seat| seat.deck_name.clone()),
+            player_names: uniform(|seat| seat.player_name.clone()),
             base_seed: setup.base_seed,
             max_turns: setup.max_turns,
             message_timeout_ms: setup.message_timeout.map(|duration| duration.num_milliseconds()),
             action_timeout_ms: setup.action_timeout.map(|duration| duration.num_milliseconds()),
-            greetings: setup.greetings.clone(),
-            silent_seats: setup.silent_seats.clone(),
+            greetings: uniform(|seat| seat.greeting.clone()),
+            silent_seats: (!silent_seats.is_empty()).then_some(silent_seats),
             table_talk: setup.table_talk.map(TableTalkModeDto::from),
             priority_prompt_policy: setup.priority_prompt_policy.map(PriorityPromptPolicyDto::from),
             simulator_revision: setup.simulator_revision.map(SimulatorRevisionDto::from),
-            deck_sources: setup.deck_sources.clone(),
+            deck_sources: Some(seats.iter().map(|seat| seat.deck_source.clone()).collect()),
             simulator_revision_segments: setup
                 .simulator_revision_segments
                 .as_ref()
@@ -340,20 +368,53 @@ impl TryFrom<GameSetupDto> for GameSetup {
     type Error = CoreError;
 
     fn try_from(setup: GameSetupDto) -> Result<Self, Self::Error> {
+        fn per_seat<T>(field: &str, values: Option<Vec<T>>, seat_count: usize) -> Result<Option<Vec<T>>, CoreError> {
+            match values {
+                Some(values) if values.len() != seat_count => Err(CoreError::InvalidGameSetup {
+                    reason: format!("{field} must have one entry per seat ({seat_count}), got {}", values.len()),
+                }),
+                values => Ok(values),
+            }
+        }
+
+        let deck_count = setup.decks.len();
+        let deck_names = per_seat("deck_names", setup.deck_names, deck_count)?;
+        let player_names = per_seat("player_names", setup.player_names, deck_count)?;
+        let greetings = per_seat("greetings", setup.greetings, deck_count)?;
+        let deck_sources = per_seat("deck_sources", setup.deck_sources, deck_count)?;
+        let mut silent = vec![false; deck_count];
+        if let Some(indices) = setup.silent_seats {
+            for index in indices {
+                let Some(slot) = silent.get_mut(index) else {
+                    return Err(CoreError::InvalidGameSetup {
+                        reason: format!("silent seat {index} is out of range for {deck_count} seats"),
+                    });
+                };
+                *slot = true;
+            }
+        }
+        let seats = setup
+            .decks
+            .into_iter()
+            .enumerate()
+            .map(|(index, deck)| SeatSetup {
+                deck,
+                deck_name: deck_names.as_ref().map(|names| names[index].clone()),
+                player_name: player_names.as_ref().map(|names| names[index].clone()),
+                greeting: greetings.as_ref().map(|greetings| greetings[index].clone()),
+                silent: silent[index],
+                deck_source: deck_sources.as_ref().and_then(|sources| sources[index].clone()),
+            })
+            .collect();
         let setup = Self {
-            decks: setup.decks,
-            deck_names: setup.deck_names,
-            player_names: setup.player_names,
+            seats,
             base_seed: setup.base_seed,
             max_turns: setup.max_turns,
             message_timeout: setup.message_timeout_ms.map(Duration::milliseconds),
             action_timeout: setup.action_timeout_ms.map(Duration::milliseconds),
-            greetings: setup.greetings,
-            silent_seats: setup.silent_seats,
             table_talk: setup.table_talk.map(TableTalkMode::from),
             priority_prompt_policy: setup.priority_prompt_policy.map(PriorityPromptPolicy::from),
             simulator_revision: setup.simulator_revision.map(SimulatorRevision::from),
-            deck_sources: setup.deck_sources,
             simulator_revision_segments: setup
                 .simulator_revision_segments
                 .map(|segments| segments.into_iter().map(SimulatorRevisionSegment::from).collect()),
@@ -915,7 +976,12 @@ mod tests {
         let seat = SeatId::from_index(0);
         let metadata = GameMetadata {
             game_id,
-            status: GameStatus::Finished,
+            terminal: Some(GameTerminal::Finished {
+                outcome: GameOutcome::Winner {
+                    seat,
+                    reason: "damage".to_owned(),
+                },
+            }),
             round: 1,
             turn: 4,
             phase: "main_1".to_owned(),
@@ -929,11 +995,6 @@ mod tests {
                 deck_name: "deck".to_owned(),
                 commanders: vec!["Isamaru, Hound of Konda".to_owned()],
             }],
-            outcome: Some(GameOutcome::Winner {
-                seat,
-                reason: "damage".to_owned(),
-            }),
-            error: None,
             created_at: now,
             updated_at: now,
         };
@@ -941,26 +1002,50 @@ mod tests {
         let metadata_dto: GameMetadataDto = serde_json::from_str(&metadata_json).unwrap();
         assert_eq!(GameMetadata::try_from(metadata_dto).unwrap(), metadata);
 
+        let inconsistent: GameMetadataDto = serde_json::from_value(serde_json::json!({
+            "game_id": game_id.to_string(),
+            "status": "Finished",
+            "round": 0,
+            "turn": 0,
+            "phase": "",
+            "step": null,
+            "active_seat": null,
+            "priority_seat": null,
+            "pending_seat": null,
+            "seats": [],
+            "outcome": null,
+            "error": "boom",
+            "created_at": now,
+            "updated_at": now,
+        }))
+        .unwrap();
+        assert!(GameMetadata::try_from(inconsistent).is_err());
+
         let setup = GameSetup {
-            decks: vec!["1 Isamaru, Hound of Konda".to_owned()],
-            deck_names: Some(vec!["Isamaru".to_owned()]),
-            player_names: Some(vec!["player".to_owned()]),
+            seats: vec![SeatSetup {
+                deck: "1 Isamaru, Hound of Konda".to_owned(),
+                deck_name: Some("Isamaru".to_owned()),
+                player_name: Some("player".to_owned()),
+                greeting: Some("hello".to_owned()),
+                silent: true,
+                deck_source: None,
+            }],
             base_seed: Some(7),
             max_turns: Some(20),
             message_timeout: Some(Duration::milliseconds(1500)),
             action_timeout: Some(Duration::seconds(120)),
-            greetings: Some(vec!["hello".to_owned()]),
-            silent_seats: Some(vec![0]),
             table_talk: Some(TableTalkMode::RoundBoundary),
             priority_prompt_policy: Some(PriorityPromptPolicy::SkipEmptyStackPasses),
             simulator_revision: Some(SimulatorRevision::BoundedMenuV1),
-            deck_sources: Some(vec![None]),
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         };
         let setup_json = serde_json::to_string(&GameSetupDto::from(&setup)).unwrap();
         let setup_dto: GameSetupDto = serde_json::from_str(&setup_json).unwrap();
         assert_eq!(GameSetup::try_from(setup_dto).unwrap(), setup);
+
+        let mismatched_setup: GameSetupDto = serde_json::from_str(r#"{"decks":["a","b"],"player_names":["only one"]}"#).unwrap();
+        assert!(GameSetup::try_from(mismatched_setup).is_err());
 
         let legacy_dto: GameSetupDto = serde_json::from_str(r#"{"decks":["1 Isamaru, Hound of Konda"]}"#).unwrap();
         assert_eq!(legacy_dto.priority_prompt_policy, None);

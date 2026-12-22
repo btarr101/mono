@@ -1,3 +1,5 @@
+import { Box, Group, Stack, Text, UnstyledButton } from '@mantine/core'
+
 import type { GameObjectView } from '../api/types'
 import { counterSummary } from '../game/game-format'
 import { CardArt } from './CardArt'
@@ -22,11 +24,15 @@ export const ZoneModal = ({
   onSelectCard,
 }: ZoneModalProps) => (
   <GameSheet opened title={title} onClose={onClose}>
-    {subtitle && <div className="sheet-sub">{subtitle}</div>}
+    {subtitle && (
+      <Text c="dimmed" fz={11} mb="sm" mt={-6}>
+        {subtitle}
+      </Text>
+    )}
     {cards.length === 0 ? (
       <EmptyZone text={emptyText} />
     ) : (
-      <div className="zone-list">
+      <Stack gap="xs">
         {cards.map((card, index) => {
           const counters = counterSummary(card.counters)
           const flags = [
@@ -35,27 +41,32 @@ export const ZoneModal = ({
             card.is_commander ? 'commander' : null,
           ].filter(Boolean)
           return (
-            <button
+            <UnstyledButton
               className="zone-card"
               key={`${card.object_id}-${index}`}
+              p="xs"
               type="button"
               onClick={() => onSelectCard(card)}
             >
-              <span className="zone-thumb">
-                <CardArt faceDown={card.face_down} name={card.name} />
-              </span>
-              <div>
-                <b>{card.name}</b>
-                <span>
-                  {card.type_line || 'Card'}
-                  {counters ? ` · ${counters}` : ''}
-                  {flags.length > 0 ? ` · ${flags.join(' · ')}` : ''}
-                </span>
-              </div>
-            </button>
+              <Group gap="sm" wrap="nowrap">
+                <Box className="card-thumb" h={48} w={34}>
+                  <CardArt faceDown={card.face_down} name={card.name} />
+                </Box>
+                <Box miw={0}>
+                  <Text fw={600} size="sm">
+                    {card.name}
+                  </Text>
+                  <Text c="dimmed" fz={11}>
+                    {card.type_line || 'Card'}
+                    {counters ? ` · ${counters}` : ''}
+                    {flags.length > 0 ? ` · ${flags.join(' · ')}` : ''}
+                  </Text>
+                </Box>
+              </Group>
+            </UnstyledButton>
           )
         })}
-      </div>
+      </Stack>
     )}
   </GameSheet>
 )

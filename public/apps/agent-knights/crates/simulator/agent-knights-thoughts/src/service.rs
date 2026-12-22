@@ -1,11 +1,11 @@
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
 };
 
 use agent_knights_core::{
-    CoreError, GameTimeline, HistoryPayload, NewHistoryEvent, SeatScope, SeatToken, Thought, ThoughtId, ThoughtPage,
-    ThoughtPageRequest, ThoughtRecorded, ThoughtStore, TokenSigner,
+    CoreError, GameTimeline, SeatScope, SeatToken, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecordOutcome,
+    ThoughtStore, TokenSigner,
 };
 use chrono::{DateTime, Utc};
 use tokio::sync::Mutex as AsyncMutex;
@@ -24,7 +24,9 @@ pub struct ThoughtService {
 
 struct ThoughtServiceInner {
     config: ThoughtServiceConfig,
-    scope_sequences: Mutex<HashMap<SeatScope, Arc<AsyncMutex<ScopeSequence>>>>,
+    // Weak entries: a scope stays alive only while a journal still uses it, so
+    // finished games drop out instead of accumulating forever.
+    scope_sequences: Mutex<HashMap<SeatScope, Weak<AsyncMutex<ScopeSequence>>>>,
 }
 
 #[derive(Default)]
@@ -51,9 +53,11 @@ impl ThoughtService {
 
     pub fn journal(&self, token: &SeatToken) -> Result<ThoughtJournal, CoreError> {
         let scope = self.inner.config.token_signer.verify_seat_scope(token)?;
+        let scope_sequence = self.scope_sequence(scope);
         Ok(ThoughtJournal {
             service: self.clone(),
             scope,
+            scope_sequence,
         })
     }
 
@@ -62,10 +66,13 @@ impl ThoughtService {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        sequences
-            .entry(scope)
-            .or_insert_with(|| Arc::new(AsyncMutex::new(ScopeSequence::default())))
-            .clone()
+        sequences.retain(|_, sequence| sequence.strong_count() > 0);
+        if let Some(existing) = sequences.get(&scope).and_then(Weak::upgrade) {
+            return existing;
+        }
+        let sequence = Arc::new(AsyncMutex::new(ScopeSequence::default()));
+        sequences.insert(scope, Arc::downgrade(&sequence));
+        sequence
     }
 }
 
@@ -73,6 +80,7 @@ impl ThoughtService {
 pub struct ThoughtJournal {
     service: ThoughtService,
     scope: SeatScope,
+    scope_sequence: Arc<AsyncMutex<ScopeSequence>>,
 }
 
 impl ThoughtJournal {
@@ -83,8 +91,7 @@ impl ThoughtJournal {
         let normalized = normalize_thought_text(&text);
         // One async lock per (game, seat) keeps check+append serialized for
         // that journal without blocking every game/seat behind one mutex.
-        let scope_sequence = self.service.scope_sequence(self.scope);
-        let mut sequence = scope_sequence.lock().await;
+        let mut sequence = self.scope_sequence.lock().await;
         if !normalized.is_empty() {
             let tokens = thought_tokens(&normalized);
             let recent = self
@@ -127,25 +134,21 @@ impl ThoughtJournal {
             created_at: now,
         };
 
-        if let Some(store) = &self.service.inner.config.thought_store {
-            store.append_thought(&thought).await?;
-        }
-
-        let recorded = ThoughtRecorded {
-            thought_id: thought.thought_id,
-            seat: thought.seat,
-            text: thought.text.clone(),
-            created_at: thought.created_at,
+        let timeline_event_persisted = match &self.service.inner.config.thought_store {
+            Some(store) => match store.record_thought(&thought).await? {
+                ThoughtRecordOutcome::Recorded => true,
+                ThoughtRecordOutcome::ThoughtOnly => false,
+            },
+            None => false,
         };
-        self.service
-            .inner
-            .config
-            .timeline
-            .append(
-                self.scope.game_id,
-                NewHistoryEvent::at_seat(thought.created_at, self.scope.seat, HistoryPayload::ThoughtRecorded(recorded)),
-            )
-            .await?;
+        if !timeline_event_persisted {
+            self.service
+                .inner
+                .config
+                .timeline
+                .append(self.scope.game_id, thought.timeline_event())
+                .await?;
+        }
 
         Ok(thought)
     }
@@ -199,4 +202,58 @@ fn is_duplicate_thought<'a>(previous: &Thought, normalized: &str, tokens: &BTree
         .count();
     let union = tokens.len() + previous_tokens.len() - intersection;
     union > 0 && intersection * NEAR_DUPLICATE_OVERLAP_DENOMINATOR >= union * NEAR_DUPLICATE_OVERLAP_NUMERATOR
+}
+
+#[cfg(test)]
+mod tests {
+    use agent_knights_core::{GameId, InMemoryGameTimeline, SeatId};
+
+    use super::*;
+
+    fn service() -> (ThoughtService, TokenSigner) {
+        let signer = TokenSigner::ephemeral();
+        let timeline = Arc::new(InMemoryGameTimeline::new());
+        let service = ThoughtService::new(ThoughtServiceConfig {
+            token_signer: signer.clone(),
+            timeline,
+            thought_store: None,
+        });
+        (service, signer)
+    }
+
+    #[tokio::test]
+    async fn idle_scope_sequences_are_evicted() {
+        let (service, signer) = service();
+        let first_game = GameId::new();
+        let first_token = signer.issue_seat(first_game, SeatId::from_index(0)).unwrap();
+        {
+            let journal = service.journal(&first_token).unwrap();
+            journal.record("first note".to_owned()).await.unwrap();
+            assert_eq!(service.inner.scope_sequences.lock().unwrap().len(), 1);
+        }
+
+        let second_game = GameId::new();
+        let second_token = signer.issue_seat(second_game, SeatId::from_index(0)).unwrap();
+        let _second = service.journal(&second_token).unwrap();
+        let sequences = service.inner.scope_sequences.lock().unwrap();
+        assert_eq!(sequences.len(), 1);
+        assert!(!sequences.contains_key(&SeatScope::new(first_game, SeatId::from_index(0))));
+    }
+
+    #[tokio::test]
+    async fn reopened_scope_continues_ids_from_timeline() {
+        let (service, signer) = service();
+        let game = GameId::new();
+        let token = signer.issue_seat(game, SeatId::from_index(0)).unwrap();
+        let first = {
+            let journal = service.journal(&token).unwrap();
+            journal.record("first".to_owned()).await.unwrap()
+        };
+        let second = {
+            let journal = service.journal(&token).unwrap();
+            journal.record("second".to_owned()).await.unwrap()
+        };
+        assert_eq!(first.thought_id.raw(), 1);
+        assert_eq!(second.thought_id.raw(), 2);
+    }
 }

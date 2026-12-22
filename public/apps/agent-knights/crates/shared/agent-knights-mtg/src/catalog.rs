@@ -20,7 +20,7 @@ use serde::{
 };
 use serde_json::Value;
 
-use crate::error::{MtgError, MtgResult};
+use crate::error::{CardCompilationReason, CatalogError, MtgError, MtgResult};
 
 /// How many copies of a card a Commander deck may contain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,14 +70,18 @@ impl CardCatalog {
         let _load_guard = self
             .load_lock
             .lock()
-            .map_err(|_| MtgError::Catalog("card load lock poisoned".to_owned()))?;
+            .map_err(|_| MtgError::Catalog(CatalogError::LoadLockPoisoned))?;
         let missing = self.missing_names(&requested)?;
         if missing.is_empty() {
             return Ok(());
         }
 
-        let file = File::open(&self.cards_json)
-            .map_err(|error| MtgError::Catalog(format!("open card catalog {}: {error}", self.cards_json.display())))?;
+        let file = File::open(&self.cards_json).map_err(|source| {
+            MtgError::Catalog(CatalogError::Open {
+                path: self.cards_json.clone(),
+                source,
+            })
+        })?;
         // Pass 1 streams the catalog and keeps the records that name a missing card; pass 2 compiles them
         // in parallel. Compilation is independent per card (Ironsmith's artifact baker does the same).
         let mut records: Vec<Value> = Vec::new();
@@ -100,11 +104,18 @@ impl CardCatalog {
         };
 
         let mut deserializer = serde_json::Deserializer::from_reader(BufReader::new(file));
-        Deserializer::deserialize_seq(&mut deserializer, CardArrayVisitor(&mut visit))
-            .map_err(|error| MtgError::Catalog(format!("parse card catalog {}: {error}", self.cards_json.display())))?;
-        deserializer
-            .end()
-            .map_err(|error| MtgError::Catalog(format!("parse card catalog {}: {error}", self.cards_json.display())))?;
+        Deserializer::deserialize_seq(&mut deserializer, CardArrayVisitor(&mut visit)).map_err(|source| {
+            MtgError::Catalog(CatalogError::Parse {
+                path: self.cards_json.clone(),
+                source,
+            })
+        })?;
+        deserializer.end().map_err(|source| {
+            MtgError::Catalog(CatalogError::Parse {
+                path: self.cards_json.clone(),
+                source,
+            })
+        })?;
 
         let mut pending = Vec::with_capacity(records.len());
         for loaded in compile_records(&records, &missing)? {
@@ -121,7 +132,7 @@ impl CardCatalog {
         let mut state = self
             .state
             .write()
-            .map_err(|_| MtgError::Catalog("card catalog lock poisoned".to_owned()))?;
+            .map_err(|_| MtgError::Catalog(CatalogError::StateLockPoisoned))?;
         for loaded in pending {
             register_loaded(&mut state, loaded);
         }
@@ -159,7 +170,7 @@ impl CardCatalog {
     fn read_state(&self) -> MtgResult<RwLockReadGuard<'_, CatalogState>> {
         self.state
             .read()
-            .map_err(|_| MtgError::Catalog("card catalog lock poisoned".to_owned()))
+            .map_err(|_| MtgError::Catalog(CatalogError::StateLockPoisoned))
     }
 
     fn missing_names(&self, requested: &BTreeSet<String>) -> MtgResult<BTreeSet<String>> {
@@ -230,18 +241,18 @@ fn compile_records(records: &[Value], requested: &BTreeSet<String>) -> MtgResult
                         let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(card) = records.get(at) else { return };
                         let loaded = catch_unwind(AssertUnwindSafe(|| load_card_record(card, requested)))
-                            .unwrap_or_else(|_| Err(MtgError::Catalog("card compile worker panicked".to_owned())));
+                            .unwrap_or_else(|_| Err(MtgError::Catalog(CatalogError::CompileWorkerPanicked)));
                         let Ok(mut slots) = slots.lock() else { return };
                         slots[at] = Some(loaded);
                     }
                 })
-                .map_err(|error| MtgError::Catalog(format!("spawn card compile worker: {error}")))?;
+                .map_err(|error| MtgError::Catalog(CatalogError::CompileWorkerSpawn(error)))?;
         }
         Ok(())
     })?;
     Ok(results
         .into_iter()
-        .map(|result| result.unwrap_or_else(|| Err(MtgError::Catalog("card compile worker exited early".to_owned()))))
+        .map(|result| result.unwrap_or_else(|| Err(MtgError::Catalog(CatalogError::CompileWorkerExitedEarly))))
         .collect())
 }
 
@@ -282,7 +293,7 @@ fn load_card_record(card: &Value, requested: &BTreeSet<String>) -> MtgResult<Opt
         if definitions.is_empty() {
             return Err(MtgError::CardCompilation {
                 name: input.record.name.clone(),
-                reason: "card has no compilable faces".to_owned(),
+                reason: CardCompilationReason::NoCompilableFaces,
             });
         }
 
@@ -347,7 +358,7 @@ fn compile_definition(name: &str, parse_input: &str, raw_oracle_text: &str) -> M
         Ok(Err(error)) if raw_oracle_text.trim().is_empty() => {
             return Err(MtgError::CardCompilation {
                 name: name.to_owned(),
-                reason: error.to_string(),
+                reason: CardCompilationReason::Compile(error),
             });
         }
         Ok(Err(_)) | Err(_) => {}
@@ -360,11 +371,11 @@ fn compile_definition(name: &str, parse_input: &str, raw_oracle_text: &str) -> M
         Ok(Ok(definition)) => Ok(definition),
         Ok(Err(error)) => Err(MtgError::CardCompilation {
             name: name.to_owned(),
-            reason: error.to_string(),
+            reason: CardCompilationReason::Compile(error),
         }),
         Err(_) => Err(MtgError::CardCompilation {
             name: name.to_owned(),
-            reason: "compiler panicked".to_owned(),
+            reason: CardCompilationReason::CompilerPanicked,
         }),
     }
 }

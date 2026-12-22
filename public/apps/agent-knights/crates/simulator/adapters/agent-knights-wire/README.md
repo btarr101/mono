@@ -2,7 +2,7 @@
 
 > Shared transport-neutral wire contracts for the Agent Knights web and MCP adapters.
 
-Holds the response DTOs and core-to-wire mappings both adapters serialize, the agent-facing hint builders (`significant_hint`, `submission_template`, `next_step`, message-priority guidance), the shared create-game request/defaults builder, pagination and update-timeout policy, bearer parsing, constant-time byte comparison, and token-leak detection. Adapters keep only transport-specific projections (web `live`/`seat_lives`, browser token omission, MCP tool request schemas/errors/TOON encoding).
+Holds the response DTOs and core-to-wire mappings both adapters serialize, the agent-facing hint builders (`significant_hint`, `submission_template`, `next_step`, message-priority guidance), the shared create-game request/defaults builder (`CreateGameRequest::into_setup` builds per-seat core `SeatSetup` entries and returns a typed `CreateGameRequestError` for mismatched seat-field lengths or out-of-range silent seats), pagination and update-timeout policy, bearer parsing, constant-time byte comparison, and token-leak detection. Adapters keep only transport-specific projections (web `live`/`seat_lives`, browser token omission via `CoreTokenExposure::Omit`, MCP core-token inclusion via `CoreTokenExposure::Include`, MCP tool request schemas/errors/TOON encoding). Flat metadata/update DTOs keep the existing `status`/`outcome`/`error` wire fields derived from core's closed `GameTerminal`.
 
 ## Boundaries
 

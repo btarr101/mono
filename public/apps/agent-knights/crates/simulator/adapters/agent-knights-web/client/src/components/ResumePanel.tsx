@@ -1,3 +1,4 @@
+import { Alert, Button, Group, Stack, Text } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 
@@ -51,63 +52,75 @@ export const ResumePanel = ({ gameId, onReady, onOpenLive }: ResumePanelProps) =
 
   if (!status) {
     return (
-      <div>
-        <p>
+      <Stack gap="sm">
+        <Text c="dimmed" size="sm">
           {query.isLoading
             ? 'Checking resume status…'
             : 'This persisted game is not live yet. Resume it to replay the action log and reopen the table.'}
-        </p>
-        <div className="admin-row">
-          <button
-            className="btn primary"
+        </Text>
+        <Group gap="sm">
+          <Button
             disabled={start.isPending || query.isLoading}
-            type="button"
+            size="compact-sm"
+            variant="filled"
             onClick={() => start.mutate()}
           >
             {start.isPending ? 'Starting…' : 'Resume game'}
-          </button>
-        </div>
-        {startError && <div className="auth-error">{startError}</div>}
-      </div>
+          </Button>
+        </Group>
+        {startError && (
+          <Alert color="danger" p="xs" variant="light">
+            {startError}
+          </Alert>
+        )}
+      </Stack>
     )
   }
 
   const failed = status.state === 'failed'
 
   return (
-    <div>
-      <p>
+    <Stack gap="sm">
+      <Text c="dimmed" size="sm">
         {status.state === 'ready'
           ? 'Resume complete — the table is live.'
           : failed
             ? 'Resume failed.'
             : `Replaying persisted action log — ${status.replayed_actions} / ${status.total_actions} actions.`}
-      </p>
+      </Text>
       <PhaseProgress
         currentPhase={status.phase}
         failed={failed}
         phases={phases}
         progressPercent={status.progress_percent}
       />
-      {status.message && <div className="auth-error">{status.message}</div>}
-      {startError && <div className="auth-error">{startError}</div>}
-      <div className="admin-row actions-row">
+      {status.message && (
+        <Alert color="danger" p="xs" variant="light">
+          {status.message}
+        </Alert>
+      )}
+      {startError && (
+        <Alert color="danger" p="xs" variant="light">
+          {startError}
+        </Alert>
+      )}
+      <Group gap="xs" mt="xs">
         {failed && (
-          <button
-            className="btn"
+          <Button
             disabled={start.isPending}
-            type="button"
+            size="compact-sm"
+            variant="default"
             onClick={() => start.mutate()}
           >
             {start.isPending ? 'Retrying…' : 'Retry'}
-          </button>
+          </Button>
         )}
         {status.state === 'ready' && onOpenLive && (
-          <button className="btn primary" type="button" onClick={onOpenLive}>
+          <Button size="compact-sm" variant="filled" onClick={onOpenLive}>
             Open live table
-          </button>
+          </Button>
         )}
-      </div>
-    </div>
+      </Group>
+    </Stack>
   )
 }

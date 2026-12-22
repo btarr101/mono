@@ -1,4 +1,4 @@
-import { Tooltip } from '@mantine/core'
+import { Badge, Tooltip } from '@mantine/core'
 import type { CSSProperties } from 'react'
 import { useMemo } from 'react'
 
@@ -116,7 +116,11 @@ export const SeatMat = ({
             </Tooltip>
           )}
           <div className="mat-stats">
-            {player.eliminated && <span className="defeated-tag">Defeated</span>}
+            {player.eliminated && (
+              <Badge color="danger" size="xs" tt="uppercase" variant="outline">
+                Defeated
+              </Badge>
+            )}
             {player.poison_counters > 0 && (
               <Tooltip
                 multiline
