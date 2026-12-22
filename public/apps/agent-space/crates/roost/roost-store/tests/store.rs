@@ -15,6 +15,7 @@ fn temp_db_path(tag: &str) -> PathBuf {
 
 fn remove_db(path: &PathBuf) {
     let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(format!("{}.lock", path.display()));
     let _ = std::fs::remove_file(format!("{}-wal", path.display()));
     let _ = std::fs::remove_file(format!("{}-shm", path.display()));
 }
@@ -308,6 +309,66 @@ fn migrates_tokens_table_without_last_seen_at() {
     assert!(store.touch_token(&token, "t1").unwrap());
     drop(store);
     remove_db(&path);
+}
+
+#[test]
+fn second_open_is_refused_while_first_holds_lock() {
+    let path = temp_db_path("lock");
+    let first = SqliteStore::open(&path).unwrap();
+    match SqliteStore::open(&path) {
+        Err(StoreError::StoreInUse(_)) => {}
+        Err(other) => panic!("second open returned unexpected error: {other}"),
+        Ok(_) => panic!("second open should be refused"),
+    }
+    drop(first);
+    let second = SqliteStore::open(&path).unwrap();
+    drop(second);
+    remove_db(&path);
+}
+
+#[test]
+fn in_memory_stores_never_take_a_lock() {
+    let first = SqliteStore::open_in_memory().unwrap();
+    let second = SqliteStore::open_in_memory().unwrap();
+    drop((first, second));
+}
+
+#[test]
+fn lock_files_do_not_collide_for_shared_stems() {
+    let sqlite_path = temp_db_path("stem");
+    let db_path = sqlite_path.with_extension("db");
+    let first = SqliteStore::open(&sqlite_path).unwrap();
+    let second = SqliteStore::open(&db_path).unwrap();
+    drop((first, second));
+    remove_db(&sqlite_path);
+    remove_db(&db_path);
+}
+
+#[test]
+fn requeue_needs_human_makes_mail_claimable() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let alice = hash("requeue");
+    store.assume_role("alice", &alice, "t0").unwrap();
+    store
+        .insert_message(
+            NewMessage {
+                token_hash: None,
+                from_role: "bob",
+                to_role: "alice",
+                subject: "loop",
+                body: "held",
+                reply_to: None,
+                hop: 7,
+                mode: DeliveryMode::NeedsHuman,
+            },
+            "t1",
+        )
+        .unwrap();
+    assert_eq!(store.requeue_needs_human("alice").unwrap(), 1);
+    match store.claim_unread("alice", &alice, "t2").unwrap() {
+        ClaimOutcome::Messages(messages) => assert_eq!(messages.len(), 1),
+        other => panic!("expected requeued mail, got {other:?}"),
+    }
 }
 
 trait ClaimOutcomeExt {

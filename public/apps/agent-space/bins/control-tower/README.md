@@ -7,7 +7,7 @@ cargo run -p control-tower            # stdio MCP + dashboard (default)
 cargo run -p control-tower -- mcp     # stdio MCP only
 ```
 
-The process builds the roost store + broker in-process and shares it between the MCP handler and the dashboard. The dashboard URL is written to `.control-tower/server.json` (or `--server-info`) and printed to stderr.
+The process builds the roost store + broker in-process and shares it between the MCP handler and the dashboard. The dashboard URL is written to `.control-tower/server.json` (or `--server-info`) and printed to stderr. The file is removed on clean exit (including ctrl-c); a hard kill can leave it behind, but the next start overwrites it.
 
 | Flag                        | Env                                     | Default                      |
 | --------------------------- | --------------------------------------- | ---------------------------- |
@@ -18,7 +18,7 @@ The process builds the roost store + broker in-process and shares it between the
 | `--web-addr`                | `CONTROL_TOWER_WEB_ADDR`                | `127.0.0.1:0` (ephemeral)    |
 | `--server-info`             | `CONTROL_TOWER_SERVER_INFO`             | `.control-tower/server.json` |
 
-Run one control-tower process per project/store; waiters and the roost broker live in memory.
+Run one control-tower process per project/store; the SQLite store takes an exclusive lock file and waiters live in memory, so a second process on the same `.roost/roost.sqlite3` fails with a store-in-use error.
 
 Modes: default (`All`) serves stdio MCP + dashboard; `mcp` serves MCP only. `web` (viewer-only) and `status` modes from the design are deferred — read `.control-tower/server.json` for the URL.
 

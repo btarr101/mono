@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import { fetchState, notify, type NotifyInput, type TowerState } from '../api'
+import { fetchState, notify, requeueRole, type NotifyInput, type TowerState } from '../api'
 
 const emptyState: TowerState = { agents: [], messages: [] }
 
@@ -14,6 +14,7 @@ export const useTower = () => {
   const [tower, setTower] = useState<TowerState>(emptyState)
   const [status, setStatus] = useState<Status | null>(null)
   const [sending, setSending] = useState(false)
+  const [requeuing, setRequeuing] = useState<string | null>(null)
 
   async function refresh() {
     try {
@@ -50,5 +51,18 @@ export const useTower = () => {
     }
   }
 
-  return { tower, status, sending, send }
+  async function requeue(role: string) {
+    setRequeuing(role)
+    try {
+      const count = await requeueRole(role)
+      setStatus({ text: `Requeued ${count} held message(s) for ${role}.`, ok: true })
+      await refresh()
+    } catch (error) {
+      setStatus({ text: errorMessage(error), ok: false })
+    } finally {
+      setRequeuing(null)
+    }
+  }
+
+  return { tower, status, sending, requeuing, send, requeue }
 }

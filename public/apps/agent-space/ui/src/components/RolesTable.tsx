@@ -1,13 +1,15 @@
-import { Badge, Table, Text } from '@mantine/core'
+import { Badge, Button, Group, Table, Text } from '@mantine/core'
 
 import type { AgentStatus } from '../api'
 import { Panel } from './Panel'
 
 export type RolesTableProps = {
   agents: AgentStatus[]
+  requeuing: string | null
+  onRequeue: (role: string) => void
 }
 
-export const RolesTable = ({ agents }: RolesTableProps) => (
+export const RolesTable = ({ agents, requeuing, onRequeue }: RolesTableProps) => (
   <Panel title="Roles">
     <Table.ScrollContainer minWidth={560}>
       <Table striped highlightOnHover withTableBorder>
@@ -41,9 +43,22 @@ export const RolesTable = ({ agents }: RolesTableProps) => (
                 <Table.Td>{agent.unread}</Table.Td>
                 <Table.Td>{agent.in_flight}</Table.Td>
                 <Table.Td>
-                  <Text c={agent.needs_human > 0 ? 'orange' : 'dimmed'} fw={agent.needs_human > 0 ? 600 : 400}>
-                    {agent.needs_human}
-                  </Text>
+                  <Group gap="xs">
+                    <Text c={agent.needs_human > 0 ? 'orange' : 'dimmed'} fw={agent.needs_human > 0 ? 600 : 400}>
+                      {agent.needs_human}
+                    </Text>
+                    {agent.needs_human > 0 && (
+                      <Button
+                        size="xs"
+                        variant="light"
+                        color="orange"
+                        loading={requeuing === agent.role}
+                        onClick={() => onRequeue(agent.role)}
+                      >
+                        Requeue
+                      </Button>
+                    )}
+                  </Group>
                 </Table.Td>
               </Table.Tr>
             ))

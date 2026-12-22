@@ -420,6 +420,16 @@ impl RoostBroker {
         Ok(())
     }
 
+    pub fn requeue_held(&self, role: &str) -> Result<u32, BrokerError> {
+        let role = RoleName::parse(role)?;
+        let requeued = self.store.requeue_needs_human(role.as_str())?;
+        if requeued > 0 {
+            self.wake_role(role.as_str());
+            self.emit();
+        }
+        Ok(requeued)
+    }
+
     pub fn list_agents(&self) -> Result<Vec<AgentStatus>, BrokerError> {
         self.expire_stale_tokens()?;
         let online: HashSet<String> = lock_waiters(&self.waiters).keys().cloned().collect();
