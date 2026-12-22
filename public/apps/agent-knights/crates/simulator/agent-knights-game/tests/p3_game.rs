@@ -575,13 +575,20 @@ async fn pending_action_validation_and_submission() {
         .unwrap();
     assert_eq!(outcome.action_id, action.action_id);
     assert_eq!(outcome.seat, SeatId::from_index(0));
-    match seat0
+    // Retrying the exact committed action is idempotent, so a client whose
+    // response was dropped gets its success back instead of a stale-action error.
+    let duplicate = seat0
         .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
+        .unwrap();
+    assert_eq!(duplicate, outcome);
+    match seat0
+        .submit_game_action(action.action_id, GameActionPayload::Boolean(true))
         .await
         .unwrap_err()
     {
-        GameError::Core(CoreError::NoPendingGameAction) => {}
-        other => panic!("expected no pending game action, got {other:?}"),
+        GameError::Core(CoreError::NoPendingGameAction) | GameError::Core(CoreError::GameFinished) => {}
+        other => panic!("expected a mismatched retry to be rejected, got {other:?}"),
     }
 
     wait_until(
@@ -590,6 +597,66 @@ async fn pending_action_validation_and_submission() {
     )
     .await;
     assert_eq!(driver.replies(), vec![GameActionPayload::Priority { action_index: 0 }]);
+}
+
+#[tokio::test]
+async fn retrying_a_committed_action_is_idempotent_while_a_later_action_is_pending() {
+    let first = priority_action(GameActionId::new(), SeatId::from_index(0));
+    let second = priority_action(GameActionId::new(), SeatId::from_index(1));
+    let env = test_env(
+        vec![
+            FakeEngineStep::Decision {
+                action: first.clone(),
+                snapshot: Some(secret_snapshot()),
+            },
+            FakeEngineStep::Decision {
+                action: second.clone(),
+                snapshot: Some(secret_snapshot()),
+            },
+            FakeEngineStep::Finish {
+                outcome: EngineOutcome::Aborted {
+                    error: "test finish".to_owned(),
+                },
+                snapshot: Some(secret_snapshot()),
+                events: Vec::new(),
+            },
+        ],
+        Duration::seconds(30),
+    );
+    let driver = env.driver.clone();
+    let service = service(env);
+    let created = create_game(&service, None).await;
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
+
+    let pending = wait_for_pending(&seat0).await;
+    assert_eq!(pending.action_id, first.action_id);
+    let outcome = seat0
+        .submit_game_action(first.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
+        .unwrap();
+
+    let next = wait_for_pending(&seat1).await;
+    assert_eq!(next.action_id, second.action_id);
+    let duplicate = seat0
+        .submit_game_action(first.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
+        .unwrap();
+    assert_eq!(duplicate, outcome);
+    match seat0
+        .submit_game_action(first.action_id, GameActionPayload::Boolean(true))
+        .await
+        .unwrap_err()
+    {
+        GameError::Core(CoreError::StaleGameAction(_)) => {}
+        other => panic!("expected stale game action, got {other:?}"),
+    }
+
+    wait_until(
+        || driver.replies() == vec![GameActionPayload::Priority { action_index: 0 }],
+        "engine never received exactly the one committed action",
+    )
+    .await;
 }
 
 #[tokio::test]
