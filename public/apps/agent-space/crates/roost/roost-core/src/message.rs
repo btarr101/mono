@@ -46,5 +46,6 @@ impl DeliveryState {
 pub struct MailboxEntry {
     #[serde(flatten)]
     pub message: Message,
+    pub recipient: String,
     pub state: DeliveryState,
 }

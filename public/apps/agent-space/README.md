@@ -4,8 +4,8 @@ Umbrella app for local-dev agent tooling: every MCP server/component lives here 
 
 ## Status
 
-- **P1 scaffold done for roost**: `roost-core`, `roost-store`, `roost-broker`, `roost-mcp`, and the standalone stdio server `bins/roost`.
-- **Control tower**: design only (`docs/history/control-tower-design.md`); not scaffolded yet.
+- **P1 — roost component.** `roost-core`, `roost-store`, `roost-broker`, `roost-mcp`, standalone `bins/roost`.
+- **P2 — control tower shell.** `control-tower-core`, `control-tower-roost`, `control-tower-mcp`, `control-tower-web`, `bins/control-tower`, embedded `ui/`. In-process roost with namespaced `roost__*` tools plus a localhost dashboard (roles, mail log, send-as-human).
 
 ## Layout
 
@@ -16,9 +16,17 @@ public/apps/agent-space/
 ├── crates/roost/
 │   ├── roost-core/                  # domain types, limits, config, token helpers
 │   ├── roost-store/                 # SQLite persistence
-│   ├── roost-broker/                # roles, mail delivery, blocking wait/wake
+│   ├── roost-broker/                # roles, mail delivery, blocking wait/wake, events
 │   └── roost-mcp/                   # rmcp stdio server + tool DTOs
-└── bins/roost/                      # standalone `roost` stdio MCP server
+├── crates/control-tower/
+│   ├── control-tower-core/          # shared config
+│   ├── control-tower-roost/         # builds roost store+broker in-process
+│   ├── control-tower-mcp/           # unified MCP server (`roost__*` tools)
+│   └── control-tower-web/           # dashboard HTTP API + SSE + embedded UI
+├── ui/                              # Vite + React + Mantine dashboard client (dist embedded)
+└── bins/
+    ├── roost/                       # standalone roost stdio MCP server
+    └── control-tower/               # unified stdio MCP + dashboard
 ```
 
 ## Build and test
@@ -27,33 +35,34 @@ public/apps/agent-space/
 cd public/apps/agent-space
 cargo check --workspace
 cargo test --workspace
+cargo fmt --all -- --check
 ```
 
-## Roost standalone
+## Control tower
 
-`roost` is a stdio MCP server. Zed spawns it with the project root as cwd; it opens the SQLite store and serves the roost tools.
+One process that builds roost in-process, serves the unified MCP server over stdio, and serves the dashboard on localhost:
 
 ```bash
-cargo run -p roost
+cargo run -p control-tower            # stdio MCP + dashboard (default)
+cargo run -p control-tower -- mcp     # stdio MCP only
 ```
 
-Flags / env:
+Dashboard URL is printed to stderr and written to `.control-tower/server.json`. Endpoints: `GET /`, `GET /api/state`, `GET /api/events` (SSE), `POST /api/notify` (`{from?, to, subject, body, reply_to?}`, default `from: human`). Mail entries include their delivery `recipient` (broadcasts expand per role).
 
-| Flag                        | Env                             | Default                | Meaning                                                      |
-| --------------------------- | ------------------------------- | ---------------------- | ------------------------------------------------------------ |
-| `--state-path`              | `ROOST_STATE_PATH`              | `.roost/roost.sqlite3` | SQLite store (parent directory is created)                   |
-| `--roles-dir`               | `ROOST_ROLES_DIR`               | `.roost/roles`         | role charters (`<role>.md`); falls back to a default charter |
-| `--max-hops`                | `ROOST_MAX_HOPS`                | `6`                    | reply-chain depth before mail is held as `needs_human`       |
-| `--token-idle-timeout-secs` | `ROOST_TOKEN_IDLE_TIMEOUT_SECS` | `3600`                 | idle time before an unparked token is revoked (`0` disables) |
+The dashboard UI is Vite + React + Mantine under `ui/`; build it with `pnpm --dir ui install && pnpm --dir ui build` (assets are embedded via rust-embed; `ui/dist` is gitignored). For UI dev, run the tower with a fixed port (`--web-addr 127.0.0.1:8787`) and `pnpm --dir ui dev`.
 
-Tools: `list_roles`, `assume_role`, `wait_for_messages`, `send_message`, `ack`, `read_messages`, `release_role`, `list_agents`. The server instructions and every role charter carry the mail-loop discipline (handle, ack, reply, re-park; never end the turn until the human says stop) and ask agents to call `list_roles` to confirm the exact role name before assuming it. Parked waits heartbeat their token; an unparked token idle past `--token-idle-timeout-secs` is revoked on the next broker call and its claimed mail requeues.
+The dashboard/notify API is unauthenticated and loopback-only by default; a non-loopback `--web-addr` is refused unless `--allow-remote-web` is passed. Modes implemented: default (`All`: stdio MCP + dashboard) and `mcp`; viewer-only `web`/`status` modes are deferred.
+
+Flags / env: `--roost-state-path` / `CONTROL_TOWER_ROOST_STATE_PATH` (`.roost/roost.sqlite3`), `--roost-roles-dir` / `CONTROL_TOWER_ROOST_ROLES_DIR` (`.roost/roles`), `--max-hops` / `CONTROL_TOWER_MAX_HOPS` (`6`), `--token-idle-timeout-secs` / `CONTROL_TOWER_TOKEN_IDLE_TIMEOUT_SECS` (`3600`; `0` disables idle token expiry), `--web-addr` / `CONTROL_TOWER_WEB_ADDR` (`127.0.0.1:0`), `--server-info` / `CONTROL_TOWER_SERVER_INFO` (`.control-tower/server.json`).
+
+Tools are namespaced by component: `roost__list_roles`, `roost__assume_role`, `roost__wait_for_messages`, `roost__send_message`, `roost__ack`, `roost__read_messages`, `roost__release_role`, `roost__list_agents`. Agents call `roost__list_roles` to confirm the exact role name before `roost__assume_role` (avoiding typo roles). The server instructions and role charters carry the mail-loop discipline; parked waits heartbeat their token, and an unparked token idle past the idle timeout is revoked on the next broker call with its claimed mail requeued.
 
 ### Zed config
 
 ```json
 {
     "context_servers": {
-        "agent-roost": {
+        "control-tower": {
             "command": "cargo",
             "args": [
                 "run",
@@ -62,7 +71,7 @@ Tools: `list_roles`, `assume_role`, `wait_for_messages`, `send_message`, `ack`, 
                 "--manifest-path",
                 "public/apps/agent-space/Cargo.toml",
                 "-p",
-                "roost"
+                "control-tower"
             ],
             "timeout": 86400,
             "remote": true
@@ -73,7 +82,13 @@ Tools: `list_roles`, `assume_role`, `wait_for_messages`, `send_message`, `ack`, 
 
 Raise `timeout` (seconds; Zed's global default is `context_server_timeout: 60`) so `wait_for_messages` can park indefinitely instead of being cut at 60s.
 
-Run one `roost` process per project/store. Waiters are in-memory, so a second process on the same `.roost/roost.sqlite3` (another window or a second binary) would share durable mail but never wake the first process's parked roles; single-instance locking is tracked for P2/control tower. Runtime state (`.roost/`, `.control-tower/`, `target/`) is gitignored.
+## Roost standalone
+
+`bins/roost` remains available for solo use (stdio MCP server, no dashboard). Tools are unprefixed (`assume_role`, `wait_for_messages`, ...). See `bins/roost/README.md`; register it directly in Zed only when not running control tower.
+
+## Runtime caveats
+
+Run one roost/control-tower process per project/store. Waiters are in-memory, so a second process on the same `.roost/roost.sqlite3` would share durable mail but never wake the first process's parked roles; single-instance locking is tracked for a later hardening pass. Runtime state (`.roost/`, `.control-tower/`, `target/`) is gitignored.
 
 ## Docs
 

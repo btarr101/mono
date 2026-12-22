@@ -10,9 +10,12 @@ use std::{
 use chrono::Utc;
 use roost_core::prelude::*;
 use roost_store::prelude::*;
-use tokio::sync::mpsc::{self, UnboundedSender};
+use serde::Serialize;
+use tokio::sync::{broadcast, mpsc, mpsc::UnboundedSender};
 
 use crate::BrokerError;
+
+fn is_sender_label_char(ch: char) -> bool { ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.' || ch == ':' }
 
 #[derive(Clone, Debug)]
 pub struct AssumeRoleResult {
@@ -36,7 +39,7 @@ pub enum WaitOutcome {
     Revoked,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct AgentStatus {
     pub role: String,
     pub online: bool,
@@ -63,6 +66,7 @@ pub struct RoostBroker {
     config: Arc<RoostConfig>,
     waiters: Arc<Mutex<HashMap<String, Waiter>>>,
     next_waiter_id: Arc<AtomicU64>,
+    events: broadcast::Sender<()>,
 }
 
 #[derive(Clone)]
@@ -73,15 +77,24 @@ struct Waiter {
 
 struct WaiterGuard {
     waiters: Arc<Mutex<HashMap<String, Waiter>>>,
+    events: broadcast::Sender<()>,
     role: String,
     id: u64,
 }
 
 impl Drop for WaiterGuard {
     fn drop(&mut self) {
-        let mut waiters = lock_waiters(&self.waiters);
-        if waiters.get(&self.role).map(|waiter| waiter.id) == Some(self.id) {
-            waiters.remove(&self.role);
+        let removed = {
+            let mut waiters = lock_waiters(&self.waiters);
+            if waiters.get(&self.role).map(|waiter| waiter.id) == Some(self.id) {
+                waiters.remove(&self.role);
+                true
+            } else {
+                false
+            }
+        };
+        if removed {
+            let _ = self.events.send(());
         }
     }
 }
@@ -126,8 +139,13 @@ impl RoostBroker {
             config: Arc::new(config),
             waiters: Arc::new(Mutex::new(HashMap::new())),
             next_waiter_id: Arc::new(AtomicU64::new(1)),
+            events: broadcast::channel(64).0,
         }
     }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<()> { self.events.subscribe() }
+
+    fn emit(&self) { let _ = self.events.send(()); }
 
     pub fn assume_role(&self, role: &str) -> Result<AssumeRoleResult, BrokerError> {
         self.expire_stale_tokens()?;
@@ -142,6 +160,7 @@ impl RoostBroker {
 
         let charter = self.load_charter(role.as_str());
         let unread_count = self.store.unread_count(role.as_str())?;
+        self.emit();
         Ok(AssumeRoleResult {
             role: role.as_str().to_owned(),
             token,
@@ -171,11 +190,19 @@ impl RoostBroker {
             }
             waiters.insert(role.clone(), Waiter { id: waiter_id, wake });
         }
+        self.emit();
         let _guard = WaiterGuard {
             waiters: self.waiters.clone(),
+            events: self.events.clone(),
             role: role.clone(),
             id: waiter_id,
         };
+        // Re-check after registering: a takeover that landed between the first
+        // status read and this insert would otherwise leave a stale waiter that
+        // blocks the new host until this loop notices the revocation.
+        if self.store.token_status(&hash)?.is_some_and(|status| status.revoked) {
+            return Ok(WaitOutcome::Revoked);
+        }
 
         let deadline = wait_deadline(timeout_ms);
         let mut heartbeat = (self.config.token_idle_timeout_secs > 0).then(|| {
@@ -192,6 +219,7 @@ impl RoostBroker {
             match self.store.claim_unread(&role, &hash, &now())? {
                 ClaimOutcome::Messages(messages) => {
                     self.store.touch_token(&hash, &now())?;
+                    self.emit();
                     return Ok(WaitOutcome::Messages(messages));
                 }
                 ClaimOutcome::Revoked => return Ok(WaitOutcome::Revoked),
@@ -246,6 +274,39 @@ impl RoostBroker {
         reply_to: Option<i64>,
     ) -> Result<SendResult, BrokerError> {
         let (from, hash) = self.authenticate(token)?;
+        self.deliver_mail(Some(&hash), from.as_str(), to, subject, body, reply_to)
+    }
+
+    /// Human/producer entry point (dashboard, `control-tower notify`, scripts):
+    /// no role token, but the label can't impersonate an existing role.
+    pub fn send_from_system(
+        &self,
+        from: &str,
+        to: &str,
+        subject: &str,
+        body: &str,
+        reply_to: Option<i64>,
+    ) -> Result<SendResult, BrokerError> {
+        let from = from.trim();
+        let valid_label = !from.is_empty() && from.len() <= MAX_ROLE_NAME_LEN && from.chars().all(is_sender_label_char);
+        if !valid_label {
+            return Err(BrokerError::InvalidSender(from.to_owned()));
+        }
+        if self.store.roles()?.iter().any(|role| role == from) {
+            return Err(BrokerError::InvalidSender(from.to_owned()));
+        }
+        self.deliver_mail(None, from, to, subject, body, reply_to)
+    }
+
+    fn deliver_mail(
+        &self,
+        token_hash: Option<&[u8; 32]>,
+        from: &str,
+        to: &str,
+        subject: &str,
+        body: &str,
+        reply_to: Option<i64>,
+    ) -> Result<SendResult, BrokerError> {
         let to_role = if to.trim() == "*" {
             "*".to_owned()
         } else {
@@ -273,7 +334,7 @@ impl RoostBroker {
         }
 
         let hop = match reply_to {
-            Some(parent_id) => match self.store.message_hop_for_role(parent_id, from.as_str())? {
+            Some(parent_id) => match self.store.message_hop_for_role(parent_id, from)? {
                 Some(parent_hop) => parent_hop.saturating_add(1),
                 None => return Err(BrokerError::ReplyTargetNotFound(parent_id)),
             },
@@ -289,8 +350,8 @@ impl RoostBroker {
             .store
             .insert_message(
                 NewMessage {
-                    token_hash: Some(&hash),
-                    from_role: from.as_str(),
+                    token_hash,
+                    from_role: from,
                     to_role: &to_role,
                     subject,
                     body,
@@ -300,14 +361,14 @@ impl RoostBroker {
                 },
                 &now(),
             )?
-            .ok_or_else(|| BrokerError::TokenRevoked(from.as_str().to_owned()))?;
+            .ok_or_else(|| BrokerError::TokenRevoked(from.to_owned()))?;
 
         if !needs_human {
             for recipient in &sent.recipients {
                 self.wake_role(recipient);
             }
         }
-
+        self.emit();
         Ok(SendResult {
             id: sent.id,
             hop,
@@ -318,7 +379,13 @@ impl RoostBroker {
     pub fn ack(&self, token: &str, ids: &[i64]) -> Result<u32, BrokerError> {
         let (role, hash) = self.authenticate(token)?;
         let acked = self.store.ack(role.as_str(), &hash, ids, &now())?;
+        self.emit();
         Ok(acked)
+    }
+
+    pub fn recent_entries(&self, limit: Option<u32>) -> Result<Vec<MailboxEntry>, BrokerError> {
+        let limit = limit.unwrap_or(DEFAULT_READ_LIMIT).clamp(1, MAX_READ_LIMIT);
+        Ok(self.store.recent_entries(limit)?)
     }
 
     pub fn read_messages(
@@ -349,6 +416,7 @@ impl RoostBroker {
         if let Some(waiter) = self.remove_waiter(&role) {
             let _ = waiter.wake.send(());
         }
+        self.emit();
         Ok(())
     }
 
@@ -421,6 +489,9 @@ impl RoostBroker {
             if let Some(waiter) = self.remove_waiter(role) {
                 let _ = waiter.wake.send(());
             }
+        }
+        if !expired.is_empty() {
+            self.emit();
         }
         Ok(u32::try_from(expired.len()).unwrap_or(0))
     }

@@ -1,0 +1,124 @@
+use rmcp::{
+    ServerHandler,
+    handler::server::wrapper::Parameters,
+    model::{Implementation, ServerCapabilities, ServerConfig},
+    tool, tool_handler, tool_router,
+};
+use roost_broker::prelude::*;
+use roost_mcp::prelude::*;
+use serde::Serialize;
+
+const SERVER_INSTRUCTIONS: &str = include_str!("../prompts/server-instructions.md");
+
+#[derive(Clone)]
+pub struct ControlTowerMcpServer {
+    roost: RoostBroker,
+}
+
+fn to_json<T: Serialize>(value: &T) -> Result<String, String> {
+    serde_json::to_string(value).map_err(|error| format!("encode response: {error}"))
+}
+
+#[tool_router]
+impl ControlTowerMcpServer {
+    pub fn new(roost: RoostBroker) -> Self { Self { roost } }
+
+    #[tool(
+        name = "roost__assume_role",
+        description = "[roost] Claim or take over a role. Revokes the previous host's token (its parked wait returns revoked and its unacked mail is requeued). Returns a token and the role charter. Call roost__list_roles first and confirm the exact human-provided role name so a typo doesn't create a new role."
+    )]
+    pub async fn roost_assume_role(&self, Parameters(request): Parameters<AssumeRoleRequest>) -> Result<String, String> {
+        let result = self.roost.assume_role(&request.role).map_err(|error| error.to_string())?;
+        to_json(&AssumeRoleResponse::from(result))
+    }
+
+    #[tool(
+        name = "roost__wait_for_messages",
+        description = "[roost] Sleep until mail arrives for this role. Blocks server-side; returns the unread batch and marks it claimed. timeout_ms omitted or 0 waits indefinitely. Ack and re-call after handling the batch."
+    )]
+    pub async fn roost_wait_for_messages(
+        &self,
+        Parameters(request): Parameters<WaitForMessagesRequest>,
+    ) -> Result<String, String> {
+        let outcome = self
+            .roost
+            .wait_for_messages(&request.token, request.timeout_ms)
+            .await
+            .map_err(|error| error.to_string())?;
+        to_json(&WaitForMessagesResponse::from(outcome))
+    }
+
+    #[tool(
+        name = "roost__send_message",
+        description = "[roost] Send mail to a role (or '*' to broadcast to every known role). Wakes a parked host. reply_to threads a reply and increments hop; over max_hops mail is held for a human."
+    )]
+    pub async fn roost_send_message(&self, Parameters(request): Parameters<SendMessageRequest>) -> Result<String, String> {
+        let result = self
+            .roost
+            .send_message(&request.token, &request.to, &request.subject, &request.body, request.reply_to)
+            .map_err(|error| error.to_string())?;
+        to_json(&SendMessageResponse::from(result))
+    }
+
+    #[tool(
+        name = "roost__ack",
+        description = "[roost] Mark claimed messages as handled after processing a wait_for_messages batch."
+    )]
+    pub async fn roost_ack(&self, Parameters(request): Parameters<AckRequest>) -> Result<String, String> {
+        let acked = self
+            .roost
+            .ack(&request.token, &request.ids)
+            .map_err(|error| error.to_string())?;
+        to_json(&AckResponse { acked })
+    }
+
+    #[tool(
+        name = "roost__read_messages",
+        description = "[roost] Read this role's mail log (including acked and needs_human mail) for catch-up. Does not change delivery state."
+    )]
+    pub async fn roost_read_messages(&self, Parameters(request): Parameters<ReadMessagesRequest>) -> Result<String, String> {
+        let messages = self
+            .roost
+            .read_messages(&request.token, request.since_id, request.limit, request.query.as_deref())
+            .map_err(|error| error.to_string())?;
+        to_json(&ReadMessagesResponse { messages })
+    }
+
+    #[tool(
+        name = "roost__release_role",
+        description = "[roost] Go off duty without being taken over: revokes your token and wakes any parked waiter with revoked."
+    )]
+    pub async fn roost_release_role(&self, Parameters(request): Parameters<ReleaseRoleRequest>) -> Result<String, String> {
+        self.roost.release_role(&request.token).map_err(|error| error.to_string())?;
+        to_json(&ReleaseRoleResponse { released: true })
+    }
+
+    #[tool(
+        name = "roost__list_agents",
+        description = "[roost] List known roles with online (parked) state, unread, in-flight, and needs_human counts."
+    )]
+    pub async fn roost_list_agents(&self, Parameters(_request): Parameters<ListAgentsRequest>) -> Result<String, String> {
+        let agents = self.roost.list_agents().map_err(|error| error.to_string())?;
+        let agents = agents.into_iter().map(AgentStatusDto::from).collect();
+        to_json(&ListAgentsResponse { agents })
+    }
+
+    #[tool(
+        name = "roost__list_roles",
+        description = "[roost] List roles available to assume: charter files in the roles directory plus store-known roles, with has_charter, online, unread, in-flight, and needs_human state. Call this before roost__assume_role when the human names a role so typos are caught."
+    )]
+    pub async fn roost_list_roles(&self, Parameters(_request): Parameters<ListRolesRequest>) -> Result<String, String> {
+        let roles = self.roost.list_roles().map_err(|error| error.to_string())?;
+        let roles = roles.into_iter().map(RoleInfoDto::from).collect();
+        to_json(&ListRolesResponse { roles })
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for ControlTowerMcpServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("control-tower", env!("CARGO_PKG_VERSION")))
+            .with_instructions(SERVER_INSTRUCTIONS.to_string())
+    }
+}

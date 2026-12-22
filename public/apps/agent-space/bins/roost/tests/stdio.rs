@@ -65,7 +65,11 @@ impl Client {
             return value;
         }
         loop {
-            let line = self.stdout.next_line().await.unwrap().expect("server closed stdout");
+            let line = tokio::time::timeout(Duration::from_secs(5), self.stdout.next_line())
+                .await
+                .expect("timed out waiting for MCP response")
+                .unwrap()
+                .expect("server closed stdout");
             let value: Value = serde_json::from_str(&line).unwrap();
             if let Some(response_id) = value.get("id").and_then(Value::as_u64) {
                 if response_id == id {
@@ -149,6 +153,7 @@ async fn two_roles_wake_and_ack_over_stdio() {
         )
         .await;
 
+    let mut parked = false;
     for _ in 0..200 {
         let agents = client.call_tool("list_agents", json!({})).await.unwrap();
         let online = agents["agents"]
@@ -157,10 +162,12 @@ async fn two_roles_wake_and_ack_over_stdio() {
             .iter()
             .any(|agent| agent["role"] == "dev-agent" && agent["online"] == true);
         if online {
+            parked = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    assert!(parked, "dev-agent never parked");
 
     let send_id = client
         .send_request(
