@@ -75,7 +75,12 @@ export const RolesTable = ({ agents, requeuing, onRequeue, onSelectRole }: Roles
             </Table.Tr>
           ) : (
             agents.map(agent => (
-              <Table.Tr key={agent.role}>
+              <Table.Tr
+                key={agent.role}
+                onClick={() => onSelectRole(agent.role)}
+                style={{ cursor: 'pointer' }}
+                title="Address mail to this role"
+              >
                 <Table.Td>
                   <UnstyledButton fw={600} onClick={() => onSelectRole(agent.role)}>
                     {agent.role}
@@ -100,7 +105,10 @@ export const RolesTable = ({ agents, requeuing, onRequeue, onSelectRole }: Roles
                         variant="light"
                         color="orange"
                         loading={requeuing === agent.role}
-                        onClick={() => onRequeue(agent.role)}
+                        onClick={event => {
+                          event.stopPropagation()
+                          onRequeue(agent.role)
+                        }}
                       >
                         Requeue
                       </Button>
