@@ -9,8 +9,6 @@ const POLL_INTERVAL_MS = 1500
 
 interface HistoryState {
   events: HistoryEvent[]
-  total: number
-  loading: boolean
   loadingOlder: boolean
   hasOlder: boolean
   error: string | null
@@ -27,14 +25,10 @@ const mergeEvents = (existing: HistoryEvent[], incoming: HistoryEvent[]) => {
 export const useGameHistory = (gameId: string, enabled: boolean) => {
   const [state, setState] = useState<HistoryState>({
     events: [],
-    total: 0,
-    loading: false,
     loadingOlder: false,
     hasOlder: false,
     error: null,
   })
-  const [reloadToken, setReloadToken] = useState(0)
-  const reload = useCallback(() => setReloadToken(value => value + 1), [])
 
   const eventsRef = useRef<HistoryEvent[]>([])
   const knownTotalRef = useRef(0)
@@ -59,14 +53,12 @@ export const useGameHistory = (gameId: string, enabled: boolean) => {
       setState(previous => ({
         ...previous,
         events: eventsRef.current,
-        total: knownTotalRef.current,
         hasOlder: loadedOffsetRef.current > 0,
         ...next,
       }))
     }
 
     const loadLatestWindow = async () => {
-      setState(previous => ({ ...previous, loading: true }))
       try {
         const first = await fetchGameHistory(gameId, 0, PAGE_SIZE)
         let page = first
@@ -77,9 +69,9 @@ export const useGameHistory = (gameId: string, enabled: boolean) => {
         eventsRef.current = page.events
         knownTotalRef.current = page.total
         loadedOffsetRef.current = Math.max(0, page.total - page.events.length)
-        apply({ loading: false, error: null })
+        apply({ error: null })
       } catch (error) {
-        apply({ loading: false, error: await apiErrorMessage(error) })
+        apply({ error: apiErrorMessage(error) })
       }
     }
 
@@ -109,7 +101,7 @@ export const useGameHistory = (gameId: string, enabled: boolean) => {
           if (page.events.length < PAGE_SIZE) break
         }
       } catch (error) {
-        apply({ error: await apiErrorMessage(error) })
+        apply({ error: apiErrorMessage(error) })
       } finally {
         inFlight = false
       }
@@ -124,7 +116,7 @@ export const useGameHistory = (gameId: string, enabled: boolean) => {
       cancelled = true
       if (timer !== null) window.clearInterval(timer)
     }
-  }, [gameId, enabled, reloadToken])
+  }, [gameId, enabled])
 
   const loadOlder = useCallback(async () => {
     if (!enabled || loadingOlderRef.current || loadedOffsetRef.current <= 0) return
@@ -141,14 +133,13 @@ export const useGameHistory = (gameId: string, enabled: boolean) => {
       setState(previous => ({
         ...previous,
         events: eventsRef.current,
-        total: knownTotalRef.current,
         hasOlder: loadedOffsetRef.current > 0,
         loadingOlder: false,
         error: null,
       }))
     } catch (error) {
       if (requestGenerationRef.current !== generation) return
-      const message = await apiErrorMessage(error)
+      const message = apiErrorMessage(error)
       if (requestGenerationRef.current !== generation) return
       setState(previous => ({
         ...previous,
@@ -160,5 +151,5 @@ export const useGameHistory = (gameId: string, enabled: boolean) => {
     }
   }, [gameId, enabled])
 
-  return { ...state, reload, loadOlder }
+  return { ...state, loadOlder }
 }

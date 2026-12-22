@@ -6,7 +6,7 @@ use agent_knights_core::{
     TokenSigner,
 };
 use agent_knights_game::{GameService, GameServiceConfig};
-use agent_knights_mcp::{AdminAuthContext, AgentKnightsMcpServer, dto::*};
+use agent_knights_mcp::{AdminAuthContext, AgentKnightsMcpServer, ToolError, dto::*};
 use agent_knights_mtg::{
     CardCatalog, DeckImporter, EngineDriver, EngineOutcome, EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep,
 };
@@ -125,12 +125,33 @@ fn test_server() -> (AgentKnightsMcpServer, Arc<FakeEngineDriver>) {
     ])
 }
 
-fn parse(result: Result<String, String>) -> Value {
-    let text = result.expect("tool call failed");
+fn parse(result: Result<String, ToolError>) -> Value {
+    let text = result.unwrap_or_else(|error| panic!("tool call failed: {error}"));
     toon_format::decode_default(&text).unwrap_or_else(|error| panic!("tool returned invalid TOON: {error}: {text}"))
 }
 
-fn expect_error(result: Result<String, String>) -> String { result.expect_err("expected tool error") }
+fn expect_error(result: Result<String, ToolError>) -> String { result.expect_err("expected tool error").to_string() }
+
+fn create_request(
+    player_names: Option<Vec<String>>,
+    base_seed: Option<u64>,
+    max_turns: Option<u32>,
+    table_talk: Option<TableTalkModeRequest>,
+) -> CreateGameRequest {
+    CreateGameRequest {
+        decks: vec![DECK.to_owned(), DECK.to_owned()],
+        deck_names: None,
+        player_names,
+        base_seed,
+        max_turns,
+        message_timeout_ms: Some(1_000),
+        action_timeout_ms: None,
+        greetings: None,
+        silent_seats: None,
+        table_talk,
+        lazy_priority_seats: None,
+    }
+}
 
 fn request<T: serde::de::DeserializeOwned>(value: Value) -> T {
     serde_json::from_value(value).expect("request JSON must deserialize")
@@ -147,17 +168,21 @@ fn wait_for_reply(driver: &FakeEngineDriver) -> Vec<GameActionPayload> {
     }
 }
 
+async fn get_actions(server: &AgentKnightsMcpServer, game_id: Option<String>, seat_token: Option<String>) -> Value {
+    parse(
+        server
+            .get_game_actions(Parameters(GetGameActionsRequest {
+                game_id,
+                seat_token: seat_token.unwrap_or_default(),
+            }))
+            .await,
+    )
+}
+
 async fn wait_for_pending(server: &AgentKnightsMcpServer, game_id: Option<String>, seat_token: Option<String>) -> Value {
     let deadline = std::time::Instant::now() + StdDuration::from_secs(1);
     loop {
-        let actions = parse(
-            server
-                .get_game_actions(Parameters(GetGameActionsRequest {
-                    game_id: game_id.clone(),
-                    seat_token: seat_token.clone(),
-                }))
-                .await,
-        );
+        let actions = get_actions(server, game_id.clone(), seat_token.clone()).await;
         if actions["state"] == "pending" || std::time::Instant::now() > deadline {
             return actions;
         }
@@ -165,21 +190,25 @@ async fn wait_for_pending(server: &AgentKnightsMcpServer, game_id: Option<String
     }
 }
 
+async fn get_create_status(server: &AgentKnightsMcpServer, game_id: &str) -> Value {
+    parse(
+        server
+            .get_create_status(
+                AdminAuthContext::local(),
+                Parameters(GetCreateStatusRequest {
+                    game_id: game_id.to_owned(),
+                }),
+            )
+            .await,
+    )
+}
+
 async fn create_game_ready(server: &AgentKnightsMcpServer, request: CreateGameRequest) -> Value {
     let started = parse(server.create_game(AdminAuthContext::local(), Parameters(request)).await);
     let game_id = started["game_id"].as_str().expect("create game_id").to_owned();
     let deadline = std::time::Instant::now() + StdDuration::from_secs(2);
     loop {
-        let status = parse(
-            server
-                .get_create_status(
-                    AdminAuthContext::local(),
-                    Parameters(ResumeGameRequest {
-                        game_id: game_id.clone(),
-                    }),
-                )
-                .await,
-        );
+        let status = get_create_status(server, &game_id).await;
         match status["state"].as_str().unwrap_or("") {
             "ready" => return status,
             "failed" => panic!("create failed: {status}"),
@@ -199,18 +228,32 @@ async fn wait_for_pending_except(
 ) -> Value {
     let deadline = std::time::Instant::now() + StdDuration::from_secs(1);
     loop {
-        let actions = parse(
-            server
-                .get_game_actions(Parameters(GetGameActionsRequest {
-                    game_id: game_id.clone(),
-                    seat_token: seat_token.clone(),
-                }))
-                .await,
-        );
+        let actions = get_actions(server, game_id.clone(), seat_token.clone()).await;
         let action_id = actions["action"]["action_id"].as_str().unwrap_or_default();
         if (actions["state"] == "pending" && action_id != previous_id) || std::time::Instant::now() > deadline {
             return actions;
         }
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    }
+}
+
+async fn wait_for_metadata_status(server: &AgentKnightsMcpServer, game_id: &str, status: &str) -> Value {
+    let deadline = std::time::Instant::now() + StdDuration::from_secs(1);
+    loop {
+        let metadata = parse(
+            server
+                .get_game(Parameters(GetGameRequest {
+                    game_id: game_id.to_owned(),
+                }))
+                .await,
+        );
+        if metadata["status"] == status {
+            return metadata;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "game did not reach {status}: {metadata}"
+        );
         tokio::time::sleep(StdDuration::from_millis(5)).await;
     }
 }
@@ -221,19 +264,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
 
     let created = create_game_ready(
         &server,
-        CreateGameRequest {
-            decks: vec![DECK.to_owned(), DECK.to_owned()],
-            deck_names: None,
-            player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
-            base_seed: Some(7),
-            max_turns: Some(2),
-            message_timeout_ms: Some(1_000),
-            action_timeout_ms: None,
-            greetings: None,
-            silent_seats: None,
-            table_talk: None,
-            lazy_priority_seats: None,
-        },
+        create_request(Some(vec!["Alice".to_owned(), "Bob".to_owned()]), Some(7), Some(2), None),
     )
     .await;
     let game_id = created["game_id"].as_str().unwrap().to_owned();
@@ -261,7 +292,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
     let metadata = parse(
         server
             .get_game(Parameters(GetGameRequest {
-                game_id: Some(game_id.clone()),
+                game_id: game_id.clone(),
             }))
             .await,
     );
@@ -318,7 +349,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
         server
             .get_game_actions(Parameters(GetGameActionsRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_one.clone()),
+                seat_token: seat_one.clone(),
             }))
             .await,
     );
@@ -328,7 +359,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
         server
             .get_game_updates(Parameters(GetGameUpdatesRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 cursor: None,
                 timeout_ms: Some(1_000),
             }))
@@ -348,7 +379,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
         server
             .get_game_updates(Parameters(GetGameUpdatesRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 cursor: Some(cursor),
                 timeout_ms: Some(20),
             }))
@@ -362,7 +393,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
     let thought = parse(
         server
             .record_thought(Parameters(RecordThoughtRequest {
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 text: "keep mana open".to_owned(),
             }))
             .await,
@@ -374,7 +405,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
     let own_thoughts = parse(
         server
             .get_thoughts(Parameters(GetThoughtsRequest {
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 after: None,
                 limit: Some(10),
             }))
@@ -387,7 +418,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
     let other_thoughts = parse(
         server
             .get_thoughts(Parameters(GetThoughtsRequest {
-                seat_token: Some(seat_one.clone()),
+                seat_token: seat_one.clone(),
                 after: None,
                 limit: Some(10),
             }))
@@ -426,7 +457,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
         server
             .send_game_message(Parameters(SendGameMessageRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 text: "I will remember this".to_owned(),
             }))
             .await,
@@ -452,7 +483,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
         server
             .get_game_actions(Parameters(GetGameActionsRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_one.clone()),
+                seat_token: seat_one.clone(),
             }))
             .await,
     );
@@ -473,7 +504,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
         server
             .get_game_updates(Parameters(GetGameUpdatesRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_one.clone()),
+                seat_token: seat_one.clone(),
                 cursor: None,
                 timeout_ms: Some(1_000),
             }))
@@ -502,7 +533,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
         server
             .pass_game_message_priority(Parameters(PassGameMessagePriorityRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_one.clone()),
+                seat_token: seat_one.clone(),
             }))
             .await,
     );
@@ -513,7 +544,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
         server
             .pass_game_message_priority(Parameters(PassGameMessagePriorityRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
             }))
             .await,
     );
@@ -535,7 +566,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
     let thoughts_after_pass = parse(
         server
             .get_thoughts(Parameters(GetThoughtsRequest {
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 after: None,
                 limit: Some(10),
             }))
@@ -561,7 +592,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
         server
             .get_game_actions(Parameters(GetGameActionsRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(spectator.clone()),
+                seat_token: spectator.clone(),
             }))
             .await,
     );
@@ -570,7 +601,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
     let spectator_thought = expect_error(
         server
             .record_thought(Parameters(RecordThoughtRequest {
-                seat_token: Some(spectator),
+                seat_token: spectator,
                 text: "cheat".to_owned(),
             }))
             .await,
@@ -580,7 +611,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
     let invalid_game_id = expect_error(
         server
             .get_game(Parameters(GetGameRequest {
-                game_id: Some("nope".to_owned()),
+                game_id: "nope".to_owned(),
             }))
             .await,
     );
@@ -602,19 +633,12 @@ async fn export_game_returns_committed_actions_and_setup() {
     let (server, _driver) = test_server();
     let created = create_game_ready(
         &server,
-        CreateGameRequest {
-            decks: vec![DECK.to_owned(), DECK.to_owned()],
-            deck_names: None,
-            player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
-            base_seed: Some(7),
-            max_turns: Some(2),
-            message_timeout_ms: Some(1_000),
-            action_timeout_ms: None,
-            greetings: None,
-            silent_seats: None,
-            table_talk: Some(TableTalkModeRequest::Off),
-            lazy_priority_seats: None,
-        },
+        create_request(
+            Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
+            Some(7),
+            Some(2),
+            Some(TableTalkModeRequest::Off),
+        ),
     )
     .await;
     let game_id = created["game_id"].as_str().unwrap().to_owned();
@@ -624,7 +648,7 @@ async fn export_game_returns_committed_actions_and_setup() {
     let metadata = parse(
         server
             .get_game(Parameters(GetGameRequest {
-                game_id: Some(game_id.clone()),
+                game_id: game_id.clone(),
             }))
             .await,
     );
@@ -638,35 +662,21 @@ async fn export_game_returns_committed_actions_and_setup() {
         server
             .submit_game_action(Parameters(SubmitGameActionRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 action_id,
                 action: request(json!({ "action_index": 0 })),
                 thought: None,
             }))
             .await,
     );
-    let deadline = std::time::Instant::now() + StdDuration::from_secs(1);
-    loop {
-        let metadata = parse(
-            server
-                .get_game(Parameters(GetGameRequest {
-                    game_id: Some(game_id.clone()),
-                }))
-                .await,
-        );
-        if metadata["status"] == "finished" {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline, "game did not finish: {metadata}");
-        tokio::time::sleep(StdDuration::from_millis(5)).await;
-    }
+    wait_for_metadata_status(&server, &game_id, "finished").await;
 
     let archive = parse(
         server
             .export_game(
                 AdminAuthContext::local(),
-                Parameters(GetGameRequest {
-                    game_id: Some(game_id.clone()),
+                Parameters(ExportGameRequest {
+                    game_id: game_id.clone(),
                 }),
             )
             .await,
@@ -711,7 +721,7 @@ async fn get_game_sanitizes_file_deck_sources() {
     )
     .await;
     let game_id = created["game_id"].as_str().unwrap().to_owned();
-    let metadata = parse(server.get_game(Parameters(GetGameRequest { game_id: Some(game_id) })).await);
+    let metadata = parse(server.get_game(Parameters(GetGameRequest { game_id: game_id })).await);
     assert_eq!(metadata["setup"]["deck_sources"], json!([null, null]));
     assert!(!metadata.to_string().contains(&deck_path_text));
     let _ = std::fs::remove_file(deck_path);
@@ -743,19 +753,7 @@ async fn significant_thoughts_and_redaction() {
 
     let created = create_game_ready(
         &server,
-        CreateGameRequest {
-            decks: vec![DECK.to_owned(), DECK.to_owned()],
-            player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
-            base_seed: Some(9),
-            max_turns: Some(2),
-            message_timeout_ms: Some(1_000),
-            action_timeout_ms: None,
-            greetings: None,
-            silent_seats: None,
-            table_talk: None,
-            lazy_priority_seats: None,
-            deck_names: None,
-        },
+        create_request(Some(vec!["Alice".to_owned(), "Bob".to_owned()]), Some(9), Some(2), None),
     )
     .await;
     let game_id = created["game_id"].as_str().unwrap().to_owned();
@@ -765,7 +763,7 @@ async fn significant_thoughts_and_redaction() {
     let metadata = parse(
         server
             .get_game(Parameters(GetGameRequest {
-                game_id: Some(game_id.clone()),
+                game_id: game_id.clone(),
             }))
             .await,
     );
@@ -794,20 +792,20 @@ async fn significant_thoughts_and_redaction() {
         server
             .submit_game_action(Parameters(SubmitGameActionRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 action_id: action_id.clone(),
                 action: request(json!({ "action_index": 99 })),
                 thought: Some("should not be journaled".to_owned()),
             }))
             .await,
     );
-    assert!(invalid_submit.contains("out of range"), "{invalid_submit}");
+    assert!(invalid_submit.contains("not offered"), "{invalid_submit}");
     let still_pending = wait_for_pending(&server, Some(game_id.clone()), Some(seat_zero.clone())).await;
     assert_eq!(still_pending["action"]["action_id"], action_id.as_str());
     let no_thoughts = parse(
         server
             .get_thoughts(Parameters(GetThoughtsRequest {
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 after: None,
                 limit: Some(10),
             }))
@@ -830,7 +828,7 @@ async fn significant_thoughts_and_redaction() {
         server
             .get_game_updates(Parameters(GetGameUpdatesRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 cursor: None,
                 timeout_ms: Some(500),
             }))
@@ -842,7 +840,7 @@ async fn significant_thoughts_and_redaction() {
         server
             .get_game_actions(Parameters(GetGameActionsRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_one.clone()),
+                seat_token: seat_one.clone(),
             }))
             .await,
     );
@@ -852,7 +850,7 @@ async fn significant_thoughts_and_redaction() {
         server
             .get_game_actions(Parameters(GetGameActionsRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: None,
+                seat_token: String::new(),
             }))
             .await,
     );
@@ -862,7 +860,7 @@ async fn significant_thoughts_and_redaction() {
         server
             .submit_game_action(Parameters(SubmitGameActionRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 action_id: action_id.clone(),
                 action: request(json!({ "action_index": 1 })),
                 thought: None,
@@ -875,7 +873,7 @@ async fn significant_thoughts_and_redaction() {
     let token_error = expect_error(
         server
             .record_thought(Parameters(RecordThoughtRequest {
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 text: leaked_token.clone(),
             }))
             .await,
@@ -887,7 +885,7 @@ async fn significant_thoughts_and_redaction() {
         server
             .send_game_message(Parameters(SendGameMessageRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 text: format!("here is a token {jwt_like}"),
             }))
             .await,
@@ -898,7 +896,7 @@ async fn significant_thoughts_and_redaction() {
         server
             .submit_game_action(Parameters(SubmitGameActionRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 action_id: action_id.clone(),
                 action: request(json!({ "action_index": 1 })),
                 thought: Some("Play the land to develop mana".to_owned()),
@@ -911,7 +909,7 @@ async fn significant_thoughts_and_redaction() {
     let thoughts = parse(
         server
             .get_thoughts(Parameters(GetThoughtsRequest {
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 after: None,
                 limit: Some(10),
             }))
@@ -940,7 +938,7 @@ async fn significant_thoughts_and_redaction() {
     let token_leak_on_thought = expect_error(
         server
             .record_thought(Parameters(RecordThoughtRequest {
-                seat_token: Some(seat_one),
+                seat_token: seat_one,
                 text: format!("leak {seat_zero}"),
             }))
             .await,
@@ -1006,19 +1004,7 @@ async fn pass_until_and_mechanical_cost_thoughts() {
 
     let created = create_game_ready(
         &server,
-        CreateGameRequest {
-            decks: vec![DECK.to_owned(), DECK.to_owned()],
-            deck_names: None,
-            player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
-            base_seed: Some(9),
-            max_turns: Some(2),
-            message_timeout_ms: Some(1_000),
-            action_timeout_ms: None,
-            greetings: None,
-            silent_seats: None,
-            table_talk: None,
-            lazy_priority_seats: None,
-        },
+        create_request(Some(vec!["Alice".to_owned(), "Bob".to_owned()]), Some(9), Some(2), None),
     )
     .await;
     let game_id = created["game_id"].as_str().unwrap().to_owned();
@@ -1030,7 +1016,7 @@ async fn pass_until_and_mechanical_cost_thoughts() {
         server
             .submit_game_action(Parameters(SubmitGameActionRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 action_id: first_id.clone(),
                 action: request(json!({ "kind": "pass_until", "until": "turn_end" })),
                 thought: None,
@@ -1052,7 +1038,7 @@ async fn pass_until_and_mechanical_cost_thoughts() {
         server
             .submit_game_action(Parameters(SubmitGameActionRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 action_id: second_id.clone(),
                 action: request(json!({ "kind": "options", "indices": [0] })),
                 thought: Some("pay black pip".to_owned()),
@@ -1063,7 +1049,7 @@ async fn pass_until_and_mechanical_cost_thoughts() {
     let thoughts = parse(
         server
             .get_thoughts(Parameters(GetThoughtsRequest {
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 after: None,
                 limit: Some(10),
             }))
@@ -1106,19 +1092,7 @@ async fn rejected_action_returns_retry_choices_without_journaling_thought() {
     ]);
     let created = create_game_ready(
         &server,
-        CreateGameRequest {
-            decks: vec![DECK.to_owned(), DECK.to_owned()],
-            deck_names: None,
-            player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
-            base_seed: Some(7),
-            max_turns: Some(2),
-            message_timeout_ms: Some(1_000),
-            action_timeout_ms: None,
-            greetings: None,
-            silent_seats: None,
-            table_talk: None,
-            lazy_priority_seats: None,
-        },
+        create_request(Some(vec!["Alice".to_owned(), "Bob".to_owned()]), Some(7), Some(2), None),
     )
     .await;
     let game_id = created["game_id"].as_str().unwrap().to_owned();
@@ -1130,7 +1104,7 @@ async fn rejected_action_returns_retry_choices_without_journaling_thought() {
         server
             .submit_game_action(Parameters(SubmitGameActionRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 action_id: action_id.clone(),
                 action: request(json!({ "action_index": 0 })),
                 thought: Some("rejected plan should not be journaled".to_owned()),
@@ -1146,7 +1120,7 @@ async fn rejected_action_returns_retry_choices_without_journaling_thought() {
     let no_thoughts = parse(
         server
             .get_thoughts(Parameters(GetThoughtsRequest {
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 after: None,
                 limit: Some(10),
             }))
@@ -1158,7 +1132,7 @@ async fn rejected_action_returns_retry_choices_without_journaling_thought() {
         server
             .submit_game_action(Parameters(SubmitGameActionRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_zero.clone()),
+                seat_token: seat_zero.clone(),
                 action_id: action_id.clone(),
                 action: request(json!({ "action_index": 0 })),
                 thought: Some("corrected action plan".to_owned()),
@@ -1170,7 +1144,7 @@ async fn rejected_action_returns_retry_choices_without_journaling_thought() {
     let thoughts = parse(
         server
             .get_thoughts(Parameters(GetThoughtsRequest {
-                seat_token: Some(seat_zero),
+                seat_token: seat_zero,
                 after: None,
                 limit: Some(10),
             }))
@@ -1184,19 +1158,7 @@ async fn seat_handles_are_compact_scoped_and_leak_checked() {
     let (server, _driver) = test_server();
     let created = create_game_ready(
         &server,
-        CreateGameRequest {
-            decks: vec![DECK.to_owned(), DECK.to_owned()],
-            deck_names: None,
-            player_names: Some(vec!["Alice".to_owned(), "Bob".to_owned()]),
-            base_seed: Some(7),
-            max_turns: Some(2),
-            message_timeout_ms: Some(1_000),
-            action_timeout_ms: None,
-            greetings: None,
-            silent_seats: None,
-            table_talk: None,
-            lazy_priority_seats: None,
-        },
+        create_request(Some(vec!["Alice".to_owned(), "Bob".to_owned()]), Some(7), Some(2), None),
     )
     .await;
     let game_id = created["game_id"].as_str().unwrap().to_owned();
@@ -1208,13 +1170,17 @@ async fn seat_handles_are_compact_scoped_and_leak_checked() {
         .map(|handle| handle.as_str().unwrap().to_owned())
         .collect::<Vec<_>>();
     assert_eq!(handles.len(), 2);
-    assert!(handles.iter().all(|handle| handle.starts_with("ak1.") && handle.len() < 96));
+    assert!(
+        handles
+            .iter()
+            .all(|handle| (handle.starts_with("ak2.") || handle.starts_with("ak1.")) && handle.len() < 128)
+    );
     assert!(handles[0].len() < seat_jwt.len());
 
     let thought = parse(
         server
             .record_thought(Parameters(RecordThoughtRequest {
-                seat_token: Some(handles[0].clone()),
+                seat_token: handles[0].clone(),
                 text: "handle-only journal".to_owned(),
             }))
             .await,
@@ -1224,7 +1190,7 @@ async fn seat_handles_are_compact_scoped_and_leak_checked() {
     let leaked = expect_error(
         server
             .record_thought(Parameters(RecordThoughtRequest {
-                seat_token: Some(handles[0].clone()),
+                seat_token: handles[0].clone(),
                 text: format!("do not paste {}", handles[0]),
             }))
             .await,
@@ -1235,7 +1201,7 @@ async fn seat_handles_are_compact_scoped_and_leak_checked() {
         server
             .get_game_actions(Parameters(GetGameActionsRequest {
                 game_id: None,
-                seat_token: Some(handles[0].clone()),
+                seat_token: handles[0].clone(),
             }))
             .await,
     );
@@ -1248,7 +1214,7 @@ async fn seat_handles_are_compact_scoped_and_leak_checked() {
         server
             .get_game_actions(Parameters(GetGameActionsRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(seat_jwt),
+                seat_token: seat_jwt,
             }))
             .await,
     );
@@ -1261,36 +1227,20 @@ async fn seat_handles_are_compact_scoped_and_leak_checked() {
         server
             .get_game_actions(Parameters(GetGameActionsRequest {
                 game_id: Some(game_id.clone()),
-                seat_token: Some(corrupted),
+                seat_token: corrupted,
             }))
             .await,
     );
     assert!(error.contains("invalid token"), "{error}");
     assert!(error.contains("verbatim"), "{error}");
 
-    let second = create_game_ready(
-        &server,
-        CreateGameRequest {
-            decks: vec![DECK.to_owned(), DECK.to_owned()],
-            deck_names: None,
-            player_names: None,
-            base_seed: None,
-            max_turns: None,
-            message_timeout_ms: None,
-            action_timeout_ms: None,
-            greetings: None,
-            silent_seats: None,
-            table_talk: None,
-            lazy_priority_seats: None,
-        },
-    )
-    .await;
+    let second = create_game_ready(&server, create_request(None, None, None, None)).await;
     let second_handle = second["seat_handles"][0].as_str().unwrap().to_owned();
     let cross = expect_error(
         server
             .get_game_actions(Parameters(GetGameActionsRequest {
                 game_id: Some(game_id),
-                seat_token: Some(second_handle),
+                seat_token: second_handle,
             }))
             .await,
     );
@@ -1355,4 +1305,60 @@ async fn request_schemas_and_action_payload_shapes() {
             ability_index: None,
         })
     );
+}
+
+#[tokio::test]
+async fn request_schemas_mark_required_fields_and_use_dedicated_types() {
+    let schema = serde_json::to_value(schemars::schema_for!(GetCreateStatusRequest)).unwrap();
+    assert!(schema["required"].as_array().unwrap().contains(&json!("game_id")));
+    let schema = serde_json::to_value(schemars::schema_for!(GetGameRequest)).unwrap();
+    assert!(schema["required"].as_array().unwrap().contains(&json!("game_id")));
+    let schema = serde_json::to_value(schemars::schema_for!(GetGameActionsRequest)).unwrap();
+    assert!(schema["required"].as_array().unwrap().contains(&json!("seat_token")));
+    let schema = serde_json::to_value(schemars::schema_for!(RecordThoughtRequest)).unwrap();
+    assert!(schema["required"].as_array().unwrap().contains(&json!("seat_token")));
+}
+
+#[tokio::test]
+async fn create_failure_reports_failed_without_tokens() {
+    let (server, _driver) = test_server();
+    let started = parse(
+        server
+            .create_game(
+                AdminAuthContext::local(),
+                Parameters(CreateGameRequest {
+                    decks: vec![DECK.to_owned()],
+                    deck_names: None,
+                    player_names: None,
+                    base_seed: None,
+                    max_turns: None,
+                    message_timeout_ms: None,
+                    action_timeout_ms: None,
+                    greetings: None,
+                    silent_seats: None,
+                    table_talk: None,
+                    lazy_priority_seats: None,
+                }),
+            )
+            .await,
+    );
+    assert_eq!(started["state"], "creating");
+    let game_id = started["game_id"].as_str().unwrap().to_owned();
+    let deadline = std::time::Instant::now() + StdDuration::from_secs(2);
+    let failed = loop {
+        let status = get_create_status(&server, &game_id).await;
+        match status["state"].as_str().unwrap_or("") {
+            "failed" => break status,
+            "creating" => {}
+            other => panic!("expected create failure, got {other}: {status}"),
+        }
+        assert!(std::time::Instant::now() < deadline, "create failure timed out: {status}");
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    };
+    assert_eq!(failed["phase"], "failed");
+    assert!(failed["message"].is_string(), "{failed}");
+    assert!(failed["metadata"].is_null(), "{failed}");
+    assert!(failed["seat_tokens"].is_null(), "{failed}");
+    assert!(failed["spectator_token"].is_null(), "{failed}");
+    assert!(failed["admin_token"].is_null(), "{failed}");
 }

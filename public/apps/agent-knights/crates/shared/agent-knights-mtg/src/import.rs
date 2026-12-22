@@ -10,6 +10,19 @@ use serde_json::Value;
 use crate::error::{MtgError, MtgResult};
 
 const MOXFIELD_SPACING: Duration = Duration::from_secs(2);
+const MAX_DECK_FILE_BYTES: u64 = 1_000_000;
+
+fn has_deck_file_extension(path: &Path) -> bool {
+    let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
+        return false;
+    };
+    for allowed in ["txt", "deck", "dec", "dek", "dck", "mwcdeck", "cod"] {
+        if extension.eq_ignore_ascii_case(allowed) {
+            return true;
+        }
+    }
+    false
+}
 
 #[derive(Clone)]
 pub struct DeckImporter {
@@ -47,12 +60,16 @@ impl DeckImporter {
             });
         }
 
+        let metadata = tokio::fs::metadata(trimmed).await.ok();
         let is_file = !trimmed.contains('\n')
-            && tokio::fs::metadata(trimmed)
-                .await
-                .map(|metadata| metadata.is_file())
-                .unwrap_or(false);
+            && has_deck_file_extension(Path::new(trimmed))
+            && metadata.as_ref().is_some_and(|metadata| metadata.is_file());
         if is_file {
+            if metadata.as_ref().is_some_and(|metadata| metadata.len() > MAX_DECK_FILE_BYTES) {
+                return Err(MtgError::DeckImport(format!(
+                    "deck file {trimmed} exceeds {MAX_DECK_FILE_BYTES} bytes"
+                )));
+            }
             let text = tokio::fs::read_to_string(trimmed)
                 .await
                 .map_err(|error| MtgError::Io(format!("read {trimmed}: {error}")))?;
@@ -252,17 +269,7 @@ fn parse_archidekt_payload(payload: &Value) -> MtgResult<String> {
 }
 
 fn join_sections(commander: &[String], mainboard: &[String]) -> String {
-    let mut output = String::from("Commander\n");
-    for line in commander {
-        output.push_str(line);
-        output.push('\n');
-    }
-    output.push_str("\nDeck\n");
-    for line in mainboard {
-        output.push_str(line);
-        output.push('\n');
-    }
-    output
+    crate::deck::format_decklist_sections(commander.iter().map(String::as_str), mainboard.iter().map(String::as_str))
 }
 
 fn is_url(input: &str) -> bool {
@@ -316,5 +323,29 @@ mod tests {
     fn extracts_deck_id_from_url() {
         let url = Url::parse("https://www.moxfield.com/decks/abc123?foo=bar").unwrap();
         assert_eq!(deck_id_from_url(&url).as_deref(), Some("abc123"));
+    }
+
+    #[tokio::test]
+    async fn resolves_only_known_deck_file_extensions() {
+        let importer = DeckImporter::new("agent-knights-tests").unwrap();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("agent-knights-import-{stamp}.txt"));
+        let no_extension = std::env::temp_dir().join(format!("agent-knights-import-{stamp}"));
+        std::fs::write(&path, "Deck\n1 Sol Ring\n").unwrap();
+        std::fs::write(&no_extension, "Deck\n1 Sol Ring\n").unwrap();
+
+        let resolved = importer.resolve(path.to_str().unwrap(), "fallback").await.unwrap();
+        assert_eq!(resolved.text, "Deck\n1 Sol Ring\n");
+        assert_eq!(resolved.source.as_deref(), path.to_str());
+
+        let raw = importer.resolve(no_extension.to_str().unwrap(), "fallback").await.unwrap();
+        assert_eq!(raw.source, None);
+        assert_eq!(raw.suggested_name, "fallback");
+
+        std::fs::remove_file(path).ok();
+        std::fs::remove_file(no_extension).ok();
     }
 }

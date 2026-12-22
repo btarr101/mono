@@ -41,7 +41,7 @@ export const ZoneModal = ({
               type="button"
               onClick={() => onSelectCard(card)}
             >
-              <span className="zone-thumb" style={{ position: 'relative' }}>
+              <span className="zone-thumb">
                 <CardArt faceDown={card.face_down} name={card.name} />
               </span>
               <div>

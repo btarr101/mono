@@ -5,7 +5,7 @@ import { CardTile } from '../components/CardTile'
 interface CardStackTileProps {
   card: GameObjectView
   attachments: GameObjectView[]
-  onOpen: (card: GameObjectView, count?: number, attachments?: GameObjectView[]) => void
+  onOpen: (card: GameObjectView, count?: number) => void
 }
 
 export const CardStackTile = ({ card, attachments, onOpen }: CardStackTileProps) => {
@@ -23,18 +23,18 @@ export const CardStackTile = ({ card, attachments, onOpen }: CardStackTileProps)
             transform: `translate(${(index + 1) * 13}px, ${(index + 1) * 10}px)`,
           }}
           tabIndex={0}
-          onClick={() => onOpen(card, 1, attachments)}
+          onClick={() => onOpen(card, 1)}
           onKeyDown={event => {
             if (event.key === 'Enter' || event.key === ' ') {
               event.preventDefault()
-              onOpen(card, 1, attachments)
+              onOpen(card, 1)
             }
           }}
         >
           <CardArt faceDown={attachment.face_down} name={attachment.name} />
         </span>
       ))}
-      <CardTile card={card} count={1} onOpen={() => onOpen(card, 1, attachments)} />
+      <CardTile card={card} count={1} onOpen={() => onOpen(card, 1)} />
     </div>
   )
 }

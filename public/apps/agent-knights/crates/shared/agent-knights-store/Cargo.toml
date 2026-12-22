@@ -8,7 +8,6 @@ publish = false
 description = "Concrete persistence implementations (Postgres/SQLite/in-memory) for shared storage and timeline traits"
 
 [dependencies]
-agent-knights-artifacts = { path = "../agent-knights-artifacts" }
 agent-knights-core = { path = "../agent-knights-core" }
 async-trait.workspace = true
 chrono.workspace = true

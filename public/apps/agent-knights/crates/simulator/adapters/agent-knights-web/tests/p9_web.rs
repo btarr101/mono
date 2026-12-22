@@ -1,4 +1,5 @@
 use std::{
+    net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration as StdDuration, Instant, SystemTime, UNIX_EPOCH},
@@ -8,9 +9,10 @@ use agent_knights_core::prelude::*;
 use agent_knights_game::SeatHandle;
 use agent_knights_mtg::{EngineOutcome, EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep, RawGameEvent};
 use agent_knights_simulator::{Simulator, SimulatorConfig, StoreConfig};
-use agent_knights_web::{AdminAuth, AgentKnightsWeb};
+use agent_knights_web::{AdminAuth, AgentKnightsWeb, AllowedOrigins, CookieConfig, SameSitePolicy, WebConfig};
 use axum::{
     body::Body,
+    extract::ConnectInfo,
     http::{Request, StatusCode, header},
     response::Response,
 };
@@ -174,23 +176,35 @@ struct WebEnv {
     web: AgentKnightsWeb,
 }
 
-async fn web_env(steps: Vec<FakeEngineStep>) -> WebEnv {
+async fn web_env_with_auth_config(steps: Vec<FakeEngineStep>, auth: AdminAuth, web_config: WebConfig) -> WebEnv {
     let driver = Arc::new(FakeEngineDriver::new(steps));
     let simulator = Simulator::with_engine_driver(config(StoreConfig::Memory), driver)
         .await
         .expect("simulator");
-    let web = AgentKnightsWeb::new(simulator.game_service().clone(), simulator.thought_service().clone());
+    let web = AgentKnightsWeb::with_config(
+        simulator.game_service().clone(),
+        simulator.thought_service().clone(),
+        auth,
+        web_config,
+    );
     WebEnv { simulator, web }
 }
 
+async fn web_env(steps: Vec<FakeEngineStep>) -> WebEnv {
+    web_env_with_auth_config(steps, AdminAuth::unconfigured(), WebConfig::default()).await
+}
+
+async fn web_env_with_config(steps: Vec<FakeEngineStep>, web_config: WebConfig) -> WebEnv {
+    web_env_with_auth_config(steps, AdminAuth::unconfigured(), web_config).await
+}
+
 async fn web_env_with_admin(steps: Vec<FakeEngineStep>, username: &str, password: &str) -> WebEnv {
-    let driver = Arc::new(FakeEngineDriver::new(steps));
-    let simulator = Simulator::with_engine_driver(config(StoreConfig::Memory), driver)
-        .await
-        .expect("simulator");
-    let auth = AdminAuth::from_plain_password(username, password);
-    let web = AgentKnightsWeb::with_admin_auth(simulator.game_service().clone(), simulator.thought_service().clone(), auth);
-    WebEnv { simulator, web }
+    web_env_with_auth_config(
+        steps,
+        AdminAuth::from_plain_password(username, password),
+        WebConfig::default(),
+    )
+    .await
 }
 
 fn post_json(uri: &str, body: Value) -> Request<Body> {
@@ -206,6 +220,11 @@ fn with_cookie(mut request: Request<Body>, cookie: &str) -> Request<Body> {
     request
         .headers_mut()
         .insert(header::COOKIE, header::HeaderValue::from_str(cookie).unwrap());
+    request
+}
+
+fn with_peer(mut request: Request<Body>, peer: SocketAddr) -> Request<Body> {
+    request.extensions_mut().insert(ConnectInfo(peer));
     request
 }
 
@@ -268,6 +287,16 @@ async fn get_json(web: &AgentKnightsWeb, request: Request<Body>) -> (StatusCode,
     (status, json_body(response).await)
 }
 
+async fn login_cookie(web: &AgentKnightsWeb, username: &str, password: &str) -> String {
+    let response = send(
+        web,
+        post_json("/api/auth/login", json!({"username": username, "password": password})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    format!("ak_admin_session={}", cookie_value(&response, "ak_admin_session"))
+}
+
 #[tokio::test]
 async fn static_assets_health_and_cors() {
     let env = web_env(Vec::new()).await;
@@ -304,19 +333,42 @@ async fn static_assets_health_and_cors() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(json_body(response).await, json!({"ok": true}));
 
-    let cors_request = Request::builder()
-        .method("GET")
-        .uri("/api/health")
-        .header(header::ORIGIN, "http://example.com")
-        .body(Body::empty())
-        .unwrap();
-    let response = send(&env.web, cors_request).await;
+    let cors_request = || {
+        Request::builder()
+            .method("GET")
+            .uri("/api/health")
+            .header(header::ORIGIN, "http://example.com")
+            .body(Body::empty())
+            .unwrap()
+    };
+    let response = send(&env.web, cors_request()).await;
+    assert!(
+        response.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none(),
+        "default config is same-origin only"
+    );
+
+    let any_origin = web_env_with_config(Vec::new(), WebConfig::default().with_allowed_origins(AllowedOrigins::Any)).await;
+    let response = send(&any_origin.web, cors_request()).await;
     assert_eq!(
         response
             .headers()
             .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
             .and_then(|value| value.to_str().ok()),
         Some("*")
+    );
+
+    let listed = web_env_with_config(
+        Vec::new(),
+        WebConfig::default().with_allowed_origins(AllowedOrigins::List(vec!["http://example.com".to_owned()])),
+    )
+    .await;
+    let response = send(&listed.web, cors_request()).await;
+    assert_eq!(
+        response
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|value| value.to_str().ok()),
+        Some("http://example.com")
     );
 }
 
@@ -478,6 +530,9 @@ async fn pagination_covers_game_list_history_and_messages() {
     assert_eq!(page["games"].as_array().unwrap().len(), 1);
     assert_eq!(page["next_offset"], 1);
 
+    let (status, _) = get_json(&env.web, get("/api/games?limit=0", None)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "pagination policy rejects zero limit");
+
     let (status, page) = get_json(&env.web, get("/api/games?offset=2&limit=1", None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(page["games"].as_array().unwrap().len(), 1);
@@ -587,7 +642,8 @@ async fn events_stream_update_and_reject_bad_tokens() {
     .await;
     let created = env.simulator.game_service().create_game(setup()).await.unwrap();
     let game_id = created.metadata.game_id.to_string();
-    wait_for_pending(&created.game.seat(&created.seat_tokens[0]).unwrap()).await;
+    let seat = created.game.seat(&created.seat_tokens[0]).unwrap();
+    wait_for_pending(&seat).await;
 
     let events_uri = format!("/api/games/{game_id}/events");
     let (status, _) = get_json(&env.web, get(&events_uri, Some("not-a-token"))).await;
@@ -604,16 +660,43 @@ async fn events_stream_update_and_reject_bad_tokens() {
     assert!(content_type.starts_with("text/event-stream"), "{content_type}");
 
     let mut stream = response.into_body().into_data_stream();
-    let chunk = tokio::time::timeout(StdDuration::from_secs(2), stream.next())
+    let first = tokio::time::timeout(StdDuration::from_secs(2), stream.next())
         .await
         .expect("sse chunk timed out")
         .expect("sse stream ended")
         .expect("sse chunk error");
-    let text = String::from_utf8_lossy(&chunk);
-    assert!(text.contains("event: update"), "{text}");
-    assert!(text.contains("\"metadata\""), "{text}");
-    assert!(text.contains("\"state\""), "{text}");
-    assert!(text.contains("\"messages\""), "{text}");
+    let first_text = String::from_utf8_lossy(&first);
+    assert!(first_text.contains("event: update"), "{first_text}");
+    assert!(first_text.contains("\"metadata\""), "{first_text}");
+    assert!(first_text.contains("\"state\""), "{first_text}");
+    assert!(first_text.contains("\"messages\""), "{first_text}");
+
+    // Unchanged state emits a cheap keepalive comment, not a full update payload.
+    let keepalive = tokio::time::timeout(StdDuration::from_secs(2), stream.next())
+        .await
+        .expect("sse keepalive timed out")
+        .expect("sse stream ended")
+        .expect("sse keepalive chunk error");
+    let keepalive_text = String::from_utf8_lossy(&keepalive);
+    assert!(keepalive_text.contains("keepalive"), "{keepalive_text}");
+    assert!(!keepalive_text.contains("event: update"), "{keepalive_text}");
+
+    // A real change produces a fresh update event.
+    seat.send_message("sse change".to_owned()).await.unwrap();
+    let deadline = Instant::now() + StdDuration::from_secs(3);
+    let update_text = loop {
+        assert!(Instant::now() < deadline, "sse update after message timed out");
+        let chunk = tokio::time::timeout(StdDuration::from_secs(2), stream.next())
+            .await
+            .expect("sse update timed out")
+            .expect("sse stream ended")
+            .expect("sse update chunk error");
+        let text = String::from_utf8_lossy(&chunk).into_owned();
+        if text.contains("event: update") {
+            break text;
+        }
+    };
+    assert!(update_text.contains("sse change"), "{update_text}");
 }
 
 #[tokio::test]
@@ -1069,4 +1152,155 @@ async fn card_lookup_reads_catalog() {
 
     let response = send(&env.web, get("/api/cards/Not%20A%20Card", None)).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn login_rate_limit_uses_peer_and_trusted_proxy_chain() {
+    let env = web_env_with_admin(Vec::new(), "admin", "secret").await;
+    let trusted_peer: SocketAddr = "127.0.0.1:40000".parse().unwrap();
+    let client_chain = "198.51.100.1, 203.0.113.7";
+
+    for _ in 0..5 {
+        let request = with_peer(
+            with_header(
+                post_json("/api/auth/login", json!({"username": "admin", "password": "wrong"})),
+                "x-forwarded-for",
+                client_chain,
+            ),
+            trusted_peer,
+        );
+        let (status, _) = get_json(&env.web, request).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    let locked = with_peer(
+        with_header(
+            post_json("/api/auth/login", json!({"username": "admin", "password": "wrong"})),
+            "x-forwarded-for",
+            client_chain,
+        ),
+        trusted_peer,
+    );
+    let (status, _) = get_json(&env.web, locked).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+    // The proxy-appended rightmost client is the key; another client is independent.
+    let other_client = with_peer(
+        with_header(
+            post_json("/api/auth/login", json!({"username": "admin", "password": "wrong"})),
+            "x-forwarded-for",
+            "198.51.100.1, 203.0.113.8",
+        ),
+        trusted_peer,
+    );
+    let (status, _) = get_json(&env.web, other_client).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // An untrusted direct peer ignores X-Forwarded-For entirely, so header spoofing
+    // cannot rotate keys.
+    let direct_peer: SocketAddr = "192.0.2.10:50000".parse().unwrap();
+    for index in 0..5 {
+        let request = with_peer(
+            with_header(
+                post_json("/api/auth/login", json!({"username": "admin", "password": "wrong"})),
+                "x-forwarded-for",
+                &format!("10.0.0.{index}"),
+            ),
+            direct_peer,
+        );
+        let (status, _) = get_json(&env.web, request).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "attempt {index}");
+    }
+    let spoofed_direct = with_peer(
+        with_header(
+            post_json("/api/auth/login", json!({"username": "admin", "password": "wrong"})),
+            "x-forwarded-for",
+            "10.0.0.99",
+        ),
+        direct_peer,
+    );
+    let (status, _) = get_json(&env.web, spoofed_direct).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn create_failure_reports_failed_without_tokens() {
+    let env = web_env_with_admin(Vec::new(), "admin", "secret").await;
+    let cookie = login_cookie(&env.web, "admin", "secret").await;
+    let response = send(
+        &env.web,
+        with_header(
+            with_cookie(post_json("/api/games", json!({"decks": [DECK]})), &cookie),
+            "x-ak-admin",
+            "1",
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let started = json_body(response).await;
+    assert_eq!(started["state"], "creating");
+    let new_game_id = started["game_id"].as_str().unwrap().to_owned();
+    let creation_uri = format!("/api/games/{new_game_id}/creation");
+    let deadline = Instant::now() + StdDuration::from_secs(5);
+    let failed = loop {
+        let (status, body) = get_json(&env.web, with_cookie(get(&creation_uri, None), &cookie)).await;
+        assert_eq!(status, StatusCode::OK);
+        match body["state"].as_str().unwrap_or("") {
+            "failed" => break body,
+            "creating" => {}
+            other => panic!("expected create failure, got {other}: {body}"),
+        }
+        assert!(Instant::now() < deadline, "create failure timed out: {body}");
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    };
+    assert_eq!(failed["phase"], "failed");
+    assert!(failed["message"].is_string(), "{failed}");
+    assert!(failed["metadata"].is_null(), "{failed}");
+    assert!(failed["seat_tokens"].is_null(), "{failed}");
+    assert!(failed["seat_handles"].is_null(), "{failed}");
+    assert!(failed.get("spectator_token").is_none(), "{failed}");
+    assert!(failed.get("admin_token").is_none(), "{failed}");
+}
+
+#[tokio::test]
+async fn watch_can_be_gated_and_cookie_flags_are_configurable() {
+    let config = WebConfig::default().with_public_watch(false).with_cookies(CookieConfig {
+        secure: false,
+        same_site: SameSitePolicy::Strict,
+    });
+    let env = web_env_with_auth_config(Vec::new(), AdminAuth::from_plain_password("admin", "secret"), config).await;
+    let created = env.simulator.game_service().create_game(setup()).await.unwrap();
+    let game_id = created.metadata.game_id.to_string();
+    let watch_uri = format!("/api/games/{game_id}/watch");
+
+    let (status, _) = get_json(&env.web, post(&watch_uri, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let cookie = login_cookie(&env.web, "admin", "secret").await;
+    let response = send(
+        &env.web,
+        with_header(with_cookie(post(&watch_uri, None), &cookie), "x-ak-admin", "1"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let set_cookie = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with("ak_token="))
+        .expect("watch cookie");
+    assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
+    assert!(set_cookie.contains("SameSite=Strict"), "{set_cookie}");
+    assert!(!set_cookie.contains("Secure"), "{set_cookie}");
+}
+
+#[tokio::test]
+async fn default_web_config_is_safe() {
+    let config = WebConfig::default();
+    assert!(config.cookies.secure);
+    assert_eq!(config.cookies.same_site, SameSitePolicy::Lax);
+    assert_eq!(config.allowed_origins, AllowedOrigins::SameOrigin);
+    assert!(config.public_watch);
+    assert!(config.trusted_proxies.contains(&IpAddr::from([127, 0, 0, 1])));
 }

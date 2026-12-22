@@ -22,13 +22,13 @@ export const AdminLoginForm = ({ onSuccess, onCancel }: AdminLoginFormProps) => 
       await login.mutateAsync({ username, password })
       onSuccess?.()
     } catch (caught) {
-      setError(await apiErrorMessage(caught))
+      setError(apiErrorMessage(caught))
     }
   }
 
   return (
     <form onSubmit={event => void submit(event)}>
-      <div style={{ marginBottom: 12 }}>
+      <div className="form-field">
         <label className="field-label" htmlFor="admin-username">
           Username
         </label>
@@ -40,7 +40,7 @@ export const AdminLoginForm = ({ onSuccess, onCancel }: AdminLoginFormProps) => 
           onChange={event => setUsername(event.target.value)}
         />
       </div>
-      <div style={{ marginBottom: 12 }}>
+      <div className="form-field">
         <label className="field-label" htmlFor="admin-password">
           Password
         </label>
@@ -54,18 +54,13 @@ export const AdminLoginForm = ({ onSuccess, onCancel }: AdminLoginFormProps) => 
         />
       </div>
       {error && <div className="auth-error">{error}</div>}
-      <div className="auth-card-row" style={{ display: 'flex', gap: 8, marginTop: 16 }}>
+      <div className="auth-card-row">
         {onCancel && (
           <button className="btn" disabled={login.isPending} type="button" onClick={onCancel}>
             Cancel
           </button>
         )}
-        <button
-          className="btn primary"
-          disabled={login.isPending}
-          style={{ flex: 1 }}
-          type="submit"
-        >
+        <button className="btn primary grow" disabled={login.isPending} type="submit">
           {login.isPending ? 'Signing in…' : 'Sign in'}
         </button>
       </div>

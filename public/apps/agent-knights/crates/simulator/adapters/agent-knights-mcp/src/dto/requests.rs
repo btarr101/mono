@@ -2,48 +2,9 @@ use agent_knights_core::{
     AttackTargetInput, AttackerInput, BlockerInput, CounterAllocationInput, DistributionInput, GameActionPayload, GameObjectId,
     ManaPaymentAction, ManaPaymentInput, PassUntil, ProliferateInput, SeatId, TargetInput,
 };
+pub use agent_knights_wire::requests::{CreateGameRequest, TableTalkModeRequest};
 use schemars::JsonSchema;
 use serde::Deserialize;
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct CreateGameRequest {
-    /// 2 to 4 deck inputs in seat order: raw decklist text, a file path, or a Moxfield/Archidekt deck URL.
-    pub decks: Vec<String>,
-    /// Optional display names matching decks length.
-    pub deck_names: Option<Vec<String>>,
-    /// Optional player names matching decks length.
-    pub player_names: Option<Vec<String>>,
-    /// Optional engine RNG seed.
-    pub base_seed: Option<u64>,
-    /// Optional maximum turns before the game is aborted.
-    pub max_turns: Option<u32>,
-    /// Optional message priority round timeout in milliseconds.
-    pub message_timeout_ms: Option<u64>,
-    /// Optional pending-action deadline in milliseconds (default 120000; 0 disables).
-    pub action_timeout_ms: Option<u64>,
-    /// Optional opening message per seat (index matches seat order).
-    pub greetings: Option<Vec<String>>,
-    /// Optional seat indices that should auto-pass message priority turns.
-    pub silent_seats: Option<Vec<usize>>,
-    /// When the server opens message priority windows on its own. Defaults to `round_boundary`.
-    pub table_talk: Option<TableTalkModeRequest>,
-    /// Optional seat indices whose client passes priority except in its own main phase with an empty
-    /// stack, or when another player controls the top of the stack. In most other windows the
-    /// engine passes for these seats without computing their menus. The game is the same as long
-    /// as the client really does pass in those windows. Only builds with the `ironsmith-menu-skip`
-    /// feature skip menus; other builds accept this field and ask as usual. Requires an auto-pass
-    /// simulator revision (`AutoResolveV1` or newer); out-of-range indices fail creation.
-    pub lazy_priority_seats: Option<Vec<usize>>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum TableTalkModeRequest {
-    Off,
-    TurnStart,
-    RoundBoundary,
-    SignificantEvent,
-}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListGamesRequest {
@@ -55,11 +16,26 @@ pub struct ListGamesRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameRequest {
-    pub game_id: Option<String>,
+    pub game_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ExportGameRequest {
+    pub game_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetCreateStatusRequest {
+    pub game_id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ResumeGameRequest {
+    pub game_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetResumeStatusRequest {
     pub game_id: String,
 }
 
@@ -99,21 +75,21 @@ pub struct GetGameMessagesRequest {
 pub struct GetGameActionsRequest {
     /// Optional when seat_token supplies it.
     pub game_id: Option<String>,
-    /// Required: the seat JWT or short ak1. seat handle for this seat.
-    pub seat_token: Option<String>,
+    /// Required: the seat JWT or short ak1./ak2. seat handle for this seat.
+    pub seat_token: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RecordThoughtRequest {
-    /// Required: the seat JWT or short ak1. seat handle for this seat.
-    pub seat_token: Option<String>,
+    /// Required: the seat JWT or short ak1./ak2. seat handle for this seat.
+    pub seat_token: String,
     pub text: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetThoughtsRequest {
-    /// Required: the seat JWT or short ak1. seat handle for this seat.
-    pub seat_token: Option<String>,
+    /// Required: the seat JWT or short ak1./ak2. seat handle for this seat.
+    pub seat_token: String,
     /// Optional thought id cursor; only thoughts with a greater id are returned.
     pub after: Option<u64>,
     /// Maximum thoughts per page (default 50, max 200).
@@ -123,34 +99,34 @@ pub struct GetThoughtsRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SendGameMessageRequest {
     pub game_id: Option<String>,
-    /// Required: the seat JWT or short ak1. seat handle for this seat.
-    pub seat_token: Option<String>,
+    /// Required: the seat JWT or short ak1./ak2. seat handle for this seat.
+    pub seat_token: String,
     pub text: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PassGameMessagePriorityRequest {
     pub game_id: Option<String>,
-    /// Required: the seat JWT or short ak1. seat handle for this seat.
-    pub seat_token: Option<String>,
+    /// Required: the seat JWT or short ak1./ak2. seat handle for this seat.
+    pub seat_token: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetGameUpdatesRequest {
     pub game_id: Option<String>,
-    /// Required: the seat JWT or short ak1. seat handle for this seat.
-    pub seat_token: Option<String>,
+    /// Required: the seat JWT or short ak1./ak2. seat handle for this seat.
+    pub seat_token: String,
     /// Optional update cursor from a previous batch; omit for the initial bootstrap.
     pub cursor: Option<u64>,
-    /// Maximum time to wait for an update in milliseconds (default 30000).
+    /// Maximum time to wait for an update in milliseconds (default 30000, max 120000).
     pub timeout_ms: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubmitGameActionRequest {
     pub game_id: Option<String>,
-    /// Required: the seat JWT or short ak1. seat handle for this seat.
-    pub seat_token: Option<String>,
+    /// Required: the seat JWT or short ak1./ak2. seat handle for this seat.
+    pub seat_token: String,
     pub action_id: String,
     /// Kind-appropriate action payload. Priority accepts `{ "action_index": n }` or `{ "kind": "priority", "action_index": n }`.
     pub action: GameActionPayloadRequest,

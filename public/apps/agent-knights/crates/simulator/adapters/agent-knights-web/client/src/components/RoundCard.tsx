@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
-
 import type { MessageRoundTrigger, MessageRoundView, PublicPlayerState } from '../api/types'
+import { playerDisplayName } from '../game/game-format'
+import { useCountdown } from '../hooks/useCountdown'
 import { ProseText } from './ProseText'
 
 interface RoundCardProps {
@@ -16,30 +16,15 @@ const triggerLabels: Record<MessageRoundTrigger, string> = {
 }
 
 export const RoundCard = ({ round, players }: RoundCardProps) => {
-  const active = round !== null
-  const [now, setNow] = useState(() => Date.now())
-  const [maxMs] = useState(() => {
-    if (!round) return 1000
-    const ms = new Date(round.expires_at).getTime() - Date.now()
-    return Number.isFinite(ms) ? Math.max(ms, 1000) : 1000
-  })
-
-  useEffect(() => {
-    if (!active) return
-    const timer = window.setInterval(() => setNow(Date.now()), 500)
-    return () => window.clearInterval(timer)
-  }, [active])
+  const countdown = useCountdown(round?.expires_at)
 
   if (!round) {
     return <div className="round-card round-idle">Board idle</div>
   }
 
-  const expiresAt = new Date(round.expires_at).getTime()
-  const remainingMs = Number.isFinite(expiresAt) ? Math.max(0, expiresAt - now) : 0
-  const percent = Math.min(100, Math.max(0, (remainingMs / maxMs) * 100))
-  const remainingSeconds = Math.ceil(remainingMs / 1000)
-  const responder = players.find(player => player.seat === round.current_responder)
-  const responderName = responder?.player_name ?? `seat ${round.current_responder}`
+  const remainingSeconds = countdown?.remainingSeconds ?? 0
+  const percent = countdown?.percent ?? 0
+  const responderName = playerDisplayName(players, round.current_responder)
 
   return (
     <div className="round-card">

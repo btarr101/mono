@@ -1,0 +1,28 @@
+# agent-knights-wire
+
+> Shared transport-neutral wire contracts for the Agent Knights web and MCP adapters.
+
+Holds the response DTOs and core-to-wire mappings both adapters serialize, the agent-facing hint builders (`significant_hint`, `submission_template`, `next_step`, message-priority guidance), the shared create-game request/defaults builder, pagination and update-timeout policy, bearer parsing, constant-time byte comparison, and token-leak detection. Adapters keep only transport-specific projections (web `live`/`seat_lives`, browser token omission, MCP tool request schemas/errors/TOON encoding).
+
+## Boundaries
+
+- Depends on `agent-knights-core` and `agent-knights-game`, plus `serde`/`serde_json`/`schemars`/`chrono`.
+- Never depends on `axum`, `rmcp`, `http`, `agent-knights-thoughts`, the store, or either adapter crate.
+- Web and MCP both depend on this crate; neither depends on the other.
+
+## Modules
+
+| Module       | Contents                                                           |
+| ------------ | ------------------------------------------------------------------ |
+| `responses`  | Shared response DTOs/mappings, typed create/resume ready payloads  |
+| `requests`   | Shared `CreateGameRequest`/`TableTalkModeRequest` and `into_setup` |
+| `agent`      | Pending-action/message-priority hint and template derivation       |
+| `limits`     | Shared pagination (`resolve_page_limit`) and update timeout clamp  |
+| `http_auth`  | Case-insensitive `Bearer` parsing and constant-time comparison     |
+| `token_leak` | Token/JWT/compact `ak1.`/`ak2.` seat-handle leak detection         |
+
+## Testing
+
+```bash
+cargo test -p agent-knights-wire
+```

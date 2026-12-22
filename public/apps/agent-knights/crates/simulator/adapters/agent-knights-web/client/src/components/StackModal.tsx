@@ -1,4 +1,5 @@
-import type { PublicPlayerState, StackObjectView, TargetView } from '../api/types'
+import type { PublicPlayerState, StackObjectView } from '../api/types'
+import { playerDisplayName, targetDisplayName } from '../game/game-format'
 import { CardArt } from './CardArt'
 import { EmptyZone } from './EmptyZone'
 import { GameSheet } from './GameSheet'
@@ -8,16 +9,10 @@ interface StackModalProps {
   onClose: () => void
   stack: StackObjectView[]
   players: PublicPlayerState[]
+  objectNames: ReadonlyMap<number, string>
 }
 
-const targetName = (target: TargetView, players: PublicPlayerState[]) => {
-  if (target.kind === 'player') {
-    return players.find(player => player.seat === target.seat)?.player_name ?? target.name
-  }
-  return target.name
-}
-
-export const StackModal = ({ onClose, stack, players }: StackModalProps) => {
+export const StackModal = ({ onClose, stack, players, objectNames }: StackModalProps) => {
   const ordered = stack.slice().reverse()
   return (
     <GameSheet
@@ -33,12 +28,10 @@ export const StackModal = ({ onClose, stack, players }: StackModalProps) => {
       {ordered.length === 0 && <EmptyZone text="The stack is empty." />}
       <div className="stack-list">
         {ordered.map((item, index) => {
-          const controller =
-            players.find(player => player.seat === item.controller)?.player_name ??
-            `Seat ${item.controller}`
+          const controller = playerDisplayName(players, item.controller)
           return (
             <div className="stack-item" key={item.object_id}>
-              <div className="stack-art" style={{ position: 'relative' }}>
+              <div className="stack-art">
                 <CardArt name={item.name} />
               </div>
               <span>
@@ -62,7 +55,10 @@ export const StackModal = ({ onClose, stack, players }: StackModalProps) => {
                       {item.targets.map((target, targetIndex) => (
                         <span key={`${item.object_id}-${targetIndex}`}>
                           {targetIndex > 0 && ', '}
-                          <ProseText players={players} text={targetName(target, players)} />
+                          <ProseText
+                            players={players}
+                            text={targetDisplayName(target, players, objectNames)}
+                          />
                         </span>
                       ))}
                     </>

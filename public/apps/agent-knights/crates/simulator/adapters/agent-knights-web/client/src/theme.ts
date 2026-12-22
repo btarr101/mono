@@ -1,5 +1,7 @@
 import { createTheme } from '@mantine/core'
 
+import { accentScale, darkScale, palette } from './palette'
+
 export const theme = createTheme({
   primaryColor: 'accent',
   primaryShade: 3,
@@ -11,31 +13,9 @@ export const theme = createTheme({
     fontWeight: '800',
   },
   colors: {
-    accent: [
-      '#eaf8ff',
-      '#d3f0ff',
-      '#a8e2ff',
-      '#7DD3FC',
-      '#45bdea',
-      '#1f9ecb',
-      '#167ca1',
-      '#14617d',
-      '#124f66',
-      '#0f3f52',
-    ],
-    dark: [
-      '#F2EFE7',
-      '#D8D4C9',
-      '#B6B2A7',
-      '#9B978C',
-      '#7C8290',
-      '#2A303C',
-      '#1D222D',
-      '#171B24',
-      '#12151C',
-      '#0F1117',
-    ],
+    accent: [...accentScale],
+    dark: [...darkScale],
   },
-  black: '#0F1117',
-  white: '#F2EFE7',
+  black: palette.ink,
+  white: palette.text,
 })

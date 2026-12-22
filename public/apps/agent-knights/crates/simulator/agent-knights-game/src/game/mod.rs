@@ -7,20 +7,22 @@ use std::{
 };
 
 use agent_knights_core::{
-    CommittedGameAction, CoreError, EventVisibility, FullGameState, GameActionId, GameActionPayload, GameActionsView,
-    GameHistoryEvent, GameId, GameMessage, GameMetadata, GameStateView, GameStatus, GameStore, GameTimeline, HistoryPage,
-    HistoryPageRequest, HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundTrigger,
-    MessageRoundView, MessageStore, NewHistoryEvent, PendingGameAction, PriorityPromptPolicy, SeatGameState, SeatId,
-    SeatMetadata, SimulatorRevision, SubmissionOutcome, TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner, UpdateBatch,
-    UpdateCursor, UpdateEvent, ViewerRole, turn_position,
+    CommittedGameAction, CoreError, FullGameState, GameActionId, GameActionPayload, GameActionsView, GameHistoryEvent, GameId,
+    GameMessage, GameMetadata, GameStateView, GameStatus, GameStore, GameTimeline, HistoryPage, HistoryPageRequest,
+    HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundTrigger, MessageRoundView,
+    MessageStore, NewHistoryEvent, PendingGameAction, PriorityPromptPolicy, SeatGameState, SeatId, SeatMetadata, SeatToken,
+    SimulatorRevision, SubmissionOutcome, TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner, UpdateBatch, UpdateCursor,
+    UpdateEvent, ViewerRole, turn_position,
 };
 use agent_knights_mtg::{
-    DecisionVerdict, EngineDecisionRequest, EngineDecisionResponder, EngineEvent, EngineOutcome, EngineSession, EngineSnapshot,
-    MtgError, RawGameEvent,
+    DecisionVerdict, EngineDecisionRequest, EngineEvent, EngineOutcome, EngineSession, EngineSnapshot, MtgError, RawGameEvent,
 };
 use chrono::{DateTime, Duration, Utc};
 use parking_lot::Mutex;
-use tokio::sync::{Mutex as AsyncMutex, watch};
+use tokio::{
+    sync::{Mutex as AsyncMutex, watch},
+    task::JoinHandle,
+};
 
 use crate::{
     error::{GameError, GameResult},
@@ -28,7 +30,30 @@ use crate::{
     updates::{UpdateAudience, UpdateLog},
 };
 
+mod message_round;
+mod pending;
+
+use message_round::{ActiveMessageRound, MessageTimer, RoundAdvance, RoundTransition};
+use pending::{ActionDeadline, ActionTimer, PendingActionState};
+
 pub type ReplayProgressCallback = Arc<dyn Fn(usize, usize) + Send + Sync>;
+
+pub struct GameConfig {
+    pub id: GameId,
+    pub token_signer: TokenSigner,
+    pub timeline: Arc<dyn GameTimeline>,
+    pub game_store: Option<Arc<dyn GameStore>>,
+    pub message_store: Option<Arc<dyn MessageStore>>,
+    pub metadata: GameMetadata,
+    pub seed: u64,
+    pub message_timeout: Duration,
+    pub action_timeout: Duration,
+    pub silent_seats: BTreeSet<SeatId>,
+    pub table_talk: TableTalkMode,
+    pub simulator_revision: SimulatorRevision,
+    pub priority_prompt_policy: PriorityPromptPolicy,
+    pub replay_progress: Option<ReplayProgressCallback>,
+}
 
 pub struct Game {
     pub id: GameId,
@@ -38,7 +63,6 @@ pub struct Game {
     message_store: Option<Arc<dyn MessageStore>>,
     state: Mutex<GameInner>,
     submit_lock: AsyncMutex<()>,
-    message_lock: AsyncMutex<()>,
     update_notify: watch::Sender<UpdateCursor>,
     resume_ready: watch::Sender<bool>,
     engine_stop: Mutex<Option<Arc<AtomicBool>>>,
@@ -61,99 +85,43 @@ struct GameInner {
     seed: u64,
     open_table_talk_after_action: bool,
     replay_failure: Option<MtgError>,
+    message_timer: Option<JoinHandle<()>>,
+    action_timer: Option<JoinHandle<()>>,
 }
 
-struct PendingActionState {
-    action: PendingGameAction,
-    responder: EngineDecisionResponder,
-    deadline: Option<ActionDeadline>,
+impl GameInner {
+    fn pending_view(&self) -> Option<PendingGameAction> { self.pending.as_ref().map(PendingActionState::view) }
 }
 
-enum ActionDeadline {
-    Active(DateTime<Utc>),
-    Paused(Duration),
-}
-
-impl PendingActionState {
-    fn new(action: PendingGameAction, responder: EngineDecisionResponder, deadline: Option<ActionDeadline>) -> Self {
-        let mut state = Self {
-            action,
-            responder,
-            deadline,
-        };
-        state.project_deadline();
-        state
-    }
-
-    fn project_deadline(&mut self) {
-        self.action.expires_at = match self.deadline {
-            Some(ActionDeadline::Active(expires_at)) => Some(expires_at),
-            Some(ActionDeadline::Paused(_)) | None => None,
-        };
-    }
-
-    fn pause(&mut self, now: DateTime<Utc>) -> bool {
-        let remaining = match self.deadline {
-            Some(ActionDeadline::Active(expires_at)) => (expires_at - now).max(Duration::zero()),
-            Some(ActionDeadline::Paused(_)) | None => return false,
-        };
-        self.deadline = Some(ActionDeadline::Paused(remaining));
-        self.project_deadline();
-        true
-    }
-
-    fn resume(&mut self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        let remaining = match self.deadline {
-            Some(ActionDeadline::Paused(remaining)) => remaining,
-            Some(ActionDeadline::Active(_)) | None => return None,
-        };
-        let expires_at = now + remaining;
-        self.deadline = Some(ActionDeadline::Active(expires_at));
-        self.project_deadline();
-        Some(expires_at)
-    }
-}
-
-struct ActiveMessageRound {
-    round_id: MessageRoundId,
-    current_responder: SeatId,
-    last_message_id: MessageId,
-    expires_at: DateTime<Utc>,
-    consecutive_passes: usize,
-    generation: u64,
-    expired_seats: BTreeSet<SeatId>,
-    trigger: MessageRoundTrigger,
-}
-
-impl ActiveMessageRound {
-    fn view(&self) -> MessageRoundView {
-        MessageRoundView {
-            round_id: self.round_id,
-            current_responder: self.current_responder,
-            last_message_id: self.last_message_id,
-            expires_at: self.expires_at,
-            trigger: self.trigger,
-        }
-    }
+enum TerminalState {
+    Finished {
+        outcome: EngineOutcome,
+        snapshot: EngineSnapshot,
+    },
+    Aborted {
+        error: String,
+        replay_failure: Option<MtgError>,
+    },
 }
 
 impl Game {
-    pub fn new(
-        id: GameId,
-        token_signer: TokenSigner,
-        timeline: Arc<dyn GameTimeline>,
-        game_store: Option<Arc<dyn GameStore>>,
-        message_store: Option<Arc<dyn MessageStore>>,
-        metadata: GameMetadata,
-        seed: u64,
-        message_timeout: Duration,
-        action_timeout: Duration,
-        silent_seats: BTreeSet<SeatId>,
-        table_talk: TableTalkMode,
-        simulator_revision: SimulatorRevision,
-        priority_prompt_policy: PriorityPromptPolicy,
-        replay_progress: Option<ReplayProgressCallback>,
-    ) -> Self {
+    pub fn new(config: GameConfig) -> Self {
+        let GameConfig {
+            id,
+            token_signer,
+            timeline,
+            game_store,
+            message_store,
+            metadata,
+            seed,
+            message_timeout,
+            action_timeout,
+            silent_seats,
+            table_talk,
+            simulator_revision,
+            priority_prompt_policy,
+            replay_progress,
+        } = config;
         let (update_notify, _) = watch::channel(UpdateCursor::from_raw(0));
         let (resume_ready, _) = watch::channel(false);
         Self {
@@ -172,9 +140,10 @@ impl Game {
                 seed,
                 open_table_talk_after_action: false,
                 replay_failure: None,
+                message_timer: None,
+                action_timer: None,
             }),
             submit_lock: AsyncMutex::new(()),
-            message_lock: AsyncMutex::new(()),
             update_notify,
             resume_ready,
             engine_stop: Mutex::new(None),
@@ -192,13 +161,14 @@ impl Game {
         let messages = {
             let inner = self.state.lock();
             let now = Utc::now();
+            let mut message_id = next_message_id(&inner.messages);
             let mut messages = Vec::new();
             for (index, seat) in inner.metadata.seats.iter().enumerate() {
                 let Some(text) = greetings.get(index).map(|text| text.trim()).filter(|text| !text.is_empty()) else {
                     continue;
                 };
                 messages.push(GameMessage {
-                    message_id: MessageId::from_raw(inner.messages.len() as u64 + messages.len() as u64 + 1),
+                    message_id,
                     game_id: self.id,
                     seat: seat.seat,
                     player_name: seat.player_name.clone(),
@@ -208,6 +178,7 @@ impl Game {
                     phase: None,
                     created_at: now,
                 });
+                message_id = MessageId::from_raw(message_id.raw() + 1);
             }
             messages
         };
@@ -282,8 +253,7 @@ impl Game {
         self.token_signer.verify_for_game(token, self.id).map_err(GameError::Core)
     }
 
-    pub fn verify_seat_token(&self, token: &agent_knights_core::SeatToken) -> GameResult<SeatId> {
-        let claims = self.verify_token(token.as_token())?;
+    pub fn seat_from_claims(&self, claims: TokenClaims) -> GameResult<SeatId> {
         match claims.role {
             TokenRole::Seat => {
                 let seat = claims.seat.ok_or(CoreError::InvalidToken)?;
@@ -296,52 +266,51 @@ impl Game {
         }
     }
 
-    pub fn public_state_view(&self) -> GameResult<GameStateView> {
-        let inner = self.state.lock();
-        Ok(GameStateView::Public(self.build_public_state(&inner, None, false)))
+    pub fn verify_seat_token(&self, token: &SeatToken) -> GameResult<SeatId> {
+        let claims = self.verify_token(token.as_token())?;
+        self.seat_from_claims(claims)
     }
 
-    pub fn seat_state_view(&self, seat: SeatId) -> GameResult<GameStateView> {
+    pub fn public_state_view(&self) -> GameStateView {
         let inner = self.state.lock();
-        let pending = inner.pending.as_ref().map(|pending| &pending.action);
+        GameStateView::Public(self.build_public_state(&inner, None))
+    }
+
+    pub fn seat_state_view(&self, seat: SeatId) -> GameStateView {
+        let inner = self.state.lock();
+        let pending = inner.pending_view();
         let state = match &inner.snapshot {
-            Some(snapshot) => seat_state(self.id, inner.metadata.status, snapshot, seat, pending),
+            Some(snapshot) => seat_state(self.id, inner.metadata.status, snapshot, seat, pending.as_ref()),
             None => SeatGameState {
                 seat,
-                public: self.build_public_state(&inner, Some(seat), true),
+                public: self.build_public_state(&inner, Some(seat)),
                 hand: Vec::new(),
-                pending_game_action: pending.cloned().filter(|action| action.seat == seat),
+                pending_game_action: pending.filter(|action| action.seat == seat),
             },
         };
-        Ok(GameStateView::Seat(state))
+        GameStateView::Seat(state)
     }
 
-    pub fn full_state_view(&self) -> GameResult<GameStateView> {
+    pub fn full_state_view(&self) -> GameStateView {
         let inner = self.state.lock();
-        let pending = inner.pending.as_ref().map(|pending| &pending.action);
+        let pending = inner.pending_view();
         let state = match &inner.snapshot {
-            Some(snapshot) => full_state(self.id, inner.metadata.status, snapshot, pending, Some(inner.seed)),
+            Some(snapshot) => full_state(self.id, inner.metadata.status, snapshot, pending.as_ref(), Some(inner.seed)),
             None => FullGameState {
-                public: self.build_public_state(&inner, None, false),
+                public: self.build_public_state(&inner, None),
                 hidden: Vec::new(),
-                pending_game_action: pending.cloned(),
+                pending_game_action: pending,
                 seed: Some(inner.seed),
             },
         };
-        Ok(GameStateView::Full(state))
+        GameStateView::Full(state)
     }
 
-    fn build_public_state(&self, inner: &GameInner, seat: Option<SeatId>, redact: bool) -> agent_knights_core::PublicGameState {
+    fn build_public_state(&self, inner: &GameInner, seat: Option<SeatId>) -> agent_knights_core::PublicGameState {
         if let Some(snapshot) = &inner.snapshot {
-            if redact {
-                public_state_for_seat(
-                    self.id,
-                    inner.metadata.status,
-                    snapshot,
-                    seat.unwrap_or(SeatId::from_index(0)),
-                )
-            } else {
-                public_state(self.id, inner.metadata.status, snapshot)
+            match seat {
+                Some(seat) => public_state_for_seat(self.id, inner.metadata.status, snapshot, seat),
+                None => public_state(self.id, inner.metadata.status, snapshot),
             }
         } else {
             empty_public_state(
@@ -390,27 +359,33 @@ impl Game {
         Ok(MessagePage { messages, next, round })
     }
 
-    pub fn get_game_actions(&self, seat: SeatId) -> GameResult<GameActionsView> {
+    pub fn get_game_actions(&self, seat: SeatId) -> GameActionsView {
         let inner = self.state.lock();
         if inner.metadata.status.is_terminal() {
-            return Ok(GameActionsView::Terminal {
+            return GameActionsView::Terminal {
                 outcome: inner.metadata.outcome.clone(),
                 error: inner.metadata.error.clone(),
-            });
+            };
         }
         let eliminated = eliminated_seats(inner.snapshot.as_ref());
-        let view = match inner.pending.as_ref() {
-            Some(pending) if pending.action.seat == seat && !eliminated.contains(&seat) => {
-                GameActionsView::Pending(pending.action.clone())
-            }
+        match inner.pending.as_ref() {
+            Some(pending) if pending.seat() == seat && !eliminated.contains(&seat) => GameActionsView::Pending(pending.view()),
             Some(_) | None => match inner.round.as_ref() {
-                Some(round) if round.current_responder == seat && !eliminated.contains(&seat) => {
+                Some(round) if round.current_responder() == seat && !eliminated.contains(&seat) => {
                     GameActionsView::MessagePending(round.view())
                 }
                 Some(_) | None => GameActionsView::Waiting,
             },
-        };
-        Ok(view)
+        }
+    }
+
+    fn verified_pending(inner: &GameInner, seat: SeatId, action_id: GameActionId) -> GameResult<&PendingActionState> {
+        if inner.metadata.status.is_terminal() {
+            return Err(CoreError::GameFinished.into());
+        }
+        let pending = inner.pending.as_ref().ok_or(CoreError::NoPendingGameAction)?;
+        pending.verify(seat, action_id)?;
+        Ok(pending)
     }
 
     pub async fn submit_game_action(
@@ -422,23 +397,10 @@ impl Game {
         let _submit_guard = self.submit_lock.lock().await;
         let (responder, accepted, payload_for_commit) = {
             let inner = self.state.lock();
-            if inner.metadata.status.is_terminal() {
-                return Err(CoreError::GameFinished.into());
-            }
-            let pending = inner.pending.as_ref().ok_or(CoreError::NoPendingGameAction)?;
-            if pending.action.action_id != action_id {
-                return Err(CoreError::StaleGameAction(action_id).into());
-            }
-            if pending.action.seat != seat {
-                return Err(CoreError::PendingPlayerMismatch {
-                    expected: pending.action.seat,
-                    actual: seat,
-                }
-                .into());
-            }
-            let accepted = pending.action.parse_submission(payload)?;
+            let pending = Self::verified_pending(&inner, seat, action_id)?;
+            let accepted = pending.action().parse_submission(payload)?;
             let payload_for_commit = accepted.payload().clone();
-            (pending.responder.clone(), accepted, payload_for_commit)
+            (pending.responder(), accepted, payload_for_commit)
         };
 
         let mut pending = responder
@@ -455,7 +417,7 @@ impl Game {
 
         match verdict {
             DecisionVerdict::Rejected(rejection) => Err(CoreError::ActionRejected(rejection).into()),
-            DecisionVerdict::Accepted => match self.commit_accepted_action(seat, action_id, &payload_for_commit).await {
+            DecisionVerdict::Accepted => match self.commit_accepted_action(seat, action_id, payload_for_commit).await {
                 Ok(metadata) => {
                     pending.acknowledge();
                     self.persist_metadata(&metadata).await;
@@ -478,32 +440,18 @@ impl Game {
         &self,
         seat: SeatId,
         action_id: GameActionId,
-        payload: &GameActionPayload,
+        payload: GameActionPayload,
     ) -> GameResult<GameMetadata> {
-        let significant = {
+        {
             let inner = self.state.lock();
-            if inner.metadata.status.is_terminal() {
-                return Err(CoreError::GameFinished.into());
-            }
-            let pending = inner.pending.as_ref().ok_or(CoreError::NoPendingGameAction)?;
-            if pending.action.action_id != action_id {
-                return Err(CoreError::StaleGameAction(action_id).into());
-            }
-            if pending.action.seat != seat {
-                return Err(CoreError::PendingPlayerMismatch {
-                    expected: pending.action.seat,
-                    actual: seat,
-                }
-                .into());
-            }
-            pending.action.submission_is_significant(payload)
-        };
+            Self::verified_pending(&inner, seat, action_id)?;
+        }
 
         let committed = CommittedGameAction {
             game_id: self.id,
             action_id,
             seat,
-            payload: payload.clone(),
+            payload,
             committed_at: Utc::now(),
             simulator_revision: Some(self.simulator_revision),
             priority_prompt_policy: Some(self.priority_prompt_policy),
@@ -513,35 +461,24 @@ impl Game {
         }
 
         let mut inner = self.state.lock();
-        if inner.metadata.status.is_terminal() {
-            return Err(CoreError::GameFinished.into());
-        }
-        let pending = inner.pending.as_ref().ok_or(CoreError::NoPendingGameAction)?;
-        if pending.action.action_id != action_id {
-            return Err(CoreError::StaleGameAction(action_id).into());
-        }
-        if pending.action.seat != seat {
-            return Err(CoreError::PendingPlayerMismatch {
-                expected: pending.action.seat,
-                actual: seat,
-            }
-            .into());
-        }
+        let significant = {
+            let pending = Self::verified_pending(&inner, seat, action_id)?;
+            pending.action().submission_is_significant(&committed.payload)
+        };
         if significant && self.table_talk == TableTalkMode::SignificantEvent {
             inner.open_table_talk_after_action = true;
         }
-
         inner.pending.take();
+        Self::abort_action_timer(&mut inner);
         inner.metadata.pending_seat = None;
         inner.metadata.updated_at = Utc::now();
         Ok(inner.metadata.clone())
     }
 
     pub async fn send_message(self: &Arc<Self>, seat: SeatId, text: String) -> GameResult<GameMessage> {
-        let _message_guard = self.message_lock.lock().await;
         let now = Utc::now();
-        let (created, next, sender_eliminated) = {
-            let inner = self.state.lock();
+        let (created, cursor) = {
+            let mut inner = self.state.lock();
             if inner.metadata.status.is_terminal() {
                 return Err(CoreError::GameFinished.into());
             }
@@ -558,16 +495,18 @@ impl Game {
             } else {
                 None
             };
-            if !sender_eliminated && let Some(round) = &inner.round {
-                if round.expired_seats.contains(&seat) {
-                    return Err(CoreError::MessagePriorityExpired.into());
-                }
-                if round.current_responder != seat {
-                    return Err(CoreError::NotYourMessagePriority { seat }.into());
+            if !sender_eliminated {
+                if let Some(round) = &inner.round {
+                    if round.is_expired(seat) {
+                        return Err(CoreError::MessagePriorityExpired.into());
+                    }
+                    if round.current_responder() != seat {
+                        return Err(CoreError::NotYourMessagePriority { seat }.into());
+                    }
                 }
             }
 
-            let message_id = MessageId::from_raw(inner.messages.len() as u64 + 1);
+            let message_id = next_message_id(&inner.messages);
             let player_name = inner
                 .metadata
                 .seats
@@ -591,83 +530,51 @@ impl Game {
                 phase,
                 created_at: now,
             };
-            (created, next, sender_eliminated)
-        };
-        if let Some(store) = &self.message_store {
-            store.append_message(&created).await.map_err(GameError::Core)?;
-        }
 
-        let (cursor, timer, action_timer) = {
-            let mut inner = self.state.lock();
-            if inner.metadata.status.is_terminal() {
-                return Err(CoreError::GameFinished.into());
-            }
-            let message_id = created.message_id;
             inner.messages.push(created.clone());
             inner
                 .updates
                 .append(UpdateAudience::All, UpdateEvent::MessagePosted(created.clone()));
-
-            let timer = if sender_eliminated {
-                None
-            } else {
-                next.map(|next| {
-                    let expires_at = now + self.message_timeout;
-                    let (round_id, generation, round_view) = if let Some(round) = inner.round.as_mut() {
-                        round.last_message_id = message_id;
-                        round.consecutive_passes = 0;
-                        round.current_responder = next;
-                        round.expires_at = expires_at;
-                        round.generation += 1;
-                        round.expired_seats.remove(&next);
-                        (round.round_id, round.generation, round.view())
-                    } else {
-                        let round_id = MessageRoundId::new();
-                        let round = ActiveMessageRound {
-                            round_id,
-                            current_responder: next,
-                            last_message_id: message_id,
-                            expires_at,
-                            consecutive_passes: 0,
-                            generation: 1,
-                            expired_seats: BTreeSet::new(),
-                            trigger: MessageRoundTrigger::Manual,
-                        };
-                        let view = round.view();
-                        inner.round = Some(round);
-                        (round_id, 1, view)
-                    };
-                    inner
-                        .updates
-                        .append(UpdateAudience::Seat(next), UpdateEvent::MessagePriority(round_view));
-                    (round_id, generation, next, message_id, expires_at)
-                })
-            };
-            let mut action_timer = None;
             if !sender_eliminated {
-                if timer.is_none() {
-                    if let Some(round) = inner.round.take() {
-                        inner.updates.append(
-                            UpdateAudience::All,
-                            UpdateEvent::MessageRoundClosed {
-                                round_id: round.round_id,
-                            },
-                        );
+                match next {
+                    Some(next) => {
+                        let expires_at = now + self.message_timeout;
+                        let advanced = inner
+                            .round
+                            .as_mut()
+                            .map(|round| round.post_message(next, message_id, expires_at));
+                        let advance = match advanced {
+                            Some(advance) => advance,
+                            None => {
+                                let round = ActiveMessageRound::new(
+                                    MessageRoundId::new(),
+                                    next,
+                                    message_id,
+                                    expires_at,
+                                    MessageRoundTrigger::Manual,
+                                );
+                                let advance = round.first_advance();
+                                inner.round = Some(round);
+                                advance
+                            }
+                        };
+                        self.activate_message_round(&mut inner, advance);
+                        self.pause_pending_action(&mut inner, now);
                     }
-                    action_timer = self.resume_pending_action(&mut inner, now);
-                } else if inner.round.is_some() {
-                    self.pause_pending_action(&mut inner, now);
+                    None => {
+                        self.close_active_round(&mut inner, now);
+                    }
                 }
             }
-            (inner.updates.latest(), timer, action_timer)
+            (created, inner.updates.latest())
         };
-
         self.update_notify.send_replace(cursor);
-        if let Some((round_id, generation, responder, message_id, expires_at)) = timer {
-            self.schedule_message_timer(round_id, generation, responder, message_id, expires_at);
-        }
-        if let Some((action_id, action_seat, expires_at)) = action_timer {
-            self.schedule_action_timer(action_id, action_seat, expires_at);
+        if let Some(store) = &self.message_store {
+            if let Err(error) = store.append_message(&created).await {
+                let message = format!("failed to persist message: {error}");
+                self.fail(message).await;
+                return Err(error.into());
+            }
         }
         Ok(created)
     }
@@ -675,11 +582,8 @@ impl Game {
     /// Open a server-initiated table-talk window. Does nothing when a round is
     /// already open or fewer than two active seats remain.
     pub async fn open_message_round(self: &Arc<Self>, preferred_first: Option<SeatId>, trigger: MessageRoundTrigger) -> bool {
-        let _message_guard = self.message_lock.lock().await;
         let now = Utc::now();
-        let cursor;
-        let timer;
-        {
+        let cursor = {
             let mut inner = self.state.lock();
             if inner.metadata.status.is_terminal() || inner.round.is_some() {
                 return false;
@@ -691,46 +595,26 @@ impl Game {
             let Some(first) = first_responder(&inner.metadata.seats, preferred_first, &self.silent_seats, &eliminated) else {
                 return false;
             };
-            let round_id = MessageRoundId::new();
             let last_message_id = inner
                 .messages
                 .last()
                 .map(|message| message.message_id)
                 .unwrap_or(MessageId::from_raw(0));
             let expires_at = now + self.message_timeout;
-            let round = ActiveMessageRound {
-                round_id,
-                current_responder: first,
-                last_message_id,
-                expires_at,
-                consecutive_passes: 0,
-                generation: 1,
-                expired_seats: BTreeSet::new(),
-                trigger,
-            };
-            let view = round.view();
+            let round = ActiveMessageRound::new(MessageRoundId::new(), first, last_message_id, expires_at, trigger);
+            let advance = round.first_advance();
             inner.round = Some(round);
             self.pause_pending_action(&mut inner, now);
-            inner
-                .updates
-                .append(UpdateAudience::Seat(first), UpdateEvent::MessagePriority(view));
-            timer = (round_id, 1, first, last_message_id, expires_at);
-            cursor = inner.updates.latest();
-        }
-
+            self.activate_message_round(&mut inner, advance);
+            inner.updates.latest()
+        };
         self.update_notify.send_replace(cursor);
-        let (round_id, generation, responder, message_id, expires_at) = timer;
-        self.schedule_message_timer(round_id, generation, responder, message_id, expires_at);
         true
     }
 
     pub async fn pass_message_priority(self: &Arc<Self>, seat: SeatId) -> GameResult<Option<MessageRoundView>> {
-        let _message_guard = self.message_lock.lock().await;
-        let mut timer = None;
-        let mut action_timer = None;
-        let mut next_view = None;
-        let cursor;
-        {
+        let now = Utc::now();
+        let (next_view, cursor) = {
             let mut inner = self.state.lock();
             if inner.metadata.status.is_terminal() {
                 return Err(CoreError::GameFinished.into());
@@ -741,76 +625,80 @@ impl Game {
             let eliminated = eliminated_seats(inner.snapshot.as_ref());
             let seat_count = active_seat_count(&inner.metadata.seats, &self.silent_seats, &eliminated);
             let next = next_responder(&inner.metadata.seats, seat, &self.silent_seats, &eliminated);
-            let Some(round) = inner.round.as_ref() else {
-                return Err(CoreError::NotYourMessagePriority { seat }.into());
+            let transition = {
+                let Some(round) = inner.round.as_mut() else {
+                    return Err(CoreError::NotYourMessagePriority { seat }.into());
+                };
+                if round.is_expired(seat) {
+                    return Err(CoreError::MessagePriorityExpired.into());
+                }
+                if round.current_responder() != seat {
+                    return Err(CoreError::NotYourMessagePriority { seat }.into());
+                }
+                round.pass(seat_count, next, now, self.message_timeout)
             };
-            if round.expired_seats.contains(&seat) {
-                return Err(CoreError::MessagePriorityExpired.into());
-            }
-            if round.current_responder != seat {
-                return Err(CoreError::NotYourMessagePriority { seat }.into());
-            }
-            let round_id = round.round_id;
-
-            let mut closed = false;
-            let mut advanced = None;
-            {
-                let round = inner.round.as_mut().expect("round checked above");
-                round.consecutive_passes += 1;
-                if round.consecutive_passes >= seat_count || next.is_none() {
-                    closed = true;
-                } else if let Some(next) = next {
-                    let expires_at = Utc::now() + self.message_timeout;
-                    round.current_responder = next;
-                    round.expires_at = expires_at;
-                    round.generation += 1;
-                    round.expired_seats.remove(&next);
-                    let view = round.view();
-                    advanced = Some((round.generation, next, round.last_message_id, expires_at, view));
+            let next_view = match &transition {
+                RoundTransition::Closed => None,
+                RoundTransition::Advanced(advance) => Some(advance.view.clone()),
+            };
+            match transition {
+                RoundTransition::Closed => {
+                    self.close_active_round(&mut inner, now);
+                }
+                RoundTransition::Advanced(advance) => {
+                    self.activate_message_round(&mut inner, advance);
                 }
             }
-
-            if closed {
-                inner.round = None;
-                inner
-                    .updates
-                    .append(UpdateAudience::All, UpdateEvent::MessageRoundClosed { round_id });
-                action_timer = self.resume_pending_action(&mut inner, Utc::now());
-            } else if let Some((generation, next, message_id, expires_at, view)) = advanced {
-                timer = Some((round_id, generation, next, message_id, expires_at));
-                next_view = Some(view.clone());
-                inner
-                    .updates
-                    .append(UpdateAudience::Seat(next), UpdateEvent::MessagePriority(view));
-            }
-            cursor = inner.updates.latest();
-        }
-
+            (next_view, inner.updates.latest())
+        };
         self.update_notify.send_replace(cursor);
-        if let Some((round_id, generation, responder, message_id, expires_at)) = timer {
-            self.schedule_message_timer(round_id, generation, responder, message_id, expires_at);
-        }
-        if let Some((action_id, action_seat, expires_at)) = action_timer {
-            self.schedule_action_timer(action_id, action_seat, expires_at);
-        }
         Ok(next_view)
     }
 
-    fn schedule_message_timer(
-        self: &Arc<Self>,
-        round_id: MessageRoundId,
-        generation: u64,
-        seat: SeatId,
-        message_id: MessageId,
-        expires_at: DateTime<Utc>,
-    ) {
+    fn activate_message_round(self: &Arc<Self>, inner: &mut GameInner, advance: RoundAdvance) {
+        inner.updates.append(
+            UpdateAudience::Seat(advance.timer.seat),
+            UpdateEvent::MessagePriority(advance.view),
+        );
+        self.schedule_message_timer_locked(inner, advance.timer);
+    }
+
+    fn close_active_round(self: &Arc<Self>, inner: &mut GameInner, now: DateTime<Utc>) {
+        if let Some(round) = inner.round.take() {
+            Self::abort_message_timer(inner);
+            inner.updates.append(
+                UpdateAudience::All,
+                UpdateEvent::MessageRoundClosed {
+                    round_id: round.round_id(),
+                },
+            );
+        }
+        self.resume_pending_action(inner, now);
+    }
+
+    fn schedule_message_timer_locked(self: &Arc<Self>, inner: &mut GameInner, timer: MessageTimer) {
+        Self::abort_message_timer(inner);
         let game = self.clone();
-        tokio::spawn(async move {
-            let wait = (expires_at - Utc::now()).to_std().unwrap_or(std::time::Duration::ZERO);
-            tokio::time::sleep(wait).await;
+        let MessageTimer {
+            round_id,
+            generation,
+            seat,
+            message_id,
+            expires_at,
+        } = timer;
+        let wait = (expires_at - Utc::now()).to_std().unwrap_or(std::time::Duration::ZERO);
+        let deadline = tokio::time::Instant::now() + wait;
+        inner.message_timer = Some(tokio::spawn(async move {
+            tokio::time::sleep_until(deadline).await;
             game.expire_message_priority(round_id, generation, seat, message_id, expires_at)
                 .await;
-        });
+        }));
+    }
+
+    fn abort_message_timer(inner: &mut GameInner) {
+        if let Some(handle) = inner.message_timer.take() {
+            handle.abort();
+        }
     }
 
     async fn expire_message_priority(
@@ -821,25 +709,22 @@ impl Game {
         message_id: MessageId,
         expires_at: DateTime<Utc>,
     ) {
-        let _message_guard = self.message_lock.lock().await;
-        let mut timer = None;
-        let mut action_timer = None;
-        let cursor;
-        {
+        let now = Utc::now();
+        let cursor = {
             let mut inner = self.state.lock();
             if inner.metadata.status.is_terminal() {
-                return;
-            }
-            let Some(round) = inner.round.as_ref() else {
-                return;
-            };
-            if round.round_id != round_id || round.generation != generation || round.current_responder != seat {
                 return;
             }
             let eliminated = eliminated_seats(inner.snapshot.as_ref());
             let seat_count = active_seat_count(&inner.metadata.seats, &self.silent_seats, &eliminated);
             let next = next_responder(&inner.metadata.seats, seat, &self.silent_seats, &eliminated);
-
+            let matches = match inner.round.as_ref() {
+                Some(round) => round.matches_timer(round_id, generation, seat),
+                None => false,
+            };
+            if !matches {
+                return;
+            }
             inner.updates.append(
                 UpdateAudience::All,
                 UpdateEvent::MessagePriorityExpired {
@@ -849,48 +734,24 @@ impl Game {
                     expires_at,
                 },
             );
-
-            let mut closed = false;
-            let mut advanced = None;
-            {
-                let round = inner.round.as_mut().expect("round checked above");
-                round.expired_seats.insert(seat);
-                round.consecutive_passes += 1;
-                if round.consecutive_passes >= seat_count || next.is_none() {
-                    closed = true;
-                } else if let Some(next) = next {
-                    let new_expires = Utc::now() + self.message_timeout;
-                    round.current_responder = next;
-                    round.expires_at = new_expires;
-                    round.generation += 1;
-                    round.expired_seats.remove(&next);
-                    let view = round.view();
-                    advanced = Some((round.generation, next, round.last_message_id, new_expires, view));
+            let transition = {
+                let Some(round) = inner.round.as_mut() else {
+                    return;
+                };
+                round.expire(seat, seat_count, next, now, self.message_timeout)
+            };
+            inner.message_timer = None;
+            match transition {
+                RoundTransition::Closed => {
+                    self.close_active_round(&mut inner, now);
+                }
+                RoundTransition::Advanced(advance) => {
+                    self.activate_message_round(&mut inner, advance);
                 }
             }
-
-            if closed {
-                inner.round = None;
-                inner
-                    .updates
-                    .append(UpdateAudience::All, UpdateEvent::MessageRoundClosed { round_id });
-                action_timer = self.resume_pending_action(&mut inner, Utc::now());
-            } else if let Some((generation, next, message_id, new_expires, view)) = advanced {
-                timer = Some((round_id, generation, next, message_id, new_expires));
-                inner
-                    .updates
-                    .append(UpdateAudience::Seat(next), UpdateEvent::MessagePriority(view));
-            }
-            cursor = inner.updates.latest();
-        }
-
+            inner.updates.latest()
+        };
         self.update_notify.send_replace(cursor);
-        if let Some((round_id, generation, responder, message_id, expires_at)) = timer {
-            self.schedule_message_timer(round_id, generation, responder, message_id, expires_at);
-        }
-        if let Some((action_id, action_seat, expires_at)) = action_timer {
-            self.schedule_action_timer(action_id, action_seat, expires_at);
-        }
     }
 
     pub fn subscribe_updates(self: &Arc<Self>, seat: SeatId, after: Option<UpdateCursor>) -> GameResult<UpdateStream> {
@@ -901,32 +762,9 @@ impl Game {
                 return Err(CoreError::WrongTokenScope.into());
             }
             let latest = inner.updates.latest();
-            let metadata = inner.metadata.clone();
-            let status = metadata.status;
-            // Cursors from before a resume/restart belong to a different epoch
-            // (or are ahead of the fresh log); resync those clients from the
-            // current pending state.
-            let after = after.filter(|cursor| inner.updates.is_current_epoch(*cursor) && cursor.raw() <= latest.raw());
+            let after = after.filter(|cursor| inner.updates.can_resume_from(*cursor));
             match after {
-                None => {
-                    let mut events = Vec::new();
-                    let eliminated = eliminated_seats(inner.snapshot.as_ref());
-                    if !eliminated.contains(&seat) {
-                        if let Some(pending) = inner.pending.as_ref().filter(|pending| pending.action.seat == seat) {
-                            events.push(UpdateEvent::GameActionPending(pending.action.clone()));
-                        }
-                        if let Some(round) = inner.round.as_ref().filter(|round| round.current_responder == seat) {
-                            events.push(UpdateEvent::MessagePriority(round.view()));
-                        }
-                    }
-                    let batch = UpdateBatch {
-                        cursor: latest,
-                        events,
-                        metadata,
-                        status,
-                    };
-                    (Some(batch), latest)
-                }
+                None => (Some(self.bootstrap_batch(&inner, seat)), latest),
                 Some(cursor) => {
                     let (events, latest) = inner.updates.events_after(cursor, seat);
                     let batch = if events.is_empty() {
@@ -935,8 +773,8 @@ impl Game {
                         Some(UpdateBatch {
                             cursor: latest,
                             events,
-                            metadata,
-                            status,
+                            metadata: inner.metadata.clone(),
+                            status: inner.metadata.status,
                         })
                     };
                     let scan = if latest.raw() > cursor.raw() { latest } else { cursor };
@@ -952,6 +790,31 @@ impl Game {
             bootstrap,
             watch_rx,
         })
+    }
+
+    fn bootstrap_events(inner: &GameInner, seat: SeatId) -> Vec<UpdateEvent> {
+        let mut events = Vec::new();
+        let eliminated = eliminated_seats(inner.snapshot.as_ref());
+        if !eliminated.contains(&seat) {
+            if let Some(pending) = inner.pending.as_ref().filter(|pending| pending.seat() == seat) {
+                events.push(UpdateEvent::GameActionPending(pending.view()));
+            }
+            if let Some(round) = inner.round.as_ref().filter(|round| round.current_responder() == seat) {
+                events.push(UpdateEvent::MessagePriority(round.view()));
+            }
+        }
+        events
+    }
+
+    fn bootstrap_batch(&self, inner: &GameInner, seat: SeatId) -> UpdateBatch {
+        let latest = inner.updates.latest();
+        let metadata = inner.metadata.clone();
+        UpdateBatch {
+            cursor: latest,
+            events: Self::bootstrap_events(inner, seat),
+            status: metadata.status,
+            metadata,
+        }
     }
 
     pub fn attach_engine(self: &Arc<Self>, mut session: EngineSession) {
@@ -1018,7 +881,7 @@ impl Game {
     }
 
     async fn accept_decision(self: &Arc<Self>, request: EngineDecisionRequest) -> bool {
-        let (cursor, open_table_talk_for, metadata, action_timer) = {
+        let (cursor, open_table_talk_for, metadata) = {
             let mut inner = self.state.lock();
             if inner.metadata.status.is_terminal() {
                 return false;
@@ -1039,38 +902,33 @@ impl Game {
             };
             let now = Utc::now();
             let round_open = inner.round.is_some() || open_table_talk_for.is_some();
-            let mut action_timer = None;
             let deadline = if self.action_timeout > Duration::zero() {
                 if round_open {
                     Some(ActionDeadline::Paused(self.action_timeout))
                 } else {
-                    let expires_at = now + self.action_timeout;
-                    action_timer = Some((action.action_id, action.seat, expires_at));
-                    Some(ActionDeadline::Active(expires_at))
+                    Some(ActionDeadline::Active(now + self.action_timeout))
                 }
             } else {
                 None
             };
             let pending = PendingActionState::new(action, responder, deadline);
+            let view = pending.view();
+            let action_seat = view.seat;
+            let action_timer = pending.timer();
             inner.snapshot = Some(snapshot);
-            inner.updates.append(
-                UpdateAudience::Seat(pending.action.seat),
-                UpdateEvent::GameActionPending(pending.action.clone()),
-            );
+            inner
+                .updates
+                .append(UpdateAudience::Seat(action_seat), UpdateEvent::GameActionPending(view));
             inner.pending = Some(pending);
-            (
-                inner.updates.latest(),
-                open_table_talk_for,
-                inner.metadata.clone(),
-                action_timer,
-            )
+            match action_timer {
+                Some(timer) => self.schedule_action_timer_locked(&mut inner, timer),
+                None => Self::abort_action_timer(&mut inner),
+            }
+            (inner.updates.latest(), open_table_talk_for, inner.metadata.clone())
         };
         self.update_notify.send_replace(cursor);
         self.persist_metadata(&metadata).await;
         self.mark_ready();
-        if let Some((action_id, seat, expires_at)) = action_timer {
-            self.schedule_action_timer(action_id, seat, expires_at);
-        }
         if let Some(seat) = open_table_talk_for
             && !self
                 .open_message_round(Some(seat), MessageRoundTrigger::SignificantEvent)
@@ -1079,15 +937,12 @@ impl Game {
         {
             // The optional talk window could not open (for example, only one
             // active seat remains), so restart the action deadline.
-            let (cursor, action_timer) = {
+            let cursor = {
                 let mut inner = self.state.lock();
-                let action_timer = self.resume_pending_action(&mut inner, Utc::now());
-                (inner.updates.latest(), action_timer)
+                self.resume_pending_action(&mut inner, Utc::now());
+                inner.updates.latest()
             };
             self.update_notify.send_replace(cursor);
-            if let Some((action_id, action_seat, expires_at)) = action_timer {
-                self.schedule_action_timer(action_id, action_seat, expires_at);
-            }
         }
         true
     }
@@ -1095,54 +950,89 @@ impl Game {
     /// Table-talk windows pause pending action deadlines instead of burning
     /// another seat's clock while everyone argues.
     fn pause_pending_action(&self, inner: &mut GameInner, now: DateTime<Utc>) {
-        let Some(pending) = inner.pending.as_mut() else {
-            return;
+        let action = {
+            let Some(pending) = inner.pending.as_mut() else {
+                return;
+            };
+            if !pending.pause(now) {
+                return;
+            }
+            pending.view()
         };
-        if !pending.pause(now) {
-            return;
-        }
-        let action = pending.action.clone();
+        Self::abort_action_timer(inner);
         inner
             .updates
             .append(UpdateAudience::Seat(action.seat), UpdateEvent::GameActionPending(action));
     }
 
-    fn resume_pending_action(&self, inner: &mut GameInner, now: DateTime<Utc>) -> Option<(GameActionId, SeatId, DateTime<Utc>)> {
-        let pending = inner.pending.as_mut()?;
-        let expires_at = pending.resume(now)?;
-        let action = pending.action.clone();
-        let timer = (action.action_id, action.seat, expires_at);
+    fn resume_pending_action(self: &Arc<Self>, inner: &mut GameInner, now: DateTime<Utc>) {
+        let (action, timer) = {
+            let Some(pending) = inner.pending.as_mut() else {
+                return;
+            };
+            let Some(timer) = pending.resume(now) else {
+                return;
+            };
+            (pending.view(), timer)
+        };
         inner
             .updates
             .append(UpdateAudience::Seat(action.seat), UpdateEvent::GameActionPending(action));
-        Some(timer)
+        self.schedule_action_timer_locked(inner, timer);
     }
 
-    fn schedule_action_timer(self: &Arc<Self>, action_id: GameActionId, seat: SeatId, expires_at: DateTime<Utc>) {
+    fn schedule_action_timer_locked(self: &Arc<Self>, inner: &mut GameInner, timer: ActionTimer) {
+        Self::abort_action_timer(inner);
         let game = self.clone();
-        tokio::spawn(async move {
-            let wait = (expires_at - Utc::now()).to_std().unwrap_or(std::time::Duration::ZERO);
-            tokio::time::sleep(wait).await;
-            game.expire_pending_action(action_id, seat, expires_at).await;
-        });
+        let ActionTimer {
+            action_id,
+            seat,
+            generation,
+            expires_at,
+        } = timer;
+        let wait = (expires_at - Utc::now()).to_std().unwrap_or(std::time::Duration::ZERO);
+        let deadline = tokio::time::Instant::now() + wait;
+        inner.action_timer = Some(tokio::spawn(async move {
+            tokio::time::sleep_until(deadline).await;
+            game.expire_pending_action(action_id, seat, generation, expires_at).await;
+        }));
     }
 
-    async fn expire_pending_action(self: &Arc<Self>, action_id: GameActionId, seat: SeatId, expires_at: DateTime<Utc>) {
+    fn abort_action_timer(inner: &mut GameInner) {
+        if let Some(handle) = inner.action_timer.take() {
+            handle.abort();
+        }
+    }
+
+    fn clear_timers(inner: &mut GameInner) {
+        Self::abort_message_timer(inner);
+        Self::abort_action_timer(inner);
+    }
+
+    async fn expire_pending_action(
+        self: &Arc<Self>,
+        action_id: GameActionId,
+        seat: SeatId,
+        generation: u64,
+        expires_at: DateTime<Utc>,
+    ) {
+        let timer = ActionTimer {
+            action_id,
+            seat,
+            generation,
+            expires_at,
+        };
         let payload = {
-            let inner = self.state.lock();
+            let mut inner = self.state.lock();
             if inner.metadata.status.is_terminal() {
                 return;
             }
-            let Some(pending) = inner.pending.as_ref() else {
-                return;
+            let payload = match inner.pending.as_ref() {
+                Some(pending) if pending.matches_timer(&timer) => pending.action().default_submission(),
+                Some(_) | None => return,
             };
-            if pending.action.action_id != action_id
-                || pending.action.seat != seat
-                || pending.action.expires_at != Some(expires_at)
-            {
-                return;
-            }
-            pending.action.default_submission()
+            inner.action_timer = None;
+            payload
         };
         match self.submit_game_action(seat, action_id, payload).await {
             Ok(_) => {}
@@ -1204,183 +1094,148 @@ impl Game {
             };
             (phase, inner.metadata.seats.len())
         };
-        for event in events {
-            let visibility = match event.kind.as_str() {
-                "Draw" | "CardsDrawn" => event.actor.map(EventVisibility::Seat).unwrap_or(EventVisibility::FullOnly),
-                _ => EventVisibility::Public,
-            };
-            let position = turn_position(event.turn, seat_count);
-            let payload = HistoryPayload::Game(GameHistoryEvent {
-                round: position.round,
-                turn: position.turn,
-                phase: phase.clone(),
-                kind: event.kind,
-                actor: event.actor,
-                object: event.object,
-                source: event.source,
-                summary: event.summary,
-                amount: event.amount,
-                life: event.life,
-            });
-            self.timeline
-                .append(self.id, NewHistoryEvent::new(now, visibility, payload))
-                .await
-                .map_err(GameError::Core)?;
+        let pending: Vec<NewHistoryEvent> = events
+            .into_iter()
+            .map(|event| {
+                let visibility = event.default_visibility();
+                let position = turn_position(event.turn, seat_count);
+                let payload = HistoryPayload::Game(GameHistoryEvent {
+                    round: position.round,
+                    turn: position.turn,
+                    phase: phase.clone(),
+                    kind: event.kind,
+                    actor: event.actor,
+                    object: event.object,
+                    source: event.source,
+                    summary: event.summary,
+                    amount: event.amount,
+                    life: event.life,
+                });
+                NewHistoryEvent::new(now, visibility, payload)
+            })
+            .collect();
+        if !pending.is_empty() {
+            self.timeline.append_many(self.id, pending).await.map_err(GameError::Core)?;
         }
         Ok(())
     }
 
-    async fn finish(&self, outcome: EngineOutcome, final_snapshot: EngineSnapshot) {
-        let (cursor, metadata) = {
-            let mut inner = self.state.lock();
-            if inner.metadata.status.is_terminal() {
-                return;
+    fn apply_terminal(&self, terminal: TerminalState) -> Option<(UpdateCursor, GameMetadata)> {
+        let mut inner = self.state.lock();
+        if inner.metadata.status.is_terminal() {
+            return None;
+        }
+        Self::clear_timers(&mut inner);
+        let mut status = GameStatus::Aborted;
+        let outcome;
+        let error;
+        match terminal {
+            TerminalState::Finished {
+                outcome: outcome_event,
+                snapshot,
+            } => {
+                apply_snapshot_metadata(&mut inner.metadata, &snapshot);
+                inner.snapshot = Some(snapshot);
+                let EngineOutcome {
+                    outcome: outcome_value,
+                    error: error_value,
+                } = outcome_event;
+                status = match &error_value {
+                    Some(_) => GameStatus::Aborted,
+                    None => GameStatus::Finished,
+                };
+                inner.metadata.outcome = outcome_value.clone();
+                inner.metadata.error = error_value.clone();
+                outcome = outcome_value;
+                error = error_value;
             }
-            apply_snapshot_metadata(&mut inner.metadata, &final_snapshot);
-            inner.snapshot = Some(final_snapshot);
-            inner.pending = None;
-            inner.metadata.pending_seat = None;
-            inner.metadata.status = if outcome.error.is_some() {
-                GameStatus::Aborted
-            } else {
-                GameStatus::Finished
-            };
-            inner.metadata.outcome = outcome.outcome.clone();
-            inner.metadata.error = outcome.error.clone();
-            inner.metadata.updated_at = Utc::now();
-            if let Some(round) = inner.round.take() {
-                inner.updates.append(
-                    UpdateAudience::All,
-                    UpdateEvent::MessageRoundClosed {
-                        round_id: round.round_id,
-                    },
-                );
+            TerminalState::Aborted {
+                error: error_value,
+                replay_failure,
+            } => {
+                inner.metadata.outcome = None;
+                inner.metadata.error = Some(error_value.clone());
+                if let Some(failure) = replay_failure {
+                    inner.replay_failure = Some(failure);
+                }
+                outcome = None;
+                error = Some(error_value);
             }
+        }
+        inner.metadata.status = status;
+        inner.metadata.pending_seat = None;
+        inner.metadata.updated_at = Utc::now();
+        inner.pending = None;
+        if let Some(round) = inner.round.take() {
             inner.updates.append(
                 UpdateAudience::All,
-                UpdateEvent::GameFinished {
-                    outcome: outcome.outcome,
-                    error: outcome.error,
+                UpdateEvent::MessageRoundClosed {
+                    round_id: round.round_id(),
                 },
             );
-            (inner.updates.latest(), inner.metadata.clone())
+        }
+        inner
+            .updates
+            .append(UpdateAudience::All, UpdateEvent::GameFinished { outcome, error });
+        Some((inner.updates.latest(), inner.metadata.clone()))
+    }
+
+    async fn terminate(&self, terminal: TerminalState) -> bool {
+        let Some((cursor, metadata)) = self.apply_terminal(terminal) else {
+            return false;
         };
         self.update_notify.send_replace(cursor);
         self.persist_metadata(&metadata).await;
         self.mark_ready();
+        true
+    }
+
+    async fn finish(&self, outcome: EngineOutcome, final_snapshot: EngineSnapshot) {
+        self.terminate(TerminalState::Finished {
+            outcome,
+            snapshot: final_snapshot,
+        })
+        .await;
     }
 
     async fn fail(&self, error: String) {
-        let (cursor, metadata) = {
-            let mut inner = self.state.lock();
-            if inner.metadata.status.is_terminal() {
-                return;
-            }
-            inner.metadata.status = GameStatus::Aborted;
-            inner.metadata.outcome = None;
-            inner.metadata.error = Some(error.clone());
-            inner.metadata.pending_seat = None;
-            inner.metadata.updated_at = Utc::now();
-            inner.pending = None;
-            if let Some(round) = inner.round.take() {
-                inner.updates.append(
-                    UpdateAudience::All,
-                    UpdateEvent::MessageRoundClosed {
-                        round_id: round.round_id,
-                    },
-                );
-            }
-            inner.updates.append(
-                UpdateAudience::All,
-                UpdateEvent::GameFinished {
-                    outcome: None,
-                    error: Some(error),
-                },
-            );
-            (inner.updates.latest(), inner.metadata.clone())
-        };
-        self.update_notify.send_replace(cursor);
-        self.persist_metadata(&metadata).await;
-        self.mark_ready();
+        self.terminate(TerminalState::Aborted {
+            error,
+            replay_failure: None,
+        })
+        .await;
     }
 
     async fn fail_replay(&self, error: MtgError) {
-        let (cursor, metadata) = {
-            let mut inner = self.state.lock();
-            if inner.metadata.status.is_terminal() {
-                return;
-            }
-            inner.metadata.status = GameStatus::Aborted;
-            inner.metadata.outcome = None;
-            inner.metadata.error = Some(error.to_string());
-            inner.metadata.pending_seat = None;
-            inner.metadata.updated_at = Utc::now();
-            inner.pending = None;
-            inner.replay_failure = Some(error);
-            if let Some(round) = inner.round.take() {
-                inner.updates.append(
-                    UpdateAudience::All,
-                    UpdateEvent::MessageRoundClosed {
-                        round_id: round.round_id,
-                    },
-                );
-            }
-            let error = inner.metadata.error.clone();
-            inner
-                .updates
-                .append(UpdateAudience::All, UpdateEvent::GameFinished { outcome: None, error });
-            (inner.updates.latest(), inner.metadata.clone())
-        };
-        self.update_notify.send_replace(cursor);
         // A divergent log is deterministic, so persist the terminal aborted state
         // instead of leaving a record that always looks resumable.
-        self.persist_metadata(&metadata).await;
-        self.mark_ready();
+        self.terminate(TerminalState::Aborted {
+            error: error.to_string(),
+            replay_failure: Some(error),
+        })
+        .await;
     }
 
     pub async fn admin_end_game(self: &Arc<Self>) -> GameResult<()> {
         if let Some(flag) = self.engine_stop.lock().clone() {
             flag.store(true, Ordering::SeqCst);
         }
-        let (cursor, metadata) = {
-            let mut inner = self.state.lock();
-            if inner.metadata.status.is_terminal() {
-                return Err(CoreError::GameFinished.into());
-            }
-            let error = "ended by admin".to_owned();
-            inner.metadata.status = GameStatus::Aborted;
-            inner.metadata.outcome = None;
-            inner.metadata.error = Some(error.clone());
-            inner.metadata.pending_seat = None;
-            inner.metadata.updated_at = Utc::now();
-            inner.pending = None;
-            if let Some(round) = inner.round.take() {
-                inner.updates.append(
-                    UpdateAudience::All,
-                    UpdateEvent::MessageRoundClosed {
-                        round_id: round.round_id,
-                    },
-                );
-            }
-            inner.updates.append(
-                UpdateAudience::All,
-                UpdateEvent::GameFinished {
-                    outcome: None,
-                    error: Some(error),
-                },
-            );
-            (inner.updates.latest(), inner.metadata.clone())
-        };
-        self.update_notify.send_replace(cursor);
-        self.persist_metadata(&metadata).await;
-        self.mark_ready();
-        Ok(())
+        if self
+            .terminate(TerminalState::Aborted {
+                error: "ended by admin".to_owned(),
+                replay_failure: None,
+            })
+            .await
+        {
+            Ok(())
+        } else {
+            Err(CoreError::GameFinished.into())
+        }
     }
 
     pub async fn admin_clear_message_round(self: &Arc<Self>) -> GameResult<Option<MessageRoundId>> {
-        let _message_guard = self.message_lock.lock().await;
         let now = Utc::now();
-        let (cursor, cleared, action_timer) = {
+        let (cleared, cursor) = {
             let mut inner = self.state.lock();
             if inner.metadata.status.is_terminal() {
                 return Err(CoreError::GameFinished.into());
@@ -1388,19 +1243,15 @@ impl Game {
             let Some(round) = inner.round.take() else {
                 return Ok(None);
             };
-            inner.updates.append(
-                UpdateAudience::All,
-                UpdateEvent::MessageRoundClosed {
-                    round_id: round.round_id,
-                },
-            );
-            let action_timer = self.resume_pending_action(&mut inner, now);
-            (inner.updates.latest(), Some(round.round_id), action_timer)
+            let round_id = round.round_id();
+            Self::abort_message_timer(&mut inner);
+            inner
+                .updates
+                .append(UpdateAudience::All, UpdateEvent::MessageRoundClosed { round_id });
+            self.resume_pending_action(&mut inner, now);
+            (Some(round_id), inner.updates.latest())
         };
         self.update_notify.send_replace(cursor);
-        if let Some((action_id, action_seat, expires_at)) = action_timer {
-            self.schedule_action_timer(action_id, action_seat, expires_at);
-        }
         Ok(cleared)
     }
 
@@ -1408,16 +1259,13 @@ impl Game {
         if let Some(flag) = self.engine_stop.lock().clone() {
             flag.store(true, Ordering::SeqCst);
         }
-        let mut inner = self.state.lock();
-        if !inner.metadata.status.is_terminal() {
-            // Keep the persisted record Running: the game is resumable from
-            // the action log after a server restart.
-            inner.metadata.status = GameStatus::Aborted;
-            inner.metadata.error = Some("server shutdown".to_owned());
-            inner.metadata.pending_seat = None;
-            inner.pending = None;
-            inner.round = None;
-            inner.metadata.updated_at = Utc::now();
+        // Publish the terminal state to live clients, but skip persistence so
+        // the stored record stays Running and a restart can resume it.
+        if let Some((cursor, _)) = self.apply_terminal(TerminalState::Aborted {
+            error: "server shutdown".to_owned(),
+            replay_failure: None,
+        }) {
+            self.update_notify.send_replace(cursor);
         }
     }
 }
@@ -1456,6 +1304,11 @@ impl UpdateStream {
 
     fn poll_batch(&mut self) -> Option<UpdateBatch> {
         let inner = self.game.state.lock();
+        if !inner.updates.can_resume_from(self.cursor) {
+            let batch = self.game.bootstrap_batch(&inner, self.seat);
+            self.cursor = batch.cursor;
+            return Some(batch);
+        }
         let (events, latest) = inner.updates.events_after(self.cursor, self.seat);
         if events.is_empty() {
             if latest.raw() > self.cursor.raw() {
@@ -1472,6 +1325,13 @@ impl UpdateStream {
             metadata,
             status,
         })
+    }
+}
+
+fn next_message_id(messages: &[GameMessage]) -> MessageId {
+    match messages.last() {
+        Some(message) => MessageId::from_raw(message.message_id.raw() + 1),
+        None => MessageId::from_raw(1),
     }
 }
 
@@ -1503,7 +1363,6 @@ fn active_seat_count(seats: &[SeatMetadata], silent: &BTreeSet<SeatId>, eliminat
         .iter()
         .filter(|entry| !silent.contains(&entry.seat) && !eliminated.contains(&entry.seat))
         .count()
-        .max(1)
 }
 
 fn next_responder(

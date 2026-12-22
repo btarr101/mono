@@ -1,19 +1,35 @@
 mod common;
 
 use std::{
-    path::PathBuf,
+    path::Path,
     thread::sleep,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
-use common::McpClient;
+use common::{DECK, McpClient, temp_dir, wait_for_pending_seat, wait_until};
 use serde_json::{Value, json};
 
-const DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
-
-fn temp_dir() -> PathBuf {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-    std::env::temp_dir().join(format!("agent-knights-mcp-resume-{}-{nanos}", std::process::id()))
+fn wait_for_persisted_pending(path: &Path, game_id: &str, pending_seat: u64) {
+    wait_until(
+        || {
+            let Ok(connection) = rusqlite::Connection::open(path) else {
+                return false;
+            };
+            let Ok(metadata_json) =
+                connection.query_row("SELECT metadata_json FROM games WHERE game_id = ?1", [game_id], |row| {
+                    row.get::<_, String>(0)
+                })
+            else {
+                return false;
+            };
+            let Ok(metadata) = serde_json::from_str::<Value>(&metadata_json) else {
+                return false;
+            };
+            metadata["pending_seat"].as_u64() == Some(pending_seat)
+        },
+        Duration::from_secs(5),
+        "decision metadata was not persisted before shutdown",
+    );
 }
 
 fn wait_for_resume_ready(client: &mut McpClient, game_id: &str) -> Value {
@@ -32,22 +48,9 @@ fn wait_for_resume_ready(client: &mut McpClient, game_id: &str) -> Value {
     }
 }
 
-fn wait_for_pending_seat(client: &mut McpClient, game_id: &str) -> u64 {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let metadata = client.call("get_game", json!({ "game_id": game_id }));
-        if let Some(seat) = metadata["pending_seat"].as_u64() {
-            return seat;
-        }
-        assert_eq!(metadata["status"], "running", "game left running state: {metadata}");
-        assert!(Instant::now() < deadline, "game never presented a pending action: {metadata}");
-        sleep(Duration::from_millis(10));
-    }
-}
-
 #[test]
 fn mcp_process_resumes_persisted_game_across_restart() {
-    let dir = temp_dir();
+    let dir = temp_dir("agent-knights-mcp-resume");
     let mut client = McpClient::start_in(dir.clone());
     client.initialize();
 
@@ -66,9 +69,8 @@ fn mcp_process_resumes_persisted_game_across_restart() {
         .map(|token| token.as_str().unwrap().to_owned())
         .collect();
     let spectator = created["spectator_token"].as_str().unwrap().to_owned();
-    let pending_seat = wait_for_pending_seat(&mut client, &game_id);
-    // Let the server finish persisting the decision metadata before shutting down.
-    sleep(Duration::from_millis(100));
+    let pending_seat = wait_for_pending_seat(&mut client, &game_id).expect("game left running state");
+    wait_for_persisted_pending(&dir.join("store.sqlite"), &game_id, pending_seat);
 
     let metadata_before = client.call("get_game", json!({ "game_id": game_id }));
     assert_eq!(metadata_before["status"], "running");

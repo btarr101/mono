@@ -7,6 +7,8 @@ use crate::{
 pub enum PaginationError {
     #[error("limit must be greater than zero")]
     ZeroLimit,
+    #[error("limit must be at most {max}")]
+    LimitTooLarge { max: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

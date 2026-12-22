@@ -7,7 +7,7 @@ use std::{
 
 use agent_knights_core::prelude::*;
 use agent_knights_game::{
-    CreatePhase, CreateState, CreatedGame, GameError, GameService, GameServiceConfig, SeatHandle, UpdateStream,
+    CreatePhase, CreateState, CreatedGame, GameError, GameHandle, GameService, GameServiceConfig, SeatHandle, UpdateStream,
 };
 use agent_knights_mtg::{
     CardCatalog, DeckImporter, EngineDriver, EngineOutcome, EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep,
@@ -201,6 +201,114 @@ async fn wait_for_pending(seat: &SeatHandle) -> PendingGameAction {
     }
 }
 
+async fn wait_until(mut condition: impl FnMut() -> bool, message: &str) {
+    let deadline = std::time::Instant::now() + StdDuration::from_secs(2);
+    loop {
+        if condition() {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "{message}");
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    }
+}
+
+async fn wait_until_paused(mut condition: impl FnMut() -> bool, message: &str) {
+    for _ in 0..10_000 {
+        if condition() {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("{message}");
+}
+
+async fn wait_for_terminal(game: &GameHandle) -> GameMetadata {
+    wait_until(
+        || match game.metadata() {
+            Ok(metadata) => metadata.status.is_terminal(),
+            Err(_) => false,
+        },
+        "game did not reach a terminal state",
+    )
+    .await;
+    game.metadata().unwrap()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UpdateTag {
+    Posted,
+    Priority,
+    Expired,
+    Closed,
+    Pending,
+    Finished,
+}
+
+fn update_tag(event: &UpdateEvent) -> UpdateTag {
+    match event {
+        UpdateEvent::MessagePosted(_) => UpdateTag::Posted,
+        UpdateEvent::MessagePriority(_) => UpdateTag::Priority,
+        UpdateEvent::MessagePriorityExpired { .. } => UpdateTag::Expired,
+        UpdateEvent::MessageRoundClosed { .. } => UpdateTag::Closed,
+        UpdateEvent::GameActionPending(_) => UpdateTag::Pending,
+        UpdateEvent::GameFinished { .. } => UpdateTag::Finished,
+    }
+}
+
+fn pending_action_in(events: &[UpdateEvent]) -> Option<PendingGameAction> {
+    events.iter().find_map(|event| match event {
+        UpdateEvent::GameActionPending(action) => Some(action.clone()),
+        UpdateEvent::MessagePosted(_)
+        | UpdateEvent::MessagePriority(_)
+        | UpdateEvent::MessagePriorityExpired { .. }
+        | UpdateEvent::MessageRoundClosed { .. }
+        | UpdateEvent::GameFinished { .. } => None,
+    })
+}
+
+fn message_priority_in(events: &[UpdateEvent]) -> Option<MessageRoundView> {
+    events.iter().find_map(|event| match event {
+        UpdateEvent::MessagePriority(view) => Some(view.clone()),
+        UpdateEvent::MessagePosted(_)
+        | UpdateEvent::MessagePriorityExpired { .. }
+        | UpdateEvent::MessageRoundClosed { .. }
+        | UpdateEvent::GameActionPending(_)
+        | UpdateEvent::GameFinished { .. } => None,
+    })
+}
+
+fn has_posted_text(events: &[UpdateEvent], text: &str) -> bool {
+    events.iter().any(|event| match event {
+        UpdateEvent::MessagePosted(message) => message.text == text,
+        UpdateEvent::MessagePriority(_)
+        | UpdateEvent::MessagePriorityExpired { .. }
+        | UpdateEvent::MessageRoundClosed { .. }
+        | UpdateEvent::GameActionPending(_)
+        | UpdateEvent::GameFinished { .. } => false,
+    })
+}
+
+fn expect_waiting(view: GameActionsView) {
+    match view {
+        GameActionsView::Waiting => {}
+        other => panic!("expected waiting actions, got {other:?}"),
+    }
+}
+
+fn expect_pending(view: GameActionsView, action_id: GameActionId) {
+    match view {
+        GameActionsView::Pending(action) if action.action_id == action_id => {}
+        other => panic!("expected pending action {action_id}, got {other:?}"),
+    }
+}
+
+fn expect_message_pending(view: GameActionsView) {
+    match view {
+        GameActionsView::MessagePending(_) => {}
+        other => panic!("expected message pending actions, got {other:?}"),
+    }
+}
+
 fn expect_err<T>(result: Result<T, GameError>) -> GameError {
     match result {
         Ok(_) => panic!("expected an error"),
@@ -211,17 +319,23 @@ fn expect_err<T>(result: Result<T, GameError>) -> GameError {
 #[derive(Default)]
 struct RecordingGameStore {
     actions: Mutex<Vec<CommittedGameAction>>,
+    metadata_updates: Mutex<Vec<GameMetadata>>,
 }
 
 impl RecordingGameStore {
     fn actions(&self) -> Vec<CommittedGameAction> { self.actions.lock().expect("store lock").clone() }
+
+    fn metadata_updates(&self) -> Vec<GameMetadata> { self.metadata_updates.lock().expect("store lock").clone() }
 }
 
 #[async_trait]
 impl GameStore for RecordingGameStore {
     async fn save_game(&self, _record: &GameRecord) -> Result<(), CoreError> { Ok(()) }
 
-    async fn update_game_metadata(&self, _metadata: &GameMetadata) -> Result<(), CoreError> { Ok(()) }
+    async fn update_game_metadata(&self, metadata: &GameMetadata) -> Result<(), CoreError> {
+        self.metadata_updates.lock().expect("store lock").push(metadata.clone());
+        Ok(())
+    }
 
     async fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError> {
         self.actions.lock().expect("store lock").push(action.clone());
@@ -290,20 +404,14 @@ async fn engine_rejected_action_keeps_pending_and_can_be_corrected() {
         .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
         .await
         .unwrap_err();
-    assert!(
-        matches!(
-            rejected,
-            GameError::Core(CoreError::ActionRejected(ActionRejection::InvalidAttackers {
-                reason: InvalidAttackersReason::AttackRequirementsUnderSatisfied
-            }))
-        ),
-        "expected a recoverable typed rejection, got {rejected:?}"
-    );
+    match rejected {
+        GameError::Core(CoreError::ActionRejected(ActionRejection::InvalidAttackers {
+            reason: InvalidAttackersReason::AttackRequirementsUnderSatisfied,
+        })) => {}
+        other => panic!("expected a recoverable typed rejection, got {other:?}"),
+    }
     assert_eq!(created.game.metadata().unwrap().status, GameStatus::Running);
-    assert!(matches!(
-        seat0.get_game_actions().unwrap(),
-        GameActionsView::Pending(pending) if pending.action_id == action.action_id
-    ));
+    expect_pending(seat0.get_game_actions().unwrap(), action.action_id);
     assert!(
         store.actions().is_empty(),
         "rejected action must not be committed to the game action log"
@@ -401,20 +509,20 @@ async fn privacy_matrix_and_token_scopes() {
     }
 
     let spectator_as_seat = SeatToken::new(created.spectator_token.as_str());
-    assert!(matches!(
-        expect_err(created.game.seat(&spectator_as_seat)),
-        GameError::Core(CoreError::WrongTokenScope)
-    ));
+    match expect_err(created.game.seat(&spectator_as_seat)) {
+        GameError::Core(CoreError::WrongTokenScope) => {}
+        other => panic!("expected wrong token scope, got {other:?}"),
+    }
 
     let second = create_game(&service, None).await;
-    assert!(matches!(
-        expect_err(second.game.viewer(Some(created.seat_tokens[0].as_token()))),
-        GameError::Core(CoreError::WrongTokenScope)
-    ));
-    assert!(matches!(
-        expect_err(second.game.seat(&created.seat_tokens[0])),
-        GameError::Core(CoreError::WrongTokenScope)
-    ));
+    match expect_err(second.game.viewer(Some(created.seat_tokens[0].as_token()))) {
+        GameError::Core(CoreError::WrongTokenScope) => {}
+        other => panic!("expected wrong token scope, got {other:?}"),
+    }
+    match expect_err(second.game.seat(&created.seat_tokens[0])) {
+        GameError::Core(CoreError::WrongTokenScope) => {}
+        other => panic!("expected wrong token scope, got {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -444,41 +552,42 @@ async fn pending_action_validation_and_submission() {
     let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
     let pending = wait_for_pending(&seat0).await;
     assert_eq!(pending.action_id, action.action_id);
-    assert!(matches!(seat1.get_game_actions().unwrap(), GameActionsView::Waiting));
+    expect_waiting(seat1.get_game_actions().unwrap());
 
-    assert!(matches!(
-        seat1
-            .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
-            .await
-            .unwrap_err(),
-        GameError::Core(CoreError::PendingPlayerMismatch { .. })
-    ));
-    assert!(matches!(
-        seat0
-            .submit_game_action(action.action_id, GameActionPayload::Boolean(true))
-            .await
-            .unwrap_err(),
-        GameError::Core(CoreError::InvalidGameAction { .. })
-    ));
-    assert!(matches!(
-        seat0
-            .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 5 })
-            .await
-            .unwrap_err(),
-        GameError::Core(CoreError::InvalidGameAction { .. })
-    ));
+    match seat1
+        .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
+        .unwrap_err()
+    {
+        GameError::Core(CoreError::PendingPlayerMismatch { .. }) => {}
+        other => panic!("expected pending player mismatch, got {other:?}"),
+    }
+    match seat0
+        .submit_game_action(action.action_id, GameActionPayload::Boolean(true))
+        .await
+        .unwrap_err()
+    {
+        GameError::Core(CoreError::InvalidGameAction { .. }) => {}
+        other => panic!("expected invalid game action, got {other:?}"),
+    }
+    match seat0
+        .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 5 })
+        .await
+        .unwrap_err()
+    {
+        GameError::Core(CoreError::InvalidGameAction { .. }) => {}
+        other => panic!("expected invalid game action, got {other:?}"),
+    }
     assert_eq!(created.game.metadata().unwrap().status, GameStatus::Running);
-    assert!(matches!(
-        seat0.get_game_actions().unwrap(),
-        GameActionsView::Pending(pending) if pending.action_id == action.action_id
-    ));
-    assert!(matches!(
-        seat0
-            .submit_game_action(GameActionId::new(), GameActionPayload::Priority { action_index: 0 })
-            .await
-            .unwrap_err(),
-        GameError::Core(CoreError::StaleGameAction(_))
-    ));
+    expect_pending(seat0.get_game_actions().unwrap(), action.action_id);
+    match seat0
+        .submit_game_action(GameActionId::new(), GameActionPayload::Priority { action_index: 0 })
+        .await
+        .unwrap_err()
+    {
+        GameError::Core(CoreError::StaleGameAction(_)) => {}
+        other => panic!("expected stale game action, got {other:?}"),
+    }
 
     let outcome = seat0
         .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
@@ -486,20 +595,20 @@ async fn pending_action_validation_and_submission() {
         .unwrap();
     assert_eq!(outcome.action_id, action.action_id);
     assert_eq!(outcome.seat, SeatId::from_index(0));
-    assert!(matches!(
-        seat0
-            .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
-            .await
-            .unwrap_err(),
-        GameError::Core(CoreError::NoPendingGameAction)
-    ));
-
-    for _ in 0..100 {
-        if !driver.replies().is_empty() {
-            break;
-        }
-        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    match seat0
+        .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
+        .unwrap_err()
+    {
+        GameError::Core(CoreError::NoPendingGameAction) => {}
+        other => panic!("expected no pending game action, got {other:?}"),
     }
+
+    wait_until(
+        || driver.replies() == vec![GameActionPayload::Priority { action_index: 0 }],
+        "engine never received the committed action",
+    )
+    .await;
     assert_eq!(driver.replies(), vec![GameActionPayload::Priority { action_index: 0 }]);
 }
 
@@ -531,10 +640,10 @@ async fn message_round_rotation_and_finish_closure() {
 
     let message = seat0.send_message("I will attack you".to_owned()).await.unwrap();
     assert_eq!(message.message_id, MessageId::from_raw(1));
-    assert!(matches!(
-        seat0.send_message("again".to_owned()).await.unwrap_err(),
-        GameError::Core(CoreError::NotYourMessagePriority { .. })
-    ));
+    match seat0.send_message("again".to_owned()).await.unwrap_err() {
+        GameError::Core(CoreError::NotYourMessagePriority { .. }) => {}
+        other => panic!("expected not-your-message-priority, got {other:?}"),
+    }
 
     let page = created
         .game
@@ -559,18 +668,12 @@ async fn message_round_rotation_and_finish_closure() {
         .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
         .await
         .unwrap();
-    let mut stream = seat0.subscribe_updates(None).unwrap();
-    for _ in 0..20 {
-        if matches!(created.game.viewer(None).unwrap().state(), Ok(GameStateView::Public(state)) if state.status == GameStatus::Aborted)
-        {
-            break;
-        }
-        let _ = timeout(StdDuration::from_millis(50), stream.next()).await;
+    let metadata = wait_for_terminal(&created.game).await;
+    assert_ne!(metadata.status, GameStatus::Running);
+    match seat1.send_message("too late".to_owned()).await.unwrap_err() {
+        GameError::Core(CoreError::GameFinished) => {}
+        other => panic!("expected game finished, got {other:?}"),
     }
-    assert!(matches!(
-        seat1.send_message("too late".to_owned()).await.unwrap_err(),
-        GameError::Core(CoreError::GameFinished)
-    ));
 }
 
 #[tokio::test(start_paused = true)]
@@ -619,12 +722,12 @@ async fn action_timeout_auto_resolves_with_default() {
     assert_eq!(pending.action_id, action.action_id);
     assert!(pending.expires_at.is_some());
 
-    tokio::task::yield_now().await;
     tokio::time::advance(StdDuration::from_secs(3)).await;
-    for _ in 0..20 {
-        tokio::task::yield_now().await;
-    }
-
+    wait_until_paused(
+        || driver.replies() == vec![GameActionPayload::Priority { action_index: 1 }],
+        "timed-out action never auto-resolved",
+    )
+    .await;
     assert_eq!(driver.replies(), vec![GameActionPayload::Priority { action_index: 1 }]);
 }
 
@@ -645,11 +748,22 @@ async fn message_timeout_auto_passes() {
     wait_for_pending(&seat0).await;
 
     seat0.send_message("start".to_owned()).await.unwrap();
-    tokio::task::yield_now().await;
     tokio::time::advance(StdDuration::from_secs(2)).await;
-    for _ in 0..5 {
-        tokio::task::yield_now().await;
-    }
+    wait_until_paused(
+        || {
+            let page = created
+                .game
+                .viewer(None)
+                .unwrap()
+                .messages(MessagePageRequest::default())
+                .unwrap();
+            page.round
+                .as_ref()
+                .is_some_and(|round| round.current_responder == SeatId::from_index(0))
+        },
+        "message timeout never advanced the round",
+    )
+    .await;
 
     let page = created
         .game
@@ -660,10 +774,10 @@ async fn message_timeout_auto_passes() {
     let round = page.round.expect("round still active");
     assert_eq!(round.current_responder, SeatId::from_index(0));
 
-    assert!(matches!(
-        seat1.pass_message_priority().await.unwrap_err(),
-        GameError::Core(CoreError::MessagePriorityExpired)
-    ));
+    match seat1.pass_message_priority().await.unwrap_err() {
+        GameError::Core(CoreError::MessagePriorityExpired) => {}
+        other => panic!("expected message priority expired, got {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -685,18 +799,8 @@ async fn update_stream_filtering_cursors_and_bootstrap() {
     let mut stream0 = seat0.subscribe_updates(None).unwrap();
     let initial = stream0.next().await.unwrap();
     assert_eq!(initial.cursor.raw(), 1);
-    assert!(
-        initial
-            .events
-            .iter()
-            .any(|event| matches!(event, UpdateEvent::GameActionPending(action) if action.seat == SeatId::from_index(0)))
-    );
-    assert!(
-        initial
-            .events
-            .iter()
-            .all(|event| !matches!(event, UpdateEvent::MessagePosted(_)))
-    );
+    assert!(pending_action_in(&initial.events).is_some_and(|action| action.seat == SeatId::from_index(0)));
+    assert!(initial.events.iter().all(|event| update_tag(event) != UpdateTag::Posted));
 
     let mut stream1 = seat1.subscribe_updates(None).unwrap();
     let bootstrap1 = stream1.next().await.unwrap();
@@ -704,45 +808,18 @@ async fn update_stream_filtering_cursors_and_bootstrap() {
 
     seat1.send_message("hi".to_owned()).await.unwrap();
     let batch1 = next_non_empty(&mut stream1).await;
-    assert!(
-        batch1
-            .events
-            .iter()
-            .any(|event| matches!(event, UpdateEvent::MessagePosted(_)))
-    );
-    assert!(
-        !batch1
-            .events
-            .iter()
-            .any(|event| matches!(event, UpdateEvent::MessagePriority(_)))
-    );
+    assert!(batch1.events.iter().any(|event| update_tag(event) == UpdateTag::Posted));
+    assert!(batch1.events.iter().all(|event| update_tag(event) != UpdateTag::Priority));
 
     let mut both = seat0.subscribe_updates(None).unwrap();
     let both_batch = both.next().await.unwrap();
-    assert!(
-        both_batch
-            .events
-            .iter()
-            .any(|event| matches!(event, UpdateEvent::GameActionPending(_)))
-    );
-    assert!(
-        both_batch
-            .events
-            .iter()
-            .any(|event| matches!(event, UpdateEvent::MessagePriority(_)))
-    );
+    assert!(both_batch.events.iter().any(|event| update_tag(event) == UpdateTag::Pending));
+    assert!(both_batch.events.iter().any(|event| update_tag(event) == UpdateTag::Priority));
     drop(both);
 
     let batch0 = next_non_empty(&mut stream0).await;
     let cursor_before = batch0.cursor;
-    let priority_view = batch0
-        .events
-        .iter()
-        .find_map(|event| match event {
-            UpdateEvent::MessagePriority(view) => Some(view.clone()),
-            _ => None,
-        })
-        .expect("responder receives message priority");
+    let priority_view = message_priority_in(&batch0.events).expect("responder receives message priority");
     assert_eq!(priority_view.current_responder, SeatId::from_index(0));
 
     let mut resumed = seat0.subscribe_updates(Some(cursor_before)).unwrap();
@@ -754,14 +831,9 @@ async fn update_stream_filtering_cursors_and_bootstrap() {
         resumed_batch
             .events
             .iter()
-            .any(|event| matches!(event, UpdateEvent::MessagePosted(_)))
+            .any(|event| update_tag(event) == UpdateTag::Posted)
     );
-    assert!(
-        !resumed_batch
-            .events
-            .iter()
-            .any(|event| matches!(event, UpdateEvent::MessagePosted(message) if message.text == "hi"))
-    );
+    assert!(!has_posted_text(&resumed_batch.events, "hi"));
 }
 
 #[tokio::test]
@@ -801,7 +873,8 @@ async fn history_events_are_role_filtered_and_paginated() {
     let service = service(env);
     let created = create_game(&service, None).await;
 
-    for _ in 0..100 {
+    let deadline = std::time::Instant::now() + StdDuration::from_secs(2);
+    loop {
         let public_page = created
             .game
             .viewer(None)
@@ -812,6 +885,10 @@ async fn history_events_are_role_filtered_and_paginated() {
         if public_page.total == 1 {
             break;
         }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "public history never received the public event"
+        );
         tokio::time::sleep(StdDuration::from_millis(5)).await;
     }
 
@@ -1045,10 +1122,7 @@ async fn table_talk_round_boundary_opens_a_message_window_with_message_pending_s
     let round = page.round.expect("round boundary should open a message window");
     assert_eq!(round.current_responder, SeatId::from_index(0));
     assert_eq!(round.last_message_id, MessageId::from_raw(0));
-    assert!(matches!(
-        seat0.get_game_actions().unwrap(),
-        GameActionsView::MessagePending(_)
-    ));
+    expect_message_pending(seat0.get_game_actions().unwrap());
 }
 
 #[tokio::test]
@@ -1114,21 +1188,24 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
         .unwrap();
     wait_for_pending(&seat1).await;
 
-    let mut round = None;
-    for _ in 0..100 {
-        let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
-        if page.round.is_some() {
-            round = page.round;
-            break;
-        }
-        tokio::time::sleep(StdDuration::from_millis(5)).await;
-    }
-    let round = round.expect("significant action should open a message window");
+    wait_until(
+        || {
+            created
+                .game
+                .viewer(None)
+                .unwrap()
+                .messages(Default::default())
+                .unwrap()
+                .round
+                .is_some()
+        },
+        "significant action did not open a message window",
+    )
+    .await;
+    let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
+    let round = page.round.expect("significant action should open a message window");
     assert_eq!(round.current_responder, SeatId::from_index(0));
-    assert!(matches!(
-        seat0.get_game_actions().unwrap(),
-        GameActionsView::MessagePending(_)
-    ));
+    expect_message_pending(seat0.get_game_actions().unwrap());
 }
 
 fn snapshot_three_seats(eliminated: usize) -> EngineSnapshot {
@@ -1193,7 +1270,7 @@ async fn eliminated_seats_skip_message_rotation_but_keep_voluntary_talk() {
         SeatId::from_index(2),
         "eliminated seat 1 must be skipped"
     );
-    assert!(matches!(seats[1].get_game_actions().unwrap(), GameActionsView::Waiting));
+    expect_waiting(seats[1].get_game_actions().unwrap());
 
     seats[1].send_message("dead but talking".to_owned()).await.unwrap();
     let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
@@ -1259,12 +1336,7 @@ async fn table_talk_window_pauses_pending_action_deadline() {
 
     let mut stream0 = seat0.subscribe_updates(None).unwrap();
     let bootstrap = stream0.next().await.unwrap();
-    assert!(
-        bootstrap
-            .events
-            .iter()
-            .any(|event| matches!(event, UpdateEvent::GameActionPending(action) if action.expires_at == pending.expires_at))
-    );
+    assert!(pending_action_in(&bootstrap.events).is_some_and(|action| action.expires_at == pending.expires_at));
 
     seat1.send_message("open a long talk window".to_owned()).await.unwrap();
     match seat0.get_game_actions().unwrap() {
@@ -1272,18 +1344,9 @@ async fn table_talk_window_pauses_pending_action_deadline() {
         other => panic!("expected pending action, got {other:?}"),
     }
     let paused_batch = next_non_empty(&mut stream0).await;
-    assert!(
-        paused_batch
-            .events
-            .iter()
-            .any(|event| matches!(event, UpdateEvent::GameActionPending(action) if action.expires_at.is_none()))
-    );
+    assert!(pending_action_in(&paused_batch.events).is_some_and(|action| action.expires_at.is_none()));
 
-    tokio::task::yield_now().await;
     tokio::time::advance(StdDuration::from_secs(5)).await;
-    for _ in 0..10 {
-        tokio::task::yield_now().await;
-    }
     assert!(driver.replies().is_empty(), "action timed out during table talk");
 
     // seat1 opened the floor, so seat0 is the current responder.
@@ -1291,29 +1354,22 @@ async fn table_talk_window_pauses_pending_action_deadline() {
     assert_eq!(next.current_responder, SeatId::from_index(1));
     assert!(seat1.pass_message_priority().await.unwrap().is_none(), "round closes");
     let resumed_batch = next_non_empty(&mut stream0).await;
-    let resumed_deadline = resumed_batch
-        .events
-        .iter()
-        .find_map(|event| match event {
-            UpdateEvent::GameActionPending(action) => action.expires_at,
-            _ => None,
-        })
+    let resumed_deadline = pending_action_in(&resumed_batch.events)
+        .and_then(|action| action.expires_at)
         .expect("clients receive the resumed deadline");
     match seat0.get_game_actions().unwrap() {
         GameActionsView::Pending(action) => assert_eq!(action.expires_at, Some(resumed_deadline), "deadline resumes"),
         other => panic!("expected pending action, got {other:?}"),
     }
-    tokio::task::yield_now().await;
 
     tokio::time::advance(StdDuration::from_secs(2)).await;
-    for _ in 0..10 {
-        tokio::task::yield_now().await;
-    }
     assert!(driver.replies().is_empty(), "full remaining budget should survive");
     tokio::time::advance(StdDuration::from_secs(2)).await;
-    for _ in 0..20 {
-        tokio::task::yield_now().await;
-    }
+    wait_until_paused(
+        || driver.replies() == vec![GameActionPayload::Priority { action_index: 1 }],
+        "resumed action never timed out",
+    )
+    .await;
     assert_eq!(driver.replies(), vec![GameActionPayload::Priority { action_index: 1 }]);
 }
 
@@ -1356,19 +1412,16 @@ async fn eliminated_seat_bootstrap_hides_pending_action() {
     let service = service(env);
     let created = service.create_game(setup_three_seats()).await.unwrap();
     let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
-    let deadline = std::time::Instant::now() + StdDuration::from_secs(2);
-    while created.game.metadata().unwrap().pending_seat != Some(SeatId::from_index(1)) {
-        assert!(std::time::Instant::now() < deadline, "engine never presented the decision");
-        tokio::task::yield_now().await;
-    }
+    wait_until(
+        || created.game.metadata().unwrap().pending_seat == Some(SeatId::from_index(1)),
+        "engine never presented the decision",
+    )
+    .await;
 
-    assert!(matches!(seat1.get_game_actions().unwrap(), GameActionsView::Waiting));
+    expect_waiting(seat1.get_game_actions().unwrap());
     let bootstrap = seat1.subscribe_updates(None).unwrap().next().await.unwrap();
     assert!(
-        bootstrap
-            .events
-            .iter()
-            .all(|event| !matches!(event, UpdateEvent::GameActionPending(_))),
+        bootstrap.events.iter().all(|event| update_tag(event) != UpdateTag::Pending),
         "eliminated seat bootstrap must not include pending actions: {:?}",
         bootstrap.events
     );
@@ -1425,5 +1478,127 @@ async fn background_creation_reports_failures() {
             .unwrap_or_default()
             .contains("expected 2 to 4 decks"),
         "unexpected create failure: {status:?}"
+    );
+}
+
+#[tokio::test]
+async fn concurrent_message_sends_get_unique_ids_and_serialize_rounds() {
+    let env = test_env(
+        vec![FakeEngineStep::Decision {
+            action: priority_action(GameActionId::new(), SeatId::from_index(0)),
+            snapshot: Some(secret_snapshot()),
+        }],
+        Duration::seconds(30),
+    );
+    let service = service(env);
+    let created = create_game(&service, None).await;
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
+    wait_for_pending(&seat0).await;
+
+    let (first, second) = tokio::join!(
+        seat0.send_message("from seat zero".to_owned()),
+        seat1.send_message("from seat one".to_owned()),
+    );
+    let mut ids = vec![first.unwrap().message_id.raw(), second.unwrap().message_id.raw()];
+    ids.sort_unstable();
+    assert_eq!(ids, vec![1, 2]);
+    let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
+    assert_eq!(page.messages.len(), 2);
+    assert!(page.round.is_some(), "the second message should keep a round open");
+}
+
+#[tokio::test]
+async fn shutdown_emits_terminal_update_without_persisting() {
+    let action = priority_action(GameActionId::new(), SeatId::from_index(0));
+    let store = Arc::new(RecordingGameStore::default());
+    let mut env = test_env(
+        vec![FakeEngineStep::Decision {
+            action,
+            snapshot: Some(secret_snapshot()),
+        }],
+        Duration::seconds(30),
+    );
+    env.config.game_store = Some(store.clone());
+    let service = service(env);
+    let created = create_game(&service, None).await;
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    wait_for_pending(&seat0).await;
+
+    let persisted_before = store.metadata_updates().len();
+    let mut stream = seat0.subscribe_updates(None).unwrap();
+    let _bootstrap = stream.next().await.unwrap();
+    created.game.game.shutdown();
+
+    let batch = timeout(StdDuration::from_secs(2), stream.next())
+        .await
+        .expect("shutdown update timeout")
+        .expect("update stream closed");
+    let error = batch.events.iter().find_map(|event| match event {
+        UpdateEvent::GameFinished { error, .. } => error.clone(),
+        UpdateEvent::MessagePosted(_)
+        | UpdateEvent::MessagePriority(_)
+        | UpdateEvent::MessagePriorityExpired { .. }
+        | UpdateEvent::MessageRoundClosed { .. }
+        | UpdateEvent::GameActionPending(_) => None,
+    });
+    assert_eq!(error.as_deref(), Some("server shutdown"));
+    let metadata = created.game.metadata().unwrap();
+    assert_eq!(metadata.status, GameStatus::Aborted);
+    assert_eq!(
+        store.metadata_updates().len(),
+        persisted_before,
+        "shutdown must leave the stored record resumable"
+    );
+}
+
+struct FailingMessageStore;
+
+#[async_trait]
+impl MessageStore for FailingMessageStore {
+    async fn append_message(&self, _message: &GameMessage) -> Result<(), CoreError> {
+        Err(CoreError::Storage("message store down".to_owned()))
+    }
+
+    async fn messages_for_game(&self, _game_id: GameId) -> Result<Vec<GameMessage>, CoreError> { Ok(Vec::new()) }
+
+    async fn message_page(&self, _game_id: GameId, _page: MessagePageRequest) -> Result<MessagePage, CoreError> {
+        Ok(MessagePage {
+            messages: Vec::new(),
+            next: None,
+            round: None,
+        })
+    }
+}
+
+#[tokio::test]
+async fn message_persistence_failure_aborts_the_game() {
+    let mut env = test_env(
+        vec![FakeEngineStep::Decision {
+            action: priority_action(GameActionId::new(), SeatId::from_index(0)),
+            snapshot: Some(secret_snapshot()),
+        }],
+        Duration::seconds(30),
+    );
+    env.config.message_store = Some(Arc::new(FailingMessageStore));
+    let service = service(env);
+    let created = create_game(&service, None).await;
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    wait_for_pending(&seat0).await;
+
+    let error = seat0.send_message("will fail".to_owned()).await.unwrap_err();
+    match error {
+        GameError::Core(CoreError::Storage(message)) if message == "message store down" => {}
+        other => panic!("expected storage error, got {other:?}"),
+    }
+    let metadata = created.game.metadata().unwrap();
+    assert_eq!(metadata.status, GameStatus::Aborted);
+    assert!(
+        metadata
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("failed to persist message")),
+        "expected persistence failure error, got {:?}",
+        metadata.error
     );
 }

@@ -1,8 +1,10 @@
+import { useMemo } from 'react'
+
 import type {
-  AttackTargetView,
-  FullGameState,
+  FullPlayerHiddenState,
   GameObjectView,
   HistoryEvent,
+  PendingGameAction,
   PublicGameState,
 } from '../api/types'
 import { ActionTimer } from '../components/ActionTimer'
@@ -11,24 +13,29 @@ import { ProseText } from '../components/ProseText'
 import type { PileKind } from '../components/ZonePile'
 import type { TalkBubble } from '../hooks/useTalkBubbles'
 import type { ThoughtBubble } from '../hooks/useThoughts'
-import { phaseLabel, prioritySeatName, thoughtStamp } from './game-format'
+import {
+  buildThoughtStampIndex,
+  objectDisplayName,
+  phaseLabel,
+  playerDisplayName,
+  prioritySeatName,
+  targetDisplayName,
+  thoughtStamp,
+} from './game-format'
 import { SeatMat } from './SeatMat'
 
 interface GameTableProps {
   publicState: PublicGameState
-  fullState: FullGameState | null
+  hiddenBySeat: Map<number, FullPlayerHiddenState>
+  pendingAction: PendingGameAction | null
+  objectNames: ReadonlyMap<number, string>
   events: HistoryEvent[]
   bubbles: Record<number, ThoughtBubble>
   talkBubbles: Record<number, TalkBubble>
   metadataPendingSeat: number | null
   onOpenThoughts: (seat?: number | null) => void
-  onOpenCard: (card: GameObjectView, count?: number, attachments?: GameObjectView[]) => void
-  onOpenZone: (
-    seat: number,
-    kind: PileKind | 'hand',
-    cards: GameObjectView[],
-    title: string,
-  ) => void
+  onOpenCard: (card: GameObjectView, count?: number) => void
+  onOpenZone: (seat: number, kind: PileKind | 'hand') => void
   onOpenTalk: () => void
   onOpenStack: () => void
   onOpenPending: () => void
@@ -36,9 +43,13 @@ interface GameTableProps {
   onTalkBubblePause: (seat: number, paused: boolean) => void
 }
 
+const EMPTY_CARDS: GameObjectView[] = []
+
 export const GameTable = ({
   publicState,
-  fullState,
+  hiddenBySeat,
+  pendingAction,
+  objectNames,
   events,
   bubbles,
   talkBubbles,
@@ -54,16 +65,32 @@ export const GameTable = ({
 }: GameTableProps) => {
   const players = publicState.players
   const seatCount = players.length
-  const attachmentsByHost = new Map<number, GameObjectView[]>()
-  for (const card of publicState.battlefield) {
-    if (card.attached_to?.kind === 'object') {
-      const attached = attachmentsByHost.get(card.attached_to.object_id)
-      if (attached) attached.push(card)
-      else attachmentsByHost.set(card.attached_to.object_id, [card])
+
+  const attachmentsByHost = useMemo(() => {
+    const map = new Map<number, GameObjectView[]>()
+    for (const card of publicState.battlefield) {
+      if (card.attached_to?.kind === 'object') {
+        const attached = map.get(card.attached_to.object_id)
+        if (attached) attached.push(card)
+        else map.set(card.attached_to.object_id, [card])
+      }
     }
-  }
-  const hiddenBySeat = new Map((fullState?.hidden ?? []).map(hidden => [hidden.seat, hidden]))
-  const pendingAction = fullState?.pending_game_action ?? null
+    return map
+  }, [publicState.battlefield])
+
+  const cardsBySeat = useMemo(() => {
+    const map = new Map<number, GameObjectView[]>()
+    for (const card of publicState.battlefield) {
+      if (card.attached_to?.kind === 'object') continue
+      const cards = map.get(card.controller)
+      if (cards) cards.push(card)
+      else map.set(card.controller, [card])
+    }
+    return map
+  }, [publicState.battlefield])
+
+  const stampIndex = useMemo(() => buildThoughtStampIndex(events), [events])
+
   const pendingSeat = pendingAction?.seat ?? metadataPendingSeat
   const stackTop = publicState.stack[publicState.stack.length - 1] ?? null
   const combat = publicState.combat
@@ -71,27 +98,23 @@ export const GameTable = ({
   const blockers = combat?.blockers ?? []
   const priorityName = prioritySeatName(publicState)
 
-  const pendingSeatName =
-    pendingSeat === null
-      ? null
-      : (players.find(player => player.seat === pendingSeat)?.player_name ?? `seat ${pendingSeat}`)
+  const pendingSeatName = pendingSeat === null ? null : playerDisplayName(players, pendingSeat)
 
-  const cardName = (objectId: number) =>
-    publicState.battlefield.find(card => card.object_id === objectId)?.name ?? `object ${objectId}`
-  const attackTargetLabel = (target: AttackTargetView) =>
-    target.kind === 'player'
-      ? (players.find(player => player.seat === target.seat)?.player_name ?? target.name)
-      : cardName(target.object_id)
+  const singleAttacker = attackers.length === 1 ? attackers[0] : null
   const blockerSuffix =
     blockers.length === 0
       ? 'no blockers'
       : `${blockers.length} blocker${blockers.length === 1 ? '' : 's'}`
   const combatSummary =
-    attackers.length === 0 ? null : attackers.length === 1 ? (
+    attackers.length === 0 ? null : singleAttacker ? (
       <span className="chip">
-        <span className="cn">{cardName(attackers[0]!.creature)}</span> attacks{' '}
-        <ProseText players={players} text={attackTargetLabel(attackers[0]!.target)} /> ·{' '}
-        {blockerSuffix}
+        <span className="cn">{objectDisplayName(objectNames, singleAttacker.creature)}</span>{' '}
+        attacks{' '}
+        <ProseText
+          players={players}
+          text={targetDisplayName(singleAttacker.target, players, objectNames)}
+        />{' '}
+        · {blockerSuffix}
       </span>
     ) : (
       <span className="chip">
@@ -103,15 +126,25 @@ export const GameTable = ({
     <div className={`table seats-${Math.min(Math.max(seatCount, 2), 4)}`}>
       <div className="shared">
         {pendingSeatName ? (
-          <button className="pending" type="button" onClick={onOpenPending}>
-            <span className="pulse" />
-            <span>
-              <span className={`pn pn-${(pendingSeat ?? 0) % 4}`}>{pendingSeatName}</span> is
-              deciding
-            </span>
-            {pendingAction?.expires_at && <ActionTimer expiresAt={pendingAction.expires_at} />}
-            <span className="chev">›</span>
-          </button>
+          pendingAction ? (
+            <button className="pending" type="button" onClick={onOpenPending}>
+              <span className="pulse" />
+              <span>
+                <span className={`pn pn-${(pendingSeat ?? 0) % 4}`}>{pendingSeatName}</span> is
+                deciding
+              </span>
+              {pendingAction.expires_at && <ActionTimer expiresAt={pendingAction.expires_at} />}
+              <span className="chev">›</span>
+            </button>
+          ) : (
+            <div className="pending pending-readonly">
+              <span className="pulse" />
+              <span>
+                <span className={`pn pn-${(pendingSeat ?? 0) % 4}`}>{pendingSeatName}</span> is
+                deciding
+              </span>
+            </div>
+          )
         ) : (
           <div className="pending pending-quiet">
             <span className="chev">No pending decision</span>
@@ -169,11 +202,9 @@ export const GameTable = ({
 
       {players.map(player => {
         const seat = player.seat
-        const cards = publicState.battlefield.filter(
-          card => card.controller === seat && card.attached_to?.kind !== 'object',
-        )
+        const cards = cardsBySeat.get(seat) ?? EMPTY_CARDS
         const bubble = bubbles[seat]
-        const bubbleStamp = bubble ? thoughtStamp(bubble.thought, events) : ''
+        const bubbleStamp = bubble ? thoughtStamp(bubble.thought, stampIndex) : ''
         return (
           <SeatMat
             attachmentsByHost={attachmentsByHost}

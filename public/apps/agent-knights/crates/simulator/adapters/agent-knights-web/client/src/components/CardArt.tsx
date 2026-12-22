@@ -1,16 +1,24 @@
 import { useState } from 'react'
 
+import { matchCardFace } from '../api/cards'
 import { brand } from '../brand'
 import { useCardDetails } from '../hooks/useCards'
 
 interface CardArtProps {
   name: string
+  faceName?: string
   variant?: 'small' | 'normal'
   faceDown?: boolean
   className?: string
 }
 
-export const CardArt = ({ name, variant = 'small', faceDown = false, className }: CardArtProps) => {
+export const CardArt = ({
+  name,
+  faceName,
+  variant = 'small',
+  faceDown = false,
+  className,
+}: CardArtProps) => {
   const query = useCardDetails(faceDown ? null : name)
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
 
@@ -19,18 +27,10 @@ export const CardArt = ({ name, variant = 'small', faceDown = false, className }
   }
 
   if (query.isPending) {
-    return (
-      <div
-        className={`skeleton ${className ?? ''}`.trim()}
-        style={{ position: 'absolute', inset: 0 }}
-      />
-    )
+    return <div className={`skeleton skeleton-fill ${className ?? ''}`.trim()} />
   }
 
-  const normalizedName = name.trim().toLowerCase()
-  const face = query.data?.card_faces.find(
-    candidate => candidate.name.trim().toLowerCase() === normalizedName,
-  )
+  const face = matchCardFace(query.data?.card_faces ?? [], faceName ?? name)
   const src =
     variant === 'normal'
       ? (face?.image_uri_normal ??
@@ -51,13 +51,12 @@ export const CardArt = ({ name, variant = 'small', faceDown = false, className }
   const loaded = loadedSrc === src
   return (
     <>
-      {!loaded && <div className="skeleton" style={{ position: 'absolute', inset: 0 }} />}
+      {!loaded && <div className="skeleton skeleton-fill" />}
       <img
         alt={name}
-        className={className}
+        className={[className, loaded ? null : 'card-art-loading'].filter(Boolean).join(' ')}
         loading="lazy"
         src={src}
-        style={{ opacity: loaded ? 1 : 0 }}
         onLoad={() => setLoadedSrc(src)}
       />
     </>

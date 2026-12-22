@@ -1,7 +1,7 @@
-use std::{path::Path, str::FromStr, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 use agent_knights_core::{
-    CommittedGameAction, CoreError, GameActionPayload, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameStore,
+    CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameSetup, GameStore,
     GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest, MessagePage,
     MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope, SimulatorRevision, Thought,
     ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtStore, TimelineSeq, ViewerRole, pagination::next_offset,
@@ -13,8 +13,9 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use crate::{
     common::{
-        RawMessageRow, RawThoughtRow, RawTimelineRow, decode_thought_payload, format_timestamp, parse_timestamp,
-        raw_to_history_event, raw_to_message, raw_to_thought, to_i64, to_u64, to_usize, to_usize_i64, visibility_columns,
+        RawGameActionRow, RawMessageRow, RawThoughtRow, RawTimelineRow, VisibilityScope, decode_thought_payload,
+        format_timestamp, raw_to_game_action, raw_to_history_event, raw_to_message, raw_to_thought, to_i64, to_u64, to_usize,
+        to_usize_i64, visibility_columns, visibility_scope,
     },
     dto::{GameActionPayloadDto, GameMetadataDto, GameSetupDto, HistoryPayloadDto},
     error::storage_error,
@@ -62,16 +63,13 @@ impl SqliteStore {
 }
 
 fn visibility_clause(role: ViewerRole, viewer_seat: Option<SeatId>) -> Result<(&'static str, Option<i64>), CoreError> {
-    Ok(match role {
-        ViewerRole::Public => (" AND visibility_type = 'public'", None),
-        ViewerRole::Seat => match viewer_seat {
-            Some(seat) => (
-                " AND (visibility_type = 'public' OR (visibility_type = 'seat' AND visibility_seat = ?2))",
-                Some(to_usize_i64(seat.index(), "viewer seat")?),
-            ),
-            None => (" AND visibility_type = 'public'", None),
-        },
-        ViewerRole::Spectator | ViewerRole::Admin => ("", None),
+    Ok(match visibility_scope(role, viewer_seat) {
+        VisibilityScope::Public => (" AND visibility_type = 'public'", None),
+        VisibilityScope::Seat(seat) => (
+            " AND (visibility_type = 'public' OR (visibility_type = 'seat' AND visibility_seat = ?2))",
+            Some(to_usize_i64(seat.index(), "viewer seat")?),
+        ),
+        VisibilityScope::Full => ("", None),
     })
 }
 
@@ -168,41 +166,25 @@ impl SqliteInner {
             .map_err(|error| storage_error("query game actions", error))?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|error| storage_error("read game action rows", error))?;
-        let mut actions = Vec::with_capacity(rows.len());
-        for (index, (raw_game_id, raw_action_id, raw_seat, payload_json, committed_at, raw_revision, raw_policy)) in
-            rows.into_iter().enumerate()
-        {
-            let payload_dto: GameActionPayloadDto =
-                serde_json::from_str(&payload_json).map_err(|error| storage_error("deserialize game action payload", error))?;
-            let simulator_revision = raw_revision
-                .map(|label| {
-                    SimulatorRevision::parse(&label).ok_or_else(|| CoreError::GameNotReplayable {
-                        reason: format!(
-                            "action {index} requires unsupported simulator revision '{label}' (this build supports {})",
-                            SimulatorRevision::ALL.map(SimulatorRevision::label).join(", ")
-                        ),
-                    })
-                })
-                .transpose()?;
-            let priority_prompt_policy = raw_policy
-                .map(|label| {
-                    PriorityPromptPolicy::parse(&label).ok_or_else(|| CoreError::GameNotReplayable {
-                        reason: format!("action {index} has unsupported prompt policy '{label}'"),
-                    })
-                })
-                .transpose()?;
-            actions.push(CommittedGameAction {
-                game_id: GameId::from_str(&raw_game_id).map_err(|error| storage_error("parse game action game id", error))?,
-                action_id: agent_knights_core::GameActionId::from_str(&raw_action_id)
-                    .map_err(|error| storage_error("parse game action id", error))?,
-                seat: SeatId::from_index(to_usize(raw_seat, "game action seat")?),
-                payload: GameActionPayload::try_from(payload_dto)?,
-                committed_at: parse_timestamp(&committed_at, "game action committed_at")?,
-                simulator_revision,
-                priority_prompt_policy,
-            });
-        }
-        Ok(actions)
+        rows.into_iter()
+            .enumerate()
+            .map(
+                |(index, (game_id, action_id, seat, payload_json, committed_at, simulator_revision, priority_prompt_policy))| {
+                    raw_to_game_action(
+                        index,
+                        RawGameActionRow {
+                            game_id,
+                            action_id,
+                            seat,
+                            payload_json,
+                            committed_at,
+                            simulator_revision,
+                            priority_prompt_policy,
+                        },
+                    )
+                },
+            )
+            .collect()
     }
 
     fn remove_game_action(&self, game_id: GameId, action_id: agent_knights_core::GameActionId) -> Result<(), CoreError> {
@@ -233,7 +215,7 @@ impl SqliteInner {
                 serde_json::from_str(&setup_json).map_err(|error| storage_error("deserialize game setup", error))?;
             Ok(GameRecord {
                 metadata: GameMetadata::try_from(metadata_dto)?,
-                setup: setup_dto.into(),
+                setup: GameSetup::try_from(setup_dto)?,
             })
         })
         .transpose()
@@ -271,63 +253,95 @@ impl SqliteInner {
 
 impl SqliteInner {
     fn append(&self, game_id: GameId, event: NewHistoryEvent) -> Result<HistoryEvent, CoreError> {
-        let NewHistoryEvent {
-            occurred_at,
-            visibility,
-            payload,
-        } = event;
-        let (visibility_type, visibility_seat) = visibility_columns(&visibility)?;
-        let payload_dto = HistoryPayloadDto::from(&payload);
-        let payload_json =
-            serde_json::to_string(&payload_dto).map_err(|error| storage_error("serialize timeline payload", error))?;
-        let payload_type = match &payload {
-            HistoryPayload::Game(_) => "game",
-            HistoryPayload::ThoughtRecorded(_) => "thought",
-        };
-        let (thought_id, thought_seat) = match &payload {
-            HistoryPayload::Game(_) => (None, None),
-            HistoryPayload::ThoughtRecorded(recorded) => (
-                Some(to_i64(recorded.thought_id.raw(), "timeline thought id")?),
-                Some(to_usize_i64(recorded.seat.index(), "timeline thought seat")?),
-            ),
-        };
+        let mut stored = self.append_many(game_id, vec![event])?;
+        stored
+            .pop()
+            .ok_or_else(|| storage_error("append timeline event", "empty append result"))
+    }
 
+    fn append_many(&self, game_id: GameId, events: Vec<NewHistoryEvent>) -> Result<Vec<HistoryEvent>, CoreError> {
+        if events.is_empty() {
+            return Ok(Vec::new());
+        }
+        let game_id_text = game_id.to_string();
         let mut conn = self.conn.lock();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| storage_error("begin timeline append", error))?;
-        let seq: i64 = tx
+        let last_seq: Option<i64> = tx
             .query_row(
-                "SELECT COALESCE(MAX(seq), 0) + 1 FROM timeline_events WHERE game_id = ?1",
-                params![game_id.to_string()],
+                "SELECT last_seq FROM timeline_sequences WHERE game_id = ?1",
+                params![&game_id_text],
                 |row| row.get(0),
             )
-            .map_err(|error| storage_error("assign timeline seq", error))?;
+            .optional()
+            .map_err(|error| storage_error("read timeline seq", error))?;
+        let count = i64::try_from(events.len()).map_err(|error| storage_error("timeline batch size", error))?;
+        let first_seq = last_seq
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| storage_error("assign timeline seq", "sequence overflow"))?;
+        let final_seq = first_seq
+            .checked_add(count - 1)
+            .ok_or_else(|| storage_error("assign timeline seq", "sequence overflow"))?;
         tx.execute(
-            "INSERT INTO timeline_events (
-                game_id, seq, occurred_at, visibility_type, visibility_seat, payload_type, payload_json, thought_id, thought_seat
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                game_id.to_string(),
-                seq,
-                format_timestamp(occurred_at),
-                visibility_type,
-                visibility_seat,
-                payload_type,
-                payload_json,
-                thought_id,
-                thought_seat,
-            ],
+            "INSERT INTO timeline_sequences (game_id, last_seq) VALUES (?1, ?2)
+             ON CONFLICT(game_id) DO UPDATE SET last_seq = EXCLUDED.last_seq",
+            params![&game_id_text, final_seq],
         )
-        .map_err(|error| storage_error("insert timeline event", error))?;
-        tx.commit().map_err(|error| storage_error("commit timeline append", error))?;
+        .map_err(|error| storage_error("assign timeline seq", error))?;
 
-        Ok(HistoryEvent {
-            seq: TimelineSeq::from_raw(to_u64(seq, "timeline seq")?),
-            occurred_at,
-            visibility,
-            payload,
-        })
+        let mut stored = Vec::with_capacity(events.len());
+        for (index, event) in events.into_iter().enumerate() {
+            let NewHistoryEvent {
+                occurred_at,
+                visibility,
+                payload,
+            } = event;
+            let (visibility_type, visibility_seat) = visibility_columns(&visibility)?;
+            let payload_dto = HistoryPayloadDto::from(&payload);
+            let payload_json =
+                serde_json::to_string(&payload_dto).map_err(|error| storage_error("serialize timeline payload", error))?;
+            let payload_type = match &payload {
+                HistoryPayload::Game(_) => "game",
+                HistoryPayload::ThoughtRecorded(_) => "thought",
+            };
+            let (thought_id, thought_seat) = match &payload {
+                HistoryPayload::Game(_) => (None, None),
+                HistoryPayload::ThoughtRecorded(recorded) => (
+                    Some(to_i64(recorded.thought_id.raw(), "timeline thought id")?),
+                    Some(to_usize_i64(recorded.seat.index(), "timeline thought seat")?),
+                ),
+            };
+            let seq = first_seq
+                .checked_add(i64::try_from(index).map_err(|error| storage_error("timeline index", error))?)
+                .ok_or_else(|| storage_error("assign timeline seq", "sequence overflow"))?;
+            tx.execute(
+                "INSERT INTO timeline_events (
+                    game_id, seq, occurred_at, visibility_type, visibility_seat, payload_type, payload_json, thought_id, thought_seat
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    &game_id_text,
+                    seq,
+                    format_timestamp(occurred_at),
+                    visibility_type,
+                    visibility_seat,
+                    payload_type,
+                    payload_json,
+                    thought_id,
+                    thought_seat,
+                ],
+            )
+            .map_err(|error| storage_error("insert timeline event", error))?;
+            stored.push(HistoryEvent {
+                seq: TimelineSeq::from_raw(to_u64(seq, "timeline seq")?),
+                occurred_at,
+                visibility,
+                payload,
+            });
+        }
+        tx.commit().map_err(|error| storage_error("commit timeline append", error))?;
+        Ok(stored)
     }
 
     fn history_page(
@@ -340,29 +354,38 @@ impl SqliteInner {
         let page = HistoryPageRequest::new(page.offset, page.limit)?;
         let (visibility_filter, seat_filter) = visibility_clause(role, viewer_seat)?;
         let conn = self.conn.lock();
+        let game_id_text = game_id.to_string();
         let count_sql = format!("SELECT COUNT(*) FROM timeline_events WHERE game_id = ?1{visibility_filter}");
         let total: i64 = match seat_filter {
-            Some(seat) => conn.query_row(&count_sql, params![game_id.to_string(), seat], |row| row.get(0)),
-            None => conn.query_row(&count_sql, params![game_id.to_string()], |row| row.get(0)),
+            Some(seat) => conn.query_row(&count_sql, params![&game_id_text, seat], |row| row.get(0)),
+            None => conn.query_row(&count_sql, params![&game_id_text], |row| row.get(0)),
         }
         .map_err(|error| storage_error("count timeline events", error))?;
         let total = to_usize(total, "timeline event count")?;
-        let select_sql = format!(
-            "SELECT seq, occurred_at, visibility_type, visibility_seat, payload_json
-             FROM timeline_events WHERE game_id = ?1{visibility_filter}
-             ORDER BY seq ASC LIMIT {} OFFSET {}",
-            page.limit, page.offset
-        );
+        let limit = to_usize_i64(page.limit, "timeline page limit")?;
+        let offset = to_usize_i64(page.offset, "timeline page offset")?;
+        let select_sql = match seat_filter {
+            Some(_) => format!(
+                "SELECT seq, occurred_at, visibility_type, visibility_seat, payload_json
+                 FROM timeline_events WHERE game_id = ?1{visibility_filter}
+                 ORDER BY seq ASC LIMIT ?3 OFFSET ?4"
+            ),
+            None => format!(
+                "SELECT seq, occurred_at, visibility_type, visibility_seat, payload_json
+                 FROM timeline_events WHERE game_id = ?1{visibility_filter}
+                 ORDER BY seq ASC LIMIT ?2 OFFSET ?3"
+            ),
+        };
         let mut stmt = conn
             .prepare(&select_sql)
             .map_err(|error| storage_error("prepare timeline page query", error))?;
         let raw_rows: Vec<RawTimelineRow> = match seat_filter {
             Some(seat) => stmt
-                .query_map(params![game_id.to_string(), seat], map_timeline_row)
+                .query_map(params![&game_id_text, seat, limit, offset], map_timeline_row)
                 .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
                 .map_err(|error| storage_error("query timeline page", error))?,
             None => stmt
-                .query_map(params![game_id.to_string()], map_timeline_row)
+                .query_map(params![&game_id_text, limit, offset], map_timeline_row)
                 .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
                 .map_err(|error| storage_error("query timeline page", error))?,
         };
@@ -468,20 +491,25 @@ impl SqliteInner {
     }
 
     fn remove_events_after(&self, game_id: GameId, cutoff: chrono::DateTime<Utc>) -> Result<usize, CoreError> {
-        let conn = self.conn.lock();
+        let mut conn = self.conn.lock();
         let cutoff = format_timestamp(cutoff);
-        let events = conn
+        let game_id_text = game_id.to_string();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| storage_error("begin remove events", error))?;
+        let events = tx
             .execute(
                 "DELETE FROM timeline_events WHERE game_id = ?1 AND occurred_at > ?2",
-                params![game_id.to_string(), cutoff],
+                params![&game_id_text, &cutoff],
             )
             .map_err(|error| storage_error("remove timeline events after cutoff", error))?;
-        let thoughts = conn
+        let thoughts = tx
             .execute(
                 "DELETE FROM thoughts WHERE game_id = ?1 AND created_at > ?2",
-                params![game_id.to_string(), cutoff],
+                params![&game_id_text, &cutoff],
             )
             .map_err(|error| storage_error("remove thoughts after cutoff", error))?;
+        tx.commit().map_err(|error| storage_error("commit remove events", error))?;
         Ok(events + thoughts)
     }
 }
@@ -674,6 +702,10 @@ impl GameStore for SqliteStore {
 impl GameTimeline for SqliteStore {
     async fn append(&self, game_id: GameId, event: NewHistoryEvent) -> Result<HistoryEvent, CoreError> {
         self.run(move |inner| inner.append(game_id, event)).await
+    }
+
+    async fn append_many(&self, game_id: GameId, events: Vec<NewHistoryEvent>) -> Result<Vec<HistoryEvent>, CoreError> {
+        self.run(move |inner| inner.append_many(game_id, events)).await
     }
 
     async fn history_page(

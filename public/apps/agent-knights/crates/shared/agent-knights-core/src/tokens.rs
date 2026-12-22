@@ -212,7 +212,8 @@ impl TokenSigner {
         self.sign(game_id, TokenRole::Seat, Some(seat)).map(SeatToken::new)
     }
 
-    /// Compact stateless seat credential: `ak1.<base32 game id>.<seat>.<base36 exp>.<8 hex tag>`.
+    /// Compact stateless seat credential: `ak2.<base32 game id>.<seat>.<base36 exp>.<32 hex tag>`.
+    /// Legacy `ak1` handles with their shorter 4-byte tag remain accepted on verify.
     pub fn issue_seat_handle(&self, game_id: GameId, seat: SeatId) -> Result<SeatHandleToken, CoreError> {
         let issued_at = Utc::now().timestamp();
         let expires_at = issued_at
@@ -220,8 +221,11 @@ impl TokenSigner {
             .ok_or(CoreError::InvalidToken)?;
         let game = encode_base32_u128(game_id.as_uuid().as_u128());
         let expires = encode_base36(u64::try_from(expires_at.max(0)).map_err(|_| CoreError::InvalidToken)?);
-        let tag = self.seat_handle_tag(game_id, seat, expires_at);
-        Ok(SeatHandleToken(format!("ak1.{game}.{}.{expires}.{tag}", seat.index())))
+        let tag = self.seat_handle_tag(SEAT_HANDLE_PREFIX, game_id, seat, expires_at)?;
+        Ok(SeatHandleToken(format!(
+            "{SEAT_HANDLE_PREFIX}.{game}.{}.{expires}.{tag}",
+            seat.index()
+        )))
     }
 
     pub fn issue_spectator(&self, game_id: GameId) -> Result<SpectatorToken, CoreError> {
@@ -234,7 +238,7 @@ impl TokenSigner {
 
     pub fn verify(&self, token: &Token) -> Result<TokenClaims, CoreError> {
         let raw = normalized_token_input(token.as_str());
-        if raw.starts_with("ak1.") {
+        if raw.starts_with(SEAT_HANDLE_PREFIX_DOTTED) || raw.starts_with(LEGACY_SEAT_HANDLE_PREFIX_DOTTED) {
             return self.verify_seat_handle(raw);
         }
         let mut validation = Validation::new(Algorithm::HS256);
@@ -287,15 +291,28 @@ impl TokenSigner {
         Ok(scope)
     }
 
-    fn seat_handle_tag(&self, game_id: GameId, seat: SeatId, expires_at: i64) -> String {
-        let mut mac = Hmac::<Sha256>::new_from_slice(&self.config.signing_secret).expect("HMAC accepts any key length");
-        mac.update(format!("ak1-seat|{}|{}|{}|{}", self.config.issuer, game_id, seat.index(), expires_at).as_bytes());
+    fn seat_handle_mac(&self) -> Result<Hmac<Sha256>, CoreError> {
+        Hmac::<Sha256>::new_from_slice(&self.config.signing_secret).map_err(|_| CoreError::InvalidToken)
+    }
+
+    fn seat_handle_tag(&self, prefix: &str, game_id: GameId, seat: SeatId, expires_at: i64) -> Result<String, CoreError> {
+        let mut mac = self.seat_handle_mac()?;
+        mac.update(
+            format!(
+                "{prefix}-seat|{}|{}|{}|{}",
+                self.config.issuer,
+                game_id,
+                seat.index(),
+                expires_at
+            )
+            .as_bytes(),
+        );
         let digest = mac.finalize().into_bytes();
-        let mut tag = String::with_capacity(8);
-        for byte in digest.iter().take(4) {
-            let _ = write!(tag, "{byte:02x}");
+        let mut tag = String::with_capacity(SEAT_HANDLE_TAG_BYTES * 2);
+        for byte in digest.iter().take(SEAT_HANDLE_TAG_BYTES) {
+            write!(tag, "{byte:02x}").map_err(|_| CoreError::InvalidToken)?;
         }
-        tag
+        Ok(tag)
     }
 
     fn verify_seat_handle(&self, raw: &str) -> Result<TokenClaims, CoreError> {
@@ -305,27 +322,32 @@ impl TokenSigner {
         let seat_part = parts.next().ok_or(CoreError::InvalidToken)?;
         let expires_part = parts.next().ok_or(CoreError::InvalidToken)?;
         let tag_part = parts.next().ok_or(CoreError::InvalidToken)?;
-        if prefix != "ak1" || parts.next().is_some() {
+        if parts.next().is_some() {
             return Err(CoreError::InvalidToken);
         }
+        let tag_bytes = match prefix {
+            SEAT_HANDLE_PREFIX => SEAT_HANDLE_TAG_BYTES,
+            LEGACY_SEAT_HANDLE_PREFIX => LEGACY_SEAT_HANDLE_TAG_BYTES,
+            _ => return Err(CoreError::InvalidToken),
+        };
         let game_bits = decode_base32_u128(game_part).ok_or(CoreError::InvalidToken)?;
         let game_id = GameId::from_uuid(Uuid::from_u128(game_bits));
         let seat_index = seat_part.parse::<usize>().map_err(|_| CoreError::InvalidToken)?;
         let expires_raw = decode_base36(expires_part).ok_or(CoreError::InvalidToken)?;
         let expires_seconds = i64::try_from(expires_raw).map_err(|_| CoreError::InvalidToken)?;
-        let expected_tag = parse_hex_tag(tag_part).ok_or(CoreError::InvalidToken)?;
+        let expected_tag = parse_hex_tag(tag_part, tag_bytes).ok_or(CoreError::InvalidToken)?;
 
-        let mut mac = Hmac::<Sha256>::new_from_slice(&self.config.signing_secret).expect("HMAC accepts any key length");
+        let mut mac = self.seat_handle_mac()?;
         mac.update(
             format!(
-                "ak1-seat|{}|{}|{}|{}",
+                "{prefix}-seat|{}|{}|{}|{}",
                 self.config.issuer, game_id, seat_index, expires_seconds
             )
             .as_bytes(),
         );
         let digest = mac.finalize().into_bytes();
         let mut diff = 0u8;
-        for (expected, actual) in digest.iter().take(4).zip(expected_tag.iter()) {
+        for (expected, actual) in digest.iter().take(tag_bytes).zip(expected_tag.iter()) {
             diff |= expected ^ actual;
         }
         if diff != 0 {
@@ -371,6 +393,17 @@ impl TokenSigner {
     }
 }
 
+/// Current compact seat-handle prefix (`ak2` uses a 16-byte tag).
+pub const SEAT_HANDLE_PREFIX: &str = "ak2";
+/// Legacy compact seat-handle prefix (`ak1` uses a 4-byte tag).
+pub const LEGACY_SEAT_HANDLE_PREFIX: &str = "ak1";
+/// Dotted prefixes accepted by token-leak detection and the verifier.
+pub const SEAT_HANDLE_PREFIXES: [&str; 2] = ["ak2.", "ak1."];
+const SEAT_HANDLE_PREFIX_DOTTED: &str = "ak2.";
+const LEGACY_SEAT_HANDLE_PREFIX_DOTTED: &str = "ak1.";
+const SEAT_HANDLE_TAG_BYTES: usize = 16;
+const LEGACY_SEAT_HANDLE_TAG_BYTES: usize = 4;
+
 const BASE32_ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 
 fn normalized_token_input(raw: &str) -> &str {
@@ -389,7 +422,7 @@ fn encode_base32_u128(mut value: u128) -> String {
         *slot = BASE32_ALPHABET[(value & 31) as usize];
         value >>= 5;
     }
-    String::from_utf8(out.to_vec()).expect("base32 alphabet is ASCII")
+    out.iter().map(|byte| char::from(*byte)).collect()
 }
 
 fn decode_base32_u128(raw: &str) -> Option<u128> {
@@ -418,7 +451,7 @@ fn encode_base36(mut value: u64) -> String {
         value /= 36;
     }
     out.reverse();
-    String::from_utf8(out).expect("base36 alphabet is ASCII")
+    out.iter().map(|byte| char::from(*byte)).collect()
 }
 
 fn decode_base36(raw: &str) -> Option<u64> {
@@ -437,15 +470,15 @@ fn decode_base36(raw: &str) -> Option<u64> {
     Some(value)
 }
 
-fn parse_hex_tag(raw: &str) -> Option<[u8; 4]> {
-    if raw.len() != 8 {
+fn parse_hex_tag(raw: &str, expected_bytes: usize) -> Option<Vec<u8>> {
+    if raw.len() != expected_bytes * 2 {
         return None;
     }
-    let mut tag = [0u8; 4];
-    for (index, pair) in raw.as_bytes().chunks_exact(2).enumerate() {
+    let mut tag = Vec::with_capacity(expected_bytes);
+    for pair in raw.as_bytes().chunks_exact(2) {
         let high = hex_digit(pair[0])?;
         let low = hex_digit(pair[1])?;
-        tag[index] = (high << 4) | low;
+        tag.push((high << 4) | low);
     }
     Some(tag)
 }
@@ -644,8 +677,9 @@ mod tests {
         let signer = signer();
 
         let handle = signer.issue_seat_handle(game_id, seat).unwrap();
-        assert!(handle.as_str().starts_with("ak1."));
+        assert!(handle.as_str().starts_with("ak2."));
         assert!(handle.as_str().len() < 96);
+        assert_eq!(handle.as_str().split('.').nth(4).map(str::len), Some(32));
         let claims = signer.verify(&Token::new(handle.as_str())).unwrap();
         assert_eq!(claims.game_id, game_id);
         assert_eq!(claims.role, TokenRole::Seat);
@@ -657,6 +691,23 @@ mod tests {
             signer.verify(&wrapped).unwrap().seat_scope().unwrap(),
             SeatScope::new(game_id, seat)
         );
+    }
+
+    #[test]
+    fn accepts_legacy_short_tag_seat_handles() {
+        let game_id = GameId::new();
+        let seat = SeatId::from_index(1);
+        let signer = signer();
+        let expires_at = Utc::now().timestamp() + 600;
+        let game = encode_base32_u128(game_id.as_uuid().as_u128());
+        let expires = encode_base36(u64::try_from(expires_at).unwrap());
+        let mut mac = Hmac::<Sha256>::new_from_slice(&secret()).unwrap();
+        mac.update(format!("ak1-seat|{DEFAULT_ISSUER}|{}|{}|{}", game_id, seat.index(), expires_at).as_bytes());
+        let digest = mac.finalize().into_bytes();
+        let tag: String = digest.iter().take(4).map(|byte| format!("{byte:02x}")).collect();
+        let legacy = format!("ak1.{game}.{}.{expires}.{tag}", seat.index());
+        let claims = signer.verify(&Token::new(legacy)).unwrap();
+        assert_eq!(claims.seat_scope().unwrap(), SeatScope::new(game_id, seat));
     }
 
     #[test]

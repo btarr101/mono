@@ -9,6 +9,10 @@ pub const MAX_PAGE_LIMIT: usize = 200;
 fn validate_limit(limit: usize) -> Result<(), CoreError> {
     if limit == 0 {
         Err(CoreError::InvalidPagination(PaginationError::ZeroLimit))
+    } else if limit > MAX_PAGE_LIMIT {
+        Err(CoreError::InvalidPagination(PaginationError::LimitTooLarge {
+            max: MAX_PAGE_LIMIT,
+        }))
     } else {
         Ok(())
     }
@@ -122,6 +126,16 @@ mod tests {
         assert!(HistoryPageRequest::new(0, 0).is_err());
         assert!(MessagePageRequest::first(0).is_err());
         assert!(ThoughtPageRequest::first(0).is_err());
+    }
+
+    #[test]
+    fn oversized_limit_is_rejected_by_every_request_type() {
+        let expected = CoreError::InvalidPagination(PaginationError::LimitTooLarge { max: MAX_PAGE_LIMIT });
+        assert_eq!(ListGamesRequest::new(0, MAX_PAGE_LIMIT + 1).unwrap_err(), expected);
+        assert_eq!(HistoryPageRequest::new(0, MAX_PAGE_LIMIT + 1).unwrap_err(), expected);
+        assert_eq!(MessagePageRequest::first(MAX_PAGE_LIMIT + 1).unwrap_err(), expected);
+        assert_eq!(ThoughtPageRequest::first(MAX_PAGE_LIMIT + 1).unwrap_err(), expected);
+        assert!(ListGamesRequest::new(0, MAX_PAGE_LIMIT).is_ok());
     }
 
     #[test]

@@ -4,24 +4,28 @@ use std::{
 };
 
 use agent_knights_core::{
-    AdminToken, CommittedGameAction, CoreError, GameActionId, GameId, GameListPage, GameMetadata, GameRecord, GameSetup,
-    GameStatus, GameStore, GameTimeline, ListGamesRequest, MessageStore, PriorityPromptPolicy, SeatHandleToken, SeatId,
-    SeatMetadata, SeatScope, SeatToken, SimulatorRevision, SpectatorToken, TableTalkMode, Token, TokenClaims, TokenSigner,
+    AdminToken, CommittedGameAction, CoreError, GameId, GameListPage, GameMetadata, GameRecord, GameSetup, GameStatus, GameStore,
+    GameTimeline, ListGamesRequest, MessageStore, PriorityPromptPolicy, SeatHandleToken, SeatId, SeatMetadata, SeatScope,
+    SeatToken, SimulatorRevision, SpectatorToken, TableTalkMode, Token, TokenClaims, TokenSigner,
     pagination::{MAX_PAGE_LIMIT, next_offset},
 };
 use agent_knights_mtg::{
     CardCatalog, DeckImporter, EngineDriver, EngineSetup, ReplayAction, prepare_engine_setup, prepare_engine_setup_with_progress,
 };
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use parking_lot::RwLock;
 
 use crate::{
-    create::{CreateJob, CreatePhase, CreateState, CreateStatus},
+    create::{CreateJob, CreateStatus},
     error::{GameError, GameResult},
-    game::{Game, ReplayProgressCallback},
+    game::{Game, GameConfig, ReplayProgressCallback},
     handle::GameHandle,
-    resume::{ResumeJob, ResumePhase, ResumeState, ResumeStatus},
+    resume::{ResumeJob, ResumeStatus},
+    updates::fresh_update_epoch,
 };
+
+const FINISHED_JOB_TTL_SECONDS: i64 = 30 * 60;
+const MIN_MAX_TURNS: u32 = 1;
 
 #[derive(Clone)]
 pub struct GameServiceConfig {
@@ -70,6 +74,24 @@ struct ServiceInner {
     resumes: RwLock<HashMap<GameId, Arc<ResumeJob>>>,
 }
 
+struct RuntimeSettings {
+    max_turns: u32,
+    message_timeout: Duration,
+    action_timeout: Duration,
+    table_talk: TableTalkMode,
+}
+
+impl RuntimeSettings {
+    fn resolve(config: &GameServiceConfig, setup: &GameSetup) -> Self {
+        Self {
+            max_turns: setup.max_turns.unwrap_or(config.default_max_turns).max(MIN_MAX_TURNS),
+            message_timeout: setup.message_timeout.unwrap_or(config.default_message_timeout),
+            action_timeout: setup.action_timeout.unwrap_or(config.default_action_timeout),
+            table_talk: setup.table_talk.unwrap_or(TableTalkMode::Off),
+        }
+    }
+}
+
 impl GameService {
     pub fn new(config: GameServiceConfig) -> Self {
         Self {
@@ -93,14 +115,18 @@ impl GameService {
     pub async fn start_create_game(&self, setup: GameSetup) -> GameResult<CreateStatus> {
         let game_id = GameId::new();
         let job = Arc::new(CreateJob::new(game_id));
-        self.inner.creates.write().insert(game_id, job.clone());
+        {
+            let mut creates = self.inner.creates.write();
+            prune_finished_create_jobs(&mut creates, job_cutoff());
+            creates.insert(game_id, job.clone());
+        }
         let service = self.clone();
         let job_task = job.clone();
         tokio::spawn(async move {
             match service.create_game_inner(game_id, setup, Some(&job_task)).await {
                 Ok(created) => job_task.mark_ready(created),
                 Err(error) => job_task.mark_failed(error.to_string()),
-            }
+            };
         });
         Ok(job.snapshot())
     }
@@ -108,36 +134,28 @@ impl GameService {
     /// Report creation progress for an in-flight or finished creation job,
     /// falling back to a live game if the job is no longer tracked.
     pub async fn create_status(&self, game_id: GameId) -> GameResult<CreateStatus> {
-        if let Some(job) = self.inner.creates.read().get(&game_id).cloned() {
+        if let Some(job) = self.tracked_create_job(game_id) {
             return Ok(job.snapshot());
         }
         let Some(created) = self.live_created_game(game_id).await? else {
             return Err(CoreError::GameNotFound(game_id).into());
         };
-        Ok(CreateStatus {
-            game_id,
-            state: CreateState::Ready,
-            phase: CreatePhase::Ready,
-            progress_percent: 100,
-            message: None,
-            updated_at: Utc::now(),
-            created: Some(created),
-        })
+        Ok(CreateStatus::ready(game_id, created))
+    }
+
+    fn tracked_create_job(&self, game_id: GameId) -> Option<Arc<CreateJob>> {
+        let mut creates = self.inner.creates.write();
+        prune_finished_create_jobs(&mut creates, job_cutoff());
+        creates.get(&game_id).cloned()
     }
 
     async fn create_game_inner(
         &self,
         game_id: GameId,
-        setup: GameSetup,
+        mut setup: GameSetup,
         job: Option<&Arc<CreateJob>>,
     ) -> GameResult<CreatedGame> {
-        let mut setup = setup;
-        if setup.priority_prompt_policy.is_none() {
-            setup.priority_prompt_policy = Some(PriorityPromptPolicy::CURRENT);
-        }
-        if setup.simulator_revision.is_none() {
-            setup.simulator_revision = Some(SimulatorRevision::CURRENT);
-        }
+        apply_create_defaults(&mut setup);
         let progress_job = job.cloned();
         let mut engine_setup = prepare_engine_setup_with_progress(
             self.inner.config.catalog.clone(),
@@ -150,7 +168,8 @@ impl GameService {
             },
         )
         .await?;
-        engine_setup.max_turns = setup.max_turns.unwrap_or(self.inner.config.default_max_turns).max(1);
+        let runtime = RuntimeSettings::resolve(&self.inner.config, &setup);
+        engine_setup.max_turns = runtime.max_turns;
         let priority_prompt_policy = engine_setup.priority_prompt_policy;
         let seat_count = engine_setup.seats.len();
         let silent_seats = validate_silent_seats(&setup, seat_count)?;
@@ -159,39 +178,10 @@ impl GameService {
             job.set_starting_engine();
         }
 
-        let now = Utc::now();
-        let seats = engine_setup
-            .seats
-            .iter()
-            .map(|prepared| SeatMetadata {
-                seat: prepared.seat,
-                player_name: prepared.player_name.clone(),
-                deck_name: prepared.deck.name.clone(),
-                commanders: prepared.deck.commander_names().map(str::to_owned).collect(),
-            })
-            .collect();
-        let metadata = GameMetadata {
-            game_id,
-            status: agent_knights_core::GameStatus::Running,
-            round: 0,
-            turn: 0,
-            phase: String::new(),
-            step: None,
-            active_seat: None,
-            priority_seat: None,
-            pending_seat: None,
-            seats,
-            outcome: None,
-            error: None,
-            created_at: now,
-            updated_at: now,
-        };
-
-        let (seat_tokens, seat_handles, spectator_token, admin_token) = self.issue_tokens(game_id, &engine_setup.seats)?;
-        let message_timeout = setup.message_timeout.unwrap_or(self.inner.config.default_message_timeout);
-        let action_timeout = setup.action_timeout.unwrap_or(self.inner.config.default_action_timeout);
-        let table_talk = setup.table_talk.unwrap_or(TableTalkMode::Off);
-        let stored_setup = resolved_setup(&setup, &engine_setup, message_timeout, action_timeout, table_talk);
+        let metadata = initial_metadata(game_id, &engine_setup, Utc::now());
+        let seat_ids = engine_setup.seats.iter().map(|seat| seat.seat);
+        let (seat_tokens, seat_handles, spectator_token, admin_token) = self.issue_tokens(game_id, seat_ids)?;
+        let stored_setup = resolved_setup(&setup, &engine_setup, &runtime);
 
         if let Some(store) = &self.inner.config.game_store {
             let record = GameRecord {
@@ -201,23 +191,15 @@ impl GameService {
             store.save_game(&record).await.map_err(GameError::Core)?;
         }
 
-        let seed = engine_setup.seed;
-        let game = Arc::new(Game::new(
+        let game = self.new_game(
             game_id,
-            self.inner.config.token_signer.clone(),
-            self.inner.config.timeline.clone(),
-            self.inner.config.game_store.clone(),
-            self.inner.config.message_store.clone(),
             metadata.clone(),
-            seed,
-            message_timeout,
-            action_timeout,
+            &runtime,
+            engine_setup.seed,
             silent_seats,
-            table_talk,
-            SimulatorRevision::CURRENT,
             priority_prompt_policy,
             None,
-        ));
+        );
         if let Some(greetings) = &setup.greetings {
             game.seed_greetings(greetings).await?;
         }
@@ -236,16 +218,45 @@ impl GameService {
         })
     }
 
+    fn new_game(
+        &self,
+        game_id: GameId,
+        metadata: GameMetadata,
+        runtime: &RuntimeSettings,
+        seed: u64,
+        silent_seats: BTreeSet<SeatId>,
+        priority_prompt_policy: PriorityPromptPolicy,
+        replay_progress: Option<ReplayProgressCallback>,
+    ) -> Arc<Game> {
+        Arc::new(Game::new(GameConfig {
+            id: game_id,
+            token_signer: self.inner.config.token_signer.clone(),
+            timeline: self.inner.config.timeline.clone(),
+            game_store: self.inner.config.game_store.clone(),
+            message_store: self.inner.config.message_store.clone(),
+            metadata,
+            seed,
+            message_timeout: runtime.message_timeout,
+            action_timeout: runtime.action_timeout,
+            silent_seats,
+            table_talk: runtime.table_talk,
+            simulator_revision: SimulatorRevision::CURRENT,
+            priority_prompt_policy,
+            replay_progress,
+        }))
+    }
+
     fn issue_tokens(
         &self,
         game_id: GameId,
-        seats: &[agent_knights_mtg::PreparedSeat],
+        seats: impl IntoIterator<Item = SeatId>,
     ) -> GameResult<(Vec<SeatToken>, Vec<SeatHandleToken>, SpectatorToken, AdminToken)> {
+        let seats: Vec<SeatId> = seats.into_iter().collect();
         let mut seat_tokens = Vec::with_capacity(seats.len());
         let mut seat_handles = Vec::with_capacity(seats.len());
-        for prepared in seats {
-            seat_tokens.push(self.inner.config.token_signer.issue_seat(game_id, prepared.seat)?);
-            seat_handles.push(self.inner.config.token_signer.issue_seat_handle(game_id, prepared.seat)?);
+        for seat in seats {
+            seat_tokens.push(self.inner.config.token_signer.issue_seat(game_id, seat)?);
+            seat_handles.push(self.inner.config.token_signer.issue_seat_handle(game_id, seat)?);
         }
         let spectator_token = self.inner.config.token_signer.issue_spectator(game_id)?;
         let admin_token = self.inner.config.token_signer.issue_admin(game_id)?;
@@ -256,31 +267,18 @@ impl GameService {
     /// its current progress. Calling this again (or `resume_status`) polls the
     /// same job; once ready the snapshot carries fresh tokens.
     pub async fn resume_game(&self, game_id: GameId) -> GameResult<ResumeStatus> {
+        if let Some(job) = self.tracked_resume_job(game_id) {
+            return Ok(job.snapshot());
+        }
         if let Some(status) = self.live_resume_status(game_id).await? {
             return Ok(status);
         }
-        if let Some(job) = self.inner.resumes.read().get(&game_id).cloned() {
-            return Ok(job.snapshot());
-        }
 
-        let store = self
-            .inner
-            .config
-            .game_store
-            .as_ref()
-            .ok_or_else(|| CoreError::GameNotResumable(game_id))?;
-        let record = store
-            .game_record(game_id)
-            .await
-            .map_err(GameError::Core)?
-            .ok_or(CoreError::GameNotFound(game_id))?;
-        if record.metadata.status != GameStatus::Running && !is_recoverable_legacy_abort(&record.metadata) {
-            return Err(CoreError::GameNotResumable(game_id).into());
-        }
-
+        self.load_resume_record(game_id).await?;
         let job = Arc::new(ResumeJob::new(game_id));
         {
             let mut resumes = self.inner.resumes.write();
+            prune_finished_resume_jobs(&mut resumes, job_cutoff());
             if let Some(existing) = resumes.get(&game_id) {
                 return Ok(existing.snapshot());
             }
@@ -298,7 +296,7 @@ impl GameService {
 
     /// Report resume progress for a live game or an in-flight/finished resume job.
     pub async fn resume_status(&self, game_id: GameId) -> GameResult<ResumeStatus> {
-        if let Some(job) = self.inner.resumes.read().get(&game_id).cloned() {
+        if let Some(job) = self.tracked_resume_job(game_id) {
             return Ok(job.snapshot());
         }
         self.live_resume_status(game_id)
@@ -306,26 +304,37 @@ impl GameService {
             .ok_or_else(|| CoreError::GameNotFound(game_id).into())
     }
 
+    fn tracked_resume_job(&self, game_id: GameId) -> Option<Arc<ResumeJob>> {
+        let mut resumes = self.inner.resumes.write();
+        prune_finished_resume_jobs(&mut resumes, job_cutoff());
+        resumes.get(&game_id).cloned()
+    }
+
+    async fn load_resume_record(&self, game_id: GameId) -> GameResult<GameRecord> {
+        let store = self
+            .inner
+            .config
+            .game_store
+            .as_ref()
+            .ok_or_else(|| CoreError::GameNotResumable(game_id))?;
+        let record = store
+            .game_record(game_id)
+            .await
+            .map_err(GameError::Core)?
+            .ok_or(CoreError::GameNotFound(game_id))?;
+        if record.metadata.status != GameStatus::Running && !is_recoverable_legacy_abort(&record.metadata) {
+            return Err(CoreError::GameNotResumable(game_id).into());
+        }
+        Ok(record)
+    }
+
     async fn live_created_game(&self, game_id: GameId) -> GameResult<Option<CreatedGame>> {
         let Some(game) = self.inner.games.read().get(&game_id).cloned() else {
             return Ok(None);
         };
         let metadata = game.metadata();
-        let seats = metadata
-            .seats
-            .iter()
-            .map(|seat| agent_knights_mtg::PreparedSeat {
-                seat: seat.seat,
-                player_name: seat.player_name.clone(),
-                deck: agent_knights_mtg::ResolvedDeck {
-                    name: seat.deck_name.clone(),
-                    source: None,
-                    commander: Vec::new(),
-                    mainboard: Vec::new(),
-                },
-            })
-            .collect::<Vec<_>>();
-        let (seat_tokens, seat_handles, spectator_token, admin_token) = self.issue_tokens(game_id, &seats)?;
+        let seat_ids = metadata.seats.iter().map(|seat| seat.seat);
+        let (seat_tokens, seat_handles, spectator_token, admin_token) = self.issue_tokens(game_id, seat_ids)?;
         Ok(Some(CreatedGame {
             game: GameHandle::new(game),
             metadata,
@@ -340,30 +349,16 @@ impl GameService {
         let Some(created) = self.live_created_game(game_id).await? else {
             return Ok(None);
         };
-        let total_actions = self.persisted_action_count(game_id).await;
-        Ok(Some(ResumeStatus {
-            game_id,
-            state: ResumeState::Ready,
-            phase: ResumePhase::Ready,
-            replayed_actions: total_actions,
-            total_actions,
-            progress_percent: 100,
-            message: None,
-            updated_at: Utc::now(),
-            created: Some(created),
-        }))
+        let total_actions = self.persisted_action_count(game_id).await?;
+        Ok(Some(ResumeStatus::ready(game_id, created, total_actions)))
     }
 
-    async fn persisted_action_count(&self, game_id: GameId) -> u32 {
+    async fn persisted_action_count(&self, game_id: GameId) -> GameResult<u32> {
         let Some(store) = self.inner.config.game_store.as_ref() else {
-            return 0;
+            return Ok(0);
         };
-        store
-            .game_actions(game_id)
-            .await
-            .ok()
-            .and_then(|actions| u32::try_from(actions.len()).ok())
-            .unwrap_or(0)
+        let actions = store.game_actions(game_id).await.map_err(GameError::Core)?;
+        Ok(u32::try_from(actions.len()).unwrap_or(u32::MAX))
     }
 
     async fn run_resume_job(&self, game_id: GameId, job: &Arc<ResumeJob>) -> GameResult<()> {
@@ -373,112 +368,50 @@ impl GameService {
             .game_store
             .as_ref()
             .ok_or_else(|| CoreError::GameNotResumable(game_id))?;
-        let mut record = store
-            .game_record(game_id)
-            .await
-            .map_err(GameError::Core)?
-            .ok_or(CoreError::GameNotFound(game_id))?;
-        let legacy_abort_recovery = is_recoverable_legacy_abort(&record.metadata);
-        if record.metadata.status != GameStatus::Running && !legacy_abort_recovery {
-            return Err(CoreError::GameNotResumable(game_id).into());
-        }
-        let setup = record.setup;
+        let GameRecord { metadata, setup } = self.load_resume_record(game_id).await?;
         let setup_policy = setup.resolved_priority_prompt_policy();
-        job.set_phase(ResumePhase::LoadingActionLog, None);
-        let mut committed = store.game_actions(game_id).await.map_err(GameError::Core)?;
-        if legacy_abort_recovery {
-            let Some(last) = committed.last() else {
-                return Err(CoreError::GameNotResumable(game_id).into());
-            };
-            if last.simulator_revision.is_some() {
-                return Err(CoreError::GameNotResumable(game_id).into());
-            }
-            let rejected_action_id = last.action_id;
-            let abort_cutoff = record.metadata.updated_at;
-            committed.pop();
-            store
-                .remove_game_action(game_id, rejected_action_id)
-                .await
-                .map_err(GameError::Core)?;
-            self.inner
-                .config
-                .timeline
-                .remove_events_after(game_id, abort_cutoff)
-                .await
-                .map_err(GameError::Core)?;
-            record.metadata.status = GameStatus::Running;
-            record.metadata.error = None;
-            record.metadata.pending_seat = None;
-            store.update_game_metadata(&record.metadata).await.map_err(GameError::Core)?;
-        }
+        job.set_loading_action_log();
+        let (metadata, committed) = self.load_or_recover_actions(game_id, store, metadata).await?;
         let total_actions = u32::try_from(committed.len()).unwrap_or(u32::MAX);
 
-        job.set_phase(ResumePhase::PreparingSetup, Some(total_actions));
+        job.set_preparing_setup(total_actions);
+        let runtime = RuntimeSettings::resolve(&self.inner.config, &setup);
         let mut engine_setup =
             prepare_engine_setup(self.inner.config.catalog.clone(), &self.inner.config.importer, &setup).await?;
-        engine_setup.max_turns = setup.max_turns.unwrap_or(self.inner.config.default_max_turns).max(1);
+        engine_setup.max_turns = runtime.max_turns;
         let priority_prompt_policy = engine_setup.priority_prompt_policy;
         let silent_seats = validate_silent_seats(&setup, engine_setup.seats.len())?;
-        let seed = engine_setup.seed;
-        let message_timeout = setup.message_timeout.unwrap_or(self.inner.config.default_message_timeout);
-        let action_timeout = setup.action_timeout.unwrap_or(self.inner.config.default_action_timeout);
-        let table_talk = setup.table_talk.unwrap_or(TableTalkMode::Off);
 
-        job.set_phase(ResumePhase::Replaying, Some(total_actions));
-        let replay = committed
-            .into_iter()
-            .enumerate()
-            .map(|(index, action)| {
-                let (legacy_revision, legacy_policy) = setup.resolve_legacy_action(index, action.committed_at);
-                let simulator_revision = action.simulator_revision.unwrap_or(legacy_revision);
-                let priority_prompt_policy = match action.priority_prompt_policy {
-                    Some(policy) => policy,
-                    None if action.simulator_revision.is_some() => setup_policy,
-                    None => legacy_policy,
-                };
-                ReplayAction {
-                    seat: action.seat,
-                    payload: action.payload,
-                    simulator_revision,
-                    priority_prompt_policy,
-                }
-            })
-            .collect::<Vec<_>>();
-
+        job.set_replaying(total_actions);
+        let replay = build_replay_actions(&setup, setup_policy, committed);
         let progress_job = job.clone();
         let progress: ReplayProgressCallback = Arc::new(move |replayed, total| {
-            progress_job.set_progress(replayed, total);
+            progress_job.set_replayed_progress(replayed, total);
         });
-        let game = Arc::new(Game::new(
+        let game = self.new_game(
             game_id,
-            self.inner.config.token_signer.clone(),
-            self.inner.config.timeline.clone(),
-            self.inner.config.game_store.clone(),
-            self.inner.config.message_store.clone(),
-            record.metadata,
-            seed,
-            message_timeout,
-            action_timeout,
+            metadata,
+            &runtime,
+            engine_setup.seed,
             silent_seats,
-            table_talk,
-            SimulatorRevision::CURRENT,
             priority_prompt_policy,
             Some(progress),
-        ));
-        let epoch = (GameActionId::new().as_uuid().as_u128() as u32).max(1);
-        game.start_update_epoch(epoch);
+        );
+        game.start_update_epoch(fresh_update_epoch());
         game.load_messages().await?;
         let session = self.inner.config.engine_driver.spawn_replay(engine_setup.clone(), replay)?;
-        self.inner.games.write().insert(game_id, game.clone());
         game.attach_engine(session);
         game.wait_until_ready().await;
         if let Some(error) = game.take_replay_failure() {
             game.shutdown();
-            self.inner.games.write().remove(&game_id);
             return Err(GameError::Mtg(error));
         }
+        // Only publish the game once replay has settled so resume_status never
+        // reports a live game that is still replaying.
+        self.inner.games.write().insert(game_id, game.clone());
         let metadata = game.metadata();
-        let (seat_tokens, seat_handles, spectator_token, admin_token) = self.issue_tokens(game_id, &engine_setup.seats)?;
+        let seat_ids = engine_setup.seats.iter().map(|seat| seat.seat);
+        let (seat_tokens, seat_handles, spectator_token, admin_token) = self.issue_tokens(game_id, seat_ids)?;
         let created = CreatedGame {
             game: GameHandle::new(game),
             metadata,
@@ -491,26 +424,49 @@ impl GameService {
         Ok(())
     }
 
+    async fn load_or_recover_actions(
+        &self,
+        game_id: GameId,
+        store: &Arc<dyn GameStore>,
+        mut metadata: GameMetadata,
+    ) -> GameResult<(GameMetadata, Vec<CommittedGameAction>)> {
+        let legacy_abort_recovery = is_recoverable_legacy_abort(&metadata);
+        let mut committed = store.game_actions(game_id).await.map_err(GameError::Core)?;
+        if legacy_abort_recovery {
+            let Some(last) = committed.last() else {
+                return Err(CoreError::GameNotResumable(game_id).into());
+            };
+            if last.simulator_revision.is_some() {
+                return Err(CoreError::GameNotResumable(game_id).into());
+            }
+            let rejected_action_id = last.action_id;
+            let abort_cutoff = metadata.updated_at;
+            committed.pop();
+            store
+                .remove_game_action(game_id, rejected_action_id)
+                .await
+                .map_err(GameError::Core)?;
+            self.inner
+                .config
+                .timeline
+                .remove_events_after(game_id, abort_cutoff)
+                .await
+                .map_err(GameError::Core)?;
+            metadata.status = GameStatus::Running;
+            metadata.error = None;
+            metadata.pending_seat = None;
+            store.update_game_metadata(&metadata).await.map_err(GameError::Core)?;
+        }
+        Ok((metadata, committed))
+    }
+
     pub fn catalog(&self) -> &Arc<CardCatalog> { &self.inner.config.catalog }
 
     /// Issue fresh tokens scoped to an existing game (live or persisted).
     pub async fn game_tokens(&self, game_id: GameId) -> GameResult<GameTokens> {
         let metadata = self.game_metadata(game_id).await?;
-        let seats = metadata
-            .seats
-            .iter()
-            .map(|seat| agent_knights_mtg::PreparedSeat {
-                seat: seat.seat,
-                player_name: seat.player_name.clone(),
-                deck: agent_knights_mtg::ResolvedDeck {
-                    name: seat.deck_name.clone(),
-                    source: None,
-                    commander: Vec::new(),
-                    mainboard: Vec::new(),
-                },
-            })
-            .collect::<Vec<_>>();
-        let (seat_tokens, seat_handles, spectator_token, admin_token) = self.issue_tokens(game_id, &seats)?;
+        let seat_ids = metadata.seats.iter().map(|seat| seat.seat);
+        let (seat_tokens, seat_handles, spectator_token, admin_token) = self.issue_tokens(game_id, seat_ids)?;
         Ok(GameTokens {
             seat_tokens,
             seat_handles,
@@ -612,6 +568,80 @@ impl GameService {
     }
 }
 
+fn job_cutoff() -> DateTime<Utc> { Utc::now() - Duration::seconds(FINISHED_JOB_TTL_SECONDS) }
+
+fn prune_finished_create_jobs(jobs: &mut HashMap<GameId, Arc<CreateJob>>, cutoff: DateTime<Utc>) {
+    jobs.retain(|_, job| !job.is_finished() || job.updated_at() >= cutoff);
+}
+
+fn prune_finished_resume_jobs(jobs: &mut HashMap<GameId, Arc<ResumeJob>>, cutoff: DateTime<Utc>) {
+    jobs.retain(|_, job| !job.is_finished() || job.updated_at() >= cutoff);
+}
+
+fn apply_create_defaults(setup: &mut GameSetup) {
+    if setup.priority_prompt_policy.is_none() {
+        setup.priority_prompt_policy = Some(PriorityPromptPolicy::CURRENT);
+    }
+    if setup.simulator_revision.is_none() {
+        setup.simulator_revision = Some(SimulatorRevision::CURRENT);
+    }
+}
+
+fn initial_metadata(game_id: GameId, engine_setup: &EngineSetup, now: DateTime<Utc>) -> GameMetadata {
+    let seats = engine_setup
+        .seats
+        .iter()
+        .map(|prepared| SeatMetadata {
+            seat: prepared.seat,
+            player_name: prepared.player_name.clone(),
+            deck_name: prepared.deck.name.clone(),
+            commanders: prepared.deck.commander_names().map(str::to_owned).collect(),
+        })
+        .collect();
+    GameMetadata {
+        game_id,
+        status: GameStatus::Running,
+        round: 0,
+        turn: 0,
+        phase: String::new(),
+        step: None,
+        active_seat: None,
+        priority_seat: None,
+        pending_seat: None,
+        seats,
+        outcome: None,
+        error: None,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+fn build_replay_actions(
+    setup: &GameSetup,
+    setup_policy: PriorityPromptPolicy,
+    committed: Vec<CommittedGameAction>,
+) -> Vec<ReplayAction> {
+    committed
+        .into_iter()
+        .enumerate()
+        .map(|(index, action)| {
+            let (legacy_revision, legacy_policy) = setup.resolve_legacy_action(index, action.committed_at);
+            let simulator_revision = action.simulator_revision.unwrap_or(legacy_revision);
+            let priority_prompt_policy = match action.priority_prompt_policy {
+                Some(policy) => policy,
+                None if action.simulator_revision.is_some() => setup_policy,
+                None => legacy_policy,
+            };
+            ReplayAction {
+                seat: action.seat,
+                payload: action.payload,
+                simulator_revision,
+                priority_prompt_policy,
+            }
+        })
+        .collect()
+}
+
 fn is_recoverable_legacy_abort(metadata: &agent_knights_core::GameMetadata) -> bool {
     metadata.status == GameStatus::Aborted
         && metadata
@@ -654,24 +684,18 @@ fn validate_silent_seats(setup: &GameSetup, seat_count: usize) -> GameResult<BTr
     }
 }
 
-fn resolved_setup(
-    setup: &GameSetup,
-    engine_setup: &EngineSetup,
-    message_timeout: Duration,
-    action_timeout: Duration,
-    table_talk: TableTalkMode,
-) -> GameSetup {
+fn resolved_setup(setup: &GameSetup, engine_setup: &EngineSetup, runtime: &RuntimeSettings) -> GameSetup {
     GameSetup {
         decks: engine_setup.seats.iter().map(|seat| seat.deck.to_decklist()).collect(),
         deck_names: Some(engine_setup.seats.iter().map(|seat| seat.deck.name.clone()).collect()),
         player_names: Some(engine_setup.seats.iter().map(|seat| seat.player_name.clone()).collect()),
         base_seed: Some(engine_setup.seed),
         max_turns: Some(engine_setup.max_turns),
-        message_timeout: Some(message_timeout),
-        action_timeout: Some(action_timeout),
+        message_timeout: Some(runtime.message_timeout),
+        action_timeout: Some(runtime.action_timeout),
         greetings: setup.greetings.clone(),
         silent_seats: setup.silent_seats.clone(),
-        table_talk: Some(table_talk),
+        table_talk: Some(runtime.table_talk),
         priority_prompt_policy: Some(engine_setup.priority_prompt_policy),
         simulator_revision: Some(setup.resolved_simulator_revision()),
         deck_sources: Some(engine_setup.seats.iter().map(|seat| seat.deck.source.clone()).collect()),
@@ -696,4 +720,44 @@ async fn all_persisted_games(store: &dyn GameStore) -> GameResult<Vec<GameMetada
         }
     }
     Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finished_jobs_are_evicted_past_the_cutoff_but_active_jobs_stay() {
+        let now = Utc::now();
+        let finished_create_id = GameId::new();
+        let finished_create = Arc::new(CreateJob::new(finished_create_id));
+        assert!(finished_create.mark_failed("boom".to_owned()));
+        let active_create_id = GameId::new();
+        let active_create = Arc::new(CreateJob::new(active_create_id));
+        let finished_resume_id = GameId::new();
+        let finished_resume = Arc::new(ResumeJob::new(finished_resume_id));
+        assert!(finished_resume.mark_failed("boom".to_owned()));
+
+        let mut creates = HashMap::from([
+            (finished_create_id, finished_create.clone()),
+            (active_create_id, active_create.clone()),
+        ]);
+        let mut resumes = HashMap::from([(finished_resume_id, finished_resume.clone())]);
+
+        prune_finished_create_jobs(&mut creates, now + Duration::seconds(1));
+        prune_finished_resume_jobs(&mut resumes, now + Duration::seconds(1));
+        assert!(!creates.contains_key(&finished_create_id));
+        assert!(creates.contains_key(&active_create_id), "in-progress jobs are kept");
+        assert!(resumes.is_empty());
+
+        let mut creates = HashMap::from([(finished_create_id, finished_create)]);
+        let mut resumes = HashMap::from([(finished_resume_id, finished_resume)]);
+        prune_finished_create_jobs(&mut creates, now - Duration::seconds(1));
+        prune_finished_resume_jobs(&mut resumes, now - Duration::seconds(1));
+        assert!(
+            creates.contains_key(&finished_create_id),
+            "recent finished jobs are kept until TTL"
+        );
+        assert!(resumes.contains_key(&finished_resume_id));
+    }
 }

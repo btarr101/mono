@@ -11,6 +11,7 @@ description = "HTTP/SSE browser adapter over simulator services"
 agent-knights-core = { path = "../../../shared/agent-knights-core" }
 agent-knights-game = { path = "../../agent-knights-game" }
 agent-knights-thoughts = { path = "../../agent-knights-thoughts" }
+agent-knights-wire = { path = "../agent-knights-wire" }
 argon2.workspace = true
 axum.workspace = true
 chrono.workspace = true
@@ -18,6 +19,7 @@ futures-util.workspace = true
 mime_guess.workspace = true
 parking_lot.workspace = true
 percent-encoding.workspace = true
+rand_core = { version = "0.6", features = ["getrandom"] }
 rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true

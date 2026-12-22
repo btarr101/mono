@@ -1,9 +1,9 @@
 import { Select } from '@mantine/core'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import type { HistoryEvent, PublicPlayerState } from '../api/types'
-import { seatAvatar } from '../brand'
-import { formatClock, phaseLabel } from '../game/game-format'
+import { seatAvatar, seatTone } from '../brand'
+import { formatClock, phaseLabel, playerDisplayName } from '../game/game-format'
 import { ProseText } from './ProseText'
 
 interface HistoryListProps {
@@ -40,34 +40,53 @@ export const HistoryList = ({
   const [seatFilter, setSeatFilter] = useState<number | null>(null)
   const [includeThoughts, setIncludeThoughts] = useState(showThoughts)
 
-  const kinds = Array.from(
-    new Set(events.flatMap(event => (event.payload.type === 'game' ? [event.payload.kind] : []))),
-  ).sort()
+  const kinds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          events.flatMap(event => (event.payload.type === 'game' ? [event.payload.kind] : [])),
+        ),
+      ).sort(),
+    [events],
+  )
 
-  const ordered = events.slice().sort((left, right) => right.seq - left.seq)
-  const filtered = ordered.filter(event => {
-    if (event.payload.type === 'thought_recorded') {
-      if (!includeThoughts) return false
-      if (kindFilter !== 'all' && kindFilter !== 'thoughts') return false
-      return seatFilter === null || event.payload.seat === seatFilter
-    }
-    if (kindFilter === 'thoughts') return false
-    if (kindFilter !== 'all' && event.payload.kind !== kindFilter) return false
-    if (seatFilter !== null && event.payload.actor !== seatFilter) return false
-    return true
-  })
+  const ordered = useMemo(
+    () => events.slice().sort((left, right) => right.seq - left.seq),
+    [events],
+  )
 
-  const playerName = (seat: number) =>
-    players.find(player => player.seat === seat)?.player_name ?? `Seat ${seat}`
-  const seatOptions = [
-    { value: 'all', label: 'All seats' },
-    ...players.map(player => ({ value: String(player.seat), label: player.player_name })),
-  ]
-  const kindOptions = [
-    { value: 'all', label: 'All events' },
-    ...(includeThoughts ? [{ value: 'thoughts', label: 'Thoughts' }] : []),
-    ...kinds.map(kind => ({ value: kind, label: kindLabel(kind) })),
-  ]
+  const filtered = useMemo(
+    () =>
+      ordered.filter(event => {
+        if (event.payload.type === 'thought_recorded') {
+          if (!includeThoughts) return false
+          if (kindFilter !== 'all' && kindFilter !== 'thoughts') return false
+          return seatFilter === null || event.payload.seat === seatFilter
+        }
+        if (kindFilter === 'thoughts') return false
+        if (kindFilter !== 'all' && event.payload.kind !== kindFilter) return false
+        if (seatFilter !== null && event.payload.actor !== seatFilter) return false
+        return true
+      }),
+    [ordered, includeThoughts, kindFilter, seatFilter],
+  )
+
+  const seatOptions = useMemo(
+    () => [
+      { value: 'all', label: 'All seats' },
+      ...players.map(player => ({ value: String(player.seat), label: player.player_name })),
+    ],
+    [players],
+  )
+
+  const kindOptions = useMemo(
+    () => [
+      { value: 'all', label: 'All events' },
+      ...(includeThoughts ? [{ value: 'thoughts', label: 'Thoughts' }] : []),
+      ...kinds.map(kind => ({ value: kind, label: kindLabel(kind) })),
+    ],
+    [includeThoughts, kinds],
+  )
 
   return (
     <div className="history-list">
@@ -98,6 +117,7 @@ export const HistoryList = ({
         </label>
         {allowThoughtToggle && (
           <button
+            aria-pressed={includeThoughts}
             className={`chipbtn filter-toggle ${includeThoughts ? 'on' : ''}`}
             type="button"
             onClick={() => {
@@ -121,7 +141,9 @@ export const HistoryList = ({
               <span className="t">{formatClock(event.occurred_at)}</span>
               <span className="txt">
                 <img alt="" className="event-avatar" src={seatAvatar(payload.seat)} />
-                <b className={`pn pn-${payload.seat % 4}`}>{playerName(payload.seat)}</b>{' '}
+                <b className={`pn pn-${seatTone(payload.seat)}`}>
+                  {playerDisplayName(players, payload.seat)}
+                </b>{' '}
                 <ProseText players={players} text={payload.text} />
               </span>
               {visibility && <span className="vis">{visibility}</span>}
@@ -130,7 +152,7 @@ export const HistoryList = ({
         }
 
         const payload = event.payload
-        const actorName = payload.actor === null ? null : playerName(payload.actor)
+        const actorName = payload.actor === null ? null : playerDisplayName(players, payload.actor)
         const summaryMentionsActor =
           payload.actor !== null &&
           (payload.summary.includes(actorName ?? '') || payload.summary.includes('Seat'))
@@ -141,7 +163,7 @@ export const HistoryList = ({
             <span className="txt">
               {payload.actor !== null && !summaryMentionsActor && (
                 <>
-                  <b className={`pn pn-${payload.actor % 4}`}>{actorName}</b>{' '}
+                  <b className={`pn pn-${seatTone(payload.actor)}`}>{actorName}</b>{' '}
                 </>
               )}
               <ProseText

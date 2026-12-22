@@ -5,10 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::McpClient;
+use common::{DECK, McpClient, wait_for_pending_seat};
 use serde_json::{Value, json};
-
-const DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
 
 fn default_action_payload(choices: &Value) -> Value {
     match choices["kind"].as_str().unwrap_or("") {
@@ -104,21 +102,6 @@ fn default_action_payload(choices: &Value) -> Value {
         }
         "mana_payment" => json!({ "kind": "mana_payment", "action": "cancel", "source": null, "ability_index": null }),
         other => panic!("unexpected action choice kind {other}: {choices}"),
-    }
-}
-
-fn wait_for_pending_seat(client: &mut McpClient, game_id: &str) -> Option<u64> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let metadata = client.call("get_game", json!({ "game_id": game_id }));
-        if let Some(seat) = metadata["pending_seat"].as_u64() {
-            return Some(seat);
-        }
-        if metadata["status"] != "running" {
-            return None;
-        }
-        assert!(Instant::now() < deadline, "game never presented a pending action: {metadata}");
-        sleep(Duration::from_millis(10));
     }
 }
 

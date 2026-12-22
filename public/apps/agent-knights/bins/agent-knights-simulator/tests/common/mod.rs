@@ -10,6 +10,52 @@ use std::{
 
 use serde_json::{Value, json};
 
+pub const DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
+
+pub fn temp_dir(prefix: &str) -> PathBuf {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()))
+}
+
+pub fn wait_until(mut condition: impl FnMut() -> bool, timeout: Duration, message: &str) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if condition() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{message}");
+        sleep(Duration::from_millis(10));
+    }
+}
+
+pub async fn wait_for_health(http: &reqwest::Client, base: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(response) = http.get(format!("{base}/api/health")).send().await {
+            if response.status().is_success() {
+                return;
+            }
+        }
+        assert!(Instant::now() < deadline, "web service never became healthy");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+pub fn wait_for_pending_seat(client: &mut McpClient, game_id: &str) -> Option<u64> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let metadata = client.call("get_game", json!({ "game_id": game_id }));
+        if let Some(seat) = metadata["pending_seat"].as_u64() {
+            return Some(seat);
+        }
+        if metadata["status"] != "running" {
+            return None;
+        }
+        assert!(Instant::now() < deadline, "game never presented a pending action: {metadata}");
+        sleep(Duration::from_millis(10));
+    }
+}
+
 pub struct McpClient {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -21,8 +67,7 @@ pub struct McpClient {
 
 impl McpClient {
     pub fn start() -> Self {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let temp_dir = std::env::temp_dir().join(format!("agent-knights-mcp-test-{}-{nanos}", std::process::id()));
+        let temp_dir = temp_dir("agent-knights-mcp-test");
         std::fs::create_dir_all(&temp_dir).unwrap();
         Self::start_in_internal(temp_dir, true)
     }
@@ -36,8 +81,7 @@ impl McpClient {
     /// Start the combined MCP-stdio + web-adapter mode on a free local port.
     /// Returns the client and the base HTTP URL.
     pub fn start_all() -> (Self, String) {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let temp_dir = std::env::temp_dir().join(format!("agent-knights-all-test-{}-{nanos}", std::process::id()));
+        let temp_dir = temp_dir("agent-knights-all-test");
         std::fs::create_dir_all(&temp_dir).unwrap();
         let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = probe.local_addr().unwrap().to_string();

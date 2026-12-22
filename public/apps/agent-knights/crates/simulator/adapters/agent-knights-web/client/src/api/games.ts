@@ -1,4 +1,5 @@
 import { api } from './client'
+import { isGameStateView } from './guards'
 import type {
   CreateGameRequest,
   CreateGameStatus,
@@ -19,8 +20,11 @@ export const fetchGameMetadata = (gameId: string) => api.get(`games/${gameId}`).
 export const watchGame = (gameId: string) =>
   api.post(`games/${gameId}/watch`).json<{ ok: boolean }>()
 
-export const fetchGameState = (gameId: string) =>
-  api.get(`games/${gameId}/state`).json<GameStateView>()
+export const fetchGameState = async (gameId: string): Promise<GameStateView> => {
+  const value = await api.get(`games/${gameId}/state`).json<unknown>()
+  if (!isGameStateView(value)) throw new Error('The server returned an invalid game state.')
+  return value
+}
 
 export const fetchGameHistory = (gameId: string, offset = 0, limit = 200) =>
   api.get(`games/${gameId}/history`, { searchParams: { offset, limit } }).json<HistoryPage>()

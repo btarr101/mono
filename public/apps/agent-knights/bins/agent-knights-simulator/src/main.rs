@@ -97,7 +97,41 @@ fn http_router(web: &AgentKnightsWeb, mcp: &AgentKnightsMcpServer, args: &Args) 
     web.router().merge(Router::new().route_service("/mcp", mcp_service))
 }
 
+struct WebService {
+    router: Router,
+    listener: tokio::net::TcpListener,
+    mcp: AgentKnightsMcpServer,
+}
+
+async fn bind_web_service(args: &Args, simulator: &Simulator) -> Result<WebService> {
+    let games = simulator.game_service().clone();
+    let thoughts = simulator.thought_service().clone();
+    let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());
+    let api_key = require_mcp_api_key(args)?;
+    let mcp = AgentKnightsMcpServer::new(games, thoughts).with_admin_api_key(api_key);
+    let router = http_router(&web, &mcp, args);
+    let listener = tokio::net::TcpListener::bind(&args.web_addr)
+        .await
+        .with_context(|| format!("bind web adapter at {}", args.web_addr))?;
+    Ok(WebService { router, listener, mcp })
+}
+
+fn duration_from_millis(value: u64, flag: &str) -> Result<Duration> {
+    let milliseconds = i64::try_from(value).with_context(|| format!("{flag} is too large"))?;
+    Duration::try_milliseconds(milliseconds).with_context(|| format!("{flag} is out of range"))
+}
+
 fn simulator_config(args: &Args) -> Result<SimulatorConfig> {
+    let store = match (&args.database_url, &args.store_path) {
+        (Some(_), Some(_)) => anyhow::bail!("--database-url and --store-path cannot both be set"),
+        (Some(database_url), None) => StoreConfig::Postgres(database_url.clone()),
+        (None, Some(path)) => StoreConfig::Sqlite(path.clone()),
+        (None, None) => StoreConfig::Memory,
+    };
+    let persistent = match &store {
+        StoreConfig::Memory => false,
+        StoreConfig::Sqlite(_) | StoreConfig::Postgres(_) => true,
+    };
     let token_config = match &args.signing_secret {
         Some(secret) => TokenConfig::new(
             args.token_issuer.clone(),
@@ -105,7 +139,7 @@ fn simulator_config(args: &Args) -> Result<SimulatorConfig> {
             Duration::seconds(args.token_ttl_seconds),
         ),
         None => {
-            if args.database_url.is_some() || args.store_path.is_some() {
+            if persistent {
                 anyhow::bail!(
                     "AGENT_KNIGHTS_SIGNING_SECRET is required when persistent storage is configured \
                      (DATABASE_URL or AGENT_KNIGHTS_STORE_PATH)"
@@ -117,15 +151,8 @@ fn simulator_config(args: &Args) -> Result<SimulatorConfig> {
                 .with_ttl(Duration::seconds(args.token_ttl_seconds))
         }
     };
-    let store = match (&args.database_url, &args.store_path) {
-        (Some(database_url), _) => StoreConfig::Postgres(database_url.clone()),
-        (None, Some(path)) => StoreConfig::Sqlite(path.clone()),
-        (None, None) => StoreConfig::Memory,
-    };
-    let message_timeout =
-        Duration::milliseconds(i64::try_from(args.message_timeout_ms).context("AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS is too large")?);
-    let action_timeout =
-        Duration::milliseconds(i64::try_from(args.action_timeout_ms).context("AGENT_KNIGHTS_ACTION_TIMEOUT_MS is too large")?);
+    let message_timeout = duration_from_millis(args.message_timeout_ms, "AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS")?;
+    let action_timeout = duration_from_millis(args.action_timeout_ms, "AGENT_KNIGHTS_ACTION_TIMEOUT_MS")?;
 
     Ok(SimulatorConfig::new(&args.cards_path)
         .with_token_config(token_config)
@@ -158,51 +185,46 @@ async fn main() -> Result<()> {
         RunMode::Web => {
             let config = simulator_config(&args)?;
             let simulator = Simulator::from_config(config).await.context("start simulator")?;
-            let games = simulator.game_service().clone();
-            let thoughts = simulator.thought_service().clone();
-            let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());
-            let api_key = require_mcp_api_key(&args)?;
-            let mcp = AgentKnightsMcpServer::new(games, thoughts).with_admin_api_key(api_key);
-            let router = http_router(&web, &mcp, &args);
-            let listener = tokio::net::TcpListener::bind(&args.web_addr)
-                .await
-                .with_context(|| format!("bind web adapter at {}", args.web_addr))?;
+            let WebService { router, listener, .. } = bind_web_service(&args, &simulator).await?;
             eprintln!(
                 "agent-knights web listening on http://{} (MCP at http://{}/mcp)",
                 args.web_addr, args.web_addr
             );
-            let result = axum::serve(listener, router).await.context("serve web adapter");
+            let app = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
+            let result = axum::serve(listener, app).await.context("serve web adapter");
             simulator.shutdown();
             result
         }
         RunMode::All => {
             let config = simulator_config(&args)?;
             let simulator = Simulator::from_config(config).await.context("start simulator")?;
-            let games = simulator.game_service().clone();
-            let thoughts = simulator.thought_service().clone();
-            let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());
-            let api_key = require_mcp_api_key(&args)?;
-            let mcp = AgentKnightsMcpServer::new(games, thoughts).with_admin_api_key(api_key);
-            let router = http_router(&web, &mcp, &args);
-            let listener = tokio::net::TcpListener::bind(&args.web_addr)
-                .await
-                .with_context(|| format!("bind web adapter at {}", args.web_addr))?;
+            let WebService { router, listener, mcp } = bind_web_service(&args, &simulator).await?;
             eprintln!(
                 "agent-knights combined service: MCP on stdio and http://{}/mcp, web on http://{}",
                 args.web_addr, args.web_addr
             );
-            let mut web_task = tokio::spawn(async move { axum::serve(listener, router).await });
+            let app = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
+            let mut web_task = tokio::spawn(async move { axum::serve(listener, app).await });
             let service = mcp.serve(rmcp::transport::stdio()).await.context("serve MCP over stdio")?;
-            let outcome = tokio::select! {
-                wait = service.waiting() => {
-                    web_task.abort();
-                    wait.context("wait for MCP client").map(|_| ())
-                }
-                joined = &mut web_task => match joined {
+            enum Selected {
+                Mcp(Result<(), anyhow::Error>),
+                Web(Result<(), anyhow::Error>),
+            }
+            let selected = tokio::select! {
+                wait = service.waiting() => Selected::Mcp(wait.context("wait for MCP client").map(|_| ())),
+                joined = &mut web_task => Selected::Web(match joined {
                     Ok(Ok(())) => Ok(()),
                     Ok(Err(error)) => Err(anyhow::Error::new(error).context("serve web adapter")),
                     Err(error) => Err(anyhow::Error::new(error).context("join web adapter task")),
-                },
+                }),
+            };
+            let outcome = match selected {
+                Selected::Mcp(result) => {
+                    web_task.abort();
+                    let _ = web_task.await;
+                    result
+                }
+                Selected::Web(result) => result,
             };
             simulator.shutdown();
             outcome

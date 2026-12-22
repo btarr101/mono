@@ -1,6 +1,30 @@
 use agent_knights_core::{CoreError, GameActionKind};
 use thiserror::Error;
 
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum InvalidActionReason {
+    #[error("priority action requires a priority context")]
+    MissingPriorityContext,
+    #[error("priority action index {0} is out of range")]
+    PriorityActionOutOfRange(usize),
+    #[error("pass_until requires a priority context")]
+    MissingPassUntilContext,
+    #[error("unknown color '{0}'")]
+    UnknownColor(String),
+    #[error("counter allocation requires a counters context")]
+    MissingCountersContext,
+    #[error("counter index {0} is out of range")]
+    CounterIndexOutOfRange(usize),
+    #[error("mana payment requires a mana payment context")]
+    MissingManaPaymentContext,
+    #[error("mana payment plan is not payable")]
+    ManaPaymentNotPayable,
+    #[error("activate mana payment requires source and ability_index")]
+    MissingManaActivation,
+    #[error("seat {0} exceeds engine player range")]
+    SeatOutOfRange(usize),
+}
+
 #[derive(Clone, Debug, Error)]
 pub enum MtgError {
     #[error("card catalog error: {0}")]
@@ -22,7 +46,7 @@ pub enum MtgError {
     #[error("engine error: {0}")]
     Engine(String),
     #[error("invalid action: {0}")]
-    InvalidAction(String),
+    InvalidAction(InvalidActionReason),
     #[error("action kind mismatch: expected {expected:?}, got {actual:?}")]
     ActionKindMismatch {
         expected: GameActionKind,

@@ -8,7 +8,7 @@ use std::{
 
 use agent_knights_core::{
     GameActionChoices, GameActionPayload, ManaPaymentAction, ManaPaymentInput, PendingGameAction, PriorityPromptPolicy,
-    ProliferateInput, SeatId, TargetInput,
+    ProliferateInput, SeatId, TargetInput, TextRule,
 };
 use agent_knights_mtg::{CardCatalog, EngineDriver, EngineEvent, EngineSetup, IronsmithEngine, PreparedSeat, validate_deck_text};
 
@@ -31,17 +31,14 @@ fn reply(action: &PendingGameAction, blocked: &std::collections::HashSet<String>
         GameActionChoices::Number {
             min, max, is_x_value, ..
         } => GameActionPayload::Number(if *is_x_value { *max } else { *min }),
-        GameActionChoices::Text {
-            initial_value,
-            allowed_names,
-            ..
-        } => GameActionPayload::Text(
-            allowed_names
-                .as_ref()
-                .and_then(|names| names.first().cloned())
-                .or_else(|| initial_value.clone())
+        GameActionChoices::Text { initial_value, rule, .. } => GameActionPayload::Text(match rule {
+            TextRule::Any => initial_value.clone().unwrap_or_default(),
+            TextRule::KnownNames(names) => initial_value
+                .clone()
+                .filter(|value| rule.allows(value))
+                .or_else(|| names.first().cloned())
                 .unwrap_or_default(),
-        ),
+        }),
         GameActionChoices::Objects {
             candidates, min, max, ..
         } => GameActionPayload::Objects(
@@ -164,7 +161,7 @@ async fn main() {
                         since.elapsed().as_secs_f64(),
                         last_label,
                         request.action.seat,
-                        request.action.prompt,
+                        request.action.prompt(),
                     );
                 }
                 let payload = reply(&request.action, &blocked);

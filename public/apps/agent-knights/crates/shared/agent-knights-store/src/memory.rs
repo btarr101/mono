@@ -90,6 +90,10 @@ impl GameTimeline for MemoryStore {
         self.timeline.append(game_id, event).await
     }
 
+    async fn append_many(&self, game_id: GameId, events: Vec<NewHistoryEvent>) -> Result<Vec<HistoryEvent>, CoreError> {
+        self.timeline.append_many(game_id, events).await
+    }
+
     async fn history_page(
         &self,
         game_id: GameId,

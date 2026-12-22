@@ -9,8 +9,8 @@ use agent_knights_core::{
     CommittedGameAction, CoreError, EventVisibility, GameActionId, GameActionPayload, GameHistoryEvent, GameId, GameMessage,
     GameMetadata, GameObjectId, GameOutcome, GameRecord, GameSetup, GameStatus, GameStore, GameTimeline, HistoryEvent,
     HistoryPageRequest, HistoryPayload, ListGamesRequest, ManaPaymentAction, ManaPaymentInput, MessageId, MessagePageRequest,
-    MessageStore, NewHistoryEvent, PaginationError, SeatId, SeatMetadata, SeatScope, Thought, ThoughtId, ThoughtPageRequest,
-    ThoughtRecorded, ThoughtStore, ViewerRole,
+    MessageStore, NewHistoryEvent, PaginationError, PriorityPromptPolicy, SeatId, SeatMetadata, SeatScope, SimulatorRevision,
+    Thought, ThoughtId, ThoughtPageRequest, ThoughtRecorded, ThoughtStore, ViewerRole,
 };
 use agent_knights_store::{MemoryStore, PostgresStore, SqliteStore};
 use chrono::{DateTime, Duration, Utc};
@@ -85,9 +85,9 @@ fn sample_record(
             greetings: None,
             silent_seats: None,
             table_talk: None,
-            priority_prompt_policy: None,
-            simulator_revision: None,
-            deck_sources: None,
+            priority_prompt_policy: Some(PriorityPromptPolicy::SkipEmptyStackPasses),
+            simulator_revision: Some(SimulatorRevision::BoundedMenuV1),
+            deck_sources: Some(vec![None]),
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         },
@@ -212,7 +212,11 @@ async fn run_game_store_contract(store: &dyn GameStore) {
     assert_eq!(actions.len(), 2);
     assert_eq!(actions[0].seat, SeatId::from_index(0));
     assert_eq!(actions[0].payload, GameActionPayload::Priority { action_index: 2 });
+    assert_eq!(actions[0].simulator_revision, Some(SimulatorRevision::LegacyV1));
+    assert_eq!(actions[0].priority_prompt_policy, Some(PriorityPromptPolicy::Legacy));
     assert_eq!(actions[1].seat, SeatId::from_index(1));
+    assert_eq!(actions[1].simulator_revision, None);
+    assert_eq!(actions[1].priority_prompt_policy, None);
     assert!(store.game_actions(second).await.unwrap().is_empty());
 
     let mut updated_metadata = record_one.metadata.clone();
@@ -407,6 +411,37 @@ async fn run_timeline_contract(timeline: &dyn GameTimeline) {
             .unwrap_err(),
         CoreError::InvalidPagination(PaginationError::ZeroLimit)
     );
+
+    let game_c = game_id(103);
+    let t0 = timestamp(1_700_001_500, 0);
+    let t1 = timestamp(1_700_001_501, 0);
+    let t2 = timestamp(1_700_001_502, 0);
+    for (at, summary) in [(t0, "one"), (t1, "two"), (t2, "three")] {
+        timeline
+            .append(game_c, NewHistoryEvent::public(at, game_payload(summary)))
+            .await
+            .unwrap();
+    }
+    let removed = timeline.remove_events_after(game_c, t1).await.unwrap();
+    assert_eq!(removed, 1);
+    let replayed = timeline
+        .append(game_c, NewHistoryEvent::public(t1, game_payload("replacement")))
+        .await
+        .unwrap();
+    assert_eq!(replayed.seq.raw(), 4);
+
+    let game_d = game_id(104);
+    let batch = timeline
+        .append_many(
+            game_d,
+            vec![
+                NewHistoryEvent::public(t0, game_payload("batch one")),
+                NewHistoryEvent::public(t1, game_payload("batch two")),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(batch.iter().map(|event| event.seq.raw()).collect::<Vec<_>>(), vec![1, 2]);
 }
 
 async fn run_message_store_contract(store: &dyn MessageStore) {
@@ -529,16 +564,53 @@ async fn run_all_postgres_contracts(store: &PostgresStore) {
     run_thought_store_contract(store).await;
 }
 
+async fn assert_remove_events_after_cleans_timeline_and_thought_table<S: GameTimeline + ThoughtStore>(store: &S) {
+    let game = game_id(701);
+    let seat = SeatId::from_index(0);
+    let base = timestamp(1_700_006_000, 0);
+    let created_at = base + Duration::seconds(1);
+    let thought = sample_thought(game, 0, 1, "post-abort note", created_at);
+    store.append_thought(&thought).await.unwrap();
+    store
+        .append(
+            game,
+            NewHistoryEvent::at_seat(created_at, seat, thought_payload(1, seat, "post-abort note", created_at)),
+        )
+        .await
+        .unwrap();
+
+    let removed = store.remove_events_after(game, base).await.unwrap();
+    assert_eq!(removed, 2);
+    assert!(
+        store
+            .thought_page(SeatScope::new(game, seat), ThoughtPageRequest::first(10).unwrap())
+            .await
+            .unwrap()
+            .thoughts
+            .is_empty()
+    );
+    assert!(
+        store
+            .thoughts_page(SeatScope::new(game, seat), &ThoughtPageRequest::first(10).unwrap())
+            .await
+            .unwrap()
+            .thoughts
+            .is_empty()
+    );
+}
+
 #[tokio::test]
 async fn memory_store_passes_contracts() {
     let store = MemoryStore::new();
     run_all_contracts(&store).await;
+    assert_remove_events_after_cleans_timeline_and_thought_table(&store).await;
 }
 
 #[tokio::test]
 async fn sqlite_in_memory_store_passes_contracts() {
     let store = SqliteStore::open_in_memory().unwrap();
     run_all_sqlite_contracts(&store).await;
+    assert_remove_events_after_cleans_timeline_and_thought_table(&store).await;
 }
 
 fn temp_db_path(tag: &str) -> PathBuf {
@@ -608,7 +680,7 @@ async fn sqlite_file_persists_across_reopen_and_migrates_once() {
 
     let raw = Connection::open(&path).unwrap();
     let version: u32 = raw.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     drop(raw);
     drop(reopened);
     cleanup_db(&path);
@@ -724,7 +796,7 @@ async fn postgres_store_passes_contracts_when_configured() {
     };
     let store = PostgresStore::connect(&url).await.unwrap();
     let admin = sqlx::PgPool::connect(&url).await.unwrap();
-    sqlx::raw_sql("TRUNCATE games, game_actions, timeline_events, messages, thoughts")
+    sqlx::raw_sql("TRUNCATE games, game_actions, timeline_events, timeline_sequences, messages, thoughts")
         .execute(&admin)
         .await
         .unwrap();
@@ -768,6 +840,11 @@ async fn postgres_concurrent_timeline_appends_assign_unique_monotonic_sequences(
     let game = game_id(9_902);
     let admin = sqlx::PgPool::connect(&url).await.unwrap();
     sqlx::query("DELETE FROM timeline_events WHERE game_id = $1")
+        .bind(game.to_string())
+        .execute(&admin)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM timeline_sequences WHERE game_id = $1")
         .bind(game.to_string())
         .execute(&admin)
         .await

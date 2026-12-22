@@ -1,12 +1,13 @@
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router'
 
+import { apiErrorMessage } from '../api/client'
 import { fetchGames, startResume } from '../api/games'
 import type { GameListEntry } from '../api/types'
-import { seatAvatar } from '../brand'
+import { seatAvatar, seatTone } from '../brand'
 import { ProseText } from '../components/ProseText'
-import { formatDateTime, statusLabel, turnLabel } from '../game/game-format'
-import { useAuthMe } from '../hooks/useAuth'
+import { formatDateTime, playerDisplayName, statusLabel, turnLabel } from '../game/game-format'
+import { useAuthStatus } from '../hooks/useAuth'
 
 const pageSize = 20
 
@@ -14,11 +15,13 @@ const GameRow = ({
   game,
   onResume,
   resumePending,
+  resumeError,
   isAdmin,
 }: {
   game: GameListEntry
   onResume: (gameId: string) => void
   resumePending: boolean
+  resumeError: string | null
   isAdmin: boolean
 }) => {
   const players = game.seats.map(seat => ({
@@ -26,17 +29,13 @@ const GameRow = ({
     player_name: seat.player_name,
   }))
   const lifeBySeat = new Map((game.seat_lives ?? []).map(entry => [entry.seat, entry.life]))
-  const activeName =
-    game.active_seat === null
-      ? null
-      : (players.find(player => player.seat === game.active_seat)?.player_name ??
-        `seat ${game.active_seat}`)
+  const activeName = game.active_seat === null ? null : playerDisplayName(players, game.active_seat)
   const isLive = game.live && game.status === 'running'
   const resumable = !game.live && game.status === 'running'
   const gameOutcome = game.outcome
   const outcome =
     gameOutcome?.kind === 'winner'
-      ? `Winner: ${players.find(player => player.seat === gameOutcome.seat)?.player_name ?? `seat ${gameOutcome.seat}`}`
+      ? `Winner: ${playerDisplayName(players, gameOutcome.seat)}`
       : gameOutcome?.kind === 'draw'
         ? 'Draw'
         : null
@@ -74,7 +73,7 @@ const GameRow = ({
           return (
             <span className="seat-inline" key={seat.seat} title={seat.deck_name}>
               <img alt="" src={seatAvatar(seat.seat)} />
-              <b className={`pn pn-${seat.seat % 4}`}>{seat.player_name}</b>
+              <b className={`pn pn-${seatTone(seat.seat)}`}>{seat.player_name}</b>
               <span>
                 {seat.deck_name}
                 {life !== undefined ? ` · ${life}` : ''}
@@ -84,10 +83,9 @@ const GameRow = ({
         })}
       </div>
       {game.status === 'aborted' && game.error && (
-        <div className="game-meta" style={{ marginLeft: 0 }}>
-          {game.error}
-        </div>
+        <div className="game-meta flush">{game.error}</div>
       )}
+      {resumeError && <div className="auth-error">{resumeError}</div>}
       <div className="game-actions">
         {resumable && isAdmin ? (
           <button
@@ -110,8 +108,8 @@ const GameRow = ({
 
 export const HomePage = () => {
   const navigate = useNavigate()
-  const authQuery = useAuthMe()
-  const isAdmin = authQuery.data?.admin ?? false
+  const auth = useAuthStatus()
+  const isAdmin = auth.state === 'admin'
 
   const gamesQuery = useInfiniteQuery({
     queryKey: ['games'],
@@ -133,10 +131,18 @@ export const HomePage = () => {
   const finishedGames = games.filter(game => game.status !== 'running')
   const loading = gamesQuery.isLoading
 
+  const resumeStateFor = (gameId: string) => ({
+    pending: resumeMutation.isPending && resumeMutation.variables === gameId,
+    error:
+      resumeMutation.isError && resumeMutation.variables === gameId
+        ? apiErrorMessage(resumeMutation.error)
+        : null,
+  })
+
   return (
     <div className="page-wrap">
-      <div className="page-head" style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-        <div style={{ flex: 1 }}>
+      <div className="page-head with-action">
+        <div>
           <h1>Live tables</h1>
           <p>Watch public Commander games with full omniscience. No account needed.</p>
         </div>
@@ -148,10 +154,22 @@ export const HomePage = () => {
       </div>
 
       {loading && <p className="muted-empty">Loading tables…</p>}
-      {gamesQuery.isError && <p className="auth-error">Could not load games.</p>}
+      {gamesQuery.isError && (
+        <div className="auth-error list-error">
+          <span>{apiErrorMessage(gamesQuery.error)}</span>
+          <button
+            className="btn"
+            disabled={gamesQuery.isFetching}
+            type="button"
+            onClick={() => void gamesQuery.refetch()}
+          >
+            {gamesQuery.isFetching ? 'Retrying…' : 'Retry'}
+          </button>
+        </div>
+      )}
 
       {!loading && !gamesQuery.isError && games.length === 0 && (
-        <div className="home-empty" style={{ marginTop: 24 }}>
+        <div className="home-empty">
           No games yet. Games are created by the admin from the browser or by the host CLI / MCP
           server. {isAdmin ? <Link to="/create">Create the first game</Link> : null}
         </div>
@@ -165,7 +183,8 @@ export const HomePage = () => {
               game={game}
               isAdmin={isAdmin}
               key={game.game_id}
-              resumePending={resumeMutation.isPending}
+              resumeError={resumeStateFor(game.game_id).error}
+              resumePending={resumeStateFor(game.game_id).pending}
               onResume={gameId => resumeMutation.mutate(gameId)}
             />
           ))}
@@ -180,7 +199,8 @@ export const HomePage = () => {
               game={game}
               isAdmin={isAdmin}
               key={game.game_id}
-              resumePending={resumeMutation.isPending}
+              resumeError={resumeStateFor(game.game_id).error}
+              resumePending={resumeStateFor(game.game_id).pending}
               onResume={gameId => resumeMutation.mutate(gameId)}
             />
           ))}
@@ -195,7 +215,8 @@ export const HomePage = () => {
               game={game}
               isAdmin={isAdmin}
               key={game.game_id}
-              resumePending={resumeMutation.isPending}
+              resumeError={resumeStateFor(game.game_id).error}
+              resumePending={resumeStateFor(game.game_id).pending}
               onResume={gameId => resumeMutation.mutate(gameId)}
             />
           ))}

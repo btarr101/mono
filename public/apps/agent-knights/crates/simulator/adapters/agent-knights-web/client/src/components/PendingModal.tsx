@@ -1,10 +1,5 @@
-import type {
-  AttackTargetView,
-  GameActionChoices,
-  PendingGameAction,
-  PublicPlayerState,
-  TargetView,
-} from '../api/types'
+import type { GameActionChoices, PendingGameAction, PublicPlayerState } from '../api/types'
+import { objectDisplayName, playerDisplayName, targetDisplayName } from '../game/game-format'
 import { ActionTimer } from './ActionTimer'
 import { GameSheet } from './GameSheet'
 import { ProseText } from './ProseText'
@@ -12,33 +7,9 @@ import { ProseText } from './ProseText'
 interface PendingModalProps {
   action: PendingGameAction
   players: PublicPlayerState[]
-  objectNames: Map<number, string>
+  objectNames: ReadonlyMap<number, string>
   onClose: () => void
 }
-
-const playerName = (players: PublicPlayerState[], seat: number, fallback?: string) =>
-  players.find(player => player.seat === seat)?.player_name ?? fallback ?? `seat ${seat}`
-
-const targetLabel = (
-  target: TargetView,
-  players: PublicPlayerState[],
-  objectNames: Map<number, string>,
-) =>
-  target.kind === 'player'
-    ? playerName(players, target.seat, target.name)
-    : (objectNames.get(target.object_id) ?? target.name)
-
-const attackTargetLabel = (
-  target: AttackTargetView,
-  players: PublicPlayerState[],
-  objectNames: Map<number, string>,
-) => {
-  if (target.kind === 'player') return playerName(players, target.seat, target.name)
-  return objectNames.get(target.object_id) ?? target.name
-}
-
-const objectName = (objectNames: Map<number, string>, objectId: number, fallback?: string) =>
-  objectNames.get(objectId) ?? fallback ?? `object ${objectId}`
 
 const ChoicesView = ({
   choices,
@@ -47,7 +18,7 @@ const ChoicesView = ({
 }: {
   choices: GameActionChoices
   players: PublicPlayerState[]
-  objectNames: Map<number, string>
+  objectNames: ReadonlyMap<number, string>
 }) => {
   switch (choices.kind) {
     case 'priority':
@@ -171,11 +142,11 @@ const ChoicesView = ({
           <ul>
             {choices.options.map(option => (
               <li key={option.creature}>
-                {objectName(objectNames, option.creature)} →{' '}
+                {objectDisplayName(objectNames, option.creature)} →{' '}
                 {option.valid_targets.length === 0
                   ? 'no legal targets'
                   : option.valid_targets
-                      .map(target => attackTargetLabel(target, players, objectNames))
+                      .map(target => targetDisplayName(target, players, objectNames))
                       .join(', ')}
                 {option.must_attack ? ' · must attack' : ''}
               </li>
@@ -191,11 +162,11 @@ const ChoicesView = ({
           <ul>
             {choices.options.map(option => (
               <li key={option.attacker}>
-                Attacker {objectName(objectNames, option.attacker)}: block with{' '}
+                Attacker {objectDisplayName(objectNames, option.attacker)}: block with{' '}
                 {option.valid_blockers.length === 0
                   ? 'none'
                   : option.valid_blockers
-                      .map(blocker => objectName(objectNames, blocker))
+                      .map(blocker => objectDisplayName(objectNames, blocker))
                       .join(', ')}
                 {option.min_blockers > 0 ? ` · min ${option.min_blockers}` : ''}
               </li>
@@ -298,7 +269,7 @@ const ChoicesView = ({
               <ul>
                 {requirement.legal_targets.map((target, targetIndex) => (
                   <li key={`${requirement.description}-${targetIndex}`}>
-                    {targetLabel(target, players, objectNames)}
+                    {targetDisplayName(target, players, objectNames)}
                   </li>
                 ))}
               </ul>
@@ -318,7 +289,7 @@ const ChoicesView = ({
             <ul>
               {choices.mana_ability_steps.map((step, index) => (
                 <li key={`${step.source}-${step.ability_index}-${index}`}>
-                  {step.source_name ?? objectName(objectNames, step.source)} · ability{' '}
+                  {step.source_name ?? objectDisplayName(objectNames, step.source)} · ability{' '}
                   {step.ability_index}
                 </li>
               ))}
@@ -335,7 +306,7 @@ const ChoicesView = ({
 }
 
 export const PendingModal = ({ action, players, objectNames, onClose }: PendingModalProps) => {
-  const seatName = playerName(players, action.seat)
+  const seatName = playerDisplayName(players, action.seat)
   return (
     <GameSheet opened title="Pending decision" onClose={onClose}>
       <div className="pending-section">
@@ -368,9 +339,7 @@ export const PendingModal = ({ action, players, objectNames, onClose }: PendingM
           </pre>
         </details>
       </div>
-      <p className="sheet-sub" style={{ marginTop: 10 }}>
-        Read-only omniscient spectator view.
-      </p>
+      <p className="sheet-sub admin-footer">Read-only omniscient spectator view.</p>
     </GameSheet>
   )
 }

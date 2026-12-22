@@ -3,14 +3,15 @@ import { Link, Outlet, ScrollRestoration, useLocation } from 'react-router'
 
 import { brand } from './brand'
 import { AdminLoginModal } from './components/AdminLoginModal'
-import { useAuthMe, useLogoutMutation } from './hooks/useAuth'
+import { useAuthStatus, useLogoutMutation } from './hooks/useAuth'
 
 export const Layout = () => {
   const location = useLocation()
-  const authQuery = useAuthMe()
+  const auth = useAuthStatus()
   const logout = useLogoutMutation()
   const [loginOpen, setLoginOpen] = useState(false)
-  const isAdmin = authQuery.data?.admin ?? false
+  const isAdmin = auth.state === 'admin'
+  const username = auth.state === 'admin' ? auth.username : null
   const isGameRoute = location.pathname.startsWith('/games/')
 
   return (
@@ -24,7 +25,7 @@ export const Layout = () => {
           <div className="top-right">
             {isAdmin ? (
               <>
-                <span className="admin-name">{authQuery.data?.username ?? 'admin'}</span>
+                <span className="admin-name">{username ?? 'admin'}</span>
                 <Link className="btn" to="/create">
                   Create game
                 </Link>

@@ -1,45 +1,7 @@
 mod common;
 
-use std::{
-    thread::sleep,
-    time::{Duration, Instant},
-};
-
-use common::McpClient;
+use common::{DECK, McpClient, wait_for_health, wait_for_pending_seat};
 use serde_json::{Value, json};
-
-const DECK: &str = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains\n";
-
-async fn wait_for_health(http: &reqwest::Client, base: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Ok(response) = http.get(format!("{base}/api/health")).send().await {
-            if response.status().is_success() {
-                return;
-            }
-        }
-        assert!(Instant::now() < deadline, "combined service never became healthy");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-fn wait_for_pending_seat(client: &mut McpClient, game_id: &str) -> Option<u64> {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let metadata = client.call("get_game", json!({ "game_id": game_id }));
-        if let Some(seat) = metadata["pending_seat"].as_u64() {
-            return Some(seat);
-        }
-        if metadata["status"] != "running" {
-            return None;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "combined service game never presented a pending action: {metadata}"
-        );
-        sleep(Duration::from_millis(10));
-    }
-}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn combined_mode_shares_live_games_between_mcp_and_web() {
@@ -84,7 +46,7 @@ async fn combined_mode_shares_live_games_between_mcp_and_web() {
     assert!(create.status().is_success());
     let started: Value = create.json().await.unwrap();
     let game_id = started["game_id"].as_str().unwrap().to_owned();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let created: Value = loop {
         let status: Value = http
             .get(format!("{base}/api/games/{game_id}/creation"))
@@ -102,8 +64,8 @@ async fn combined_mode_shares_live_games_between_mcp_and_web() {
             "creating" => {}
             other => panic!("unexpected create state {other}: {status}"),
         }
-        assert!(Instant::now() < deadline, "create timed out: {status}");
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(std::time::Instant::now() < deadline, "create timed out: {status}");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     };
     let seat_tokens = created["seat_tokens"]
         .as_array()

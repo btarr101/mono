@@ -3,9 +3,19 @@ use std::fmt::{self, Debug, Formatter};
 use agent_knights_core::GameId;
 use agent_knights_mtg::SetupProgress;
 use chrono::{DateTime, Utc};
-use parking_lot::Mutex;
 
-use crate::CreatedGame;
+use crate::{
+    CreatedGame,
+    job::{Job, JobState},
+};
+
+const RESOLVING_DECKS_START: u8 = 0;
+const RESOLVING_DECKS_SPAN: u8 = 25;
+const LOADING_CARDS_PERCENT: u8 = 30;
+const VALIDATING_DECKS_START: u8 = 55;
+const VALIDATING_DECKS_SPAN: u8 = 30;
+const STARTING_ENGINE_PERCENT: u8 = 90;
+const READY_PERCENT: u8 = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CreateState {
@@ -35,6 +45,20 @@ pub struct CreateStatus {
     pub created: Option<CreatedGame>,
 }
 
+impl CreateStatus {
+    pub fn ready(game_id: GameId, created: CreatedGame) -> Self {
+        Self {
+            game_id,
+            state: CreateState::Ready,
+            phase: CreatePhase::Ready,
+            progress_percent: READY_PERCENT,
+            message: None,
+            updated_at: Utc::now(),
+            created: Some(created),
+        }
+    }
+}
+
 impl Debug for CreateStatus {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("CreateStatus")
@@ -49,90 +73,99 @@ impl Debug for CreateStatus {
     }
 }
 
-pub(crate) struct CreateJob {
-    state: Mutex<CreateJobState>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreateProgress {
+    ResolvingDecks { completed: usize, total: usize },
+    LoadingCards,
+    ValidatingDecks { completed: usize, total: usize },
+    StartingEngine,
 }
 
-struct CreateJobState {
-    game_id: GameId,
-    state: CreateState,
-    phase: CreatePhase,
-    progress_percent: u8,
-    message: Option<String>,
-    updated_at: DateTime<Utc>,
-    created: Option<CreatedGame>,
+impl CreateProgress {
+    pub fn phase(self) -> CreatePhase {
+        match self {
+            CreateProgress::ResolvingDecks { .. } => CreatePhase::ResolvingDecks,
+            CreateProgress::LoadingCards => CreatePhase::LoadingCards,
+            CreateProgress::ValidatingDecks { .. } => CreatePhase::ValidatingDecks,
+            CreateProgress::StartingEngine => CreatePhase::StartingEngine,
+        }
+    }
+
+    pub fn percent(self) -> u8 {
+        match self {
+            CreateProgress::ResolvingDecks { completed, total } => {
+                staged_percent(completed, total, RESOLVING_DECKS_START, RESOLVING_DECKS_SPAN)
+            }
+            CreateProgress::LoadingCards => LOADING_CARDS_PERCENT,
+            CreateProgress::ValidatingDecks { completed, total } => {
+                staged_percent(completed, total, VALIDATING_DECKS_START, VALIDATING_DECKS_SPAN)
+            }
+            CreateProgress::StartingEngine => STARTING_ENGINE_PERCENT,
+        }
+    }
+}
+
+pub struct CreateJob {
+    job: Job<CreateProgress, CreatedGame>,
 }
 
 impl CreateJob {
-    pub(crate) fn new(game_id: GameId) -> Self {
+    pub fn new(game_id: GameId) -> Self {
         Self {
-            state: Mutex::new(CreateJobState {
+            job: Job::new(game_id, CreateProgress::ResolvingDecks { completed: 0, total: 0 }),
+        }
+    }
+
+    pub fn apply_setup_progress(&self, progress: SetupProgress) {
+        let progress = match progress {
+            SetupProgress::ResolvingDecks { completed, total } => CreateProgress::ResolvingDecks { completed, total },
+            SetupProgress::LoadingCards => CreateProgress::LoadingCards,
+            SetupProgress::ValidatingDecks { completed, total } => CreateProgress::ValidatingDecks { completed, total },
+        };
+        self.job.set_progress(progress);
+    }
+
+    pub fn set_starting_engine(&self) { self.job.set_progress(CreateProgress::StartingEngine); }
+
+    pub fn mark_ready(&self, created: CreatedGame) -> bool { self.job.mark_ready(created) }
+
+    pub fn mark_failed(&self, message: String) -> bool { self.job.mark_failed(message) }
+
+    pub fn updated_at(&self) -> DateTime<Utc> { self.job.updated_at() }
+
+    pub fn is_finished(&self) -> bool { self.job.is_finished() }
+
+    pub fn snapshot(&self) -> CreateStatus {
+        let game_id = self.job.game_id();
+        self.job.with_state(|state, updated_at| match state {
+            JobState::InProgress(progress) => CreateStatus {
                 game_id,
                 state: CreateState::Creating,
-                phase: CreatePhase::ResolvingDecks,
-                progress_percent: 0,
+                phase: progress.phase(),
+                progress_percent: progress.percent(),
                 message: None,
-                updated_at: Utc::now(),
+                updated_at,
                 created: None,
-            }),
-        }
-    }
-
-    pub(crate) fn apply_setup_progress(&self, progress: SetupProgress) {
-        let mut state = self.state.lock();
-        state.updated_at = Utc::now();
-        match progress {
-            SetupProgress::ResolvingDecks { completed, total } => {
-                state.phase = CreatePhase::ResolvingDecks;
-                state.progress_percent = staged_percent(completed, total, 0, 25);
-            }
-            SetupProgress::LoadingCards => {
-                state.phase = CreatePhase::LoadingCards;
-                state.progress_percent = 30;
-            }
-            SetupProgress::ValidatingDecks { completed, total } => {
-                state.phase = CreatePhase::ValidatingDecks;
-                state.progress_percent = staged_percent(completed, total, 55, 30);
-            }
-        }
-    }
-
-    pub(crate) fn set_starting_engine(&self) {
-        let mut state = self.state.lock();
-        state.phase = CreatePhase::StartingEngine;
-        state.progress_percent = 90;
-        state.updated_at = Utc::now();
-    }
-
-    pub(crate) fn mark_ready(&self, created: CreatedGame) {
-        let mut state = self.state.lock();
-        state.state = CreateState::Ready;
-        state.phase = CreatePhase::Ready;
-        state.progress_percent = 100;
-        state.message = None;
-        state.updated_at = Utc::now();
-        state.created = Some(created);
-    }
-
-    pub(crate) fn mark_failed(&self, message: String) {
-        let mut state = self.state.lock();
-        state.state = CreateState::Failed;
-        state.phase = CreatePhase::Failed;
-        state.message = Some(message);
-        state.updated_at = Utc::now();
-    }
-
-    pub(crate) fn snapshot(&self) -> CreateStatus {
-        let state = self.state.lock();
-        CreateStatus {
-            game_id: state.game_id,
-            state: state.state,
-            phase: state.phase,
-            progress_percent: state.progress_percent,
-            message: state.message.clone(),
-            updated_at: state.updated_at,
-            created: state.created.clone(),
-        }
+            },
+            JobState::Ready(created) => CreateStatus {
+                game_id,
+                state: CreateState::Ready,
+                phase: CreatePhase::Ready,
+                progress_percent: READY_PERCENT,
+                message: None,
+                updated_at,
+                created: Some(created.clone()),
+            },
+            JobState::Failed { message, last_progress } => CreateStatus {
+                game_id,
+                state: CreateState::Failed,
+                phase: CreatePhase::Failed,
+                progress_percent: last_progress.percent(),
+                message: Some(message.clone()),
+                updated_at,
+                created: None,
+            },
+        })
     }
 }
 
@@ -140,7 +173,45 @@ fn staged_percent(completed: usize, total: usize, start: u8, span: u8) -> u8 {
     if total == 0 {
         return start;
     }
-    let ratio = u64::try_from(completed.min(total)).unwrap_or(0) * u64::from(span);
-    let offset = u8::try_from(ratio / u64::try_from(total).unwrap_or(1)).unwrap_or(0);
+    let completed = u128::try_from(completed.min(total)).unwrap_or(u128::MAX);
+    let total = u128::try_from(total).unwrap_or(u128::MAX);
+    let offset = u8::try_from(completed.saturating_mul(u128::from(span)) / total).unwrap_or(span);
     start.saturating_add(offset)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_percent_is_monotonic_across_setup_stages() {
+        let job = CreateJob::new(GameId::new());
+        assert_eq!(job.snapshot().phase, CreatePhase::ResolvingDecks);
+
+        job.apply_setup_progress(SetupProgress::ResolvingDecks { completed: 1, total: 2 });
+        assert_eq!(
+            job.snapshot().progress_percent,
+            RESOLVING_DECKS_START + RESOLVING_DECKS_SPAN / 2
+        );
+
+        job.apply_setup_progress(SetupProgress::LoadingCards);
+        assert_eq!(job.snapshot().progress_percent, LOADING_CARDS_PERCENT);
+
+        job.apply_setup_progress(SetupProgress::ValidatingDecks { completed: 2, total: 2 });
+        assert_eq!(
+            job.snapshot().progress_percent,
+            VALIDATING_DECKS_START + VALIDATING_DECKS_SPAN
+        );
+
+        job.set_starting_engine();
+        assert_eq!(job.snapshot().progress_percent, STARTING_ENGINE_PERCENT);
+
+        assert!(job.mark_failed("no decks".to_owned()));
+        let failed = job.snapshot();
+        assert_eq!(failed.state, CreateState::Failed);
+        assert_eq!(failed.phase, CreatePhase::Failed);
+        assert_eq!(failed.progress_percent, STARTING_ENGINE_PERCENT);
+        assert_eq!(failed.message.as_deref(), Some("no decks"));
+        assert!(failed.created.is_none());
+    }
 }

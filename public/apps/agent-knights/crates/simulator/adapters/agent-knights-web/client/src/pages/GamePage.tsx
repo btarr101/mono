@@ -3,65 +3,36 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router'
 
+import { apiErrorMessage } from '../api/client'
 import { fetchGameMetadata, watchGame } from '../api/games'
-import type {
-  FullPlayerHiddenState,
-  GameObjectView,
-  GameStateView,
-  GameStatus,
-  HistoryEvent,
-  ThoughtRecord,
-} from '../api/types'
+import type { GameObjectView, GameStatus } from '../api/types'
 import { AdminLoginModal } from '../components/AdminLoginModal'
 import { AdminSheet } from '../components/AdminSheet'
-import { CardDetailModal } from '../components/CardDetailModal'
-import { GameSheet } from '../components/GameSheet'
-import { HistoryList } from '../components/HistoryList'
-import { MessageList } from '../components/MessageList'
-import { PendingModal } from '../components/PendingModal'
-import { ProseText } from '../components/ProseText'
 import { ResumePanel } from '../components/ResumePanel'
-import { RoundCard } from '../components/RoundCard'
-import { StackModal } from '../components/StackModal'
-import { ThoughtsModal } from '../components/ThoughtsModal'
-import { ZoneModal } from '../components/ZoneModal'
 import type { PileKind } from '../components/ZonePile'
-import { BottomBar } from '../game/BottomBar'
-import { activeSeatName, prioritySeatName, statusLabel, turnLabel } from '../game/game-format'
-import { GameHeader } from '../game/GameHeader'
+import { BottomBar, type GameTab } from '../game/BottomBar'
+import { activeSeatName, prioritySeatName, statusLabel } from '../game/game-format'
+import {
+  buildHiddenBySeat,
+  buildObjectsById,
+  type GameSheetState,
+  gameTabForSheet,
+  resolveGameState,
+} from '../game/game-state'
+import type { GameDiagnostics } from '../game/GameDiagnostics'
+import { GameNotice, GamePageShell } from '../game/GamePageShell'
+import { GameSheets } from '../game/GameSheets'
+import { GameStatusBanner } from '../game/GameStatusBanner'
 import { GameTable } from '../game/GameTable'
 import { SeatRail } from '../game/SeatRail'
 import { SeatStrip } from '../game/SeatStrip'
-import { StoryPanel } from '../game/StoryPanel'
-import { TurnTimer } from '../game/TurnTimer'
+import { StoryPanel, type StoryTab } from '../game/StoryPanel'
 import { useAuthMe } from '../hooks/useAuth'
 import { useGameHistory } from '../hooks/useGameHistory'
 import { useGameLive } from '../hooks/useGameLive'
 import { useTalkBubbles } from '../hooks/useTalkBubbles'
 import { thoughtsFromHistory, useThoughtBubbles } from '../hooks/useThoughts'
-
-type SheetState =
-  | null
-  | { kind: 'thoughts'; seat: number | null }
-  | { kind: 'stack' }
-  | { kind: 'talk' }
-  | { kind: 'history' }
-  | { kind: 'admin' }
-  | { kind: 'pending' }
-  | { kind: 'card'; card: GameObjectView; count?: number; attachments?: GameObjectView[] }
-  | { kind: 'zone'; title: string; subtitle?: string; cards: GameObjectView[]; emptyText: string }
-
-const resolveGameState = (view: GameStateView | undefined) => {
-  if (!view) return null
-  switch (view.view) {
-    case 'full':
-      return { publicState: view.state.public, fullState: view.state }
-    case 'seat':
-      return { publicState: view.state.public, fullState: null }
-    case 'public':
-      return { publicState: view.state, fullState: null }
-  }
-}
+import { WIDE_LAYOUT_MEDIA_QUERY } from '../layout'
 
 export const GamePage = () => {
   const { gameId } = useParams()
@@ -69,13 +40,13 @@ export const GamePage = () => {
   const authQuery = useAuthMe()
   const isAdmin = authQuery.data?.admin ?? false
   const adminUsername = authQuery.data?.username ?? null
-  const isWide = Boolean(useMediaQuery('(min-width: 1200px)'))
+  const isWide = Boolean(useMediaQuery(WIDE_LAYOUT_MEDIA_QUERY))
 
   const [loginOpen, setLoginOpen] = useState(false)
   const [thoughtsVisible, setThoughtsVisible] = useState(true)
-  const [sheet, setSheet] = useState<SheetState>(null)
+  const [sheet, setSheet] = useState<GameSheetState>(null)
   const [talkSeenThrough, setTalkSeenThrough] = useState(0)
-  const [storyTalkVisible, setStoryTalkVisible] = useState(false)
+  const [storyTab, setStoryTab] = useState<StoryTab>('talk')
 
   const watchQuery = useQuery({
     queryKey: ['game', gameId, 'watch'],
@@ -99,12 +70,12 @@ export const GamePage = () => {
   const history = useGameHistory(gameId ?? '', enabledLive)
 
   const metadata = live.snapshot?.metadata ?? metadataQuery.data ?? null
-  const resolved = resolveGameState(live.snapshot?.state)
+  const resolved = useMemo(() => resolveGameState(live.snapshot?.state), [live.snapshot?.state])
   const publicState = resolved?.publicState ?? null
   const fullState = resolved?.fullState ?? null
+  const pendingAction = resolved?.pendingAction ?? null
   const messages = live.snapshot?.messages.messages ?? []
   const round = live.snapshot?.messages.round ?? null
-  const pendingAction = fullState?.pending_game_action ?? null
 
   const turnStartedAt = useMemo(() => {
     if (!publicState) return null
@@ -120,79 +91,59 @@ export const GamePage = () => {
   }, [history.events, publicState])
 
   const thoughts = useMemo(() => thoughtsFromHistory(history.events), [history.events])
-  const { bubbles, pause } = useThoughtBubbles(thoughts, thoughtsVisible && enabledLive)
-  const { bubbles: talkBubbles, pause: pauseTalkBubble } = useTalkBubbles(messages, enabledLive)
+  const { bubbles, pause } = useThoughtBubbles(thoughts, thoughtsVisible && enabledLive, gameId)
+  const { bubbles: talkBubbles, pause: pauseTalkBubble } = useTalkBubbles(
+    messages,
+    enabledLive,
+    gameId,
+  )
 
-  const hiddenBySeat = useMemo(
-    () => new Map((fullState?.hidden ?? []).map(hidden => [hidden.seat, hidden])),
-    [fullState],
-  ) as Map<number, FullPlayerHiddenState>
-
+  const hiddenBySeat = useMemo(() => buildHiddenBySeat(fullState), [fullState])
+  const objectsById = useMemo(
+    () => buildObjectsById(publicState, fullState),
+    [publicState, fullState],
+  )
   const objectNames = useMemo(() => {
     const names = new Map<number, string>()
-    const addCard = (card: GameObjectView) => names.set(card.object_id, card.name)
-    publicState?.battlefield.forEach(addCard)
-    publicState?.stack.forEach(item => names.set(item.object_id, item.name))
-    publicState?.players.forEach(player => {
-      player.graveyard.forEach(addCard)
-      player.exile.forEach(addCard)
-      player.command_zone.forEach(addCard)
-    })
-    fullState?.hidden.forEach(hidden => {
-      hidden.hand.forEach(addCard)
-      hidden.library.forEach(addCard)
-    })
+    for (const [objectId, card] of objectsById) names.set(objectId, card.name)
     return names
-  }, [publicState, fullState])
+  }, [objectsById])
 
   const maxMessageId = messages.reduce((max, message) => Math.max(max, message.message_id), 0)
   const talkSheetOpen = sheet?.kind === 'talk'
-  const talkCurrentlyVisible = talkSheetOpen || (storyTalkVisible && isWide)
+  const storyTalkVisible = isWide && storyTab === 'talk'
+  const talkCurrentlyVisible = talkSheetOpen || storyTalkVisible
   const effectiveSeenThrough = talkCurrentlyVisible
     ? Math.max(talkSeenThrough, maxMessageId)
     : talkSeenThrough
   const unreadCount = messages.filter(message => message.message_id > effectiveSeenThrough).length
 
-  const closeSheet = useCallback(() => {
+  const markTalkSeen = useCallback(() => {
     setTalkSeenThrough(previous => Math.max(previous, maxMessageId))
-    setSheet(null)
   }, [maxMessageId])
+
+  const closeSheet = useCallback(() => {
+    if (sheet?.kind === 'talk') markTalkSeen()
+    setSheet(null)
+  }, [markTalkSeen, sheet?.kind])
   const openThoughts = useCallback((seat?: number | null) => {
     setSheet({ kind: 'thoughts', seat: seat ?? null })
   }, [])
-  const openCard = useCallback(
-    (card: GameObjectView, count?: number, attachments?: GameObjectView[]) => {
-      setSheet({ kind: 'card', card, count, attachments })
-    },
-    [],
-  )
-  const openZone = useCallback(
-    (_seat: number, kind: PileKind | 'hand', cards: GameObjectView[], title: string) => {
-      const subtitle =
-        kind === 'library'
-          ? 'Face-down pile — omniscient view lists the library top to bottom.'
-          : kind === 'hand'
-            ? 'Omniscient spectator view.'
-            : undefined
-      setSheet({
-        kind: 'zone',
-        title,
-        subtitle,
-        cards,
-        emptyText: 'No cards in this zone yet.',
-      })
-    },
-    [],
-  )
-  const handleStoryTalkVisible = useCallback(
-    (visible: boolean) => {
-      setStoryTalkVisible(visible)
-      if (visible && isWide) {
-        setTalkSeenThrough(previous => Math.max(previous, maxMessageId))
-      }
-    },
-    [isWide, maxMessageId],
-  )
+  const openCard = useCallback((card: GameObjectView, count?: number) => {
+    setSheet({ kind: 'card', objectId: card.object_id, count })
+  }, [])
+  const openZone = useCallback((seat: number, zone: PileKind | 'hand') => {
+    setSheet({ kind: 'zone', seat, zone })
+  }, [])
+  const loadOlderHistory = history.loadOlder
+  const loadOlder = useCallback(() => {
+    void loadOlderHistory()
+  }, [loadOlderHistory])
+
+  const handleStoryTabChange = (next: StoryTab) => {
+    if (next === 'talk' || storyTab === 'talk') markTalkSeen()
+    setStoryTab(next)
+  }
   const handleAdminClick = () => {
     if (isAdmin) {
       setSheet({ kind: 'admin' })
@@ -200,77 +151,87 @@ export const GamePage = () => {
       setLoginOpen(true)
     }
   }
-  const handleResumed = () => {
+  const reconnectLive = live.reconnect
+  const handleResumed = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['game', gameId, 'metadata'] })
-    live.reconnect()
+    reconnectLive()
+  }, [gameId, queryClient, reconnectLive])
+
+  const selectTab = (tab: GameTab) => {
+    markTalkSeen()
+    switch (tab) {
+      case 'table':
+        setSheet(null)
+        break
+      case 'talk':
+        setSheet({ kind: 'talk' })
+        break
+      case 'history':
+        setSheet({ kind: 'history' })
+        break
+      default: {
+        const exhaustive: never = tab
+        return exhaustive
+      }
+    }
   }
 
-  const bottomTab: 'table' | 'talk' | 'history' =
-    sheet?.kind === 'talk' ? 'talk' : sheet?.kind === 'history' ? 'history' : 'table'
+  const shellStatus: GameStatus = metadata?.status ?? 'running'
+  const toggleThoughts = () => setThoughtsVisible(value => !value)
 
   if (!gameId) {
     return (
-      <div className="game-page">
-        <div className="page-wrap">
-          <Link className="btn" to="/">
-            ← Back to live tables
-          </Link>
-          <div className="auth-card">
-            <h2>Game unavailable</h2>
-            <p>No game id was provided.</p>
-          </div>
-        </div>
-      </div>
+      <GamePageShell
+        status="running"
+        thoughtsVisible={thoughtsVisible}
+        onAdminClick={handleAdminClick}
+        onToggleThoughts={toggleThoughts}
+      >
+        <GameNotice message="No game id was provided." title="Game unavailable" />
+      </GamePageShell>
     )
   }
 
   if (watchQuery.isPending || (metadataQuery.isLoading && !metadata && !live.snapshot)) {
     return (
-      <div className="game-page">
-        <GameHeader
-          status="running"
-          thoughtsVisible={thoughtsVisible}
-          onAdminClick={handleAdminClick}
-          onToggleThoughts={() => setThoughtsVisible(value => !value)}
-        />
+      <GamePageShell
+        status="running"
+        thoughtsVisible={thoughtsVisible}
+        onAdminClick={handleAdminClick}
+        onToggleThoughts={toggleThoughts}
+      >
         <div className="page-wrap muted-empty">Loading game…</div>
-      </div>
+      </GamePageShell>
     )
   }
 
   if (watchQuery.isError || metadataQuery.isError) {
     const message =
-      (watchQuery.error instanceof Error ? watchQuery.error.message : null) ??
-      (metadataQuery.error instanceof Error ? metadataQuery.error.message : null) ??
+      (watchQuery.error ? apiErrorMessage(watchQuery.error) : null) ??
+      (metadataQuery.error ? apiErrorMessage(metadataQuery.error) : null) ??
       'The game could not be loaded.'
     return (
-      <div className="game-page">
-        <div className="page-wrap">
-          <Link className="btn" to="/">
-            ← Back to live tables
-          </Link>
-          <div className="auth-card">
-            <h2>Game not found</h2>
-            <p>{message}</p>
-          </div>
-        </div>
-      </div>
+      <GamePageShell
+        status={shellStatus}
+        thoughtsVisible={thoughtsVisible}
+        onAdminClick={handleAdminClick}
+        onToggleThoughts={toggleThoughts}
+      >
+        <GameNotice message={message} title="Game not found" />
+      </GamePageShell>
     )
   }
 
   if (!metadata) {
     return (
-      <div className="game-page">
-        <div className="page-wrap">
-          <Link className="btn" to="/">
-            ← Back to live tables
-          </Link>
-          <div className="auth-card">
-            <h2>Game not found</h2>
-            <p>The requested game does not exist.</p>
-          </div>
-        </div>
-      </div>
+      <GamePageShell
+        status="running"
+        thoughtsVisible={thoughtsVisible}
+        onAdminClick={handleAdminClick}
+        onToggleThoughts={toggleThoughts}
+      >
+        <GameNotice message="The requested game does not exist." title="Game not found" />
+      </GamePageShell>
     )
   }
 
@@ -288,16 +249,21 @@ export const GamePage = () => {
       : metadataQuery.data?.seat_lives?.find(entry => entry.seat === notLiveWinnerSeat)?.life
 
   if (notLive) {
+    const diagnostics: GameDiagnostics = {
+      metadata,
+      live: null,
+      pending_action_id: null,
+      last_error: live.error ?? history.error ?? null,
+    }
     return (
-      <div className="game-page">
-        <GameHeader
-          status={metadata.status}
-          thoughtsVisible={thoughtsVisible}
-          onAdminClick={handleAdminClick}
-          onToggleThoughts={() => setThoughtsVisible(value => !value)}
-        />
+      <GamePageShell
+        status={metadata.status}
+        thoughtsVisible={thoughtsVisible}
+        onAdminClick={handleAdminClick}
+        onToggleThoughts={toggleThoughts}
+      >
         <div className="page-wrap">
-          <div className="auth-card" style={{ maxWidth: 520, marginTop: 24 }}>
+          <div className="auth-card game-notice">
             <h2>
               {metadata.status === 'running'
                 ? 'This game is not live'
@@ -323,7 +289,7 @@ export const GamePage = () => {
             ) : (
               <p>An admin can resume this persisted game.</p>
             )}
-            <div style={{ marginTop: 14 }}>
+            <div className="auth-actions">
               <Link className="btn" to="/">
                 ← Live tables
               </Link>
@@ -333,7 +299,7 @@ export const GamePage = () => {
         {sheet?.kind === 'admin' && (
           <AdminSheet
             connection={live.connection}
-            diagnostics={{ metadata, live: false }}
+            diagnostics={diagnostics}
             gameId={gameId}
             isLive={false}
             lastError={live.error ?? history.error}
@@ -349,21 +315,20 @@ export const GamePage = () => {
           onClose={() => setLoginOpen(false)}
           onSuccess={() => setLoginOpen(false)}
         />
-      </div>
+      </GamePageShell>
     )
   }
 
   if (!publicState) {
     return (
-      <div className="game-page">
-        <GameHeader
-          status={metadata.status}
-          thoughtsVisible={thoughtsVisible}
-          onAdminClick={handleAdminClick}
-          onToggleThoughts={() => setThoughtsVisible(value => !value)}
-        />
+      <GamePageShell
+        status={metadata.status}
+        thoughtsVisible={thoughtsVisible}
+        onAdminClick={handleAdminClick}
+        onToggleThoughts={toggleThoughts}
+      >
         <div className="page-wrap muted-empty">Loading live table…</div>
-      </div>
+      </GamePageShell>
     )
   }
 
@@ -371,7 +336,7 @@ export const GamePage = () => {
   const activeName = activeSeatName(publicState)
   const priorityName = prioritySeatName(publicState)
   const pendingSeat = pendingAction?.seat ?? metadata.pending_seat
-  const diagnostics = {
+  const diagnostics: GameDiagnostics = {
     metadata,
     live: {
       connection: live.connection,
@@ -393,173 +358,28 @@ export const GamePage = () => {
       ? players.find(player => player.seat === outcome.seat)?.life
       : undefined
 
-  const sheetFor = (historyEvents: HistoryEvent[], thoughtList: ThoughtRecord[]) => {
-    if (!sheet) return null
-    switch (sheet.kind) {
-      case 'thoughts':
-        return (
-          <ThoughtsModal
-            events={historyEvents}
-            hasOlder={history.hasOlder}
-            initialSeat={sheet.seat}
-            key={sheet.seat ?? 'all'}
-            loadingOlder={history.loadingOlder}
-            players={players}
-            thoughts={thoughtList}
-            onClose={closeSheet}
-            onLoadOlder={() => void history.loadOlder()}
-          />
-        )
-      case 'stack':
-        return <StackModal players={players} stack={publicState.stack} onClose={closeSheet} />
-      case 'talk':
-        return (
-          <GameSheet opened title="Table talk" onClose={closeSheet}>
-            <div className="story-scroll">
-              <MessageList messages={messages} players={players} />
-            </div>
-            <RoundCard key={round?.round_id ?? 'idle'} players={players} round={round} />
-          </GameSheet>
-        )
-      case 'history':
-        return (
-          <GameSheet opened title="History" onClose={closeSheet}>
-            <HistoryList
-              allowThoughtToggle
-              events={historyEvents}
-              hasOlder={history.hasOlder}
-              loadingOlder={history.loadingOlder}
-              players={players}
-              showThoughts={false}
-              onLoadOlder={() => void history.loadOlder()}
-            />
-          </GameSheet>
-        )
-      case 'admin':
-        return (
-          <AdminSheet
-            connection={live.connection}
-            diagnostics={diagnostics}
-            gameId={gameId}
-            isLive={metadataLive}
-            lastError={live.error ?? history.error}
-            metadata={metadata}
-            round={round}
-            username={adminUsername}
-            onClose={closeSheet}
-            onResumed={handleResumed}
-          />
-        )
-      case 'pending':
-        if (!pendingAction) return null
-        return (
-          <PendingModal
-            action={pendingAction}
-            objectNames={objectNames}
-            players={players}
-            onClose={closeSheet}
-          />
-        )
-      case 'card':
-        return (
-          <CardDetailModal
-            attachmentCards={sheet.attachments ?? []}
-            buffs={sheet.card.buffs}
-            card={sheet.card}
-            count={sheet.count}
-            key={sheet.card.object_id}
-            players={players}
-            onClose={closeSheet}
-          />
-        )
-      case 'zone':
-        return (
-          <ZoneModal
-            cards={sheet.cards}
-            emptyText={sheet.emptyText}
-            subtitle={sheet.subtitle}
-            title={sheet.title}
-            onClose={closeSheet}
-            onSelectCard={openCard}
-          />
-        )
-      default: {
-        const exhaustive: never = sheet
-        return exhaustive
-      }
-    }
-  }
-
   const gameStatus: GameStatus = publicState.status
   const terminal = gameStatus !== 'running' || metadata.status !== 'running'
+  const bottomTab = gameTabForSheet(sheet)
 
   return (
-    <div className="game-page">
-      <GameHeader
-        status={gameStatus}
-        thoughtsVisible={thoughtsVisible}
-        onAdminClick={handleAdminClick}
-        onToggleThoughts={() => setThoughtsVisible(value => !value)}
+    <GamePageShell
+      status={gameStatus}
+      thoughtsVisible={thoughtsVisible}
+      onAdminClick={handleAdminClick}
+      onToggleThoughts={toggleThoughts}
+    >
+      <GameStatusBanner
+        activeName={activeName}
+        connection={live.connection}
+        metadata={metadata}
+        outcomeSeatLife={outcomeSeatLife}
+        outcomeSeatName={outcomeSeatName}
+        priorityName={priorityName}
+        publicState={publicState}
+        terminal={terminal}
+        turnStartedAt={turnStartedAt}
       />
-
-      <div className="statusbar">
-        <strong>{turnLabel(publicState)}</strong>
-        {terminal && (
-          <>
-            <span className="sep">·</span>
-            <span>Final</span>
-          </>
-        )}
-        {!terminal && activeName && (
-          <>
-            <span className="sep">·</span>
-            <span>
-              <ProseText players={players} text={`${activeName}'s turn`} />
-            </span>
-            {turnStartedAt !== null && (
-              <>
-                <span className="sep">·</span>
-                <TurnTimer className="turn-timer" prefix="Turn time " startedAt={turnStartedAt} />
-              </>
-            )}
-          </>
-        )}
-        {!terminal && priorityName && (
-          <>
-            <span className="sep">·</span>
-            <span>
-              Priority: <ProseText players={players} text={priorityName} />
-            </span>
-          </>
-        )}
-      </div>
-
-      {live.connection === 'reconnecting' && (
-        <div className="reconnect-banner" role="status">
-          Reconnecting… showing the last snapshot while the live feed recovers.
-        </div>
-      )}
-
-      {terminal && (
-        <div className="outcome-banner" role="status">
-          {outcome?.kind === 'winner' ? (
-            <>
-              <b>Winner:</b> <ProseText players={players} text={outcomeSeatName ?? ''} /> —{' '}
-              {outcome.reason}
-              {outcomeSeatLife !== undefined ? ` · final life ${outcomeSeatLife}` : ''}
-            </>
-          ) : outcome?.kind === 'draw' ? (
-            <>
-              <b>Draw</b> — {outcome.reason}
-            </>
-          ) : (
-            <>
-              <b>{statusLabel(metadata.status)}</b>
-              {metadata.error ? ` — ${metadata.error}` : ''}
-            </>
-          )}
-        </div>
-      )}
 
       <main className="game">
         <SeatRail
@@ -583,18 +403,18 @@ export const GamePage = () => {
           <GameTable
             bubbles={bubbles}
             events={history.events}
-            fullState={fullState}
+            hiddenBySeat={hiddenBySeat}
             metadataPendingSeat={metadata.pending_seat}
+            objectNames={objectNames}
+            pendingAction={pendingAction}
             publicState={publicState}
             talkBubbles={talkBubbles}
             onBubblePause={pause}
             onOpenCard={openCard}
-            onOpenPending={() => {
-              if (pendingAction) setSheet({ kind: 'pending' })
-            }}
+            onOpenPending={() => setSheet({ kind: 'pending' })}
             onOpenStack={() => setSheet({ kind: 'stack' })}
             onOpenTalk={() => {
-              setTalkSeenThrough(previous => Math.max(previous, maxMessageId))
+              markTalkSeen()
               setSheet({ kind: 'talk' })
             }}
             onOpenThoughts={openThoughts}
@@ -610,29 +430,46 @@ export const GamePage = () => {
           messages={messages}
           players={players}
           round={round}
-          onLoadOlder={() => void history.loadOlder()}
-          onTalkVisibleChange={handleStoryTalkVisible}
+          tab={storyTab}
+          onLoadOlder={loadOlder}
+          onTabChange={handleStoryTabChange}
         />
       </main>
 
-      <BottomBar
-        active={bottomTab}
-        unreadCount={unreadCount}
-        onSelect={tab => {
-          setTalkSeenThrough(previous => Math.max(previous, maxMessageId))
-          if (tab === 'table') setSheet(null)
-          if (tab === 'talk') setSheet({ kind: 'talk' })
-          if (tab === 'history') setSheet({ kind: 'history' })
-        }}
-      />
+      <BottomBar active={bottomTab} unreadCount={unreadCount} onSelect={selectTab} />
 
-      {sheetFor(history.events, thoughts)}
+      <GameSheets
+        connection={live.connection}
+        diagnostics={diagnostics}
+        events={history.events}
+        fullState={fullState}
+        gameId={gameId}
+        hasOlder={history.hasOlder}
+        isLive={metadataLive}
+        lastError={live.error ?? history.error}
+        loadingOlder={history.loadingOlder}
+        messages={messages}
+        metadata={metadata}
+        objectNames={objectNames}
+        objectsById={objectsById}
+        pendingAction={pendingAction}
+        players={players}
+        publicState={publicState}
+        round={round}
+        sheet={sheet}
+        thoughts={thoughts}
+        username={adminUsername}
+        onClose={closeSheet}
+        onLoadOlder={loadOlder}
+        onOpenCard={openCard}
+        onResumed={handleResumed}
+      />
 
       <AdminLoginModal
         opened={loginOpen}
         onClose={() => setLoginOpen(false)}
         onSuccess={() => setLoginOpen(false)}
       />
-    </div>
+    </GamePageShell>
   )
 }

@@ -3,12 +3,18 @@
 
 mod assets;
 pub mod auth;
-mod cards;
+pub mod cards;
+pub mod cookies;
 pub mod dto;
 pub mod server;
 
 pub mod prelude {
-    pub use crate::{auth::AdminAuth, dto::*, server::AgentKnightsWeb};
+    pub use crate::{
+        auth::AdminAuth,
+        cookies::{CookieConfig, SameSitePolicy},
+        dto::*,
+        server::{AgentKnightsWeb, AllowedOrigins, WebConfig},
+    };
 }
 
 pub use prelude::*;
