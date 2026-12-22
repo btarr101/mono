@@ -23,7 +23,7 @@ public/apps/agent-space/
 │   ├── control-tower-roost/         # builds roost store+broker in-process
 │   ├── control-tower-mcp/           # unified MCP server (`roost__*` tools)
 │   └── control-tower-web/           # dashboard HTTP API + SSE + embedded UI
-├── ui/index.html                    # single-page dashboard (embedded by control-tower-web)
+├── ui/                              # Vite + React + Mantine dashboard client (dist embedded)
 └── bins/
     ├── roost/                       # standalone roost stdio MCP server
     └── control-tower/               # unified stdio MCP + dashboard
@@ -47,7 +47,11 @@ cargo run -p control-tower            # stdio MCP + dashboard (default)
 cargo run -p control-tower -- mcp     # stdio MCP only
 ```
 
-Dashboard URL is printed to stderr and written to `.control-tower/server.json`. Endpoints: `GET /`, `GET /api/state`, `GET /api/events` (SSE), `POST /api/notify` (`{from?, to, subject, body, reply_to?}`, default `from: human`).
+Dashboard URL is printed to stderr and written to `.control-tower/server.json`. Endpoints: `GET /`, `GET /api/state`, `GET /api/events` (SSE), `POST /api/notify` (`{from?, to, subject, body, reply_to?}`, default `from: human`). Mail entries include their delivery `recipient` (broadcasts expand per role).
+
+The dashboard UI is Vite + React + Mantine under `ui/`; build it with `pnpm --dir ui install && pnpm --dir ui build` (assets are embedded via rust-embed; `ui/dist` is gitignored). For UI dev, run the tower with a fixed port (`--web-addr 127.0.0.1:8787`) and `pnpm --dir ui dev`.
+
+The dashboard/notify API is unauthenticated and loopback-only by default; a non-loopback `--web-addr` is refused unless `--allow-remote-web` is passed. Modes implemented: default (`All`: stdio MCP + dashboard) and `mcp`; viewer-only `web`/`status` modes are deferred.
 
 Flags / env: `--roost-state-path` / `CONTROL_TOWER_ROOST_STATE_PATH` (`.roost/roost.sqlite3`), `--roost-roles-dir` / `CONTROL_TOWER_ROOST_ROLES_DIR` (`.roost/roles`), `--max-hops` / `CONTROL_TOWER_MAX_HOPS` (`6`), `--token-idle-timeout-secs` / `CONTROL_TOWER_TOKEN_IDLE_TIMEOUT_SECS` (`3600`; `0` disables idle token expiry), `--web-addr` / `CONTROL_TOWER_WEB_ADDR` (`127.0.0.1:0`), `--server-info` / `CONTROL_TOWER_SERVER_INFO` (`.control-tower/server.json`).
 

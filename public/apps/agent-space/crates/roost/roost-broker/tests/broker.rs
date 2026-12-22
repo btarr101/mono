@@ -264,9 +264,20 @@ async fn system_sender_wakes_parked_role_and_rejects_role_labels() {
         Err(BrokerError::InvalidSender(label)) => assert_eq!(label, "dev-agent"),
         other => panic!("expected invalid sender, got {other:?}"),
     }
+    match broker.send_from_system("bad sender", "dev-agent", "spoof", "x", None) {
+        Err(BrokerError::InvalidSender(_)) => {}
+        other => panic!("expected invalid sender label, got {other:?}"),
+    }
+    match broker.send_from_system("bad/sender", "dev-agent", "spoof", "x", None) {
+        Err(BrokerError::InvalidSender(_)) => {}
+        other => panic!("expected invalid sender label, got {other:?}"),
+    }
+    broker
+        .send_from_system("prod:watcher", "dev-agent", "tick", "ok", None)
+        .unwrap();
 
     let recent = broker.recent_entries(Some(10)).unwrap();
-    assert_eq!(recent[0].message.id, sent.id);
+    assert!(recent.iter().any(|entry| entry.message.id == sent.id));
 }
 
 #[test]

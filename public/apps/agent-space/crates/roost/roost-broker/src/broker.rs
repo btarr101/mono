@@ -75,15 +75,24 @@ struct Waiter {
 
 struct WaiterGuard {
     waiters: Arc<Mutex<HashMap<String, Waiter>>>,
+    events: broadcast::Sender<()>,
     role: String,
     id: u64,
 }
 
 impl Drop for WaiterGuard {
     fn drop(&mut self) {
-        let mut waiters = lock_waiters(&self.waiters);
-        if waiters.get(&self.role).map(|waiter| waiter.id) == Some(self.id) {
-            waiters.remove(&self.role);
+        let removed = {
+            let mut waiters = lock_waiters(&self.waiters);
+            if waiters.get(&self.role).map(|waiter| waiter.id) == Some(self.id) {
+                waiters.remove(&self.role);
+                true
+            } else {
+                false
+            }
+        };
+        if removed {
+            let _ = self.events.send(());
         }
     }
 }
@@ -179,11 +188,19 @@ impl RoostBroker {
             }
             waiters.insert(role.clone(), Waiter { id: waiter_id, wake });
         }
+        self.emit();
         let _guard = WaiterGuard {
             waiters: self.waiters.clone(),
+            events: self.events.clone(),
             role: role.clone(),
             id: waiter_id,
         };
+        // Re-check after registering: a takeover that landed between the first
+        // status read and this insert would otherwise leave a stale waiter that
+        // blocks the new host until this loop notices the revocation.
+        if self.store.token_status(&hash)?.is_some_and(|status| status.revoked) {
+            return Ok(WaitOutcome::Revoked);
+        }
 
         let deadline = wait_deadline(timeout_ms);
         let mut heartbeat = (self.config.token_idle_timeout_secs > 0).then(|| {
@@ -269,7 +286,12 @@ impl RoostBroker {
         reply_to: Option<i64>,
     ) -> Result<SendResult, BrokerError> {
         let from = from.trim();
-        if from.is_empty() || from == "*" || from.len() > MAX_ROLE_NAME_LEN {
+        let valid_label = !from.is_empty()
+            && from.len() <= MAX_ROLE_NAME_LEN
+            && from
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':'));
+        if !valid_label {
             return Err(BrokerError::InvalidSender(from.to_owned()));
         }
         if self.store.roles()?.iter().any(|role| role == from) {

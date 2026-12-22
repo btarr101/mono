@@ -2,25 +2,18 @@ use std::convert::Infallible;
 
 use axum::{
     Json, Router,
-    body::Body,
     extract::State,
-    http::{StatusCode, header},
-    response::{
-        IntoResponse, Response,
-        sse::{Event, KeepAlive, Sse},
-    },
+    http::StatusCode,
+    response::sse::{Event, KeepAlive, Sse},
     routing::{get, post},
 };
 use futures_util::stream::{self, Stream};
 use roost_broker::prelude::*;
 use roost_core::prelude::*;
-use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-#[derive(RustEmbed)]
-#[folder = "../../../ui/"]
-struct DashboardAssets;
+use crate::assets::dashboard_fallback;
 
 #[derive(Clone)]
 pub struct ControlTowerWeb {
@@ -36,6 +29,7 @@ impl ControlTowerWeb {
             .route("/api/state", get(state))
             .route("/api/events", get(events))
             .route("/api/notify", post(notify))
+            .fallback(dashboard_fallback)
             .with_state(self.clone())
     }
 }
@@ -62,19 +56,7 @@ struct NotifyResponse {
     needs_human: bool,
 }
 
-async fn index() -> Response {
-    match DashboardAssets::get("index.html") {
-        Some(file) => {
-            let mut response = Response::new(Body::from(file.data.into_owned()));
-            response.headers_mut().insert(
-                header::CONTENT_TYPE,
-                header::HeaderValue::from_static("text/html; charset=utf-8"),
-            );
-            response
-        }
-        None => (StatusCode::NOT_FOUND, "dashboard asset missing").into_response(),
-    }
-}
+async fn index(uri: axum::http::Uri) -> axum::response::Response { dashboard_fallback(uri).await }
 
 async fn state(State(web): State<ControlTowerWeb>) -> Result<Json<StateResponse>, (StatusCode, String)> {
     let agents = web.broker.list_agents().map_err(internal_error)?;
@@ -104,7 +86,7 @@ async fn notify(
     let sent = web
         .broker
         .send_from_system(&from, &request.to, &request.subject, &request.body, request.reply_to)
-        .map_err(bad_request)?;
+        .map_err(notify_error)?;
     Ok(Json(NotifyResponse {
         id: sent.id,
         hop: sent.hop,
@@ -115,3 +97,18 @@ async fn notify(
 fn internal_error(error: BrokerError) -> (StatusCode, String) { (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()) }
 
 fn bad_request(error: BrokerError) -> (StatusCode, String) { (StatusCode::BAD_REQUEST, error.to_string()) }
+
+fn notify_error(error: BrokerError) -> (StatusCode, String) {
+    match error {
+        BrokerError::Store(_) => internal_error(error),
+        BrokerError::Core(_)
+        | BrokerError::InvalidToken
+        | BrokerError::TokenRevoked(_)
+        | BrokerError::RoleAlreadyParked(_)
+        | BrokerError::TokenLeak
+        | BrokerError::InvalidSender(_)
+        | BrokerError::EmptySubject
+        | BrokerError::MessageTooLong { .. }
+        | BrokerError::ReplyTargetNotFound(_) => bad_request(error),
+    }
+}

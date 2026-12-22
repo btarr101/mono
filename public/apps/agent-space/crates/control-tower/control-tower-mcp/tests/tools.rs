@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use control_tower_mcp::ControlTowerMcpServer;
-use rmcp::handler::server::wrapper::Parameters;
+use rmcp::{ServerHandler, handler::server::wrapper::Parameters};
 use roost_broker::RoostBroker;
 use roost_core::RoostConfig;
 use roost_mcp::prelude::{AssumeRoleRequest, ListAgentsRequest};
@@ -36,4 +36,27 @@ async fn prefixed_roost_tools_round_trip() {
     let value: serde_json::Value = serde_json::from_str(&agents).unwrap();
     assert_eq!(value["agents"][0]["role"], "dev-agent");
     assert_eq!(value["agents"][0]["online"], false);
+}
+
+#[test]
+fn exposes_namespaced_tool_names_and_schemas() {
+    let server = server();
+    for name in [
+        "roost__assume_role",
+        "roost__wait_for_messages",
+        "roost__send_message",
+        "roost__ack",
+        "roost__read_messages",
+        "roost__release_role",
+        "roost__list_agents",
+    ] {
+        assert!(server.get_tool(name).is_some(), "missing registered tool {name}");
+    }
+    assert!(server.get_tool("assume_role").is_none());
+
+    let tool = server.get_tool("roost__wait_for_messages").unwrap();
+    let value = serde_json::to_value(&tool).unwrap();
+    let required = value["inputSchema"]["required"].as_array().unwrap();
+    assert!(required.iter().any(|field| field == "token"));
+    assert!(!required.iter().any(|field| field == "timeout_ms"));
 }

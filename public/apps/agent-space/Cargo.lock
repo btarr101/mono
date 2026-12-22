@@ -323,11 +323,16 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "futures-util",
+ "http-body-util",
+ "mime_guess",
  "roost-broker",
  "roost-core",
+ "roost-store",
  "rust-embed",
  "serde",
+ "serde_json",
  "tokio",
+ "tower",
 ]
 
 [[package]]

@@ -204,6 +204,38 @@ fn needs_human_deliveries_are_visible_but_not_claimed() {
 }
 
 #[test]
+fn insert_message_rejects_revoked_token_atomically() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let token = hash("revoked-send");
+    store.assume_role("alice", &token, "t0").unwrap();
+
+    let first = store
+        .insert_message(
+            NewMessage {
+                token_hash: Some(&token),
+                ..message("alice", "bob", "one", "ok")
+            },
+            "t1",
+        )
+        .unwrap()
+        .expect("active token should send");
+    assert_eq!(first.recipients, vec!["bob"]);
+
+    store.revoke_token(&token, "t2").unwrap();
+    let after = store
+        .insert_message(
+            NewMessage {
+                token_hash: Some(&token),
+                ..message("alice", "bob", "two", "nope")
+            },
+            "t3",
+        )
+        .unwrap();
+    assert!(after.is_none());
+    assert_eq!(store.read_messages("bob", None, 50, None).unwrap().len(), 1);
+}
+
+#[test]
 fn invalid_delivery_state_is_reported() {
     let path = temp_db_path("invalid");
     {

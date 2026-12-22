@@ -33,14 +33,29 @@ struct Args {
     web_addr: String,
     #[arg(long, env = "CONTROL_TOWER_SERVER_INFO", default_value = ".control-tower/server.json")]
     server_info_path: PathBuf,
+    /// The dashboard/notify API is unauthenticated; binding non-loopback is opt-in only.
+    #[arg(long, env = "CONTROL_TOWER_ALLOW_REMOTE_WEB")]
+    allow_remote_web: bool,
 }
 
-fn write_server_info(path: &Path, url: &str, port: u16) -> Result<()> {
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).with_context(|| format!("create server info directory {}", parent.display()))?;
+/// Removes `.control-tower/server.json` on every exit path, including early errors.
+struct ServerInfoFile {
+    path: PathBuf,
+}
+
+impl ServerInfoFile {
+    fn write(path: &Path, url: &str, port: u16) -> Result<Self> {
+        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).with_context(|| format!("create server info directory {}", parent.display()))?;
+        }
+        let info = json!({ "pid": std::process::id(), "url": url, "port": port });
+        std::fs::write(path, serde_json::to_vec_pretty(&info)?).with_context(|| format!("write {}", path.display()))?;
+        Ok(Self { path: path.to_owned() })
     }
-    let info = json!({ "pid": std::process::id(), "url": url, "port": port });
-    std::fs::write(path, serde_json::to_vec_pretty(&info)?).with_context(|| format!("write {}", path.display()))
+}
+
+impl Drop for ServerInfoFile {
+    fn drop(&mut self) { let _ = std::fs::remove_file(&self.path); }
 }
 
 #[tokio::main(flavor = "multi_thread")]
@@ -72,8 +87,14 @@ async fn main() -> Result<()> {
                 .await
                 .with_context(|| format!("bind dashboard at {}", args.web_addr))?;
             let addr = listener.local_addr().context("read dashboard address")?;
+            if !addr.ip().is_loopback() && !args.allow_remote_web {
+                anyhow::bail!(
+                    "refusing to bind dashboard to non-loopback address {addr}: /api/notify is unauthenticated; \
+                     pass --allow-remote-web (CONTROL_TOWER_ALLOW_REMOTE_WEB) to override"
+                );
+            }
             let url = format!("http://{addr}");
-            write_server_info(&args.server_info_path, &url, addr.port())?;
+            let _server_info = ServerInfoFile::write(&args.server_info_path, &url, addr.port())?;
             eprintln!("control-tower dashboard on {url}");
 
             let mut web_task = tokio::spawn(async move { axum::serve(listener, web.router()).await });
@@ -92,7 +113,6 @@ async fn main() -> Result<()> {
                     Err(error) => Err(anyhow::Error::new(error).context("join dashboard task")),
                 },
             };
-            let _ = std::fs::remove_file(&args.server_info_path);
             outcome
         }
     }

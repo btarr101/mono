@@ -107,12 +107,16 @@ fn row_to_message(row: &Row<'_>) -> rusqlite::Result<Message> {
     })
 }
 
-fn entries_from_raw(raw_rows: Vec<(Message, String)>) -> Result<Vec<MailboxEntry>, StoreError> {
+fn entries_from_raw(raw_rows: Vec<(Message, String, String)>) -> Result<Vec<MailboxEntry>, StoreError> {
     raw_rows
         .into_iter()
-        .map(|(message, state)| {
+        .map(|(message, recipient, state)| {
             let state = DeliveryState::parse(&state).ok_or(StoreError::InvalidDeliveryState(state))?;
-            Ok(MailboxEntry { message, state })
+            Ok(MailboxEntry {
+                message,
+                recipient,
+                state,
+            })
         })
         .collect()
 }
@@ -413,39 +417,33 @@ impl SqliteStore {
             format!("%{escaped}%")
         });
         let mut statement = conn.prepare(
-            "SELECT m.id, m.from_role, m.to_role, m.subject, m.body, m.reply_to, m.hop, m.created_at, d.state \
+            "SELECT m.id, m.from_role, m.to_role, m.subject, m.body, m.reply_to, m.hop, m.created_at, d.recipient_role, d.state \
              FROM messages m JOIN deliveries d ON d.message_id = m.id \
              WHERE d.recipient_role = ?1 \
                AND (?2 IS NULL OR m.id > ?2) \
                AND (?3 IS NULL OR m.subject LIKE ?3 ESCAPE '\\' OR m.body LIKE ?3 ESCAPE '\\') \
              ORDER BY m.id ASC LIMIT ?4",
         )?;
-        let raw_rows: Vec<(Message, String)> = statement
+        let raw_rows: Vec<(Message, String, String)> = statement
             .query_map(params![role, since_id, pattern, i64::from(limit)], |row| {
-                Ok((row_to_message(row)?, row.get::<_, String>(8)?))
+                Ok((row_to_message(row)?, row.get::<_, String>(8)?, row.get::<_, String>(9)?))
             })?
             .collect::<rusqlite::Result<_>>()?;
 
-        raw_rows
-            .into_iter()
-            .map(|(message, state)| {
-                let state = DeliveryState::parse(&state).ok_or(StoreError::InvalidDeliveryState(state))?;
-                Ok(MailboxEntry { message, state })
-            })
-            .collect()
+        entries_from_raw(raw_rows)
     }
 
     /// Dashboard view: every delivery across roles, newest first.
     pub fn recent_entries(&self, limit: u32) -> Result<Vec<MailboxEntry>, StoreError> {
         let conn = self.lock();
         let mut statement = conn.prepare(
-            "SELECT m.id, m.from_role, m.to_role, m.subject, m.body, m.reply_to, m.hop, m.created_at, d.state \
+            "SELECT m.id, m.from_role, m.to_role, m.subject, m.body, m.reply_to, m.hop, m.created_at, d.recipient_role, d.state \
              FROM messages m JOIN deliveries d ON d.message_id = m.id \
              ORDER BY m.id DESC LIMIT ?1",
         )?;
-        let raw_rows: Vec<(Message, String)> = statement
+        let raw_rows: Vec<(Message, String, String)> = statement
             .query_map(params![i64::from(limit)], |row| {
-                Ok((row_to_message(row)?, row.get::<_, String>(8)?))
+                Ok((row_to_message(row)?, row.get::<_, String>(8)?, row.get::<_, String>(9)?))
             })?
             .collect::<rusqlite::Result<_>>()?;
         entries_from_raw(raw_rows)

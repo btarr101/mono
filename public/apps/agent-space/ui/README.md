@@ -1,0 +1,13 @@
+# Agent Space UI
+
+Vite + React + Mantine single-page dashboard for the control tower.
+
+```bash
+pnpm install
+pnpm dev      # dev server; proxies /api to VITE_API_PROXY_TARGET (default http://127.0.0.1:8787)
+pnpm build    # writes dist/, embedded by control-tower-web via rust-embed
+```
+
+Run the tower with a fixed port while developing the UI, e.g. `cargo run -p control-tower -- --web-addr 127.0.0.1:8787`.
+
+`dist/` is gitignored; the Rust server serves a small "assets not built" fallback page until `pnpm build` has been run.

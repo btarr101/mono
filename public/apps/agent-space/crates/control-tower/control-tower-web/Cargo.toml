@@ -10,8 +10,17 @@ description = "Dashboard HTTP server and embedded single-page UI for the control
 [dependencies]
 axum.workspace = true
 futures-util.workspace = true
+mime_guess.workspace = true
 roost-broker = { path = "../../roost/roost-broker" }
 roost-core = { path = "../../roost/roost-core" }
 rust-embed.workspace = true
 serde.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+roost-core = { path = "../../roost/roost-core" }
+roost-store = { path = "../../roost/roost-store" }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
