@@ -16,7 +16,7 @@ P3, P8 (persisted metadata, action log, replay-based resume, and background resu
 | `job`        | Shared closed background-job state (`InProgress(progress)`, `Ready(value)`, `Failed`) used by create/resume jobs                                                       |
 | `create`     | `CreateStatus`, `CreateState`, `CreatePhase`, `CreateJob`, and creation progress phases                                                                                |
 | `resume`     | `ResumeStatus`, `ResumeState`, `ResumePhase`, `ResumeJob`, and replay progress phases                                                                                  |
-| `game`       | Per-game runtime state, engine task, pending action slot, message rounds/timers, update log, history writes, shutdown (`game/` submodules: `pending`, `message_round`) |
+| `game`       | Per-game runtime state, engine task, pending action slot, message rounds/timers, update log, history writes, shutdown, recent-commit idempotency window (`game/` submodules: `pending`, `message_round`) |
 | `handle`     | `GameHandle`, `Viewer`, `SeatHandle`, `SpectatorHandle`, `AdminHandle`, `PublicHandle`                                                                                 |
 | `state_view` | Role filtering/redaction of `EngineSnapshot` into public/seat/full views                                                                                               |
 | `updates`    | Global update sequencing, audience filtering, cursor log with per-incarnation epochs                                                                                   |

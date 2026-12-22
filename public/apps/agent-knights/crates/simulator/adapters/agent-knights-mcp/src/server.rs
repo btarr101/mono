@@ -532,7 +532,12 @@ impl AgentKnightsMcpServer {
     /// server so every session shares the same game/thought handles.
     pub fn streamable_http(&self, config: StreamableHttpServerConfig) -> StreamableHttpService<Self, LocalSessionManager> {
         let server = self.http_mode();
-        StreamableHttpService::new(move || Ok(server.clone()), Arc::new(LocalSessionManager::default()), config)
+        // rmcp reaps an idle MCP session after 5 minutes, which kills the next
+        // tool call from a seat agent that thought too long between calls. We
+        // keep no per-session state (seat tokens scope every call), so idle an hour.
+        let mut sessions = LocalSessionManager::default();
+        sessions.session_config.keep_alive = Some(std::time::Duration::from_secs(3600));
+        StreamableHttpService::new(move || Ok(server.clone()), Arc::new(sessions), config)
     }
 }
 

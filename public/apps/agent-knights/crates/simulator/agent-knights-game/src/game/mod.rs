@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, VecDeque},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -87,10 +87,38 @@ struct GameInner {
     replay_failure: Option<MtgError>,
     message_timer: Option<JoinHandle<()>>,
     action_timer: Option<JoinHandle<()>>,
+    recent_committed_actions: VecDeque<CommittedActionMemo>,
 }
+
+/// A recent successful submission, so a client retrying after a dropped
+/// response gets its success back instead of a stale-action error.
+struct CommittedActionMemo {
+    action_id: GameActionId,
+    seat: SeatId,
+    payload: GameActionPayload,
+}
+
+const RECENT_COMMITTED_ACTION_LIMIT: usize = 32;
 
 impl GameInner {
     fn pending_view(&self) -> Option<PendingGameAction> { self.pending.as_ref().map(PendingActionState::view) }
+
+    fn remember_committed_action(&mut self, seat: SeatId, action_id: GameActionId, payload: GameActionPayload) {
+        self.recent_committed_actions.push_back(CommittedActionMemo {
+            action_id,
+            seat,
+            payload,
+        });
+        if self.recent_committed_actions.len() > RECENT_COMMITTED_ACTION_LIMIT {
+            self.recent_committed_actions.pop_front();
+        }
+    }
+
+    fn has_committed_action(&self, seat: SeatId, action_id: GameActionId, payload: &GameActionPayload) -> bool {
+        self.recent_committed_actions
+            .iter()
+            .any(|memo| memo.action_id == action_id && memo.seat == seat && memo.payload == *payload)
+    }
 }
 
 enum TerminalState {
@@ -142,6 +170,7 @@ impl Game {
                 replay_failure: None,
                 message_timer: None,
                 action_timer: None,
+                recent_committed_actions: VecDeque::new(),
             }),
             submit_lock: AsyncMutex::new(()),
             update_notify,
@@ -393,6 +422,9 @@ impl Game {
         let _submit_guard = self.submit_lock.lock().await;
         let (responder, accepted, payload_for_commit) = {
             let inner = self.state.lock();
+            if inner.has_committed_action(seat, action_id, &payload) {
+                return Ok(SubmissionOutcome { action_id, seat });
+            }
             let pending = Self::verified_pending(&inner, seat, action_id)?;
             let accepted = pending.action().parse_submission(payload)?;
             let payload_for_commit = accepted.payload().clone();
@@ -464,6 +496,7 @@ impl Game {
         if significant && self.table_talk == TableTalkMode::SignificantEvent {
             inner.open_table_talk_after_action = true;
         }
+        inner.remember_committed_action(seat, action_id, committed.payload);
         inner.pending.take();
         Self::abort_action_timer(&mut inner);
         inner.metadata.pending_seat = None;
