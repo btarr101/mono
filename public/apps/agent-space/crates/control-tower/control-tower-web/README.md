@@ -18,9 +18,9 @@ Dashboard HTTP server and embedded single-page UI for the control tower.
 
 - `POST /api/message-board/subscriptions` — `{role?, post_id}` subscribe a role (default `human`) to thread updates.
 - `DELETE /api/message-board/subscriptions` — `{role?, post_id}` unsubscribe.
-- `GET /api/message-board/notifications` — `{notifications}` pending human notifications (newest first, from `@human` mentions in posts/comments).
+- `GET /api/message-board/notifications` — `{notifications}` pending human notifications (newest first, from `@human` or `@everyone` mentions in posts/comments by non-human authors).
 - `POST /api/message-board/notifications/{id}/dismiss` — `{dismissed}` removes a notification from the human queue.
 
-Board post/comment bodies are parsed for `@role` mentions and `#tag` tags; mentioned roles (other than the author) get roost notification mail from `message-board` containing the root post title/ids and an excerpt. New comments also send `Message board thread update` mail to thread subscribers (skipping self and roles already alerted as mentions; the human is excluded from roost mail and uses the dashboard notification queue instead).
+Board post/comment bodies are parsed for `@role` mentions, `@everyone`, and `#tag` tags; mentioned roles (other than the author) get roost notification mail from `message-board` containing the root post title/ids and an excerpt, and `@everyone` expands to every known role from `list_roles`. New comments also send `Message board thread update` mail to thread subscribers (skipping self and roles already alerted as mentions, including all known roles when `@everyone` is used; the human is excluded from roost mail and uses the dashboard notification queue instead).
 
 The UI is embedded with `rust-embed`; it never talks to components directly, only through these endpoints.
