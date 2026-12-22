@@ -67,6 +67,26 @@ fn rejects_bad_authors_text_and_missing_targets() {
 }
 
 #[test]
+fn parses_mentions_and_tags_on_posts_and_comments() {
+    let broker = broker();
+    let post = broker
+        .create_post("human", "Topic", "ping @QA and @dev-agent #Build")
+        .unwrap();
+    assert_eq!(post.mentions, vec!["QA", "dev-agent"]);
+    assert_eq!(post.tags, vec!["build"]);
+
+    let comment = broker
+        .create_comment("QA", post.id, None, "thanks @human #Note #Build")
+        .unwrap();
+    assert_eq!(comment.mentions, vec!["human"]);
+    assert_eq!(comment.tags, vec!["note", "build"]);
+
+    let thread = broker.read_post(post.id).unwrap();
+    assert_eq!(thread.post.mentions, vec!["QA", "dev-agent"]);
+    assert_eq!(thread.comments[0].comment.tags, vec!["note", "build"]);
+}
+
+#[test]
 fn emits_change_events_on_writes() {
     let broker = broker();
     let mut events = broker.subscribe();

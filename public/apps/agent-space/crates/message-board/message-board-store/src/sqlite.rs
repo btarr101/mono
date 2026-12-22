@@ -52,23 +52,31 @@ fn lock_path_for(path: &Path) -> PathBuf {
 }
 
 fn row_to_post(row: &Row<'_>) -> rusqlite::Result<Post> {
+    let body: String = row.get(3)?;
+    let refs = parse_refs(&body);
     Ok(Post {
         id: row.get(0)?,
         author: row.get(1)?,
         title: row.get(2)?,
-        body: row.get(3)?,
+        body,
         created_at: row.get(4)?,
+        mentions: refs.mentions,
+        tags: refs.tags,
     })
 }
 
 fn row_to_comment(row: &Row<'_>) -> rusqlite::Result<Comment> {
+    let body: String = row.get(4)?;
+    let refs = parse_refs(&body);
     Ok(Comment {
         id: row.get(0)?,
         post_id: row.get(1)?,
         parent_id: row.get(2)?,
         author: row.get(3)?,
-        body: row.get(4)?,
+        body,
         created_at: row.get(5)?,
+        mentions: refs.mentions,
+        tags: refs.tags,
     })
 }
 
@@ -110,12 +118,15 @@ impl MessageBoardStore {
             params![author, title, body, now],
         )?;
         let id = conn.last_insert_rowid();
+        let refs = parse_refs(body);
         Ok(Post {
             id,
             author: author.to_owned(),
             title: title.to_owned(),
             body: body.to_owned(),
             created_at: now.to_owned(),
+            mentions: refs.mentions,
+            tags: refs.tags,
         })
     }
 
@@ -156,6 +167,7 @@ impl MessageBoardStore {
         )?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
+        let refs = parse_refs(body);
         Ok(CreateCommentOutcome::Created(Comment {
             id,
             post_id,
@@ -163,6 +175,8 @@ impl MessageBoardStore {
             author: author.to_owned(),
             body: body.to_owned(),
             created_at: now.to_owned(),
+            mentions: refs.mentions,
+            tags: refs.tags,
         }))
     }
 

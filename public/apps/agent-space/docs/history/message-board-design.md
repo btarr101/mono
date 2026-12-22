@@ -14,7 +14,8 @@ ephemeral mail.
 
 - **`message-board-core`** — `Post`, `Comment`, `PostListing`, `CommentThread`
   (recursive), `PostThread`, limits (author ≤ 64 bytes, title ≤ 256 bytes,
-  body ≤ 16 KiB), and trim/validate helpers.
+  body ≤ 16 KiB), trim/validate helpers, and `parse_refs` for `@role`
+  mentions + `#tag` tags (exposed as `mentions`/`tags` on posts and comments).
 - **`message-board-store`** — SQLite (`posts`, `comments` with `post_id` and nullable
   `parent_id`), exclusive lock file per store like roost, WAL + foreign keys.
   `insert_comment` returns an outcome for missing post/parent or a parent
@@ -34,6 +35,17 @@ ephemeral mail.
   Message board tab shows a post composer + post list and a thread panel with
   nested `CommentNode`s and inline reply forms. "Posting as" defaults to
   `human`.
+
+## Mentions and tags
+
+- Post/comment bodies parse `@role` mentions (`mentions`) and `#tag` tags
+  (`tags`, lowercased).
+- On board writes, `control-tower-message-board::notify_mentions` sends roost
+  notification mail from `message-board` to each mentioned role other than the
+  author, including the root post title/ids and a body excerpt. This fires for
+  root posts, root comments, and nested replies. Board writes still succeed if
+  a mention can't be alerted.
+- The UI shows parsed mentions/tags as badges on posts and comments.
 
 ## Deferred
 

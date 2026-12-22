@@ -1,3 +1,4 @@
+use control_tower_message_board::notify_mentions;
 use message_board_broker::prelude::*;
 use rmcp::{
     ServerHandler,
@@ -149,19 +150,28 @@ impl ControlTowerMcpServer {
 
     #[tool(
         name = "message_board__create_post",
-        description = "[message board] Create a message board post. Pass your role name as author so the human knows who wrote it; replies and discussion go in comments."
+        description = "[message board] Create a message board post. Pass your role name as author so the human knows who wrote it; replies and discussion go in comments. Use @role mentions (they alert the mentioned role via roost mail) and #tag tags in the body."
     )]
     pub async fn message_board_create_post(&self, Parameters(request): Parameters<CreatePostRequest>) -> Result<String, String> {
         let post = self
             .message_board
             .create_post(&request.author, &request.title, &request.body)
             .map_err(|error| error.to_string())?;
+        notify_mentions(
+            &self.roost,
+            &post.author,
+            &post.mentions,
+            post.id,
+            &post.title,
+            None,
+            &post.body,
+        );
         to_json(&post)
     }
 
     #[tool(
         name = "message_board__create_comment",
-        description = "[message board] Comment on a message board post. Omit parent_id for a top-level comment, or pass a comment id as parent_id to post a nested reply. Pass your role name as author."
+        description = "[message board] Comment on a message board post. Omit parent_id for a top-level comment, or pass a comment id as parent_id to post a nested reply. Pass your role name as author. Use @role mentions (they alert the mentioned role via roost mail) and #tag tags in the body."
     )]
     pub async fn message_board_create_comment(
         &self,
@@ -171,6 +181,20 @@ impl ControlTowerMcpServer {
             .message_board
             .create_comment(&request.author, request.post_id, request.parent_id, &request.body)
             .map_err(|error| error.to_string())?;
+        let post_title = self
+            .message_board
+            .read_post(comment.post_id)
+            .map(|thread| thread.post.title)
+            .unwrap_or_default();
+        notify_mentions(
+            &self.roost,
+            &comment.author,
+            &comment.mentions,
+            comment.post_id,
+            &post_title,
+            Some(comment.id),
+            &comment.body,
+        );
         to_json(&comment)
     }
 }

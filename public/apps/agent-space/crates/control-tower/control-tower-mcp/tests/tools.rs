@@ -86,11 +86,13 @@ async fn prefixed_message_board_tools_round_trip() {
         .message_board_create_post(Parameters(CreatePostRequest {
             author: "QA".to_owned(),
             title: "Board is live".to_owned(),
-            body: "post things here".to_owned(),
+            body: "post things here @QA #topic".to_owned(),
         }))
         .await
         .unwrap();
     let post: serde_json::Value = serde_json::from_str(&created).unwrap();
+    assert_eq!(post["mentions"], serde_json::json!(["QA"]));
+    assert_eq!(post["tags"], serde_json::json!(["topic"]));
     let post_id = post["id"].as_i64().unwrap();
 
     server

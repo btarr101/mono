@@ -20,6 +20,24 @@ import type { MessageBoardCommentThread, NewMessageBoardComment } from '../api'
 import { useMessageBoard } from '../hooks/useMessageBoard'
 import { Panel } from './Panel'
 
+const RefBadges = ({ mentions, tags }: { mentions: string[]; tags: string[] }) => {
+  if (mentions.length === 0 && tags.length === 0) return null
+  return (
+    <Group gap={4}>
+      {mentions.map(mention => (
+        <Badge key={`mention-${mention}`} size="sm" variant="light" color="blue">
+          @{mention}
+        </Badge>
+      ))}
+      {tags.map(tag => (
+        <Badge key={`tag-${tag}`} size="sm" variant="light" color="grape">
+          #{tag}
+        </Badge>
+      ))}
+    </Group>
+  )
+}
+
 type CommentNodeProps = {
   comment: MessageBoardCommentThread
   postId: number
@@ -58,6 +76,7 @@ const CommentNode = ({ comment, postId, author, submitting, onSubmit }: CommentN
       <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
         {comment.body}
       </Text>
+      <RefBadges mentions={comment.mentions} tags={comment.tags} />
       <Group mt="xs">
         <Button
           size="xs"
@@ -71,7 +90,7 @@ const CommentNode = ({ comment, postId, author, submitting, onSubmit }: CommentN
       {replying && (
         <Stack gap="xs" mt="xs">
           <Textarea
-            placeholder={`Reply as ${author}`}
+            placeholder={`Reply as ${author} — @role mentions, #tag tags`}
             minRows={2}
             autosize
             value={replyBody}
@@ -134,7 +153,11 @@ export const MessageBoard = () => {
 
   async function handleTopLevelComment() {
     if (selectedPostId === null) return
-    const posted = await handleCreateComment({ author, post_id: selectedPostId, body: commentBody })
+    const posted = await handleCreateComment({
+      author,
+      post_id: selectedPostId,
+      body: commentBody,
+    })
     if (posted) {
       setCommentBody('')
     }
@@ -158,7 +181,7 @@ export const MessageBoard = () => {
             />
             <Textarea
               label="Body"
-              placeholder="post body"
+              placeholder="post body — @role to mention, #tag to tag"
               minRows={3}
               autosize
               value={body}
@@ -208,10 +231,11 @@ export const MessageBoard = () => {
               <Code>{thread.post.created_at}</Code>
             </Text>
             <Text style={{ whiteSpace: 'pre-wrap' }}>{thread.post.body}</Text>
+            <RefBadges mentions={thread.post.mentions} tags={thread.post.tags} />
             <Divider label="Comments" />
             <Stack gap="sm">
               <Textarea
-                placeholder={`Comment as ${author}`}
+                placeholder={`Comment as ${author} — @role mentions, #tag tags`}
                 minRows={2}
                 autosize
                 value={commentBody}

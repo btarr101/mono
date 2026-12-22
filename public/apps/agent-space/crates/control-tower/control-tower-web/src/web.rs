@@ -7,6 +7,7 @@ use axum::{
     response::sse::{Event, KeepAlive, Sse},
     routing::{get, post},
 };
+use control_tower_message_board::notify_mentions;
 use futures_util::stream::{self, Stream};
 use message_board_broker::{BrokerError as MessageBoardBrokerError, MessageBoardBroker};
 use message_board_core::prelude::*;
@@ -171,6 +172,15 @@ async fn create_message_board_post(
         .message_board
         .create_post(&author, &request.title, &request.body)
         .map_err(message_board_error)?;
+    notify_mentions(
+        &web.broker,
+        &post.author,
+        &post.mentions,
+        post.id,
+        &post.title,
+        None,
+        &post.body,
+    );
     Ok(Json(post))
 }
 
@@ -183,6 +193,20 @@ async fn create_message_board_comment(
         .message_board
         .create_comment(&author, request.post_id, request.parent_id, &request.body)
         .map_err(message_board_error)?;
+    let post_title = web
+        .message_board
+        .read_post(comment.post_id)
+        .map(|thread| thread.post.title)
+        .unwrap_or_default();
+    notify_mentions(
+        &web.broker,
+        &comment.author,
+        &comment.mentions,
+        comment.post_id,
+        &post_title,
+        Some(comment.id),
+        &comment.body,
+    );
     Ok(Json(comment))
 }
 

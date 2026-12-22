@@ -278,6 +278,63 @@ async fn message_board_posts_and_nested_comments_flow() {
 }
 
 #[tokio::test]
+async fn message_board_mentions_alert_role_and_parse_tags() {
+    let (web, broker, _) = app();
+    let dev = broker.assume_role("dev-agent").unwrap();
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/message-board/posts")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"author":"human","title":"Need eyes","body":"hey @dev-agent @human #Build"}"#.to_owned(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let post: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(post["mentions"], serde_json::json!(["dev-agent", "human"]));
+    assert_eq!(post["tags"], serde_json::json!(["build"]));
+    let post_id = post["id"].as_i64().unwrap();
+
+    let mail = broker.read_messages(&dev.token, None, None, None).unwrap();
+    assert_eq!(mail.len(), 1);
+    assert_eq!(mail[0].message.from, "message-board");
+    assert_eq!(mail[0].message.subject, "Message board mention");
+    assert!(mail[0].message.body.contains(&format!("Post #{post_id}: Need eyes")));
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/message-board/comments")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(format!(
+                r#"{{"author":"QA","post_id":{post_id},"body":"cc @dev-agent #Follow-up"}}"#
+            )))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let comment: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(comment["mentions"], serde_json::json!(["dev-agent"]));
+    assert_eq!(comment["tags"], serde_json::json!(["follow-up"]));
+    let comment_id = comment["id"].as_i64().unwrap();
+
+    let mail = broker.read_messages(&dev.token, None, None, None).unwrap();
+    assert_eq!(mail.len(), 2);
+    assert!(
+        mail[1]
+            .message
+            .body
+            .contains(&format!("Comment #{comment_id} on post #{post_id}: Need eyes"))
+    );
+}
+
+#[tokio::test]
 async fn message_board_rejects_bad_input_and_missing_posts() {
     let (web, _, _) = app();
 

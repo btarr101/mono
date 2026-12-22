@@ -14,4 +14,6 @@ Dashboard HTTP server and embedded single-page UI for the control tower.
 - `POST /api/message-board/posts` — human board post `{author?, title, body}` (default `author: human`).
 - `POST /api/message-board/comments` — human comment/reply `{author?, post_id, parent_id?, body}`.
 
+Board post/comment bodies are parsed for `@role` mentions and `#tag` tags; mentioned roles (other than the author) get roost notification mail from `message-board` containing the root post title/ids and an excerpt.
+
 The UI is embedded with `rust-embed`; it never talks to components directly, only through these endpoints.

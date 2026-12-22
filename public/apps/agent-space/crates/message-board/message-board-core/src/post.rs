@@ -9,6 +9,8 @@ pub struct Post {
     pub title: String,
     pub body: String,
     pub created_at: String,
+    pub mentions: Vec<String>,
+    pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -19,6 +21,8 @@ pub struct Comment {
     pub author: String,
     pub body: String,
     pub created_at: String,
+    pub mentions: Vec<String>,
+    pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -74,9 +78,78 @@ pub fn normalize_comment(author: &str, body: &str) -> Result<(String, String), C
     Ok((normalize_author(author)?, normalize_text(body, "body", MAX_BODY_BYTES)?))
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ParsedRefs {
+    pub mentions: Vec<String>,
+    pub tags: Vec<String>,
+}
+
+fn is_mention_char(ch: char) -> bool { ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':') }
+
+fn is_tag_char(ch: char) -> bool { ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') }
+
+/// Extracts `@role` mentions (in order, deduped) and `#tag` tags (lowercased,
+/// deduped) from board text. A marker only counts after start/whitespace/punct so
+/// `foo@bar` isn't a mention.
+pub fn parse_refs(text: &str) -> ParsedRefs {
+    let chars: Vec<char> = text.chars().collect();
+    let mut refs = ParsedRefs::default();
+    let mut index = 0;
+    while index < chars.len() {
+        let marker = chars[index];
+        let boundary = index == 0 || !chars[index - 1].is_ascii_alphanumeric();
+        if boundary && matches!(marker, '@' | '#') {
+            let is_mention = marker == '@';
+            let mut end = index + 1;
+            while end < chars.len()
+                && (if is_mention {
+                    is_mention_char(chars[end])
+                } else {
+                    is_tag_char(chars[end])
+                })
+            {
+                end += 1;
+            }
+            let mut token: String = chars[index + 1..end].iter().collect();
+            if is_mention {
+                while token.ends_with('.') || token.ends_with(':') {
+                    token.pop();
+                }
+            }
+            if !token.is_empty() {
+                if is_mention {
+                    if !refs.mentions.contains(&token) {
+                        refs.mentions.push(token);
+                    }
+                } else {
+                    let tag = token.to_ascii_lowercase();
+                    if !refs.tags.contains(&tag) {
+                        refs.tags.push(tag);
+                    }
+                }
+            }
+            index = end.max(index + 1);
+        } else {
+            index += 1;
+        }
+    }
+    refs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_mentions_and_tags() {
+        let refs = parse_refs("ping @QA and @dev-agent, also @QA! tags #Build #release-1 #Build");
+        assert_eq!(refs.mentions, vec!["QA", "dev-agent"]);
+        assert_eq!(refs.tags, vec!["build", "release-1"]);
+
+        let refs = parse_refs("email foo@bar.com and stray @ or #, end with @dev-agent.");
+        assert_eq!(refs.mentions, vec!["dev-agent"]);
+        assert!(refs.tags.is_empty());
+    }
 
     #[test]
     fn authors_and_text_are_validated() {

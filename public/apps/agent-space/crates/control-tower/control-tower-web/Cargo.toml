@@ -9,6 +9,7 @@ description = "Dashboard HTTP server and embedded single-page UI for the control
 
 [dependencies]
 axum.workspace = true
+control-tower-message-board = { path = "../control-tower-message-board" }
 message-board-broker = { path = "../../message-board/message-board-broker" }
 message-board-core = { path = "../../message-board/message-board-core" }
 futures-util.workspace = true

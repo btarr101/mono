@@ -40,6 +40,8 @@ export type MessageBoardPost = {
   title: string
   body: string
   created_at: string
+  mentions: string[]
+  tags: string[]
 }
 
 export type MessageBoardPostListing = MessageBoardPost & {
@@ -53,6 +55,8 @@ export type MessageBoardComment = {
   author: string
   body: string
   created_at: string
+  mentions: string[]
+  tags: string[]
 }
 
 export type MessageBoardCommentThread = MessageBoardComment & {
