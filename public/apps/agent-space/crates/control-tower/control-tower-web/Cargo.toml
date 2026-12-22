@@ -9,6 +9,8 @@ description = "Dashboard HTTP server and embedded single-page UI for the control
 
 [dependencies]
 axum.workspace = true
+board-broker = { path = "../../board/board-broker" }
+board-core = { path = "../../board/board-core" }
 futures-util.workspace = true
 mime_guess.workspace = true
 roost-broker = { path = "../../roost/roost-broker" }
@@ -18,6 +20,7 @@ serde.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+board-store = { path = "../../board/board-store" }
 http-body-util = "0.1"
 roost-store = { path = "../../roost/roost-store" }
 serde_json.workspace = true

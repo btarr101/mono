@@ -5,6 +5,8 @@ use axum::{
     http::{Request, StatusCode, header},
     response::Response,
 };
+use board_broker::BoardBroker;
+use board_store::BoardStore;
 use control_tower_web::ControlTowerWeb;
 use http_body_util::BodyExt;
 use roost_broker::RoostBroker;
@@ -12,7 +14,7 @@ use roost_core::RoostConfig;
 use roost_store::SqliteStore;
 use tower::ServiceExt;
 
-fn app() -> (ControlTowerWeb, RoostBroker) {
+fn app() -> (ControlTowerWeb, RoostBroker, BoardBroker) {
     let broker = RoostBroker::new(
         SqliteStore::open_in_memory().unwrap(),
         RoostConfig {
@@ -21,8 +23,9 @@ fn app() -> (ControlTowerWeb, RoostBroker) {
             token_idle_timeout_secs: roost_core::DEFAULT_TOKEN_IDLE_TIMEOUT_SECS,
         },
     );
-    let web = ControlTowerWeb::new(broker.clone());
-    (web, broker)
+    let board = BoardBroker::new(BoardStore::open_in_memory().unwrap());
+    let web = ControlTowerWeb::new(broker.clone(), board.clone());
+    (web, broker, board)
 }
 
 async fn body_text(response: Response) -> String {
@@ -34,7 +37,7 @@ async fn request(web: &ControlTowerWeb, request: Request<Body>) -> Response { we
 
 #[tokio::test]
 async fn index_serves_html_shell() {
-    let (web, _) = app();
+    let (web, _, _) = app();
     let response = request(&web, Request::builder().uri("/").body(Body::empty()).unwrap()).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert!(
@@ -52,7 +55,7 @@ async fn index_serves_html_shell() {
 
 #[tokio::test]
 async fn state_and_notify_flow() {
-    let (web, broker) = app();
+    let (web, broker, _) = app();
     let _dev = broker.assume_role("dev-agent").unwrap();
 
     let response = request(
@@ -83,7 +86,7 @@ async fn state_and_notify_flow() {
 
 #[tokio::test]
 async fn notify_rejects_bad_input() {
-    let (web, broker) = app();
+    let (web, broker, _) = app();
     let _dev = broker.assume_role("dev-agent").unwrap();
     let _human = broker.assume_role("human").unwrap();
 
@@ -107,7 +110,7 @@ async fn notify_rejects_bad_input() {
 
 #[tokio::test]
 async fn notify_subject_is_optional() {
-    let (web, broker) = app();
+    let (web, broker, _) = app();
     let _dev = broker.assume_role("dev-agent").unwrap();
 
     for body in [
@@ -145,7 +148,8 @@ async fn requeue_endpoint_requeues_held_mail() {
             token_idle_timeout_secs: roost_core::DEFAULT_TOKEN_IDLE_TIMEOUT_SECS,
         },
     );
-    let web = ControlTowerWeb::new(broker.clone());
+    let board = BoardBroker::new(BoardStore::open_in_memory().unwrap());
+    let web = ControlTowerWeb::new(broker.clone(), board);
     let alice = broker.assume_role("alice").unwrap();
     let bob = broker.assume_role("bob").unwrap();
     let first = broker.send_message(&alice.token, "bob", "ping", "hello", None).unwrap();
@@ -176,7 +180,7 @@ async fn requeue_endpoint_requeues_held_mail() {
 
 #[tokio::test]
 async fn broadcast_rows_carry_their_recipient() {
-    let (web, broker) = app();
+    let (web, broker, _) = app();
     let alice = broker.assume_role("alice").unwrap();
     let _bob = broker.assume_role("bob").unwrap();
     let _carol = broker.assume_role("carol").unwrap();
@@ -195,4 +199,97 @@ async fn broadcast_rows_carry_their_recipient() {
     assert!(recipients.contains(&"bob"));
     assert!(recipients.contains(&"carol"));
     assert!(!recipients.contains(&"alice"));
+}
+
+#[tokio::test]
+async fn board_posts_and_nested_comments_flow() {
+    let (web, _, _) = app();
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/board/posts")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"author":"QA","title":"Hello board","body":"first post"}"#.to_owned(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let post: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    let post_id = post["id"].as_i64().unwrap();
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/board/comments")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(format!(r#"{{"post_id":{post_id},"body":"top level"}}"#)))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let comment: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(comment["author"], "human");
+    let comment_id = comment["id"].as_i64().unwrap();
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/board/comments")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(format!(
+                r#"{{"author":"QA","post_id":{post_id},"parent_id":{comment_id},"body":"nested reply"}}"#
+            )))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = request(&web, Request::builder().uri("/api/board/posts").body(Body::empty()).unwrap()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let posts: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(posts["posts"][0]["comment_count"], 2);
+
+    let response = request(
+        &web,
+        Request::builder()
+            .uri(format!("/api/board/posts/{post_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let thread: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(thread["post"]["title"], "Hello board");
+    assert_eq!(thread["comments"][0]["body"], "top level");
+    assert_eq!(thread["comments"][0]["replies"][0]["body"], "nested reply");
+}
+
+#[tokio::test]
+async fn board_rejects_bad_input_and_missing_posts() {
+    let (web, _, _) = app();
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/board/posts")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"author":"bad/name","title":"t","body":"b"}"#.to_owned()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = request(
+        &web,
+        Request::builder().uri("/api/board/posts/999").body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }

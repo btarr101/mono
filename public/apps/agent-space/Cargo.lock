@@ -175,6 +175,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "board-broker"
+version = "0.1.0"
+dependencies = [
+ "board-core",
+ "board-store",
+ "chrono",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "board-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "board-store"
+version = "0.1.0"
+dependencies = [
+ "board-core",
+ "fs2",
+ "rusqlite",
+ "thiserror",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -275,6 +304,7 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
+ "control-tower-board",
  "control-tower-core",
  "control-tower-mcp",
  "control-tower-roost",
@@ -282,6 +312,16 @@ dependencies = [
  "rmcp",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "control-tower-board"
+version = "0.1.0"
+dependencies = [
+ "board-broker",
+ "board-store",
+ "control-tower-core",
+ "thiserror",
 ]
 
 [[package]]
@@ -295,6 +335,9 @@ dependencies = [
 name = "control-tower-mcp"
 version = "0.1.0"
 dependencies = [
+ "board-broker",
+ "board-core",
+ "board-store",
  "rmcp",
  "roost-broker",
  "roost-core",
@@ -322,6 +365,9 @@ name = "control-tower-web"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "board-broker",
+ "board-core",
+ "board-store",
  "futures-util",
  "http-body-util",
  "mime_guess",

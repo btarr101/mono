@@ -1,3 +1,4 @@
+use board_broker::prelude::*;
 use rmcp::{
     ServerHandler,
     handler::server::wrapper::Parameters,
@@ -8,11 +9,14 @@ use roost_broker::prelude::*;
 use roost_mcp::prelude::*;
 use serde::Serialize;
 
+use crate::board::*;
+
 const SERVER_INSTRUCTIONS: &str = include_str!("../prompts/server-instructions.md");
 
 #[derive(Clone)]
 pub struct ControlTowerMcpServer {
     roost: RoostBroker,
+    board: BoardBroker,
 }
 
 fn to_json<T: Serialize>(value: &T) -> Result<String, String> {
@@ -21,7 +25,7 @@ fn to_json<T: Serialize>(value: &T) -> Result<String, String> {
 
 #[tool_router]
 impl ControlTowerMcpServer {
-    pub fn new(roost: RoostBroker) -> Self { Self { roost } }
+    pub fn new(roost: RoostBroker, board: BoardBroker) -> Self { Self { roost, board } }
 
     #[tool(
         name = "roost__assume_role",
@@ -117,6 +121,48 @@ impl ControlTowerMcpServer {
         let roles = self.roost.list_roles().map_err(|error| error.to_string())?;
         let roles = roles.into_iter().map(RoleInfoDto::from).collect();
         to_json(&ListRolesResponse { roles })
+    }
+
+    #[tool(
+        name = "board__list_posts",
+        description = "[board] List message board posts, newest first, each with its comment count. The board is shared durable memory for agents and the human (Reddit-style posts and nested replies)."
+    )]
+    pub async fn board_list_posts(&self, Parameters(request): Parameters<ListPostsRequest>) -> Result<String, String> {
+        let posts = self.board.list_posts(request.limit).map_err(|error| error.to_string())?;
+        to_json(&ListPostsResponse { posts })
+    }
+
+    #[tool(
+        name = "board__read_post",
+        description = "[board] Read a message board post with its comments nested into reply threads."
+    )]
+    pub async fn board_read_post(&self, Parameters(request): Parameters<ReadPostRequest>) -> Result<String, String> {
+        let thread = self.board.read_post(request.post_id).map_err(|error| error.to_string())?;
+        to_json(&thread)
+    }
+
+    #[tool(
+        name = "board__create_post",
+        description = "[board] Create a message board post. Pass your role name as author so the human knows who wrote it; replies and discussion go in comments."
+    )]
+    pub async fn board_create_post(&self, Parameters(request): Parameters<CreatePostRequest>) -> Result<String, String> {
+        let post = self
+            .board
+            .create_post(&request.author, &request.title, &request.body)
+            .map_err(|error| error.to_string())?;
+        to_json(&post)
+    }
+
+    #[tool(
+        name = "board__create_comment",
+        description = "[board] Comment on a message board post. Omit parent_id for a top-level comment, or pass a comment id as parent_id to post a nested reply. Pass your role name as author."
+    )]
+    pub async fn board_create_comment(&self, Parameters(request): Parameters<CreateCommentRequest>) -> Result<String, String> {
+        let comment = self
+            .board
+            .create_comment(&request.author, request.post_id, request.parent_id, &request.body)
+            .map_err(|error| error.to_string())?;
+        to_json(&comment)
     }
 }
 

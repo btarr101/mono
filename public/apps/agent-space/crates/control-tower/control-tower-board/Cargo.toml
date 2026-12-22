@@ -1,0 +1,14 @@
+[package]
+name = "control-tower-board"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Builds the message board component's store and broker in-process for the control tower"
+
+[dependencies]
+board-broker = { path = "../../board/board-broker" }
+board-store = { path = "../../board/board-store" }
+control-tower-core = { path = "../control-tower-core" }
+thiserror.workspace = true

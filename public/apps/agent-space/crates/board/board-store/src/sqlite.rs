@@ -1,0 +1,208 @@
+use std::{
+    fs::{File, OpenOptions},
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard},
+    time::Duration,
+};
+
+use board_core::prelude::*;
+use fs2::FileExt;
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use crate::StoreError;
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    author TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id INTEGER NOT NULL REFERENCES posts(id),
+    parent_id INTEGER REFERENCES comments(id),
+    author TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS comments_post_id_index ON comments(post_id);
+";
+
+pub struct BoardStore {
+    conn: Mutex<Connection>,
+    _lock: Option<File>,
+}
+
+#[derive(Clone, Debug)]
+pub enum CreateCommentOutcome {
+    Created(Comment),
+    PostNotFound,
+    ParentNotFound,
+    ParentPostMismatch,
+}
+
+fn lock_path_for(path: &Path) -> PathBuf {
+    let mut name = path.file_name().map(|name| name.to_os_string()).unwrap_or_default();
+    name.push(".lock");
+    path.with_file_name(name)
+}
+
+fn row_to_post(row: &Row<'_>) -> rusqlite::Result<Post> {
+    Ok(Post {
+        id: row.get(0)?,
+        author: row.get(1)?,
+        title: row.get(2)?,
+        body: row.get(3)?,
+        created_at: row.get(4)?,
+    })
+}
+
+fn row_to_comment(row: &Row<'_>) -> rusqlite::Result<Comment> {
+    Ok(Comment {
+        id: row.get(0)?,
+        post_id: row.get(1)?,
+        parent_id: row.get(2)?,
+        author: row.get(3)?,
+        body: row.get(4)?,
+        created_at: row.get(5)?,
+    })
+}
+
+impl BoardStore {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
+        let path = path.as_ref();
+        let lock_path = lock_path_for(path);
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)?;
+        lock.try_lock_exclusive()
+            .map_err(|_| StoreError::StoreInUse(lock_path.display().to_string()))?;
+        Self::init(Connection::open(path)?, Some(lock))
+    }
+
+    pub fn open_in_memory() -> Result<Self, StoreError> { Self::init(Connection::open_in_memory()?, None) }
+
+    fn init(conn: Connection, lock: Option<File>) -> Result<Self, StoreError> {
+        conn.busy_timeout(Duration::from_millis(5000))?;
+        // journal_mode returns a row ("wal" or "memory"), so query_row rather than execute_batch.
+        let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+            _lock: lock,
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Connection> { self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) }
+
+    pub fn insert_post(&self, author: &str, title: &str, body: &str, now: &str) -> Result<Post, StoreError> {
+        let conn = self.lock();
+        conn.execute(
+            "INSERT INTO posts (author, title, body, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![author, title, body, now],
+        )?;
+        let id = conn.last_insert_rowid();
+        Ok(Post {
+            id,
+            author: author.to_owned(),
+            title: title.to_owned(),
+            body: body.to_owned(),
+            created_at: now.to_owned(),
+        })
+    }
+
+    pub fn insert_comment(
+        &self,
+        post_id: i64,
+        parent_id: Option<i64>,
+        author: &str,
+        body: &str,
+        now: &str,
+    ) -> Result<CreateCommentOutcome, StoreError> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+
+        let post_exists: Option<i64> = tx
+            .query_row("SELECT 1 FROM posts WHERE id = ?1", params![post_id], |row| row.get(0))
+            .optional()?;
+        if post_exists.is_none() {
+            return Ok(CreateCommentOutcome::PostNotFound);
+        }
+
+        if let Some(parent_id) = parent_id {
+            let parent_post: Option<i64> = tx
+                .query_row("SELECT post_id FROM comments WHERE id = ?1", params![parent_id], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            match parent_post {
+                None => return Ok(CreateCommentOutcome::ParentNotFound),
+                Some(parent_post) if parent_post != post_id => return Ok(CreateCommentOutcome::ParentPostMismatch),
+                Some(_) => {}
+            }
+        }
+
+        tx.execute(
+            "INSERT INTO comments (post_id, parent_id, author, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![post_id, parent_id, author, body, now],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.commit()?;
+        Ok(CreateCommentOutcome::Created(Comment {
+            id,
+            post_id,
+            parent_id,
+            author: author.to_owned(),
+            body: body.to_owned(),
+            created_at: now.to_owned(),
+        }))
+    }
+
+    /// Newest posts first, each with its total comment count.
+    pub fn list_posts(&self, limit: u32) -> Result<Vec<PostListing>, StoreError> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT p.id, p.author, p.title, p.body, p.created_at, COUNT(c.id) \
+             FROM posts p LEFT JOIN comments c ON c.post_id = p.id \
+             GROUP BY p.id ORDER BY p.id DESC LIMIT ?1",
+        )?;
+        let rows = statement.query_map(params![i64::from(limit)], |row| {
+            Ok(PostListing {
+                post: row_to_post(row)?,
+                comment_count: u32::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
+            })
+        })?;
+        rows.collect::<rusqlite::Result<_>>().map_err(StoreError::from)
+    }
+
+    pub fn get_post(&self, id: i64) -> Result<Option<Post>, StoreError> {
+        let conn = self.lock();
+        let post = conn
+            .query_row(
+                "SELECT id, author, title, body, created_at FROM posts WHERE id = ?1",
+                params![id],
+                row_to_post,
+            )
+            .optional()?;
+        Ok(post)
+    }
+
+    /// Every comment for a post, oldest first; the broker nests them into threads.
+    pub fn list_comments(&self, post_id: i64) -> Result<Vec<Comment>, StoreError> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT id, post_id, parent_id, author, body, created_at \
+             FROM comments WHERE post_id = ?1 ORDER BY id ASC",
+        )?;
+        let rows = statement.query_map(params![post_id], row_to_comment)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(StoreError::from)
+    }
+}

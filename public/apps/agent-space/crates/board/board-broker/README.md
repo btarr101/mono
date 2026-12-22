@@ -1,0 +1,12 @@
+# board-broker
+
+In-process message board service: posts, nested comments, and change events.
+
+`BoardBroker::new(store: BoardStore)` is cheap to clone and wraps the store in `Arc` with a `tokio::sync::broadcast` event channel (`subscribe()`), so control tower's MCP and web handlers share one service.
+
+- `create_post(author, title, body) -> Post` — validates/normalizes input, inserts, emits a change event.
+- `create_comment(author, post_id, parent_id, body) -> Comment` — top-level when `parent_id` is `None`, nested reply otherwise; emits a change event.
+- `list_posts(limit) -> Vec<PostListing>` — newest first, limit clamped to `MAX_POST_LIMIT`.
+- `read_post(post_id) -> PostThread` — post plus comments nested into recursive `CommentThread`s; `PostNotFound` when missing.
+
+Tests in `tests/broker.rs` cover create/list ordering and comment counts, nested reply threading, validation/target errors, and change events.

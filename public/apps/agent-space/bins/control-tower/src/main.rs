@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
+use control_tower_board::build_board_broker;
 use control_tower_core::{ControlTowerConfig, DEFAULT_ROOST_MAX_HOPS, DEFAULT_ROOST_TOKEN_IDLE_TIMEOUT_SECS};
 use control_tower_mcp::ControlTowerMcpServer;
 use control_tower_roost::build_roost_broker;
@@ -27,6 +28,8 @@ struct Args {
     roost_state_path: PathBuf,
     #[arg(long, env = "CONTROL_TOWER_ROOST_ROLES_DIR", default_value = ".roost/roles")]
     roost_roles_dir: PathBuf,
+    #[arg(long, env = "CONTROL_TOWER_BOARD_STATE_PATH", default_value = ".roost/board.sqlite3")]
+    board_state_path: PathBuf,
     #[arg(long, env = "CONTROL_TOWER_MAX_HOPS", default_value_t = DEFAULT_ROOST_MAX_HOPS)]
     max_hops: u32,
     #[arg(
@@ -74,6 +77,7 @@ async fn main() -> Result<()> {
     let config = ControlTowerConfig {
         roost_state_path: args.roost_state_path.clone(),
         roost_roles_dir: args.roost_roles_dir.clone(),
+        board_state_path: args.board_state_path.clone(),
         max_hops: args.max_hops,
         token_idle_timeout_secs: args.token_idle_timeout_secs,
         web_addr: args.web_addr.clone(),
@@ -81,7 +85,8 @@ async fn main() -> Result<()> {
     };
 
     let broker = build_roost_broker(&config).context("build roost component")?;
-    let mcp = ControlTowerMcpServer::new(broker.clone());
+    let board = build_board_broker(&config).context("build board component")?;
+    let mcp = ControlTowerMcpServer::new(broker.clone(), board.clone());
 
     match args.mode {
         RunMode::Mcp => {
@@ -93,7 +98,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         RunMode::All => {
-            let web = ControlTowerWeb::new(broker);
+            let web = ControlTowerWeb::new(broker, board);
             let listener = tokio::net::TcpListener::bind(&args.web_addr)
                 .await
                 .with_context(|| format!("bind dashboard at {}", args.web_addr))?;
