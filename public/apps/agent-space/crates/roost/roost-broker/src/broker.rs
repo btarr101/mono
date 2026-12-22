@@ -490,6 +490,9 @@ impl RoostBroker {
                 let _ = waiter.wake.send(());
             }
         }
+        if !expired.is_empty() {
+            self.emit();
+        }
         Ok(u32::try_from(expired.len()).unwrap_or(0))
     }
 
