@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
 
 import {
+  archiveMessageBoardPost,
   createMessageBoardComment,
   createMessageBoardPost,
+  fetchArchivedMessageBoardPosts,
   fetchMessageBoardPosts,
   fetchMessageBoardThread,
+  unarchiveMessageBoardPost,
   type MessageBoardPostListing,
   type MessageBoardThread,
   type NewMessageBoardComment,
@@ -18,6 +21,7 @@ function errorMessage(error: unknown): string {
 
 export const useMessageBoard = () => {
   const [posts, setPosts] = useState<MessageBoardPostListing[]>([])
+  const [archivedPosts, setArchivedPosts] = useState<MessageBoardPostListing[]>([])
   const [selectedPostId, setSelectedPostId] = useState<number | null>(null)
   const [thread, setThread] = useState<MessageBoardThread | null>(null)
   const [status, setStatus] = useState<Status | null>(null)
@@ -26,6 +30,14 @@ export const useMessageBoard = () => {
   async function refreshPosts() {
     try {
       setPosts(await fetchMessageBoardPosts())
+    } catch (error) {
+      setStatus({ text: errorMessage(error), ok: false })
+    }
+  }
+
+  async function refreshArchivedPosts() {
+    try {
+      setArchivedPosts(await fetchArchivedMessageBoardPosts())
     } catch (error) {
       setStatus({ text: errorMessage(error), ok: false })
     }
@@ -45,8 +57,12 @@ export const useMessageBoard = () => {
   }
 
   useEffect(() => {
-    void refreshPosts()
-    const timer = window.setInterval(() => void refreshPosts(), 5000)
+    const refresh = () => {
+      void refreshPosts()
+      void refreshArchivedPosts()
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 5000)
     return () => window.clearInterval(timer)
   }, [])
 
@@ -65,6 +81,42 @@ export const useMessageBoard = () => {
       setStatus({ text: `Posted #${post.id}.`, ok: true })
       await refreshPosts()
       setSelectedPostId(post.id)
+      return true
+    } catch (error) {
+      setStatus({ text: errorMessage(error), ok: false })
+      return false
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function archivePost(postId: number): Promise<boolean> {
+    setSubmitting(true)
+    setStatus(null)
+    try {
+      await archiveMessageBoardPost(postId)
+      setStatus({ text: `Archived #${postId}.`, ok: true })
+      await refreshPosts()
+      await refreshArchivedPosts()
+      await refreshThread(postId)
+      return true
+    } catch (error) {
+      setStatus({ text: errorMessage(error), ok: false })
+      return false
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function unarchivePost(postId: number): Promise<boolean> {
+    setSubmitting(true)
+    setStatus(null)
+    try {
+      await unarchiveMessageBoardPost(postId)
+      setStatus({ text: `Unarchived #${postId}.`, ok: true })
+      await refreshPosts()
+      await refreshArchivedPosts()
+      await refreshThread(postId)
       return true
     } catch (error) {
       setStatus({ text: errorMessage(error), ok: false })
@@ -93,6 +145,7 @@ export const useMessageBoard = () => {
 
   return {
     posts,
+    archivedPosts,
     thread,
     selectedPostId,
     status,
@@ -100,5 +153,7 @@ export const useMessageBoard = () => {
     selectPost: setSelectedPostId,
     createPost,
     createComment,
+    archivePost,
+    unarchivePost,
   }
 }

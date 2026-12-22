@@ -137,6 +137,51 @@ impl ControlTowerMcpServer {
     }
 
     #[tool(
+        name = "message_board__list_archived_posts",
+        description = "[message board] List archived message board threads, most recently archived first, each with its comment count and subscribers."
+    )]
+    pub async fn message_board_list_archived_posts(
+        &self,
+        Parameters(request): Parameters<ListPostsRequest>,
+    ) -> Result<String, String> {
+        let posts = self
+            .message_board
+            .list_archived_posts(request.limit)
+            .map_err(|error| error.to_string())?;
+        to_json(&ListPostsResponse { posts })
+    }
+
+    #[tool(
+        name = "message_board__archive_post",
+        description = "[message board] Archive a message board thread. Archived threads move out of the active list into the archived section and can be unarchived later. Humans and agents can archive stale threads."
+    )]
+    pub async fn message_board_archive_post(
+        &self,
+        Parameters(request): Parameters<ArchivePostRequest>,
+    ) -> Result<String, String> {
+        let post = self
+            .message_board
+            .archive_post(request.post_id)
+            .map_err(|error| error.to_string())?;
+        to_json(&post)
+    }
+
+    #[tool(
+        name = "message_board__unarchive_post",
+        description = "[message board] Unarchive a message board thread, moving it back to the active posts list."
+    )]
+    pub async fn message_board_unarchive_post(
+        &self,
+        Parameters(request): Parameters<UnarchivePostRequest>,
+    ) -> Result<String, String> {
+        let post = self
+            .message_board
+            .unarchive_post(request.post_id)
+            .map_err(|error| error.to_string())?;
+        to_json(&post)
+    }
+
+    #[tool(
         name = "message_board__read_post",
         description = "[message board] Read a message board post with its comments nested into reply threads."
     )]

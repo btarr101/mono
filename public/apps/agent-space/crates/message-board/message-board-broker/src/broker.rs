@@ -49,17 +49,48 @@ impl MessageBoardBroker {
         }
     }
 
-    /// Newest posts first, each with its comment count and subscribers.
+    fn fill_subscribers(&self, listings: &mut [PostListing]) -> Result<(), BrokerError> {
+        for listing in listings {
+            listing.subscribers = self.store.list_subscribers(listing.post.id)?;
+        }
+        Ok(())
+    }
+
+    /// Active posts newest first, each with its comment count and subscribers.
     pub fn list_posts(&self, limit: Option<u32>) -> Result<Vec<PostListing>, BrokerError> {
         let limit = limit.unwrap_or(DEFAULT_POST_LIMIT).min(MAX_POST_LIMIT);
         let mut posts = self.store.list_posts(limit)?;
-        for listing in &mut posts {
-            listing.subscribers = self.store.list_subscribers(listing.post.id)?;
-        }
+        self.fill_subscribers(&mut posts)?;
+        Ok(posts)
+    }
+
+    /// Archived posts, most recently archived first, with comment counts and subscribers.
+    pub fn list_archived_posts(&self, limit: Option<u32>) -> Result<Vec<PostListing>, BrokerError> {
+        let limit = limit.unwrap_or(DEFAULT_POST_LIMIT).min(MAX_POST_LIMIT);
+        let mut posts = self.store.list_archived_posts(limit)?;
+        self.fill_subscribers(&mut posts)?;
         Ok(posts)
     }
 
     pub fn get_post(&self, post_id: i64) -> Result<Option<Post>, BrokerError> { Ok(self.store.get_post(post_id)?) }
+
+    pub fn archive_post(&self, post_id: i64) -> Result<Post, BrokerError> {
+        let post = self
+            .store
+            .archive_post(post_id, &now())?
+            .ok_or(BrokerError::PostNotFound(post_id))?;
+        self.emit();
+        Ok(post)
+    }
+
+    pub fn unarchive_post(&self, post_id: i64) -> Result<Post, BrokerError> {
+        let post = self
+            .store
+            .unarchive_post(post_id)?
+            .ok_or(BrokerError::PostNotFound(post_id))?;
+        self.emit();
+        Ok(post)
+    }
 
     /// A post plus its comments nested into reply threads and its subscriber roles.
     pub fn read_post(&self, post_id: i64) -> Result<PostThread, BrokerError> {
@@ -99,9 +130,7 @@ impl MessageBoardBroker {
         let role = normalize_role(role)?;
         let limit = limit.unwrap_or(DEFAULT_POST_LIMIT).min(MAX_POST_LIMIT);
         let mut posts = self.store.list_subscribed_posts(&role, limit)?;
-        for listing in &mut posts {
-            listing.subscribers = self.store.list_subscribers(listing.post.id)?;
-        }
+        self.fill_subscribers(&mut posts)?;
         Ok(posts)
     }
 }

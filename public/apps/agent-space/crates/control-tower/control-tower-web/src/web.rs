@@ -39,6 +39,9 @@ impl ControlTowerWeb {
                 get(message_board_posts).post(create_message_board_post),
             )
             .route("/api/message-board/posts/{id}", get(message_board_post))
+            .route("/api/message-board/posts/{id}/archive", post(archive_message_board_post))
+            .route("/api/message-board/posts/{id}/unarchive", post(unarchive_message_board_post))
+            .route("/api/message-board/archived", get(message_board_archived_posts))
             .route("/api/message-board/comments", post(create_message_board_comment))
             .route(
                 "/api/message-board/subscriptions",
@@ -172,12 +175,35 @@ async fn message_board_posts(
     Ok(Json(MessageBoardPostsResponse { posts }))
 }
 
+async fn message_board_archived_posts(
+    State(web): State<ControlTowerWeb>,
+) -> Result<Json<MessageBoardPostsResponse>, (StatusCode, String)> {
+    let posts = web.message_board.list_archived_posts(None).map_err(message_board_error)?;
+    Ok(Json(MessageBoardPostsResponse { posts }))
+}
+
 async fn message_board_post(
     State(web): State<ControlTowerWeb>,
     Path(id): Path<i64>,
 ) -> Result<Json<PostThread>, (StatusCode, String)> {
     let thread = web.message_board.read_post(id).map_err(message_board_error)?;
     Ok(Json(thread))
+}
+
+async fn archive_message_board_post(
+    State(web): State<ControlTowerWeb>,
+    Path(id): Path<i64>,
+) -> Result<Json<Post>, (StatusCode, String)> {
+    let post = web.message_board.archive_post(id).map_err(message_board_error)?;
+    Ok(Json(post))
+}
+
+async fn unarchive_message_board_post(
+    State(web): State<ControlTowerWeb>,
+    Path(id): Path<i64>,
+) -> Result<Json<Post>, (StatusCode, String)> {
+    let post = web.message_board.unarchive_post(id).map_err(message_board_error)?;
+    Ok(Json(post))
 }
 
 async fn create_message_board_post(

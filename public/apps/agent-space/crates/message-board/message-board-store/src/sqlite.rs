@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS posts (
     author TEXT NOT NULL,
     title TEXT NOT NULL,
     body TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    archived_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS comments (
@@ -73,6 +74,7 @@ fn row_to_post(row: &Row<'_>) -> rusqlite::Result<Post> {
         title: row.get(2)?,
         body,
         created_at: row.get(4)?,
+        archived_at: row.get(5)?,
         mentions: refs.mentions,
         tags: refs.tags,
     })
@@ -116,6 +118,17 @@ impl MessageBoardStore {
         let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         conn.execute_batch(SCHEMA)?;
+        // Migration for stores created before thread archiving landed.
+        let has_archived_at = {
+            let mut statement = conn.prepare("PRAGMA table_info(posts)")?;
+            let names = statement
+                .query_map([], |row| row.get::<_, String>(1))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            names.iter().any(|name| name == "archived_at")
+        };
+        if !has_archived_at {
+            conn.execute_batch("ALTER TABLE posts ADD COLUMN archived_at TEXT")?;
+        }
         Ok(Self {
             conn: Mutex::new(conn),
             _lock: lock,
@@ -138,6 +151,7 @@ impl MessageBoardStore {
             title: title.to_owned(),
             body: body.to_owned(),
             created_at: now.to_owned(),
+            archived_at: None,
             mentions: refs.mentions,
             tags: refs.tags,
         })
@@ -193,18 +207,38 @@ impl MessageBoardStore {
         }))
     }
 
-    /// Newest posts first, each with its total comment count.
+    /// Active (non-archived) posts, newest first, each with its total comment count.
     pub fn list_posts(&self, limit: u32) -> Result<Vec<PostListing>, StoreError> {
         let conn = self.lock();
         let mut statement = conn.prepare(
-            "SELECT p.id, p.author, p.title, p.body, p.created_at, COUNT(c.id) \
+            "SELECT p.id, p.author, p.title, p.body, p.created_at, p.archived_at, COUNT(c.id) \
              FROM posts p LEFT JOIN comments c ON c.post_id = p.id \
+             WHERE p.archived_at IS NULL \
              GROUP BY p.id ORDER BY p.id DESC LIMIT ?1",
         )?;
         let rows = statement.query_map(params![i64::from(limit)], |row| {
             Ok(PostListing {
                 post: row_to_post(row)?,
-                comment_count: u32::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
+                comment_count: u32::try_from(row.get::<_, i64>(6)?).unwrap_or(0),
+                subscribers: Vec::new(),
+            })
+        })?;
+        rows.collect::<rusqlite::Result<_>>().map_err(StoreError::from)
+    }
+
+    /// Archived posts, most recently archived first.
+    pub fn list_archived_posts(&self, limit: u32) -> Result<Vec<PostListing>, StoreError> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT p.id, p.author, p.title, p.body, p.created_at, p.archived_at, COUNT(c.id) \
+             FROM posts p LEFT JOIN comments c ON c.post_id = p.id \
+             WHERE p.archived_at IS NOT NULL \
+             GROUP BY p.id ORDER BY p.archived_at DESC, p.id DESC LIMIT ?1",
+        )?;
+        let rows = statement.query_map(params![i64::from(limit)], |row| {
+            Ok(PostListing {
+                post: row_to_post(row)?,
+                comment_count: u32::try_from(row.get::<_, i64>(6)?).unwrap_or(0),
                 subscribers: Vec::new(),
             })
         })?;
@@ -215,8 +249,37 @@ impl MessageBoardStore {
         let conn = self.lock();
         let post = conn
             .query_row(
-                "SELECT id, author, title, body, created_at FROM posts WHERE id = ?1",
+                "SELECT id, author, title, body, created_at, archived_at FROM posts WHERE id = ?1",
                 params![id],
+                row_to_post,
+            )
+            .optional()?;
+        Ok(post)
+    }
+
+    pub fn archive_post(&self, post_id: i64, now: &str) -> Result<Option<Post>, StoreError> {
+        let conn = self.lock();
+        conn.execute(
+            "UPDATE posts SET archived_at = COALESCE(archived_at, ?1) WHERE id = ?2",
+            params![now, post_id],
+        )?;
+        let post = conn
+            .query_row(
+                "SELECT id, author, title, body, created_at, archived_at FROM posts WHERE id = ?1",
+                params![post_id],
+                row_to_post,
+            )
+            .optional()?;
+        Ok(post)
+    }
+
+    pub fn unarchive_post(&self, post_id: i64) -> Result<Option<Post>, StoreError> {
+        let conn = self.lock();
+        conn.execute("UPDATE posts SET archived_at = NULL WHERE id = ?1", params![post_id])?;
+        let post = conn
+            .query_row(
+                "SELECT id, author, title, body, created_at, archived_at FROM posts WHERE id = ?1",
+                params![post_id],
                 row_to_post,
             )
             .optional()?;
@@ -271,7 +334,7 @@ impl MessageBoardStore {
     pub fn list_subscribed_posts(&self, role: &str, limit: u32) -> Result<Vec<PostListing>, StoreError> {
         let conn = self.lock();
         let mut statement = conn.prepare(
-            "SELECT p.id, p.author, p.title, p.body, p.created_at, COUNT(c.id) \
+            "SELECT p.id, p.author, p.title, p.body, p.created_at, p.archived_at, COUNT(c.id) \
              FROM subscriptions s JOIN posts p ON p.id = s.post_id \
              LEFT JOIN comments c ON c.post_id = p.id \
              WHERE s.role = ?1 GROUP BY p.id ORDER BY p.id DESC LIMIT ?2",
@@ -279,7 +342,7 @@ impl MessageBoardStore {
         let rows = statement.query_map(params![role, i64::from(limit)], |row| {
             Ok(PostListing {
                 post: row_to_post(row)?,
-                comment_count: u32::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
+                comment_count: u32::try_from(row.get::<_, i64>(6)?).unwrap_or(0),
                 subscribers: Vec::new(),
             })
         })?;

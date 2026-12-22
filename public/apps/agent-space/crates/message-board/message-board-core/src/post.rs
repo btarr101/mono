@@ -9,6 +9,7 @@ pub struct Post {
     pub title: String,
     pub body: String,
     pub created_at: String,
+    pub archived_at: Option<String>,
     pub mentions: Vec<String>,
     pub tags: Vec<String>,
 }

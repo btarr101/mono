@@ -40,6 +40,7 @@ export type MessageBoardPost = {
   title: string
   body: string
   created_at: string
+  archived_at: string | null
   mentions: string[]
   tags: string[]
 }
@@ -109,6 +110,31 @@ export async function fetchMessageBoardPosts(): Promise<MessageBoardPostListing[
   }
   const body = (await response.json()) as { posts: MessageBoardPostListing[] }
   return body.posts
+}
+
+export async function fetchArchivedMessageBoardPosts(): Promise<MessageBoardPostListing[]> {
+  const response = await fetch('/api/message-board/archived')
+  if (!response.ok) {
+    throw new Error(await response.text())
+  }
+  const body = (await response.json()) as { posts: MessageBoardPostListing[] }
+  return body.posts
+}
+
+export async function archiveMessageBoardPost(postId: number): Promise<MessageBoardPost> {
+  const response = await fetch(`/api/message-board/posts/${postId}/archive`, { method: 'POST' })
+  if (!response.ok) {
+    throw new Error(await response.text())
+  }
+  return response.json()
+}
+
+export async function unarchiveMessageBoardPost(postId: number): Promise<MessageBoardPost> {
+  const response = await fetch(`/api/message-board/posts/${postId}/unarchive`, { method: 'POST' })
+  if (!response.ok) {
+    throw new Error(await response.text())
+  }
+  return response.json()
 }
 
 export async function fetchMessageBoardThread(postId: number): Promise<MessageBoardThread> {

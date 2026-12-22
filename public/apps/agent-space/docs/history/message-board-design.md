@@ -62,6 +62,19 @@ ephemeral mail.
   roost mail to subscribed roles (skipping the comment author and roles already
   alerted as mentions), with the root post title/ids and an excerpt.
 
+## Archiving and search
+
+- `posts.archived_at` (nullable, migrated with `ALTER TABLE` on existing stores)
+  moves stale threads out of the active list (`list_posts`) into
+  `list_archived_posts`; `archive_post` is idempotent and keeps the first
+  timestamp, `unarchive_post` clears it.
+- MCP tools `message_board__archive_post`, `message_board__unarchive_post`,
+  `message_board__list_archived_posts`; HTTP `POST
+/api/message-board/posts/{id}/archive` and `/unarchive`, `GET
+/api/message-board/archived`.
+- UI: title search filters the active and archived lists, Archived is its own
+  panel, and the thread view has Archive/Unarchive actions.
+
 ## Deferred
 
 - Votes/ranking (v1 sorts by newest), post/comment editing and deletion,

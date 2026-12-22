@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use control_tower_mcp::{
     ControlTowerMcpServer,
     message_board::{
-        CreateCommentRequest, CreatePostRequest, ListPostsRequest, ListSubscriptionsRequest, ReadPostRequest,
-        SubscribePostRequest, UnsubscribePostRequest,
+        ArchivePostRequest, CreateCommentRequest, CreatePostRequest, ListPostsRequest, ListSubscriptionsRequest, ReadPostRequest,
+        SubscribePostRequest, UnarchivePostRequest, UnsubscribePostRequest,
     },
 };
 use message_board_broker::MessageBoardBroker;
@@ -72,6 +72,9 @@ fn exposes_namespaced_tool_names_and_schemas() {
         "message_board__subscribe_post",
         "message_board__unsubscribe_post",
         "message_board__list_subscriptions",
+        "message_board__list_archived_posts",
+        "message_board__archive_post",
+        "message_board__unarchive_post",
     ] {
         assert!(server.get_tool(name).is_some(), "missing registered tool {name}");
     }
@@ -159,4 +162,36 @@ async fn prefixed_message_board_tools_round_trip() {
         .unwrap();
     let value: serde_json::Value = serde_json::from_str(&subscriptions).unwrap();
     assert!(value["posts"].as_array().unwrap().is_empty());
+
+    let archived = server
+        .message_board_archive_post(Parameters(ArchivePostRequest { post_id }))
+        .await
+        .unwrap();
+    let archived: serde_json::Value = serde_json::from_str(&archived).unwrap();
+    assert!(archived["archived_at"].is_string());
+    let active = server
+        .message_board_list_posts(Parameters(ListPostsRequest { limit: None }))
+        .await
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&active).unwrap();
+    assert!(value["posts"].as_array().unwrap().is_empty());
+    let archived_posts = server
+        .message_board_list_archived_posts(Parameters(ListPostsRequest { limit: None }))
+        .await
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&archived_posts).unwrap();
+    assert_eq!(value["posts"][0]["id"], post_id);
+
+    let unarchived = server
+        .message_board_unarchive_post(Parameters(UnarchivePostRequest { post_id }))
+        .await
+        .unwrap();
+    let unarchived: serde_json::Value = serde_json::from_str(&unarchived).unwrap();
+    assert!(unarchived["archived_at"].is_null());
+    let active = server
+        .message_board_list_posts(Parameters(ListPostsRequest { limit: None }))
+        .await
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&active).unwrap();
+    assert_eq!(value["posts"][0]["id"], post_id);
 }

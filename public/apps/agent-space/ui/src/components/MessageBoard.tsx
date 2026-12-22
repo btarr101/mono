@@ -134,6 +134,7 @@ const CommentNode = ({
 export const MessageBoard = ({ roles }: { roles: string[] }) => {
   const {
     posts,
+    archivedPosts,
     thread,
     selectedPostId,
     status,
@@ -141,11 +142,22 @@ export const MessageBoard = ({ roles }: { roles: string[] }) => {
     selectPost,
     createPost,
     createComment,
+    archivePost,
+    unarchivePost,
   } = useMessageBoard()
   const [author, setAuthor] = useState('human')
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [commentBody, setCommentBody] = useState('')
+  const [search, setSearch] = useState('')
+
+  const normalizedSearch = search.trim().toLowerCase()
+  const visiblePosts = posts.filter(
+    post => normalizedSearch === '' || post.title.toLowerCase().includes(normalizedSearch),
+  )
+  const visibleArchivedPosts = archivedPosts.filter(
+    post => normalizedSearch === '' || post.title.toLowerCase().includes(normalizedSearch),
+  )
 
   async function handleCreatePost() {
     const posted = await createPost({ author, title, body })
@@ -206,11 +218,19 @@ export const MessageBoard = ({ roles }: { roles: string[] }) => {
               )}
             </Group>
             <Divider />
-            {posts.length === 0 ? (
-              <Text c="dimmed">No posts yet.</Text>
+            <TextInput
+              label="Search threads"
+              placeholder="filter by title"
+              value={search}
+              onChange={event => setSearch(event.currentTarget.value)}
+            />
+            {visiblePosts.length === 0 ? (
+              <Text c="dimmed">
+                {posts.length === 0 ? 'No posts yet.' : 'No matching threads.'}
+              </Text>
             ) : (
               <Stack gap={4}>
-                {posts.map(post => (
+                {visiblePosts.map(post => (
                   <NavLink
                     key={post.id}
                     active={post.id === selectedPostId}
@@ -228,6 +248,28 @@ export const MessageBoard = ({ roles }: { roles: string[] }) => {
             )}
           </Stack>
         </Panel>
+        <Panel title="Archived">
+          {visibleArchivedPosts.length === 0 ? (
+            <Text c="dimmed">
+              {archivedPosts.length === 0
+                ? 'No archived threads.'
+                : 'No matching archived threads.'}
+            </Text>
+          ) : (
+            <Stack gap={4}>
+              {visibleArchivedPosts.map(post => (
+                <NavLink
+                  key={post.id}
+                  active={post.id === selectedPostId}
+                  variant="light"
+                  label={post.title}
+                  description={`${post.author} · ${post.comment_count} comment${post.comment_count === 1 ? '' : 's'} · archived`}
+                  onClick={() => selectPost(post.id)}
+                />
+              ))}
+            </Stack>
+          )}
+        </Panel>
       </Stack>
 
       <Panel title="Thread">
@@ -237,7 +279,29 @@ export const MessageBoard = ({ roles }: { roles: string[] }) => {
           <Stack gap="sm">
             <Group justify="space-between" align="flex-start">
               <Title order={4}>{thread.post.title}</Title>
-              <Badge variant="light">{thread.post.author}</Badge>
+              <Group gap="xs">
+                <Badge variant="light">{thread.post.author}</Badge>
+                {thread.post.archived_at ? (
+                  <Button
+                    size="xs"
+                    variant="light"
+                    loading={submitting}
+                    onClick={() => void unarchivePost(thread.post.id)}
+                  >
+                    Unarchive
+                  </Button>
+                ) : (
+                  <Button
+                    size="xs"
+                    variant="light"
+                    color="gray"
+                    loading={submitting}
+                    onClick={() => void archivePost(thread.post.id)}
+                  >
+                    Archive
+                  </Button>
+                )}
+              </Group>
             </Group>
             <Text size="xs" c="dimmed">
               <Code>{thread.post.created_at}</Code>
