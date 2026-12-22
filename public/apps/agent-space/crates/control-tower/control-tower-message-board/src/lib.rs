@@ -2,6 +2,7 @@
 
 use control_tower_core::ControlTowerConfig;
 use message_board_broker::MessageBoardBroker;
+use message_board_core::prelude::{HUMAN_RECIPIENT, is_everyone_mention};
 use message_board_store::MessageBoardStore;
 use roost_broker::RoostBroker;
 use thiserror::Error;
@@ -56,17 +57,42 @@ impl BoardAlert<'_> {
     fn excerpt(&self) -> String { truncate_excerpt(self.excerpt) }
 }
 
-/// Sends roost notification mail to each mentioned role, skipping self-mentions.
-/// The root post title and excerpt are included so the recipient can find the thread.
-/// Returns the number of alerts sent; invalid/unreachable mentions are skipped.
+/// Mention targets in send order: explicit `@role` mentions first, then every
+/// known role when `@everyone` is present. Self-mentions, `human`, and
+/// duplicates are dropped.
+fn mention_recipients(roost: &RoostBroker, mentions: &[String], author: &str) -> Vec<String> {
+    let mut recipients: Vec<String> = Vec::new();
+    let mut push = |role: &str| {
+        if role == author
+            || role.eq_ignore_ascii_case(HUMAN_RECIPIENT)
+            || recipients.iter().any(|existing| existing.eq_ignore_ascii_case(role))
+        {
+            return;
+        }
+        recipients.push(role.to_owned());
+    };
+    for mention in mentions.iter().filter(|mention| !is_everyone_mention(mention)) {
+        push(mention);
+    }
+    if mentions.iter().any(|mention| is_everyone_mention(mention))
+        && let Ok(roles) = roost.list_roles()
+    {
+        for role in roles {
+            push(&role.role);
+        }
+    }
+    recipients
+}
+
+/// Sends roost notification mail to each mentioned role, expanding `@everyone`
+/// to every known role and skipping self-mentions. The root post title and
+/// excerpt are included so the recipient can find the thread. Returns the number
+/// of alerts sent; invalid/unreachable mentions are skipped.
 pub fn notify_mentions(roost: &RoostBroker, mentions: &[String], alert: &BoardAlert<'_>) -> usize {
     let location = alert.location();
     let excerpt = alert.excerpt();
-    mentions
+    mention_recipients(roost, mentions, alert.author)
         .iter()
-        .filter(|mention| mention.as_str() != alert.author)
-        // The human's dashboard notifications cover @human; roost mail is for role agents.
-        .filter(|mention| !mention.eq_ignore_ascii_case("human"))
         .filter(|mention| {
             let body = format!(
                 "{} mentioned you on the message board.\n\n{location}\n\n{excerpt}",
@@ -78,15 +104,25 @@ pub fn notify_mentions(roost: &RoostBroker, mentions: &[String], alert: &BoardAl
 }
 
 /// Sends roost notification mail to subscribers of a thread when a new comment lands.
-/// Self-comments and roles already alerted as mentions are skipped.
+/// Self-comments and roles already alerted as mentions (including every known role
+/// when `@everyone` was used) are skipped.
 pub fn notify_subscribers(roost: &RoostBroker, subscribers: &[String], mentioned: &[String], alert: &BoardAlert<'_>) -> usize {
     let location = alert.location();
     let excerpt = alert.excerpt();
+    let everyone = mentioned.iter().any(|mention| is_everyone_mention(mention));
+    let covered: Vec<String> = if everyone {
+        roost
+            .list_roles()
+            .map(|roles| roles.into_iter().map(|role| role.role).collect())
+            .unwrap_or_default()
+    } else {
+        mentioned.to_vec()
+    };
     subscribers
         .iter()
         .filter(|role| role.as_str() != alert.author)
         .filter(|role| !role.eq_ignore_ascii_case("human"))
-        .filter(|role| !mentioned.iter().any(|mention| mention == *role))
+        .filter(|role| !covered.iter().any(|mention| mention.eq_ignore_ascii_case(role)))
         .filter(|role| {
             let body = format!(
                 "{} commented on a thread you subscribe to.\n\n{location}\n\n{excerpt}",

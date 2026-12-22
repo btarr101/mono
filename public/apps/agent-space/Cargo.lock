@@ -317,6 +317,7 @@ version = "0.1.0"
 dependencies = [
  "control-tower-core",
  "message-board-broker",
+ "message-board-core",
  "message-board-store",
  "roost-broker",
  "thiserror",

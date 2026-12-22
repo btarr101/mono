@@ -195,6 +195,26 @@ fn human_mentions_create_dismissible_notifications() {
 }
 
 #[test]
+fn everyone_mentions_queue_human_notifications_from_other_authors() {
+    let broker = broker();
+    let post = broker.create_post("QA", "Broadcast", "@everyone heads up").unwrap();
+    assert_eq!(post.mentions, vec!["everyone"]);
+    let notifications = broker.notifications().unwrap();
+    assert_eq!(notifications.len(), 1);
+    assert_eq!(notifications[0].post_id, post.id);
+    assert_eq!(notifications[0].author, "QA");
+
+    let comment = broker.create_comment("QA", post.id, None, "@Everyone follow up").unwrap();
+    let notifications = broker.notifications().unwrap();
+    assert_eq!(notifications.len(), 2);
+    assert_eq!(notifications[0].comment_id, Some(comment.id));
+
+    broker.create_post("human", "From human", "@everyone from me").unwrap();
+    broker.create_comment("human", post.id, None, "@everyone again").unwrap();
+    assert_eq!(broker.notifications().unwrap().len(), 2);
+}
+
+#[test]
 fn emits_change_events_on_writes() {
     let broker = broker();
     let mut events = broker.subscribe();
