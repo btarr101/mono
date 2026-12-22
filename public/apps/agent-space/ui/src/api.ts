@@ -46,6 +46,7 @@ export type MessageBoardPost = {
 
 export type MessageBoardPostListing = MessageBoardPost & {
   comment_count: number
+  subscribers: string[]
 }
 
 export type MessageBoardComment = {
@@ -66,6 +67,7 @@ export type MessageBoardCommentThread = MessageBoardComment & {
 export type MessageBoardThread = {
   post: MessageBoardPost
   comments: MessageBoardCommentThread[]
+  subscribers: string[]
 }
 
 export type NewMessageBoardPost = {

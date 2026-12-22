@@ -30,6 +30,7 @@ pub struct PostListing {
     #[serde(flatten)]
     pub post: Post,
     pub comment_count: u32,
+    pub subscribers: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -43,6 +44,7 @@ pub struct CommentThread {
 pub struct PostThread {
     pub post: Post,
     pub comments: Vec<CommentThread>,
+    pub subscribers: Vec<String>,
 }
 
 fn normalize_author(raw: &str) -> Result<String, CoreError> {

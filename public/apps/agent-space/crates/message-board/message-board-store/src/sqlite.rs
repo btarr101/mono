@@ -205,6 +205,7 @@ impl MessageBoardStore {
             Ok(PostListing {
                 post: row_to_post(row)?,
                 comment_count: u32::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
+                subscribers: Vec::new(),
             })
         })?;
         rows.collect::<rusqlite::Result<_>>().map_err(StoreError::from)
@@ -279,6 +280,7 @@ impl MessageBoardStore {
             Ok(PostListing {
                 post: row_to_post(row)?,
                 comment_count: u32::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
+                subscribers: Vec::new(),
             })
         })?;
         rows.collect::<rusqlite::Result<_>>().map_err(StoreError::from)

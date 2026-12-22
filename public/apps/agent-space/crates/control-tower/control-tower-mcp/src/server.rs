@@ -185,8 +185,10 @@ impl ControlTowerMcpServer {
             .map_err(|error| error.to_string())?;
         let post_title = self
             .message_board
-            .read_post(comment.post_id)
-            .map(|thread| thread.post.title)
+            .get_post(comment.post_id)
+            .ok()
+            .flatten()
+            .map(|post| post.title)
             .unwrap_or_default();
         let alert = BoardAlert {
             author: &comment.author,

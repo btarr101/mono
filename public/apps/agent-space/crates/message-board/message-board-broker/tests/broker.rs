@@ -96,6 +96,8 @@ fn subscribers_attach_and_detach_from_posts() {
     broker.subscribe_post("QA", post.id).unwrap();
     broker.subscribe_post("dev-agent", post.id).unwrap();
     assert_eq!(broker.subscribers(post.id).unwrap(), vec!["QA", "dev-agent"]);
+    assert_eq!(broker.read_post(post.id).unwrap().subscribers, vec!["QA", "dev-agent"]);
+    assert_eq!(broker.list_posts(None).unwrap()[1].subscribers, vec!["QA", "dev-agent"]);
 
     let subscribed = broker.list_subscriptions("QA", None).unwrap();
     assert_eq!(subscribed.len(), 1);

@@ -441,6 +441,28 @@ async fn message_board_subscriptions_alert_on_comments() {
     assert_eq!(dev_mail.len(), 2);
     let qa_mail = broker.read_messages(&qa.token, None, None, None).unwrap();
     assert_eq!(qa_mail.len(), 3);
+
+    let response = request(
+        &web,
+        Request::builder()
+            .uri(format!("/api/message-board/posts/{post_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let thread: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(thread["subscribers"], serde_json::json!(["QA"]));
+
+    let response = request(
+        &web,
+        Request::builder()
+            .uri("/api/message-board/posts")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let posts: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(posts["posts"][0]["subscribers"], serde_json::json!(["QA"]));
 }
 
 #[tokio::test]

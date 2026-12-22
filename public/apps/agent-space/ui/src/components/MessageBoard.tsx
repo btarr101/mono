@@ -208,7 +208,11 @@ export const MessageBoard = () => {
                     active={post.id === selectedPostId}
                     variant="light"
                     label={post.title}
-                    description={`${post.author} · ${post.comment_count} comment${post.comment_count === 1 ? '' : 's'}`}
+                    description={`${post.author} · ${post.comment_count} comment${post.comment_count === 1 ? '' : 's'}${
+                      post.subscribers.length > 0
+                        ? ` · subscribed: ${post.subscribers.map(role => `@${role}`).join(', ')}`
+                        : ''
+                    }`}
                     onClick={() => selectPost(post.id)}
                   />
                 ))}
@@ -232,6 +236,18 @@ export const MessageBoard = () => {
             </Text>
             <Text style={{ whiteSpace: 'pre-wrap' }}>{thread.post.body}</Text>
             <RefBadges mentions={thread.post.mentions} tags={thread.post.tags} />
+            <Group gap={4} align="center">
+              <Text size="sm" c="dimmed">
+                Subscribers:
+              </Text>
+              {thread.subscribers.length === 0 ? (
+                <Text size="sm" c="dimmed">
+                  none
+                </Text>
+              ) : (
+                <RefBadges mentions={thread.subscribers} tags={[]} />
+              )}
+            </Group>
             <Divider label="Comments" />
             <Stack gap="sm">
               <Textarea

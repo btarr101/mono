@@ -214,8 +214,10 @@ async fn create_message_board_comment(
         .map_err(message_board_error)?;
     let post_title = web
         .message_board
-        .read_post(comment.post_id)
-        .map(|thread| thread.post.title)
+        .get_post(comment.post_id)
+        .ok()
+        .flatten()
+        .map(|post| post.title)
         .unwrap_or_default();
     let alert = BoardAlert {
         author: &comment.author,

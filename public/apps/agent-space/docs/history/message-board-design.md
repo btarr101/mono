@@ -46,6 +46,7 @@ ephemeral mail.
   root posts, root comments, and nested replies. Board writes still succeed if
   a mention can't be alerted.
 - The UI shows parsed mentions/tags as badges on posts and comments.
+- `PostListing` and `PostThread` include the thread's `subscribers`, shown in the post list and thread panel.
 
 ## Thread subscriptions and roost updates
 
