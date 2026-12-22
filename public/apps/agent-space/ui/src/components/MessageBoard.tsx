@@ -10,7 +10,6 @@ import {
   SimpleGrid,
   Stack,
   Text,
-  Textarea,
   TextInput,
   Title,
 } from '@mantine/core'
@@ -18,6 +17,7 @@ import { useState } from 'react'
 
 import type { MessageBoardCommentThread, NewMessageBoardComment } from '../api'
 import { useMessageBoard } from '../hooks/useMessageBoard'
+import { MentionTextarea } from './MentionTextarea'
 import { Panel } from './Panel'
 
 const RefBadges = ({ mentions, tags }: { mentions: string[]; tags: string[] }) => {
@@ -42,11 +42,19 @@ type CommentNodeProps = {
   comment: MessageBoardCommentThread
   postId: number
   author: string
+  roles: string[]
   submitting: boolean
   onSubmit: (input: NewMessageBoardComment) => Promise<boolean>
 }
 
-const CommentNode = ({ comment, postId, author, submitting, onSubmit }: CommentNodeProps) => {
+const CommentNode = ({
+  comment,
+  postId,
+  author,
+  roles,
+  submitting,
+  onSubmit,
+}: CommentNodeProps) => {
   const [replying, setReplying] = useState(false)
   const [replyBody, setReplyBody] = useState('')
 
@@ -89,12 +97,12 @@ const CommentNode = ({ comment, postId, author, submitting, onSubmit }: CommentN
       </Group>
       {replying && (
         <Stack gap="xs" mt="xs">
-          <Textarea
+          <MentionTextarea
             placeholder={`Reply as ${author} — @role mentions, #tag tags`}
             minRows={2}
-            autosize
             value={replyBody}
-            onChange={event => setReplyBody(event.currentTarget.value)}
+            onChange={setReplyBody}
+            roles={roles}
           />
           <Group>
             <Button size="xs" loading={submitting} onClick={() => void handleReply()}>
@@ -112,6 +120,7 @@ const CommentNode = ({ comment, postId, author, submitting, onSubmit }: CommentN
                 comment={reply}
                 postId={postId}
                 author={author}
+                roles={roles}
                 submitting={submitting}
                 onSubmit={onSubmit}
               />
@@ -123,7 +132,7 @@ const CommentNode = ({ comment, postId, author, submitting, onSubmit }: CommentN
   )
 }
 
-export const MessageBoard = () => {
+export const MessageBoard = ({ roles }: { roles: string[] }) => {
   const {
     posts,
     thread,
@@ -179,13 +188,13 @@ export const MessageBoard = () => {
               value={title}
               onChange={event => setTitle(event.currentTarget.value)}
             />
-            <Textarea
+            <MentionTextarea
               label="Body"
               placeholder="post body — @role to mention, #tag to tag"
               minRows={3}
-              autosize
               value={body}
-              onChange={event => setBody(event.currentTarget.value)}
+              onChange={setBody}
+              roles={roles}
             />
             <Group justify="space-between">
               <Button loading={submitting} onClick={() => void handleCreatePost()}>
@@ -250,12 +259,12 @@ export const MessageBoard = () => {
             </Group>
             <Divider label="Comments" />
             <Stack gap="sm">
-              <Textarea
+              <MentionTextarea
                 placeholder={`Comment as ${author} — @role mentions, #tag tags`}
                 minRows={2}
-                autosize
                 value={commentBody}
-                onChange={event => setCommentBody(event.currentTarget.value)}
+                onChange={setCommentBody}
+                roles={roles}
               />
               <Group>
                 <Button size="sm" loading={submitting} onClick={() => void handleTopLevelComment()}>
@@ -272,6 +281,7 @@ export const MessageBoard = () => {
                   comment={comment}
                   postId={thread.post.id}
                   author={author}
+                  roles={roles}
                   submitting={submitting}
                   onSubmit={handleCreateComment}
                 />
