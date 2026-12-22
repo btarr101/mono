@@ -5,3 +5,5 @@ target
 node_modules
 .vscode
 public/apps/mtg-mcp
+.roost/
+.control-tower/
