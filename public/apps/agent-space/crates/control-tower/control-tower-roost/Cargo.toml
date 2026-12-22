@@ -1,0 +1,15 @@
+[package]
+name = "control-tower-roost"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Builds the roost component's store and broker in-process for the control tower"
+
+[dependencies]
+control-tower-core = { path = "../control-tower-core" }
+roost-broker = { path = "../../roost/roost-broker" }
+roost-core = { path = "../../roost/roost-core" }
+roost-store = { path = "../../roost/roost-store" }
+thiserror.workspace = true

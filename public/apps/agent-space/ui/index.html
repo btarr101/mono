@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control Tower</title>
+<style>
+  :root { color-scheme: dark; --bg:#141414; --panel:#1d1d1d; --border:#333; --text:#e6e6e6; --muted:#9a9a9a; --accent:#7aa2f7; --warn:#e0af68; --ok:#9ece6a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; display: grid; gap: 18px; }
+  h1 { font-size: 18px; margin: 0; }
+  h1 span { color: var(--muted); font-weight: 500; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 10px; }
+  section { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  td.subject { font-weight: 600; }
+  td.body { white-space: pre-wrap; }
+  .badge { display: inline-block; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; }
+  .online { color: var(--ok); }
+  .needs { color: var(--warn); }
+  form { display: grid; grid-template-columns: 120px 160px 1fr; gap: 8px; align-items: start; }
+  form label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+  form input, form textarea { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 8px; font: inherit; }
+  form textarea { grid-column: 1 / -1; min-height: 64px; resize: vertical; }
+  form button { grid-column: 1 / -1; justify-self: start; background: var(--accent); color: #10131a; border: 0; border-radius: 6px; padding: 8px 16px; font-weight: 600; cursor: pointer; }
+  .muted { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Control Tower <span>roost</span></h1>
+  <section>
+    <h2>Roles</h2>
+    <table>
+      <thead><tr><th>Role</th><th>State</th><th>Unread</th><th>In-flight</th><th>Needs human</th></tr></thead>
+      <tbody id="agents"></tbody>
+    </table>
+  </section>
+  <section>
+    <h2>Send mail</h2>
+    <form id="compose">
+      <label>From <input id="from" value="human"></label>
+      <label>To <input id="to" placeholder="</label>role or *"></label>
+      <label>Subject</label> <input id="subject" placeholder="short topic"></label>
+      <textarea id="body" placeholder="message"></textarea>
+      <button type="submit">Send</button>
+    </form>
+    <div id="status" class="muted"></div>
+  </section>
+  <section>
+    <h2>Mail log</h</h2>2>
+    <table>
+      <thead><tr><th>#</th</th>><th>From → To</th></th><th>Subject /</th> body</th><th></th>State</th><th>Time</th></tr</th>></thead>
+      <tbody id="messages"></tbody>
+    </table>
+  </section>
+</main>
+<script>
+  const agentsEl = document.getElementById('agents');
+  const messagesEl = document.getElementById('messages');
+  const statusEl = document.getElementById('status');
+
+  function esc(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function renderAgents(agents) {
+    if (agents.length === 0) {
+      agentsEl.innerHTML = '<tr><td colspan="5" class="muted">No roles yet.</td></tr>';
+      return;
+    }
+    agentsEl.innerHTML = agents.map((agent) =>
+      '<tr>' +
+        '<td>' + esc(agent.role) + '</td>' +
+        '<td class="' + (agent.online ? 'online' : 'muted') + '">' + (agent.online ? 'parked' : 'offline') + '</td>' +
+        '<td>' + agent.unread + '</td>' +
+        '<td>' + agent.in_flight + '</td>' +
+        '<td class="' + (agent.needs_human > 0 ? 'needs' : 'muted') + '">' + agent.needs_human + '</td>' +
+      '</tr>'
+    ).join('');
+  }
+
+  function renderMessages(messages) {
+    if (messages.length === 0) {
+      messagesEl.innerHTML = '<tr><td colspan="5" class="muted">No mail yet.</td></tr>';
+      return;
+    }
+    messagesEl.innerHTML = messages.map((entry) =>
+      '<tr>' +
+        '<td>' + entry.id + '</td>' +
+        '<td>' + esc(entry.from) + ' → ' + esc(entry.to) + '</td>' +
+        '<td><div class="subject">' + esc(entry.subject) + '</div><div class="body">' + esc(entry.body) + '</div></td>' +
+        '<td><span class="badge">' + esc(entry.state) + '</span></td>' +
+        '<td class="muted">' + esc(entry.created_at) + '</td>' +
+      '</tr>'
+    ).join('');
+  }
+
+  async function refresh() {
+    const response = await fetch('/api/state');
+    if (!response.ok) return;
+    const data = await response.json();
+    renderAgents(data.agents);
+    renderMessages(data.messages);
+  }
+
+  document.getElementById('compose').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const payload = {
+      from: document.getElementById('from').value,
+      to: document.getElementById('to').value,
+      subject: document.getElementById('subject').value,
+      body: document.getElementById('body').value,
+    };
+    const response = await fetch('/api/notify', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      statusEl.textContent = await response.text();
+      return;
+    }
+    statusEl.textContent = 'Sent.';
+    document.getElementById('subject').value = '';
+    document.getElementById('body').value = '';
+    refresh();
+  });
+
+  const events = new EventSource('/api/events');
+  events.onmessage = () => refresh();
+  setInterval(refresh, 5000);
+  refresh();
+</script>
+</body>
+</html>

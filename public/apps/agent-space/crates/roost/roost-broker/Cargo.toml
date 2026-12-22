@@ -11,6 +11,7 @@ description = "In-process roost broker: roles, tokens, mail delivery, and blocki
 chrono.workspace = true
 roost-core = { path = "../roost-core" }
 roost-store = { path = "../roost-store" }
+serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 

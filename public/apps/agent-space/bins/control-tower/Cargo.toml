@@ -1,0 +1,24 @@
+[package]
+name = "control-tower"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Unified local control tower: in-process component MCP tools plus dashboard"
+
+[[bin]]
+name = "control-tower"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+control-tower-core = { path = "../../crates/control-tower/control-tower-core" }
+control-tower-mcp = { path = "../../crates/control-tower/control-tower-mcp" }
+control-tower-roost = { path = "../../crates/control-tower/control-tower-roost" }
+control-tower-web = { path = "../../crates/control-tower/control-tower-web" }
+rmcp.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

@@ -16,6 +16,8 @@ pub enum BrokerError {
     RoleAlreadyParked(String),
     #[error("tokens may not appear in messages")]
     TokenLeak,
+    #[error("sender {0:?} is invalid or collides with a role")]
+    InvalidSender(String),
     #[error("message subject must not be empty")]
     EmptySubject,
     #[error("{field} is {bytes} bytes; max is {max} bytes")]

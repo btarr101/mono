@@ -1,0 +1,17 @@
+[package]
+name = "control-tower-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Dashboard HTTP server and embedded single-page UI for the control tower"
+
+[dependencies]
+axum.workspace = true
+futures-util.workspace = true
+roost-broker = { path = "../../roost/roost-broker" }
+roost-core = { path = "../../roost/roost-core" }
+rust-embed.workspace = true
+serde.workspace = true
+tokio.workspace = true

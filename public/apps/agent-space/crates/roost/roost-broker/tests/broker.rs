@@ -233,6 +233,42 @@ async fn broadcast_excludes_sender() {
     let _ = (bob, carol);
 }
 
+#[tokio::test]
+async fn system_sender_wakes_parked_role_and_rejects_role_labels() {
+    let broker = test_broker();
+    let dev = broker.assume_role("dev-agent").unwrap();
+    let mut events = broker.subscribe();
+
+    let waiter = {
+        let broker = broker.clone();
+        let token = dev.token.clone();
+        tokio::spawn(async move { broker.wait_for_messages(&token, Some(2_000)).await })
+    };
+    wait_until_online(&broker, "dev-agent").await;
+
+    let sent = broker
+        .send_from_system("human", "dev-agent", "heads up", "ship it", None)
+        .unwrap();
+    assert!(!sent.needs_human);
+
+    match waiter.await.unwrap().unwrap() {
+        WaitOutcome::Messages(messages) => {
+            assert_eq!(messages[0].id, sent.id);
+            assert_eq!(messages[0].from, "human");
+        }
+        other => panic!("expected messages, got {other:?}"),
+    }
+    events.recv().await.unwrap();
+
+    match broker.send_from_system("dev-agent", "dev-agent", "spoof", "x", None) {
+        Err(BrokerError::InvalidSender(label)) => assert_eq!(label, "dev-agent"),
+        other => panic!("expected invalid sender, got {other:?}"),
+    }
+
+    let recent = broker.recent_entries(Some(10)).unwrap();
+    assert_eq!(recent[0].message.id, sent.id);
+}
+
 #[test]
 fn limits_redaction_and_reply_validation() {
     let broker = test_broker();

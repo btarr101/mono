@@ -107,6 +107,16 @@ fn row_to_message(row: &Row<'_>) -> rusqlite::Result<Message> {
     })
 }
 
+fn entries_from_raw(raw_rows: Vec<(Message, String)>) -> Result<Vec<MailboxEntry>, StoreError> {
+    raw_rows
+        .into_iter()
+        .map(|(message, state)| {
+            let state = DeliveryState::parse(&state).ok_or(StoreError::InvalidDeliveryState(state))?;
+            Ok(MailboxEntry { message, state })
+        })
+        .collect()
+}
+
 impl SqliteStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> { Self::init(Connection::open(path)?) }
 
@@ -423,6 +433,22 @@ impl SqliteStore {
                 Ok(MailboxEntry { message, state })
             })
             .collect()
+    }
+
+    /// Dashboard view: every delivery across roles, newest first.
+    pub fn recent_entries(&self, limit: u32) -> Result<Vec<MailboxEntry>, StoreError> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT m.id, m.from_role, m.to_role, m.subject, m.body, m.reply_to, m.hop, m.created_at, d.state \
+             FROM messages m JOIN deliveries d ON d.message_id = m.id \
+             ORDER BY m.id DESC LIMIT ?1",
+        )?;
+        let raw_rows: Vec<(Message, String)> = statement
+            .query_map(params![i64::from(limit)], |row| {
+                Ok((row_to_message(row)?, row.get::<_, String>(8)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        entries_from_raw(raw_rows)
     }
 
     pub fn unread_count(&self, role: &str) -> Result<u32, StoreError> {
