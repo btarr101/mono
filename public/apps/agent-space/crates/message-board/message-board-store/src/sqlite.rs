@@ -5,8 +5,8 @@ use std::{
     time::Duration,
 };
 
-use board_core::prelude::*;
 use fs2::FileExt;
+use message_board_core::prelude::*;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::StoreError;
@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS comments (
 CREATE INDEX IF NOT EXISTS comments_post_id_index ON comments(post_id);
 ";
 
-pub struct BoardStore {
+pub struct MessageBoardStore {
     conn: Mutex<Connection>,
     _lock: Option<File>,
 }
@@ -72,7 +72,7 @@ fn row_to_comment(row: &Row<'_>) -> rusqlite::Result<Comment> {
     })
 }
 
-impl BoardStore {
+impl MessageBoardStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         let path = path.as_ref();
         let lock_path = lock_path_for(path);

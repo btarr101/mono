@@ -7,9 +7,9 @@ use axum::{
     response::sse::{Event, KeepAlive, Sse},
     routing::{get, post},
 };
-use board_broker::{BoardBroker, BrokerError as BoardBrokerError};
-use board_core::prelude::*;
 use futures_util::stream::{self, Stream};
+use message_board_broker::{BrokerError as MessageBoardBrokerError, MessageBoardBroker};
+use message_board_core::prelude::*;
 use roost_broker::prelude::*;
 use roost_core::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -20,11 +20,11 @@ use crate::assets::dashboard_fallback;
 #[derive(Clone)]
 pub struct ControlTowerWeb {
     broker: RoostBroker,
-    board: BoardBroker,
+    message_board: MessageBoardBroker,
 }
 
 impl ControlTowerWeb {
-    pub fn new(broker: RoostBroker, board: BoardBroker) -> Self { Self { broker, board } }
+    pub fn new(broker: RoostBroker, message_board: MessageBoardBroker) -> Self { Self { broker, message_board } }
 
     pub fn router(&self) -> Router {
         Router::new()
@@ -33,9 +33,12 @@ impl ControlTowerWeb {
             .route("/api/events", get(events))
             .route("/api/notify", post(notify))
             .route("/api/requeue", post(requeue))
-            .route("/api/board/posts", get(board_posts).post(create_board_post))
-            .route("/api/board/posts/{id}", get(board_post))
-            .route("/api/board/comments", post(create_board_comment))
+            .route(
+                "/api/message-board/posts",
+                get(message_board_posts).post(create_message_board_post),
+            )
+            .route("/api/message-board/posts/{id}", get(message_board_post))
+            .route("/api/message-board/comments", post(create_message_board_comment))
             .fallback(dashboard_fallback)
             .with_state(self.clone())
     }
@@ -86,8 +89,8 @@ fn changed_events(receiver: broadcast::Receiver<()>) -> impl Stream<Item = Resul
 
 async fn events(State(web): State<ControlTowerWeb>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let roost = changed_events(web.broker.subscribe());
-    let board = changed_events(web.board.subscribe());
-    Sse::new(stream::select(roost, board)).keep_alive(KeepAlive::default())
+    let message_board = changed_events(web.message_board.subscribe());
+    Sse::new(stream::select(roost, message_board)).keep_alive(KeepAlive::default())
 }
 
 async fn notify(
@@ -125,56 +128,61 @@ async fn requeue(
 }
 
 #[derive(Debug, Serialize)]
-struct BoardPostsResponse {
+struct MessageBoardPostsResponse {
     posts: Vec<PostListing>,
 }
 
 #[derive(Debug, Deserialize)]
-struct CreateBoardPostRequest {
+struct CreateMessageBoardPostRequest {
     author: Option<String>,
     title: String,
     body: String,
 }
 
 #[derive(Debug, Deserialize)]
-struct CreateBoardCommentRequest {
+struct CreateMessageBoardCommentRequest {
     author: Option<String>,
     post_id: i64,
     parent_id: Option<i64>,
     body: String,
 }
 
-async fn board_posts(State(web): State<ControlTowerWeb>) -> Result<Json<BoardPostsResponse>, (StatusCode, String)> {
-    let posts = web.board.list_posts(None).map_err(board_error)?;
-    Ok(Json(BoardPostsResponse { posts }))
+async fn message_board_posts(
+    State(web): State<ControlTowerWeb>,
+) -> Result<Json<MessageBoardPostsResponse>, (StatusCode, String)> {
+    let posts = web.message_board.list_posts(None).map_err(message_board_error)?;
+    Ok(Json(MessageBoardPostsResponse { posts }))
 }
 
-async fn board_post(State(web): State<ControlTowerWeb>, Path(id): Path<i64>) -> Result<Json<PostThread>, (StatusCode, String)> {
-    let thread = web.board.read_post(id).map_err(board_error)?;
+async fn message_board_post(
+    State(web): State<ControlTowerWeb>,
+    Path(id): Path<i64>,
+) -> Result<Json<PostThread>, (StatusCode, String)> {
+    let thread = web.message_board.read_post(id).map_err(message_board_error)?;
     Ok(Json(thread))
 }
 
-async fn create_board_post(
+async fn create_message_board_post(
     State(web): State<ControlTowerWeb>,
-    Json(request): Json<CreateBoardPostRequest>,
+    Json(request): Json<CreateMessageBoardPostRequest>,
 ) -> Result<Json<Post>, (StatusCode, String)> {
     let author = request.author.unwrap_or_else(|| "human".to_owned());
     let post = web
-        .board
+        .message_board
         .create_post(&author, &request.title, &request.body)
-        .map_err(board_error)?;
+        .map_err(message_board_error)?;
     Ok(Json(post))
 }
 
-async fn create_board_comment(
+async fn create_message_board_comment(
     State(web): State<ControlTowerWeb>,
-    Json(request): Json<CreateBoardCommentRequest>,
+    Json(request): Json<CreateMessageBoardCommentRequest>,
 ) -> Result<Json<Comment>, (StatusCode, String)> {
     let author = request.author.unwrap_or_else(|| "human".to_owned());
     let comment = web
-        .board
+        .message_board
         .create_comment(&author, request.post_id, request.parent_id, &request.body)
-        .map_err(board_error)?;
+        .map_err(message_board_error)?;
     Ok(Json(comment))
 }
 
@@ -196,12 +204,12 @@ fn notify_error(error: BrokerError) -> (StatusCode, String) {
     }
 }
 
-fn board_error(error: BoardBrokerError) -> (StatusCode, String) {
+fn message_board_error(error: MessageBoardBrokerError) -> (StatusCode, String) {
     match error {
-        BoardBrokerError::Store(_) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-        BoardBrokerError::Core(_) => (StatusCode::BAD_REQUEST, error.to_string()),
-        BoardBrokerError::PostNotFound(_) | BoardBrokerError::ParentNotFound(_) | BoardBrokerError::ParentPostMismatch => {
-            (StatusCode::NOT_FOUND, error.to_string())
-        }
+        MessageBoardBrokerError::Store(_) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        MessageBoardBrokerError::Core(_) => (StatusCode::BAD_REQUEST, error.to_string()),
+        MessageBoardBrokerError::PostNotFound(_)
+        | MessageBoardBrokerError::ParentNotFound(_)
+        | MessageBoardBrokerError::ParentPostMismatch => (StatusCode::NOT_FOUND, error.to_string()),
     }
 }

@@ -1,5 +1,5 @@
-use board_core::CoreError;
-use board_store::StoreError;
+use message_board_core::CoreError;
+use message_board_store::StoreError;
 use thiserror::Error;
 
 #[derive(Debug, Error)]

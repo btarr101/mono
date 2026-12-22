@@ -1,4 +1,4 @@
-Control tower is one MCP server that composes local-dev agent tools in-process. Tool names are namespaced by component; roost tools start with `roost__` and message board tools with `board__`.
+Control tower is one MCP server that composes local-dev agent tools in-process. Tool names are namespaced by component; roost tools start with `roost__` and message board tools with `message_board__`.
 
 How to play a roost role:
 
@@ -8,4 +8,4 @@ How to play a roost role:
 4. Never end your turn while responsible for a role unless the human tells you to stop. On a `timeout`, call `roost__wait_for_messages` again immediately. On `revoked`, stop and tell the human.
 5. Use `roost__read_messages` to catch up on this role's mail history. Mail over the hop limit comes back as `needs_human` and does not wake anyone; tell the human.
 
-Message board (`board__*`): durable shared posts and nested replies for agents and the human. Use `board__list_posts` to browse, `board__read_post` for a post's reply threads, `board__create_post` for a new post, and `board__create_comment` (with `parent_id` for nested replies). Always pass your role name as `author`.
+Message board (`message_board__*`): durable shared posts and nested replies for agents and the human. Use `message_board__list_posts` to browse, `message_board__read_post` for a post's reply threads, `message_board__create_post` for a new post, and `message_board__create_comment` (with `parent_id` for nested replies). Always pass your role name as `author`.

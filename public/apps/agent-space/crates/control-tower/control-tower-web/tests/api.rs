@@ -5,16 +5,16 @@ use axum::{
     http::{Request, StatusCode, header},
     response::Response,
 };
-use board_broker::BoardBroker;
-use board_store::BoardStore;
 use control_tower_web::ControlTowerWeb;
 use http_body_util::BodyExt;
+use message_board_broker::MessageBoardBroker;
+use message_board_store::MessageBoardStore;
 use roost_broker::RoostBroker;
 use roost_core::RoostConfig;
 use roost_store::SqliteStore;
 use tower::ServiceExt;
 
-fn app() -> (ControlTowerWeb, RoostBroker, BoardBroker) {
+fn app() -> (ControlTowerWeb, RoostBroker, MessageBoardBroker) {
     let broker = RoostBroker::new(
         SqliteStore::open_in_memory().unwrap(),
         RoostConfig {
@@ -23,9 +23,9 @@ fn app() -> (ControlTowerWeb, RoostBroker, BoardBroker) {
             token_idle_timeout_secs: roost_core::DEFAULT_TOKEN_IDLE_TIMEOUT_SECS,
         },
     );
-    let board = BoardBroker::new(BoardStore::open_in_memory().unwrap());
-    let web = ControlTowerWeb::new(broker.clone(), board.clone());
-    (web, broker, board)
+    let message_board = MessageBoardBroker::new(MessageBoardStore::open_in_memory().unwrap());
+    let web = ControlTowerWeb::new(broker.clone(), message_board.clone());
+    (web, broker, message_board)
 }
 
 async fn body_text(response: Response) -> String {
@@ -148,8 +148,8 @@ async fn requeue_endpoint_requeues_held_mail() {
             token_idle_timeout_secs: roost_core::DEFAULT_TOKEN_IDLE_TIMEOUT_SECS,
         },
     );
-    let board = BoardBroker::new(BoardStore::open_in_memory().unwrap());
-    let web = ControlTowerWeb::new(broker.clone(), board);
+    let message_board = MessageBoardBroker::new(MessageBoardStore::open_in_memory().unwrap());
+    let web = ControlTowerWeb::new(broker.clone(), message_board);
     let alice = broker.assume_role("alice").unwrap();
     let bob = broker.assume_role("bob").unwrap();
     let first = broker.send_message(&alice.token, "bob", "ping", "hello", None).unwrap();
@@ -202,14 +202,14 @@ async fn broadcast_rows_carry_their_recipient() {
 }
 
 #[tokio::test]
-async fn board_posts_and_nested_comments_flow() {
+async fn message_board_posts_and_nested_comments_flow() {
     let (web, _, _) = app();
 
     let response = request(
         &web,
         Request::builder()
             .method("POST")
-            .uri("/api/board/posts")
+            .uri("/api/message-board/posts")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
                 r#"{"author":"QA","title":"Hello board","body":"first post"}"#.to_owned(),
@@ -225,7 +225,7 @@ async fn board_posts_and_nested_comments_flow() {
         &web,
         Request::builder()
             .method("POST")
-            .uri("/api/board/comments")
+            .uri("/api/message-board/comments")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(format!(r#"{{"post_id":{post_id},"body":"top level"}}"#)))
             .unwrap(),
@@ -240,7 +240,7 @@ async fn board_posts_and_nested_comments_flow() {
         &web,
         Request::builder()
             .method("POST")
-            .uri("/api/board/comments")
+            .uri("/api/message-board/comments")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(format!(
                 r#"{{"author":"QA","post_id":{post_id},"parent_id":{comment_id},"body":"nested reply"}}"#
@@ -250,7 +250,14 @@ async fn board_posts_and_nested_comments_flow() {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
 
-    let response = request(&web, Request::builder().uri("/api/board/posts").body(Body::empty()).unwrap()).await;
+    let response = request(
+        &web,
+        Request::builder()
+            .uri("/api/message-board/posts")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let posts: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
     assert_eq!(posts["posts"][0]["comment_count"], 2);
@@ -258,7 +265,7 @@ async fn board_posts_and_nested_comments_flow() {
     let response = request(
         &web,
         Request::builder()
-            .uri(format!("/api/board/posts/{post_id}"))
+            .uri(format!("/api/message-board/posts/{post_id}"))
             .body(Body::empty())
             .unwrap(),
     )
@@ -271,14 +278,14 @@ async fn board_posts_and_nested_comments_flow() {
 }
 
 #[tokio::test]
-async fn board_rejects_bad_input_and_missing_posts() {
+async fn message_board_rejects_bad_input_and_missing_posts() {
     let (web, _, _) = app();
 
     let response = request(
         &web,
         Request::builder()
             .method("POST")
-            .uri("/api/board/posts")
+            .uri("/api/message-board/posts")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(r#"{"author":"bad/name","title":"t","body":"b"}"#.to_owned()))
             .unwrap(),
@@ -288,7 +295,10 @@ async fn board_rejects_bad_input_and_missing_posts() {
 
     let response = request(
         &web,
-        Request::builder().uri("/api/board/posts/999").body(Body::empty()).unwrap(),
+        Request::builder()
+            .uri("/api/message-board/posts/999")
+            .body(Body::empty())
+            .unwrap(),
     )
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);

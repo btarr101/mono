@@ -1,4 +1,4 @@
-# board-core
+# message-board-core
 
 Domain types, limits, and validation for the message board.
 

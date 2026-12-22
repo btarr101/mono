@@ -15,7 +15,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
-control-tower-board = { path = "../../crates/control-tower/control-tower-board" }
+control-tower-message-board = { path = "../../crates/control-tower/control-tower-message-board" }
 control-tower-core = { path = "../../crates/control-tower/control-tower-core" }
 control-tower-mcp = { path = "../../crates/control-tower/control-tower-mcp" }
 control-tower-roost = { path = "../../crates/control-tower/control-tower-roost" }

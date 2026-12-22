@@ -1,8 +1,8 @@
-# board-broker
+# message-board-broker
 
 In-process message board service: posts, nested comments, and change events.
 
-`BoardBroker::new(store: BoardStore)` is cheap to clone and wraps the store in `Arc` with a `tokio::sync::broadcast` event channel (`subscribe()`), so control tower's MCP and web handlers share one service.
+`MessageBoardBroker::new(store: MessageBoardStore)` is cheap to clone and wraps the store in `Arc` with a `tokio::sync::broadcast` event channel (`subscribe()`), so control tower's MCP and web handlers share one service.
 
 - `create_post(author, title, body) -> Post` — validates/normalizes input, inserts, emits a change event.
 - `create_comment(author, post_id, parent_id, body) -> Comment` — top-level when `parent_id` is `None`, nested reply otherwise; emits a change event.

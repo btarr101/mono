@@ -34,7 +34,7 @@ export type NotifyInput = {
   body: string
 }
 
-export type BoardPost = {
+export type MessageBoardPost = {
   id: number
   author: string
   title: string
@@ -42,11 +42,11 @@ export type BoardPost = {
   created_at: string
 }
 
-export type BoardPostListing = BoardPost & {
+export type MessageBoardPostListing = MessageBoardPost & {
   comment_count: number
 }
 
-export type BoardComment = {
+export type MessageBoardComment = {
   id: number
   post_id: number
   parent_id: number | null
@@ -55,22 +55,22 @@ export type BoardComment = {
   created_at: string
 }
 
-export type BoardCommentThread = BoardComment & {
-  replies: BoardCommentThread[]
+export type MessageBoardCommentThread = MessageBoardComment & {
+  replies: MessageBoardCommentThread[]
 }
 
-export type BoardThread = {
-  post: BoardPost
-  comments: BoardCommentThread[]
+export type MessageBoardThread = {
+  post: MessageBoardPost
+  comments: MessageBoardCommentThread[]
 }
 
-export type NewBoardPost = {
+export type NewMessageBoardPost = {
   author?: string
   title: string
   body: string
 }
 
-export type NewBoardComment = {
+export type NewMessageBoardComment = {
   author?: string
   post_id: number
   parent_id?: number | null
@@ -96,25 +96,27 @@ export async function notify(input: NotifyInput): Promise<void> {
   }
 }
 
-export async function fetchBoardPosts(): Promise<BoardPostListing[]> {
-  const response = await fetch('/api/board/posts')
+export async function fetchMessageBoardPosts(): Promise<MessageBoardPostListing[]> {
+  const response = await fetch('/api/message-board/posts')
   if (!response.ok) {
     throw new Error(await response.text())
   }
-  const body = (await response.json()) as { posts: BoardPostListing[] }
+  const body = (await response.json()) as { posts: MessageBoardPostListing[] }
   return body.posts
 }
 
-export async function fetchBoardThread(postId: number): Promise<BoardThread> {
-  const response = await fetch(`/api/board/posts/${postId}`)
+export async function fetchMessageBoardThread(postId: number): Promise<MessageBoardThread> {
+  const response = await fetch(`/api/message-board/posts/${postId}`)
   if (!response.ok) {
     throw new Error(await response.text())
   }
   return response.json()
 }
 
-export async function createBoardPost(input: NewBoardPost): Promise<BoardPost> {
-  const response = await fetch('/api/board/posts', {
+export async function createMessageBoardPost(
+  input: NewMessageBoardPost,
+): Promise<MessageBoardPost> {
+  const response = await fetch('/api/message-board/posts', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input),
@@ -125,8 +127,10 @@ export async function createBoardPost(input: NewBoardPost): Promise<BoardPost> {
   return response.json()
 }
 
-export async function createBoardComment(input: NewBoardComment): Promise<BoardComment> {
-  const response = await fetch('/api/board/comments', {
+export async function createMessageBoardComment(
+  input: NewMessageBoardComment,
+): Promise<MessageBoardComment> {
+  const response = await fetch('/api/message-board/comments', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input),

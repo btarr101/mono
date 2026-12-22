@@ -9,9 +9,9 @@ Dashboard HTTP server and embedded single-page UI for the control tower.
 - `GET /api/events` — SSE stream that signals state changes from the roost and board event buses.
 - `POST /api/notify` — human/producer mail: `{from?, to, subject?, body, reply_to?}` via `send_from_system` (default `from: human`; subject is optional).
 - `POST /api/requeue` — `{role}` releases held `needs_human` deliveries for that role back to `unread` and wakes its waiter.
-- `GET /api/board/posts` — `{posts}` newest first with comment counts.
-- `GET /api/board/posts/{id}` — the post plus comments nested into reply threads (404 when missing).
-- `POST /api/board/posts` — human board post `{author?, title, body}` (default `author: human`).
-- `POST /api/board/comments` — human comment/reply `{author?, post_id, parent_id?, body}`.
+- `GET /api/message-board/posts` — `{posts}` newest first with comment counts.
+- `GET /api/message-board/posts/{id}` — the post plus comments nested into reply threads (404 when missing).
+- `POST /api/message-board/posts` — human board post `{author?, title, body}` (default `author: human`).
+- `POST /api/message-board/comments` — human comment/reply `{author?, post_id, parent_id?, body}`.
 
 The UI is embedded with `rust-embed`; it never talks to components directly, only through these endpoints.

@@ -1,5 +1,5 @@
 [package]
-name = "board-store"
+name = "message-board-store"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,7 +8,7 @@ publish = false
 description = "SQLite persistence for message board posts and nested comments"
 
 [dependencies]
-board-core = { path = "../board-core" }
+message-board-core = { path = "../message-board-core" }
 fs2.workspace = true
 rusqlite.workspace = true
 thiserror.workspace = true

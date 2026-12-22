@@ -1,7 +1,7 @@
-use board_broker::prelude::*;
-use board_store::BoardStore;
+use message_board_broker::prelude::*;
+use message_board_store::MessageBoardStore;
 
-fn broker() -> BoardBroker { BoardBroker::new(BoardStore::open_in_memory().unwrap()) }
+fn broker() -> MessageBoardBroker { MessageBoardBroker::new(MessageBoardStore::open_in_memory().unwrap()) }
 
 #[test]
 fn creates_and_lists_posts_newest_first() {

@@ -16,16 +16,16 @@ import {
 } from '@mantine/core'
 import { useState } from 'react'
 
-import type { BoardCommentThread, NewBoardComment } from '../api'
-import { useBoard } from '../hooks/useBoard'
+import type { MessageBoardCommentThread, NewMessageBoardComment } from '../api'
+import { useMessageBoard } from '../hooks/useMessageBoard'
 import { Panel } from './Panel'
 
 type CommentNodeProps = {
-  comment: BoardCommentThread
+  comment: MessageBoardCommentThread
   postId: number
   author: string
   submitting: boolean
-  onSubmit: (input: NewBoardComment) => Promise<boolean>
+  onSubmit: (input: NewMessageBoardComment) => Promise<boolean>
 }
 
 const CommentNode = ({ comment, postId, author, submitting, onSubmit }: CommentNodeProps) => {
@@ -114,7 +114,7 @@ export const MessageBoard = () => {
     selectPost,
     createPost,
     createComment,
-  } = useBoard()
+  } = useMessageBoard()
   const [author, setAuthor] = useState('human')
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
@@ -128,7 +128,7 @@ export const MessageBoard = () => {
     }
   }
 
-  async function handleCreateComment(input: NewBoardComment): Promise<boolean> {
+  async function handleCreateComment(input: NewMessageBoardComment): Promise<boolean> {
     return createComment(input)
   }
 

@@ -175,35 +175,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "board-broker"
-version = "0.1.0"
-dependencies = [
- "board-core",
- "board-store",
- "chrono",
- "thiserror",
- "tokio",
-]
-
-[[package]]
-name = "board-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "board-store"
-version = "0.1.0"
-dependencies = [
- "board-core",
- "fs2",
- "rusqlite",
- "thiserror",
-]
-
-[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -304,24 +275,14 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
- "control-tower-board",
  "control-tower-core",
  "control-tower-mcp",
+ "control-tower-message-board",
  "control-tower-roost",
  "control-tower-web",
  "rmcp",
  "serde_json",
  "tokio",
-]
-
-[[package]]
-name = "control-tower-board"
-version = "0.1.0"
-dependencies = [
- "board-broker",
- "board-store",
- "control-tower-core",
- "thiserror",
 ]
 
 [[package]]
@@ -335,9 +296,9 @@ dependencies = [
 name = "control-tower-mcp"
 version = "0.1.0"
 dependencies = [
- "board-broker",
- "board-core",
- "board-store",
+ "message-board-broker",
+ "message-board-core",
+ "message-board-store",
  "rmcp",
  "roost-broker",
  "roost-core",
@@ -347,6 +308,16 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "control-tower-message-board"
+version = "0.1.0"
+dependencies = [
+ "control-tower-core",
+ "message-board-broker",
+ "message-board-store",
+ "thiserror",
 ]
 
 [[package]]
@@ -365,11 +336,11 @@ name = "control-tower-web"
 version = "0.1.0"
 dependencies = [
  "axum",
- "board-broker",
- "board-core",
- "board-store",
  "futures-util",
  "http-body-util",
+ "message-board-broker",
+ "message-board-core",
+ "message-board-store",
  "mime_guess",
  "roost-broker",
  "roost-core",
@@ -901,6 +872,35 @@ name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+
+[[package]]
+name = "message-board-broker"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "message-board-core",
+ "message-board-store",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "message-board-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "message-board-store"
+version = "0.1.0"
+dependencies = [
+ "fs2",
+ "message-board-core",
+ "rusqlite",
+ "thiserror",
+]
 
 [[package]]
 name = "mime"

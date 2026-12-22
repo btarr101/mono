@@ -1,4 +1,4 @@
-use board_core::prelude::*;
+use message_board_core::prelude::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

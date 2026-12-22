@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
 
 import {
-  createBoardComment,
-  createBoardPost,
-  fetchBoardPosts,
-  fetchBoardThread,
-  type BoardPostListing,
-  type BoardThread,
-  type NewBoardComment,
-  type NewBoardPost,
+  createMessageBoardComment,
+  createMessageBoardPost,
+  fetchMessageBoardPosts,
+  fetchMessageBoardThread,
+  type MessageBoardPostListing,
+  type MessageBoardThread,
+  type NewMessageBoardComment,
+  type NewMessageBoardPost,
 } from '../api'
 import type { Status } from './useTower'
 
@@ -16,16 +16,16 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-export const useBoard = () => {
-  const [posts, setPosts] = useState<BoardPostListing[]>([])
+export const useMessageBoard = () => {
+  const [posts, setPosts] = useState<MessageBoardPostListing[]>([])
   const [selectedPostId, setSelectedPostId] = useState<number | null>(null)
-  const [thread, setThread] = useState<BoardThread | null>(null)
+  const [thread, setThread] = useState<MessageBoardThread | null>(null)
   const [status, setStatus] = useState<Status | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
   async function refreshPosts() {
     try {
-      setPosts(await fetchBoardPosts())
+      setPosts(await fetchMessageBoardPosts())
     } catch (error) {
       setStatus({ text: errorMessage(error), ok: false })
     }
@@ -37,7 +37,7 @@ export const useBoard = () => {
       return
     }
     try {
-      setThread(await fetchBoardThread(postId))
+      setThread(await fetchMessageBoardThread(postId))
     } catch (error) {
       setStatus({ text: errorMessage(error), ok: false })
       setThread(null)
@@ -57,11 +57,11 @@ export const useBoard = () => {
     return () => window.clearInterval(timer)
   }, [selectedPostId])
 
-  async function createPost(input: NewBoardPost): Promise<boolean> {
+  async function createPost(input: NewMessageBoardPost): Promise<boolean> {
     setSubmitting(true)
     setStatus(null)
     try {
-      const post = await createBoardPost(input)
+      const post = await createMessageBoardPost(input)
       setStatus({ text: `Posted #${post.id}.`, ok: true })
       await refreshPosts()
       setSelectedPostId(post.id)
@@ -74,11 +74,11 @@ export const useBoard = () => {
     }
   }
 
-  async function createComment(input: NewBoardComment): Promise<boolean> {
+  async function createComment(input: NewMessageBoardComment): Promise<boolean> {
     setSubmitting(true)
     setStatus(null)
     try {
-      await createBoardComment(input)
+      await createMessageBoardComment(input)
       setStatus({ text: 'Comment posted.', ok: true })
       await refreshThread(input.post_id)
       await refreshPosts()

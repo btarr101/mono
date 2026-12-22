@@ -1,8 +1,8 @@
 use std::{collections::HashMap, sync::Arc};
 
-use board_core::prelude::*;
-use board_store::prelude::*;
 use chrono::Utc;
+use message_board_core::prelude::*;
+use message_board_store::prelude::*;
 use tokio::sync::broadcast;
 
 use crate::BrokerError;
@@ -10,13 +10,13 @@ use crate::BrokerError;
 fn now() -> String { Utc::now().to_rfc3339() }
 
 #[derive(Clone)]
-pub struct BoardBroker {
-    store: Arc<BoardStore>,
+pub struct MessageBoardBroker {
+    store: Arc<MessageBoardStore>,
     events: broadcast::Sender<()>,
 }
 
-impl BoardBroker {
-    pub fn new(store: BoardStore) -> Self {
+impl MessageBoardBroker {
+    pub fn new(store: MessageBoardStore) -> Self {
         let (events, _) = broadcast::channel(64);
         Self {
             store: Arc::new(store),

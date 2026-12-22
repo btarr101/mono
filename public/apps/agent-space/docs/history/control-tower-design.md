@@ -14,7 +14,7 @@ Two jobs:
    the context server. For components that are library crates (starting with
    roost) it constructs their services in-process and exposes their tool handlers
    directly in its own MCP server. External MCP servers that aren't library crates
-   can still be attached as namespaced children (`board__...`) through a generic
+   can still be attached as namespaced children (`message_board__...`) through a generic
    proxy. Zed sees one server; adding a capability is wiring another component,
    not standing up another context server.
 2. **One dashboard for everything.** Control tower's web backend reads each
