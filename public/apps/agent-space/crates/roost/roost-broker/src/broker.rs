@@ -15,6 +15,8 @@ use tokio::sync::{broadcast, mpsc, mpsc::UnboundedSender};
 
 use crate::BrokerError;
 
+fn is_sender_label_char(ch: char) -> bool { ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.' || ch == ':' }
+
 #[derive(Clone, Debug)]
 pub struct AssumeRoleResult {
     pub role: String,
@@ -286,11 +288,7 @@ impl RoostBroker {
         reply_to: Option<i64>,
     ) -> Result<SendResult, BrokerError> {
         let from = from.trim();
-        let valid_label = !from.is_empty()
-            && from.len() <= MAX_ROLE_NAME_LEN
-            && from
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':'));
+        let valid_label = !from.is_empty() && from.len() <= MAX_ROLE_NAME_LEN && from.chars().all(is_sender_label_char);
         if !valid_label {
             return Err(BrokerError::InvalidSender(from.to_owned()));
         }

@@ -31,7 +31,11 @@ struct Args {
     max_hops: u32,
     #[arg(long, env = "CONTROL_TOWER_WEB_ADDR", default_value = "127.0.0.1:0")]
     web_addr: String,
-    #[arg(long, env = "CONTROL_TOWER_SERVER_INFO", default_value = ".control-tower/server.json")]
+    #[arg(
+        long = "server-info",
+        env = "CONTROL_TOWER_SERVER_INFO",
+        default_value = ".control-tower/server.json"
+    )]
     server_info_path: PathBuf,
     /// The dashboard/notify API is unauthenticated; binding non-loopback is opt-in only.
     #[arg(long, env = "CONTROL_TOWER_ALLOW_REMOTE_WEB")]
@@ -115,5 +119,16 @@ async fn main() -> Result<()> {
             };
             outcome
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_server_info_flag() {
+        let args = Args::try_parse_from(["control-tower", "--server-info", "custom.json"]).unwrap();
+        assert_eq!(args.server_info_path, PathBuf::from("custom.json"));
     }
 }
