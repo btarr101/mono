@@ -148,6 +148,27 @@ fn archives_and_unarchives_posts() {
 }
 
 #[test]
+fn lists_comments_newest_first_at_every_level() {
+    let broker = broker();
+    let post = broker.create_post("human", "Order", "newest first").unwrap();
+    let older = broker.create_comment("QA", post.id, None, "older root").unwrap();
+    let newer = broker.create_comment("human", post.id, None, "newer root").unwrap();
+    let older_reply = broker.create_comment("QA", post.id, Some(older.id), "older reply").unwrap();
+    let newer_reply = broker
+        .create_comment("human", post.id, Some(older.id), "newer reply")
+        .unwrap();
+
+    let thread = broker.read_post(post.id).unwrap();
+    assert_eq!(thread.comments.len(), 2);
+    assert_eq!(thread.comments[0].comment.id, newer.id);
+    assert_eq!(thread.comments[1].comment.id, older.id);
+    let replies = &thread.comments[1].replies;
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[0].comment.id, newer_reply.id);
+    assert_eq!(replies[1].comment.id, older_reply.id);
+}
+
+#[test]
 fn emits_change_events_on_writes() {
     let broker = broker();
     let mut events = broker.subscribe();
