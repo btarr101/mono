@@ -6,6 +6,8 @@ Umbrella app for local-dev agent tooling: every MCP server/component lives here 
 
 - **P1 — roost component.** `roost-core`, `roost-store`, `roost-broker`, `roost-mcp`, standalone `bins/roost`.
 - **P2 — control tower shell.** `control-tower-core`, `control-tower-roost`, `control-tower-mcp`, `control-tower-web`, `bins/control-tower`, embedded `ui/`. In-process roost with namespaced `roost__*` tools plus a localhost dashboard (roles, mail log, send-as-human).
+- **P3 — store lock, requeue, hardening.** Exclusive store lock file (`StoreInUse`), `needs_human` requeue (`POST /api/requeue` + dashboard Requeue button), ctrl-c cleanup of `.control-tower/server.json`, WSL/Windows notes.
+- **P4 — Zed integration + docs.** `.zed/settings.json` `control-tower` context-server entry, example role charters (`examples/roles/`), producer/board integration docs, root `.gitignore` for project-root runtime state.
 
 ## Layout
 
