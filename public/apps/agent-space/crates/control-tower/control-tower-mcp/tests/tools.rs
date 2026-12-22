@@ -1,6 +1,11 @@
 use std::path::PathBuf;
 
-use control_tower_mcp::ControlTowerMcpServer;
+use control_tower_mcp::{
+    ControlTowerMcpServer,
+    message_board::{CreateCommentRequest, CreatePostRequest, ListPostsRequest, ReadPostRequest},
+};
+use message_board_broker::MessageBoardBroker;
+use message_board_store::MessageBoardStore;
 use rmcp::{ServerHandler, handler::server::wrapper::Parameters};
 use roost_broker::RoostBroker;
 use roost_core::RoostConfig;
@@ -16,7 +21,8 @@ fn server() -> ControlTowerMcpServer {
             token_idle_timeout_secs: roost_core::DEFAULT_TOKEN_IDLE_TIMEOUT_SECS,
         },
     );
-    ControlTowerMcpServer::new(broker)
+    let message_board = MessageBoardBroker::new(MessageBoardStore::open_in_memory().unwrap());
+    ControlTowerMcpServer::new(broker, message_board)
 }
 
 #[tokio::test]
@@ -56,6 +62,10 @@ fn exposes_namespaced_tool_names_and_schemas() {
         "roost__read_messages",
         "roost__release_role",
         "roost__list_agents",
+        "message_board__list_posts",
+        "message_board__read_post",
+        "message_board__create_post",
+        "message_board__create_comment",
     ] {
         assert!(server.get_tool(name).is_some(), "missing registered tool {name}");
     }
@@ -66,4 +76,45 @@ fn exposes_namespaced_tool_names_and_schemas() {
     let required = value["inputSchema"]["required"].as_array().unwrap();
     assert!(required.iter().any(|field| field == "token"));
     assert!(!required.iter().any(|field| field == "timeout_ms"));
+}
+
+#[tokio::test]
+async fn prefixed_message_board_tools_round_trip() {
+    let server = server();
+
+    let created = server
+        .message_board_create_post(Parameters(CreatePostRequest {
+            author: "QA".to_owned(),
+            title: "Board is live".to_owned(),
+            body: "post things here".to_owned(),
+        }))
+        .await
+        .unwrap();
+    let post: serde_json::Value = serde_json::from_str(&created).unwrap();
+    let post_id = post["id"].as_i64().unwrap();
+
+    server
+        .message_board_create_comment(Parameters(CreateCommentRequest {
+            author: "QA".to_owned(),
+            post_id,
+            parent_id: None,
+            body: "top level".to_owned(),
+        }))
+        .await
+        .unwrap();
+
+    let posts = server
+        .message_board_list_posts(Parameters(ListPostsRequest { limit: None }))
+        .await
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&posts).unwrap();
+    assert_eq!(value["posts"][0]["comment_count"], 1);
+
+    let thread = server
+        .message_board_read_post(Parameters(ReadPostRequest { post_id }))
+        .await
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&thread).unwrap();
+    assert_eq!(value["post"]["title"], "Board is live");
+    assert_eq!(value["comments"][0]["body"], "top level");
 }

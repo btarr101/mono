@@ -1,0 +1,87 @@
+use std::{collections::HashMap, sync::Arc};
+
+use chrono::Utc;
+use message_board_core::prelude::*;
+use message_board_store::prelude::*;
+use tokio::sync::broadcast;
+
+use crate::BrokerError;
+
+fn now() -> String { Utc::now().to_rfc3339() }
+
+#[derive(Clone)]
+pub struct MessageBoardBroker {
+    store: Arc<MessageBoardStore>,
+    events: broadcast::Sender<()>,
+}
+
+impl MessageBoardBroker {
+    pub fn new(store: MessageBoardStore) -> Self {
+        let (events, _) = broadcast::channel(64);
+        Self {
+            store: Arc::new(store),
+            events,
+        }
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<()> { self.events.subscribe() }
+
+    fn emit(&self) { let _ = self.events.send(()); }
+
+    pub fn create_post(&self, author: &str, title: &str, body: &str) -> Result<Post, BrokerError> {
+        let (author, title, body) = normalize_post(author, title, body)?;
+        let post = self.store.insert_post(&author, &title, &body, &now())?;
+        self.emit();
+        Ok(post)
+    }
+
+    pub fn create_comment(&self, author: &str, post_id: i64, parent_id: Option<i64>, body: &str) -> Result<Comment, BrokerError> {
+        let (author, body) = normalize_comment(author, body)?;
+        let outcome = self.store.insert_comment(post_id, parent_id, &author, &body, &now())?;
+        match outcome {
+            CreateCommentOutcome::Created(comment) => {
+                self.emit();
+                Ok(comment)
+            }
+            CreateCommentOutcome::PostNotFound => Err(BrokerError::PostNotFound(post_id)),
+            CreateCommentOutcome::ParentNotFound => Err(BrokerError::ParentNotFound(parent_id.unwrap_or(0))),
+            CreateCommentOutcome::ParentPostMismatch => Err(BrokerError::ParentPostMismatch),
+        }
+    }
+
+    /// Newest posts first, each with its comment count.
+    pub fn list_posts(&self, limit: Option<u32>) -> Result<Vec<PostListing>, BrokerError> {
+        let limit = limit.unwrap_or(DEFAULT_POST_LIMIT).min(MAX_POST_LIMIT);
+        Ok(self.store.list_posts(limit)?)
+    }
+
+    /// A post plus its comments nested into reply threads.
+    pub fn read_post(&self, post_id: i64) -> Result<PostThread, BrokerError> {
+        let post = self.store.get_post(post_id)?.ok_or(BrokerError::PostNotFound(post_id))?;
+        let comments = self.store.list_comments(post_id)?;
+        Ok(PostThread {
+            post,
+            comments: nest_comments(comments),
+        })
+    }
+}
+
+fn nest_comments(comments: Vec<Comment>) -> Vec<CommentThread> {
+    let mut by_parent: HashMap<Option<i64>, Vec<Comment>> = HashMap::new();
+    for comment in comments {
+        by_parent.entry(comment.parent_id).or_default().push(comment);
+    }
+    build_threads(None, &mut by_parent)
+}
+
+fn build_threads(parent: Option<i64>, by_parent: &mut HashMap<Option<i64>, Vec<Comment>>) -> Vec<CommentThread> {
+    by_parent
+        .remove(&parent)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|comment| {
+            let replies = build_threads(Some(comment.id), by_parent);
+            CommentThread { comment, replies }
+        })
+        .collect()
+}

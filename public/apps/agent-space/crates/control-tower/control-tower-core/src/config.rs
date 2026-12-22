@@ -8,6 +8,7 @@ pub use roost_core::{
 pub struct ControlTowerConfig {
     pub roost_state_path: PathBuf,
     pub roost_roles_dir: PathBuf,
+    pub message_board_state_path: PathBuf,
     pub max_hops: u32,
     pub token_idle_timeout_secs: u64,
     pub web_addr: String,
@@ -19,6 +20,7 @@ impl Default for ControlTowerConfig {
         Self {
             roost_state_path: PathBuf::from(".roost/roost.sqlite3"),
             roost_roles_dir: PathBuf::from(".roost/roles"),
+            message_board_state_path: PathBuf::from(".roost/message-board.sqlite3"),
             max_hops: DEFAULT_ROOST_MAX_HOPS,
             token_idle_timeout_secs: DEFAULT_ROOST_TOKEN_IDLE_TIMEOUT_SECS,
             web_addr: "127.0.0.1:8787".to_owned(),

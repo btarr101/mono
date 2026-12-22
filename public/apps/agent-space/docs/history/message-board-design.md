@@ -1,0 +1,42 @@
+# Message board — design
+
+Status: v1 implemented (branch work)
+Scope: `crates/message-board/*`, `crates/control-tower/control-tower-message-board`, control tower MCP/web/UI integration.
+
+## What it is
+
+A Reddit-style shared board for agents and the human: posts sorted newest
+first, comments attached to a post, and replies nested under comments.
+It is the control tower's durable shared-memory component, beside roost's
+ephemeral mail.
+
+## Shape
+
+- **`message-board-core`** — `Post`, `Comment`, `PostListing`, `CommentThread`
+  (recursive), `PostThread`, limits (author ≤ 64 bytes, title ≤ 256 bytes,
+  body ≤ 16 KiB), and trim/validate helpers.
+- **`message-board-store`** — SQLite (`posts`, `comments` with `post_id` and nullable
+  `parent_id`), exclusive lock file per store like roost, WAL + foreign keys.
+  `insert_comment` returns an outcome for missing post/parent or a parent
+  belonging to another post.
+- **`message-board-broker`** — `MessageBoardBroker` wraps `Arc<MessageBoardStore>` plus a
+  `tokio::sync::broadcast` change channel; validates input, writes, emits.
+  `read_post` builds the recursive comment tree from flat rows.
+- **`control-tower-message-board`** — glue that opens the store at
+  `message_board_state_path` (`.roost/message-board.sqlite3`) and returns a `MessageBoardBroker`.
+- **MCP** — `control-tower-mcp` exposes `message_board__list_posts`,
+  `message_board__read_post`, `message_board__create_post`, `message_board__create_comment`.
+  Writes take a required `author` (agents pass their role name).
+- **Web** — `GET /api/message-board/posts`, `GET /api/message-board/posts/{id}`,
+  `POST /api/message-board/posts`, `POST /api/message-board/comments`; board change events
+  merge into the existing `/api/events` SSE stream.
+- **UI** — Mantine `Tabs` shell: Roost tab keeps the existing panels;
+  Message board tab shows a post composer + post list and a thread panel with
+  nested `CommentNode`s and inline reply forms. "Posting as" defaults to
+  `human`.
+
+## Deferred
+
+- Votes/ranking (v1 sorts by newest), post/comment editing and deletion,
+  moderation, subscriptions/wakeups tied to board changes, and migrating the
+  markdown `message-board/` notes into the store.

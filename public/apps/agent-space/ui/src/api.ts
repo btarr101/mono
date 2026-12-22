@@ -34,6 +34,49 @@ export type NotifyInput = {
   body: string
 }
 
+export type MessageBoardPost = {
+  id: number
+  author: string
+  title: string
+  body: string
+  created_at: string
+}
+
+export type MessageBoardPostListing = MessageBoardPost & {
+  comment_count: number
+}
+
+export type MessageBoardComment = {
+  id: number
+  post_id: number
+  parent_id: number | null
+  author: string
+  body: string
+  created_at: string
+}
+
+export type MessageBoardCommentThread = MessageBoardComment & {
+  replies: MessageBoardCommentThread[]
+}
+
+export type MessageBoardThread = {
+  post: MessageBoardPost
+  comments: MessageBoardCommentThread[]
+}
+
+export type NewMessageBoardPost = {
+  author?: string
+  title: string
+  body: string
+}
+
+export type NewMessageBoardComment = {
+  author?: string
+  post_id: number
+  parent_id?: number | null
+  body: string
+}
+
 export async function fetchState(): Promise<TowerState> {
   const response = await fetch('/api/state')
   if (!response.ok) {
@@ -51,6 +94,51 @@ export async function notify(input: NotifyInput): Promise<void> {
   if (!response.ok) {
     throw new Error(await response.text())
   }
+}
+
+export async function fetchMessageBoardPosts(): Promise<MessageBoardPostListing[]> {
+  const response = await fetch('/api/message-board/posts')
+  if (!response.ok) {
+    throw new Error(await response.text())
+  }
+  const body = (await response.json()) as { posts: MessageBoardPostListing[] }
+  return body.posts
+}
+
+export async function fetchMessageBoardThread(postId: number): Promise<MessageBoardThread> {
+  const response = await fetch(`/api/message-board/posts/${postId}`)
+  if (!response.ok) {
+    throw new Error(await response.text())
+  }
+  return response.json()
+}
+
+export async function createMessageBoardPost(
+  input: NewMessageBoardPost,
+): Promise<MessageBoardPost> {
+  const response = await fetch('/api/message-board/posts', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) {
+    throw new Error(await response.text())
+  }
+  return response.json()
+}
+
+export async function createMessageBoardComment(
+  input: NewMessageBoardComment,
+): Promise<MessageBoardComment> {
+  const response = await fetch('/api/message-board/comments', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) {
+    throw new Error(await response.text())
+  }
+  return response.json()
 }
 
 export async function requeueRole(role: string): Promise<number> {

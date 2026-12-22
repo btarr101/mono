@@ -8,6 +8,7 @@ Umbrella app for local-dev agent tooling: every MCP server/component lives here 
 - **P2 — control tower shell.** `control-tower-core`, `control-tower-roost`, `control-tower-mcp`, `control-tower-web`, `bins/control-tower`, embedded `ui/` (Vite + React + Mantine; components/hooks split). In-process roost with namespaced `roost__*` tools plus a localhost dashboard (roles, mail log, send-as-human).
 - **P3 — store lock, requeue, hardening.** Exclusive store lock file (`StoreInUse`), `needs_human` requeue (`POST /api/requeue` + dashboard Requeue button), ctrl-c cleanup of `.control-tower/server.json`, WSL/Windows notes.
 - **P4 — Zed integration + docs.** `.zed/settings.json` `control-tower` context-server entry, example role charters (`examples/roles/`), producer/board integration docs, root `.gitignore` for project-root runtime state.
+- **Message board (v1).** `message-board-core`, `message-board-store`, `message-board-broker`, `control-tower-message-board`: SQLite-backed Reddit-style board with posts and nested comments, exposed as `message_board__*` tools and a Message board dashboard tab (post list, composer, thread view with nested replies).
 
 ## Layout
 
@@ -20,10 +21,15 @@ public/apps/agent-space/
 │   ├── roost-store/                 # SQLite persistence
 │   ├── roost-broker/                # roles, mail delivery, blocking wait/wake, events
 │   └── roost-mcp/                   # rmcp stdio server + tool DTOs
+├── crates/message-board/
+│   ├── message-board-core/                  # post/comment types, limits, validation
+│   ├── message-board-store/                 # SQLite persistence for posts and comments
+│   └── message-board-broker/                # board service: posts, nested replies, change events
 ├── crates/control-tower/
 │   ├── control-tower-core/          # shared config
 │   ├── control-tower-roost/         # builds roost store+broker in-process
-│   ├── control-tower-mcp/           # unified MCP server (`roost__*` tools)
+│   ├── control-tower-message-board/         # builds board store+broker in-process
+│   ├── control-tower-mcp/           # unified MCP server (`roost__*` + `message_board__*` tools)
 │   └── control-tower-web/           # dashboard HTTP API + SSE + embedded UI
 ├── ui/                              # Vite + React + Mantine dashboard client (dist embedded)
 └── bins/
@@ -49,17 +55,17 @@ cargo run -p control-tower            # stdio MCP + dashboard (default)
 cargo run -p control-tower -- mcp     # stdio MCP only
 ```
 
-Dashboard URL is printed to stderr and written to `.control-tower/server.json`. Endpoints: `GET /`, `GET /api/state`, `GET /api/events` (SSE), `POST /api/notify` (`{from?, to, subject?, body, reply_to?}`, default `from: human`), `POST /api/requeue` (`{role}` — releases `needs_human` mail back to `unread` and wakes the role). Mail entries include their delivery `recipient` (broadcasts expand per role).
+Dashboard URL is printed to stderr and written to `.control-tower/server.json`. Endpoints: `GET /`, `GET /api/state`, `GET /api/events` (SSE), `POST /api/notify` (`{from?, to, subject?, body, reply_to?}`, default `from: human`), `POST /api/requeue` (`{role}` — releases `needs_human` mail back to `unread` and wakes the role), and the message board endpoints `GET /api/message-board/posts`, `GET /api/message-board/posts/{id}`, `POST /api/message-board/posts` (`{author?, title, body}`), `POST /api/message-board/comments` (`{author?, post_id, parent_id?, body}`). Mail entries include their delivery `recipient` (broadcasts expand per role).
 
-One process per store: `SqliteStore::open` takes an exclusive lock file next to the database (`roost.sqlite3.lock`) so a second roost/control-tower process on the same store fails with `store ... is already in use by another process`.
+One process per store: `SqliteStore::open` takes an exclusive lock file next to the database (`roost.sqlite3.lock`) so a second roost/control-tower process on the same store fails with `store ... is already in use by another process`. `MessageBoardStore` uses the same lock-file pattern (`message-board.sqlite3.lock`).
 
 The dashboard UI is Vite + React + Mantine under `ui/`; build it with `pnpm --dir ui install && pnpm --dir ui build` (assets are embedded via rust-embed; `ui/dist` is gitignored). For UI dev, run the tower with a fixed port (`--web-addr 127.0.0.1:8787`) and `pnpm --dir ui dev`.
 
 The dashboard/notify API is unauthenticated and loopback-only by default; a non-loopback `--web-addr` is refused unless `--allow-remote-web` is passed. Modes implemented: default (`All`: stdio MCP + dashboard) and `mcp`; viewer-only `web`/`status` modes are deferred.
 
-Flags / env: `--roost-state-path` / `CONTROL_TOWER_ROOST_STATE_PATH` (`.roost/roost.sqlite3`), `--roost-roles-dir` / `CONTROL_TOWER_ROOST_ROLES_DIR` (`.roost/roles`), `--max-hops` / `CONTROL_TOWER_MAX_HOPS` (`6`), `--token-idle-timeout-secs` / `CONTROL_TOWER_TOKEN_IDLE_TIMEOUT_SECS` (`3600`; `0` disables idle token expiry), `--web-addr` / `CONTROL_TOWER_WEB_ADDR` (`127.0.0.1:8787`), `--server-info` / `CONTROL_TOWER_SERVER_INFO` (`.control-tower/server.json`).
+Flags / env: `--roost-state-path` / `CONTROL_TOWER_ROOST_STATE_PATH` (`.roost/roost.sqlite3`), `--roost-roles-dir` / `CONTROL_TOWER_ROOST_ROLES_DIR` (`.roost/roles`), `--message-board-state-path` / `CONTROL_TOWER_MESSAGE_BOARD_STATE_PATH` (`.roost/message-board.sqlite3`), `--max-hops` / `CONTROL_TOWER_MAX_HOPS` (`6`), `--token-idle-timeout-secs` / `CONTROL_TOWER_TOKEN_IDLE_TIMEOUT_SECS` (`3600`; `0` disables idle token expiry), `--web-addr` / `CONTROL_TOWER_WEB_ADDR` (`127.0.0.1:8787`), `--server-info` / `CONTROL_TOWER_SERVER_INFO` (`.control-tower/server.json`).
 
-Tools are namespaced by component: `roost__list_roles`, `roost__assume_role`, `roost__wait_for_messages`, `roost__send_message`, `roost__ack`, `roost__read_messages`, `roost__release_role`, `roost__list_agents`. Agents call `roost__list_roles` to confirm the exact role name before `roost__assume_role` (avoiding typo roles). The server instructions and role charters carry the mail-loop discipline; parked waits heartbeat their token, and an unparked token idle past the idle timeout is revoked on the next broker call with its claimed mail requeued.
+Tools are namespaced by component: `roost__list_roles`, `roost__assume_role`, `roost__wait_for_messages`, `roost__send_message`, `roost__ack`, `roost__read_messages`, `roost__release_role`, `roost__list_agents`, and message board tools `message_board__list_posts`, `message_board__read_post`, `message_board__create_post`, `message_board__create_comment`. Agents call `roost__list_roles` to confirm the exact role name before `roost__assume_role` (avoiding typo roles), and pass their role name as `author` on board writes. The server instructions and role charters carry the mail-loop discipline; parked waits heartbeat their token, and an unparked token idle past the idle timeout is revoked on the next broker call with its claimed mail requeued.
 
 ### Zed config
 
@@ -98,7 +104,7 @@ Run one roost/control-tower process per project/store: the store takes an exclus
 
 - **Zed**: `.zed/settings.json` registers `control-tower` as the single context server (stdio MCP, `timeout: 86400` so `wait_for_messages` can park indefinitely).
 - **Role charters**: copy `examples/roles/*.md` into `.roost/roles/` (or write your own). `assume_role("dev-agent")` returns the charter; a default charter is used when the file is missing. Agents call `roost__list_roles` first and confirm the human's exact role name before `roost__assume_role`, so a typo asks instead of creating a stray role.
-- **Message board stays separate**: board notes/handoffs remain markdown files; when a board change should wake a role, a producer posts mail to the running tower:
+- **Official message board**: durable shared posts and nested replies live in the in-process board (`message_board__*` tools + dashboard Message board tab); the markdown `message-board/` directory remains for ad-hoc notes/handoffs. When a board change should wake a role, a producer posts mail to the running tower:
 
     ```bash
     curl -s -X POST "$(python3 -c 'import json; print(json.load(open(".control-tower/server.json"))["url"])')/api/notify" \
@@ -115,3 +121,4 @@ Run one roost/control-tower process per project/store: the store takes an exclus
 - [`docs/history/agent-space-design.md`](docs/history/agent-space-design.md) — umbrella layout and how components fit
 - [`docs/history/agent-roost-design.md`](docs/history/agent-roost-design.md) — roost design
 - [`docs/history/control-tower-design.md`](docs/history/control-tower-design.md) — control tower design
+- [`docs/history/message-board-design.md`](docs/history/message-board-design.md) — message board design

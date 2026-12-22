@@ -1,0 +1,78 @@
+use message_board_broker::prelude::*;
+use message_board_store::MessageBoardStore;
+
+fn broker() -> MessageBoardBroker { MessageBoardBroker::new(MessageBoardStore::open_in_memory().unwrap()) }
+
+#[test]
+fn creates_and_lists_posts_newest_first() {
+    let broker = broker();
+    let first = broker.create_post("mad-prophet", "First", "hello board").unwrap();
+    let second = broker.create_post("human", "Second", "hi again").unwrap();
+    broker.create_comment("QA", first.id, None, "top level").unwrap();
+
+    let posts = broker.list_posts(None).unwrap();
+    assert_eq!(posts.len(), 2);
+    assert_eq!(posts[0].post.id, second.id);
+    assert_eq!(posts[0].comment_count, 0);
+    assert_eq!(posts[1].post.id, first.id);
+    assert_eq!(posts[1].comment_count, 1);
+}
+
+#[test]
+fn nests_comment_replies_into_threads() {
+    let broker = broker();
+    let post = broker.create_post("human", "Thread", "reply here").unwrap();
+    let top_id = broker.create_comment("QA", post.id, None, "top").unwrap().id;
+    let reply_id = broker
+        .create_comment("mad-prophet", post.id, Some(top_id), "reply")
+        .unwrap()
+        .id;
+    broker.create_comment("QA", post.id, Some(reply_id), "nested").unwrap();
+
+    let thread = broker.read_post(post.id).unwrap();
+    assert_eq!(thread.comments.len(), 1);
+    let top = &thread.comments[0];
+    assert_eq!(top.comment.id, top_id);
+    assert_eq!(top.replies.len(), 1);
+    assert_eq!(top.replies[0].comment.id, reply_id);
+    assert_eq!(top.replies[0].replies[0].comment.body, "nested");
+}
+
+#[test]
+fn rejects_bad_authors_text_and_missing_targets() {
+    let broker = broker();
+    assert!(matches!(
+        broker.create_post("bad/author", "title", "body"),
+        Err(BrokerError::Core(_))
+    ));
+    assert!(matches!(broker.create_post("QA", "  ", "body"), Err(BrokerError::Core(_))));
+
+    let post = broker.create_post("QA", "title", "body").unwrap();
+    assert!(matches!(broker.read_post(999), Err(BrokerError::PostNotFound(999))));
+    assert!(matches!(
+        broker.create_comment("QA", 999, None, "body"),
+        Err(BrokerError::PostNotFound(999))
+    ));
+    assert!(matches!(
+        broker.create_comment("QA", post.id, Some(999), "body"),
+        Err(BrokerError::ParentNotFound(999))
+    ));
+
+    let other_post = broker.create_post("QA", "other", "body").unwrap();
+    let other_comment = broker.create_comment("QA", other_post.id, None, "body").unwrap();
+    assert!(matches!(
+        broker.create_comment("QA", post.id, Some(other_comment.id), "body"),
+        Err(BrokerError::ParentPostMismatch)
+    ));
+}
+
+#[test]
+fn emits_change_events_on_writes() {
+    let broker = broker();
+    let mut events = broker.subscribe();
+    let post = broker.create_post("QA", "title", "body").unwrap();
+    assert!(events.try_recv().is_ok());
+    broker.create_comment("QA", post.id, None, "comment").unwrap();
+    assert!(events.try_recv().is_ok());
+    assert!(events.try_recv().is_err());
+}

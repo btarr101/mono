@@ -1,0 +1,15 @@
+[package]
+name = "message-board-broker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "In-process message board service: posts, nested comments, and change events"
+
+[dependencies]
+message-board-core = { path = "../message-board-core" }
+message-board-store = { path = "../message-board-store" }
+chrono.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
