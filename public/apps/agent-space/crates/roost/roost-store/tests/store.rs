@@ -15,7 +15,7 @@ fn temp_db_path(tag: &str) -> PathBuf {
 
 fn remove_db(path: &PathBuf) {
     let _ = std::fs::remove_file(path);
-    let _ = std::fs::remove_file(path.with_extension("lock"));
+    let _ = std::fs::remove_file(format!("{}.lock", path.display()));
     let _ = std::fs::remove_file(format!("{}-wal", path.display()));
     let _ = std::fs::remove_file(format!("{}-shm", path.display()));
 }
@@ -324,6 +324,24 @@ fn second_open_is_refused_while_first_holds_lock() {
     let second = SqliteStore::open(&path).unwrap();
     drop(second);
     remove_db(&path);
+}
+
+#[test]
+fn in_memory_stores_never_take_a_lock() {
+    let first = SqliteStore::open_in_memory().unwrap();
+    let second = SqliteStore::open_in_memory().unwrap();
+    drop((first, second));
+}
+
+#[test]
+fn lock_files_do_not_collide_for_shared_stems() {
+    let sqlite_path = temp_db_path("stem");
+    let db_path = sqlite_path.with_extension("db");
+    let first = SqliteStore::open(&sqlite_path).unwrap();
+    let second = SqliteStore::open(&db_path).unwrap();
+    drop((first, second));
+    remove_db(&sqlite_path);
+    remove_db(&db_path);
 }
 
 #[test]

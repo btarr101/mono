@@ -123,6 +123,10 @@ async fn main() -> Result<()> {
                     Ok(Err(error)) => Err(anyhow::Error::new(error).context("serve dashboard")),
                     Err(error) => Err(anyhow::Error::new(error).context("join dashboard task")),
                 },
+                signal = tokio::signal::ctrl_c() => {
+                    web_task.abort();
+                    signal.context("listen for ctrl-c").map(|_| ())
+                }
             };
             outcome
         }

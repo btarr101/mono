@@ -21,4 +21,4 @@ control-tower-roost = { path = "../../crates/control-tower/control-tower-roost" 
 control-tower-web = { path = "../../crates/control-tower/control-tower-web" }
 rmcp.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["signal"] }

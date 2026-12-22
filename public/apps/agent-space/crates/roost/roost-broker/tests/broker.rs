@@ -208,6 +208,34 @@ async fn hop_limit_holds_mail_for_a_human_without_waking() {
 }
 
 #[tokio::test]
+async fn requeue_held_wakes_parked_role() {
+    let broker = test_broker_with_max_hops(0);
+    let alice = broker.assume_role("alice").unwrap();
+    let bob = broker.assume_role("bob").unwrap();
+
+    let first = broker.send_message(&alice.token, "bob", "ping", "hello", None).unwrap();
+    let reply = broker
+        .send_message(&bob.token, "alice", "re: ping", "hi", Some(first.id))
+        .unwrap();
+    assert!(reply.needs_human);
+
+    let waiter = {
+        let broker = broker.clone();
+        let token = alice.token.clone();
+        tokio::spawn(async move { broker.wait_for_messages(&token, Some(2_000)).await })
+    };
+    wait_until_online(&broker, "alice").await;
+
+    assert_eq!(broker.requeue_held("alice").unwrap(), 1);
+    let messages = match waiter.await.unwrap().unwrap() {
+        WaitOutcome::Messages(messages) => messages,
+        other => panic!("expected requeued mail, got {other:?}"),
+    };
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].id, reply.id);
+}
+
+#[tokio::test]
 async fn broadcast_excludes_sender() {
     let broker = test_broker();
     let alice = broker.assume_role("alice").unwrap();

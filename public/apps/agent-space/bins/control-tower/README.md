@@ -7,7 +7,7 @@ cargo run -p control-tower            # stdio MCP + dashboard (default)
 cargo run -p control-tower -- mcp     # stdio MCP only
 ```
 
-The process builds the roost store + broker in-process and shares it between the MCP handler and the dashboard. The dashboard URL is written to `.control-tower/server.json` (or `--server-info`) and printed to stderr.
+The process builds the roost store + broker in-process and shares it between the MCP handler and the dashboard. The dashboard URL is written to `.control-tower/server.json` (or `--server-info`) and printed to stderr. The file is removed on clean exit (including ctrl-c); a hard kill can leave it behind, but the next start overwrites it.
 
 | Flag                        | Env                                     | Default                      |
 | --------------------------- | --------------------------------------- | ---------------------------- |

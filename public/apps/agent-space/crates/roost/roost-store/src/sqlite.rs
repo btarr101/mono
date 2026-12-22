@@ -1,13 +1,13 @@
 use std::{
     fs::{File, OpenOptions},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
     time::Duration,
 };
 
 use fs2::FileExt;
 use roost_core::prelude::*;
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::StoreError;
 
@@ -97,6 +97,12 @@ pub enum ClaimOutcome {
     InvalidToken,
 }
 
+fn lock_path_for(path: &Path) -> PathBuf {
+    let mut name = path.file_name().map(|name| name.to_os_string()).unwrap_or_default();
+    name.push(".lock");
+    path.with_file_name(name)
+}
+
 fn row_to_message(row: &Row<'_>) -> rusqlite::Result<Message> {
     Ok(Message {
         id: row.get(0)?,
@@ -127,7 +133,7 @@ fn entries_from_raw(raw_rows: Vec<(Message, String, String)>) -> Result<Vec<Mail
 impl SqliteStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         let path = path.as_ref();
-        let lock_path = path.with_extension("lock");
+        let lock_path = lock_path_for(path);
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)

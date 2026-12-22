@@ -12,12 +12,13 @@ In-process roost broker: roles, tokens, addressed mail delivery, and blocking wa
 - `read_messages(token, since_id, limit, query)` — this role's mail log ordered by message id, including `acked` and `needs_human`; does not change delivery state.
 - `recent_entries(limit)` — newest-first mail across all roles for dashboards.
 - `release_role(token)` — revokes the token, requeues its claimed-unacked deliveries, and wakes any parked waiter with `revoked`.
+- `requeue_held(role)` — releases that role's held `needs_human` deliveries back to `unread`, wakes its parked waiter, and emits a state change (used by `POST /api/requeue`).
 - `list_agents()` — per role: online (parked waiter), unread, in-flight, needs_human.
 - `list_roles()` — roles available to assume: valid `<role>.md` charters in `roles_dir` unioned with store-known roles, each with `has_charter`, online, unread, in-flight, needs_human. Use before `assume_role` to catch human typos.
 - `subscribe()` — `tokio::sync::broadcast` receiver notified on state changes (used by the dashboard SSE).
 
 Token idle expiry: every authenticated call and parked-wait heartbeat touches `last_seen_at`; a token idle longer than `token_idle_timeout_secs` (default 1h, `0` disables) is revoked on the next broker call and its claimed-but-unacked mail requeues. A dead thread therefore stops being a live host without a manual `release_role`; a takeover is still immediate.
 
-`needs_human` mail is visible via `read_messages`/`list_agents` and skipped by `wait_for_messages`; a human requeue action is a control-tower follow-up. Run one broker/process per store: waiters are in-memory.
+`needs_human` mail is visible via `read_messages`/`list_agents` and skipped by `wait_for_messages` until a human releases it with `requeue_held`. Run one broker/process per store: waiters are in-memory.
 
-Tests in `tests/broker.rs` (13) cover parked wake + ack, takeover revocation, requeue of unacked mail, release, role-already-parked, hop-limit holding + needs-human read, broadcast, redaction/limits/reply validation, limit clamp + huge timeout, system-sender wake, role discovery from charters + store, idle-token revocation with claim requeue, and parked-wait heartbeats.
+Tests in `tests/broker.rs` (14) cover parked wake + ack, takeover revocation, requeue of unacked mail, release, role-already-parked, hop-limit holding + needs-human read, requeue-held wake, broadcast, redaction/limits/reply validation, limit clamp + huge timeout, system-sender wake, role discovery from charters + store, idle-token revocation with claim requeue, and parked-wait heartbeats.
