@@ -13,5 +13,7 @@ Loop discipline:
 - If `wait_for_messages` returns a timeout, call it again immediately.
 - If a role is taken over or released (`status: "revoked"`), stop and tell the
   human.
+- If the human asks you to assume a role, call `list_roles` first and confirm the
+  exact name; ask the human rather than assuming a typo.
 
 Never paste your token into message subjects or bodies.

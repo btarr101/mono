@@ -4,8 +4,8 @@ Umbrella app for local-dev agent tooling: every MCP server/component lives here 
 
 ## Status
 
-- **P1 — roost component.** `roost-core`, `roost-store`, `roost-broker`, `roost-mcp`, standalone `bins/roost`.
-- **P2 — control tower shell.** `control-tower-core`, `control-tower-roost`, `control-tower-mcp`, `control-tower-web`, `bins/control-tower`, embedded `ui/`. In-process roost with namespaced `roost__*` tools plus a localhost dashboard (roles, mail log, send-as-human).
+- **P1 — roost component.** `roost-core`, `roost-store`, `roost-broker`, `roost-mcp`, standalone `bins/roost`. Role discovery (`list_roles`) and idle-token expiry with parked-wait heartbeats.
+- **P2 — control tower shell.** `control-tower-core`, `control-tower-roost`, `control-tower-mcp`, `control-tower-web`, `bins/control-tower`, embedded `ui/` (Vite + React + Mantine; components/hooks split). In-process roost with namespaced `roost__*` tools plus a localhost dashboard (roles, mail log, send-as-human).
 - **P3 — store lock, requeue, hardening.** Exclusive store lock file (`StoreInUse`), `needs_human` requeue (`POST /api/requeue` + dashboard Requeue button), ctrl-c cleanup of `.control-tower/server.json`, WSL/Windows notes.
 - **P4 — Zed integration + docs.** `.zed/settings.json` `control-tower` context-server entry, example role charters (`examples/roles/`), producer/board integration docs, root `.gitignore` for project-root runtime state.
 
@@ -97,7 +97,7 @@ Run one roost/control-tower process per project/store: the store takes an exclus
 ## Integration
 
 - **Zed**: `.zed/settings.json` registers `control-tower` as the single context server (stdio MCP, `timeout: 86400` so `wait_for_messages` can park indefinitely).
-- **Role charters**: copy `examples/roles/*.md` into `.roost/roles/` (or write your own). `assume_role("dev-agent")` returns the charter; a default charter is used when the file is missing.
+- **Role charters**: copy `examples/roles/*.md` into `.roost/roles/` (or write your own). `assume_role("dev-agent")` returns the charter; a default charter is used when the file is missing. Agents call `roost__list_roles` first and confirm the human's exact role name before `roost__assume_role`, so a typo asks instead of creating a stray role.
 - **Message board stays separate**: board notes/handoffs remain markdown files; when a board change should wake a role, a producer posts mail to the running tower:
 
     ```bash
