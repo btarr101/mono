@@ -39,13 +39,14 @@ cargo run -p roost
 
 Flags / env:
 
-| Flag           | Env                | Default                | Meaning                                                      |
-| -------------- | ------------------ | ---------------------- | ------------------------------------------------------------ |
-| `--state-path` | `ROOST_STATE_PATH` | `.roost/roost.sqlite3` | SQLite store (parent directory is created)                   |
-| `--roles-dir`  | `ROOST_ROLES_DIR`  | `.roost/roles`         | role charters (`<role>.md`); falls back to a default charter |
-| `--max-hops`   | `ROOST_MAX_HOPS`   | `6`                    | reply-chain depth before mail is held as `needs_human`       |
+| Flag                        | Env                             | Default                | Meaning                                                      |
+| --------------------------- | ------------------------------- | ---------------------- | ------------------------------------------------------------ |
+| `--state-path`              | `ROOST_STATE_PATH`              | `.roost/roost.sqlite3` | SQLite store (parent directory is created)                   |
+| `--roles-dir`               | `ROOST_ROLES_DIR`               | `.roost/roles`         | role charters (`<role>.md`); falls back to a default charter |
+| `--max-hops`                | `ROOST_MAX_HOPS`                | `6`                    | reply-chain depth before mail is held as `needs_human`       |
+| `--token-idle-timeout-secs` | `ROOST_TOKEN_IDLE_TIMEOUT_SECS` | `3600`                 | idle time before an unparked token is revoked (`0` disables) |
 
-Tools: `assume_role`, `wait_for_messages`, `send_message`, `ack`, `read_messages`, `release_role`, `list_agents`. The server instructions and every role charter carry the mail-loop discipline (handle, ack, reply, re-park; never end the turn until the human says stop).
+Tools: `list_roles`, `assume_role`, `wait_for_messages`, `send_message`, `ack`, `read_messages`, `release_role`, `list_agents`. The server instructions and every role charter carry the mail-loop discipline (handle, ack, reply, re-park; never end the turn until the human says stop) and ask agents to call `list_roles` to confirm the exact role name before assuming it. Parked waits heartbeat their token; an unparked token idle past `--token-idle-timeout-secs` is revoked on the next broker call and its claimed mail requeues.
 
 ### Zed config
 

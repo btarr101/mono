@@ -29,6 +29,8 @@ fn schemas_mark_optional_fields_optional() {
 
     let read = required_fields::<ReadMessagesRequest>();
     assert_eq!(read, vec!["token"]);
+
+    assert!(required_fields::<ListRolesRequest>().is_empty());
 }
 
 #[test]
@@ -51,6 +53,7 @@ fn server() -> RoostMcpServer {
         RoostConfig {
             roles_dir: PathBuf::from("/nonexistent"),
             max_hops: DEFAULT_MAX_HOPS,
+            token_idle_timeout_secs: DEFAULT_TOKEN_IDLE_TIMEOUT_SECS,
         },
     );
     RoostMcpServer::new(broker)

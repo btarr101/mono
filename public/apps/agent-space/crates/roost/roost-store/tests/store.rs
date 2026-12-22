@@ -224,6 +224,60 @@ fn invalid_delivery_state_is_reported() {
     remove_db(&path);
 }
 
+#[test]
+fn idle_tokens_expire_and_requeue_claimed_mail() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let alice = hash("expire");
+    store.assume_role("alice", &alice, "2026-01-01T00:00:00+00:00").unwrap();
+    let sent = store
+        .insert_message(message("bob", "alice", "ping", "hello"), "2026-01-01T00:00:00+00:00")
+        .unwrap()
+        .unwrap();
+    match store.claim_unread("alice", &alice, "2026-01-01T00:00:01+00:00").unwrap() {
+        ClaimOutcome::Messages(messages) => assert_eq!(messages[0].id, sent.id),
+        other => panic!("expected claimed mail, got {other:?}"),
+    }
+
+    assert!(store.touch_token(&alice, "2026-01-01T00:00:30+00:00").unwrap());
+    assert!(
+        store
+            .expire_stale_tokens("2026-01-01T00:00:15+00:00", "2026-01-01T00:00:45+00:00")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!store.token_status(&alice).unwrap().unwrap().revoked);
+
+    assert_eq!(
+        store
+            .expire_stale_tokens("2026-01-01T00:00:45+00:00", "2026-01-01T00:01:00+00:00")
+            .unwrap(),
+        vec!["alice"]
+    );
+    assert!(store.token_status(&alice).unwrap().unwrap().revoked);
+    let counts = store.delivery_counts("alice").unwrap();
+    assert_eq!(counts.unread, 1);
+    assert_eq!(counts.claimed, 0);
+}
+
+#[test]
+fn migrates_tokens_table_without_last_seen_at() {
+    let path = temp_db_path("migrate");
+    {
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE tokens (token_hash BLOB PRIMARY KEY NOT NULL, role TEXT NOT NULL, issued_at TEXT NOT NULL, revoked_at TEXT)",
+        )
+        .unwrap();
+    }
+
+    let store = SqliteStore::open(&path).unwrap();
+    let token = hash("legacy");
+    store.assume_role("legacy", &token, "t0").unwrap();
+    assert!(store.touch_token(&token, "t1").unwrap());
+    drop(store);
+    remove_db(&path);
+}
+
 trait ClaimOutcomeExt {
     fn is_invalid_token(&self) -> bool;
 }

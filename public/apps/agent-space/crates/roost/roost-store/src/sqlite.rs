@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS tokens (
     token_hash BLOB PRIMARY KEY NOT NULL,
     role TEXT NOT NULL,
     issued_at TEXT NOT NULL,
+    last_seen_at TEXT,
     revoked_at TEXT
 );
 
@@ -117,6 +118,17 @@ impl SqliteStore {
         let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         conn.execute_batch(SCHEMA)?;
+        // Migration for stores created before token idle expiry landed.
+        let has_last_seen = {
+            let mut statement = conn.prepare("PRAGMA table_info(tokens)")?;
+            let names = statement
+                .query_map([], |row| row.get::<_, String>(1))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            names.iter().any(|name| name == "last_seen_at")
+        };
+        if !has_last_seen {
+            conn.execute_batch("ALTER TABLE tokens ADD COLUMN last_seen_at TEXT")?;
+        }
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -146,7 +158,7 @@ impl SqliteStore {
         }
 
         tx.execute(
-            "INSERT INTO tokens (token_hash, role, issued_at) VALUES (?1, ?2, ?3)",
+            "INSERT INTO tokens (token_hash, role, issued_at, last_seen_at) VALUES (?1, ?2, ?3, ?3)",
             params![&token_hash[..], role, now],
         )?;
         tx.execute(
@@ -175,6 +187,41 @@ impl SqliteStore {
             )
             .optional()?;
         Ok(status)
+    }
+
+    /// Records host activity so idle-token expiry doesn't revoke a live token.
+    pub fn touch_token(&self, token_hash: &[u8; 32], now: &str) -> Result<bool, StoreError> {
+        let conn = self.lock();
+        let changed = conn.execute(
+            "UPDATE tokens SET last_seen_at = ?1 WHERE token_hash = ?2 AND revoked_at IS NULL",
+            params![now, &token_hash[..]],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Revokes active tokens whose last activity is older than `cutoff` and
+    /// requeues any claimed-but-unacked deliveries they still hold.
+    pub fn expire_stale_tokens(&self, cutoff: &str, now: &str) -> Result<Vec<String>, StoreError> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let stale: Vec<(Vec<u8>, String)> = {
+            let mut statement = tx.prepare(
+                "SELECT token_hash, role FROM tokens \
+                 WHERE revoked_at IS NULL AND COALESCE(last_seen_at, issued_at) < ?1",
+            )?;
+            let rows = statement.query_map(params![cutoff], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for (hash, _role) in &stale {
+            tx.execute("UPDATE tokens SET revoked_at = ?1 WHERE token_hash = ?2", params![now, hash])?;
+            tx.execute(
+                "UPDATE deliveries SET state = 'unread', claimed_by = NULL, claimed_at = NULL \
+                 WHERE claimed_by = ?1 AND state = 'claimed'",
+                params![hash],
+            )?;
+        }
+        tx.commit()?;
+        Ok(stale.into_iter().map(|(_hash, role)| role).collect())
     }
 
     pub fn revoke_token(&self, token_hash: &[u8; 32], now: &str) -> Result<Option<String>, StoreError> {

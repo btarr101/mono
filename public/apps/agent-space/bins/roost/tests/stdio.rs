@@ -132,6 +132,7 @@ async fn two_roles_wake_and_ack_over_stdio() {
         "read_messages",
         "release_role",
         "list_agents",
+        "list_roles",
     ] {
         assert!(tool_names.contains(&expected.to_owned()), "missing tool {expected}");
     }

@@ -150,3 +150,34 @@ impl From<AgentStatus> for AgentStatusDto {
 pub struct ListAgentsResponse {
     pub agents: Vec<AgentStatusDto>,
 }
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct ListRolesRequest {}
+
+#[derive(Debug, Serialize)]
+pub struct RoleInfoDto {
+    pub role: String,
+    pub has_charter: bool,
+    pub online: bool,
+    pub unread: u32,
+    pub in_flight: u32,
+    pub needs_human: u32,
+}
+
+impl From<RoleInfo> for RoleInfoDto {
+    fn from(info: RoleInfo) -> Self {
+        Self {
+            role: info.role,
+            has_charter: info.has_charter,
+            online: info.online,
+            unread: info.unread,
+            in_flight: info.in_flight,
+            needs_human: info.needs_human,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct ListRolesResponse {
+    pub roles: Vec<RoleInfoDto>,
+}

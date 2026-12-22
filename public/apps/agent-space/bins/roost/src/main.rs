@@ -17,6 +17,12 @@ struct Args {
     roles_dir: PathBuf,
     #[arg(long, env = "ROOST_MAX_HOPS", default_value_t = roost_core::DEFAULT_MAX_HOPS)]
     max_hops: u32,
+    #[arg(
+        long,
+        env = "ROOST_TOKEN_IDLE_TIMEOUT_SECS",
+        default_value_t = roost_core::DEFAULT_TOKEN_IDLE_TIMEOUT_SECS
+    )]
+    token_idle_timeout_secs: u64,
 }
 
 #[tokio::main(flavor = "multi_thread")]
@@ -31,6 +37,7 @@ async fn main() -> Result<()> {
     let config = RoostConfig {
         roles_dir: args.roles_dir,
         max_hops: args.max_hops,
+        token_idle_timeout_secs: args.token_idle_timeout_secs,
     };
     let server = RoostMcpServer::new(RoostBroker::new(store, config));
 

@@ -216,7 +216,12 @@ roles and mail, not the board.
 - **Token** — `rk1.<random>` returned by `assume_role`, stored hashed with the
   role it binds. Every mutating tool call carries it; `from` is derived from the
   token, never from model-supplied text. A new `assume_role` for a role revokes
-  the previous token (takeover).
+  the previous token (takeover). Tokens carry `last_seen_at`: every
+  authenticated call touches it, and a parked `wait_for_messages` heartbeats it;
+  an unparked token idle longer than `token_idle_timeout_secs` (default 1h, `0`
+  disables) is revoked on the next broker call and its claimed mail requeues, so
+  a dead thread doesn't hold a role forever. "Online" is still the parked waiter,
+  not token existence.
 - **Message** — `id, from, to, subject, body, reply_to, hop, created_at`.
   `to` is a role name or `*` (broadcast expands to `roles` rows at send time,
   minus the sender; later roles don't get earlier broadcasts). Subject is 1–256
@@ -235,7 +240,8 @@ SQLite tables mirror those. One connection behind a mutex; one process per store
 
 | Tool                                                | Behavior                                                                                                                                                                                                                                                                                         |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `assume_role(role)`                                 | Claim/take over a role. Validates `RoleName`. Revokes the prior token (its waiter returns `revoked`, its claimed-unacked mail requeues). Returns `{role, token, charter, unread_count}`.                                                                                                         |
+| `list_roles()`                                      | Roles available to assume: valid `<role>.md` charters in `roles_dir` unioned with store-known roles, with `has_charter`, online, unread, in-flight, needs-human. Agents call this before `assume_role` to catch typos.                                                                           |
+| `assume_role(role)`                                 | Claim/take over a role. Validates `RoleName`. Revokes the prior token (its waiter returns `revoked`, its claimed-unacked mail requeues). Returns `{role, token, charter, unread_count}`. Call `list_roles` first to confirm the human's role name.                                               |
 | `wait_for_messages(token, timeout_ms?)`             | The sleep. Blocks server-side until mail for the role or revocation. `timeout_ms` optional; default `0` = wait indefinitely (set Zed's per-server `timeout` high enough that the client doesn't cut it). A bounded timeout returns empty with a re-call hint. Marks returned deliveries claimed. |
 | `send_message(token, to, subject, body, reply_to?)` | Enqueue mail + deliveries; wakes a parked waiter. Rejects empty/oversized subject/body and token-like text. Computes `hop` from a `reply_to` this role participated in; over `max_hops` (default 6) it is stored `needs_human` and does not wake.                                                |
 | `ack(token, ids)`                                   | Marks deliveries claimed by this token claimed→acked; already-acked/unknown ids are no-ops (idempotent). Rejected after revocation.                                                                                                                                                              |
@@ -246,6 +252,8 @@ SQLite tables mirror those. One connection behind a mutex; one process per store
 Server `instructions` (and every charter) carry the loop discipline: handle the
 whole batch, ack, reply with `send_message`, then call `wait_for_messages` again;
 never end the turn until the human says stop; on timeout, re-call immediately.
+Instructions also tell agents to call `list_roles` before `assume_role` and ask
+the human when the name is missing or only close to an available role.
 
 Message bodies reject token-like strings (`rk1.…`), same defense-in-depth as
 Agent Knights' `seat_handle` redaction.
@@ -278,6 +286,8 @@ Agent Knights' `seat_handle` redaction.
 - Cancellation: if the thread is stopped, the pending call drops (waiter removed,
   role stays claimed, mail queues). On takeover, the old waiter returns
   `revoked` and its claimed-but-unacked deliveries requeue for the new host.
+  Without a takeover, the idle token expiry eventually revokes the dead host and
+  requeues its claimed mail; dashboard/API polls trigger the sweep.
 - Unverified until spiked: whether a prompt can be sent into a thread while its
   call is pending, and whether background threads keep running when switched away
   from.
@@ -293,6 +303,10 @@ Agent Knights' `seat_handle` redaction.
   its claimed-but-unacked deliveries for the new host.
 - `release_role` revokes the token, requeues its claimed-unacked deliveries, and
   wakes any parked waiter with `revoked`; queued mail waits for the next host.
+- Dead host: if an agent dies without calling `release_role`, its role shows
+  offline (waiters are in-memory) and its token expires after the idle timeout;
+  expiry revokes it and requeues claimed-unacked mail. A new `assume_role`
+  (takeover) does the same immediately.
 - One process per project/store: waiters are in-memory, so a second roost process
   on the same `.roost/roost.sqlite3` would share durable mail but never wake the
   first process's waiters. Single-instance locking is deferred to P2/control tower.
@@ -357,9 +371,10 @@ discipline.
   when switched away from? Also check whether a model reliably re-parks after an
   empty return (AK seats do, but only with explicit instructions). Confirms the
   one-shared-stdio-server-per-project assumption.
-- **P1 — core + MCP.** Workspace, core/store/broker, tokens/takeover,
-  send/wait/ack/read/list, `assume_role` charters, `roost` serving the tools over
-  stdio MCP, and an e2e test with two roles.
+- **P1 — core + MCP.** Workspace, core/store/broker, tokens/takeover + idle
+  expiry, send/wait/ack/read/list, `list_roles` discovery, `assume_role`
+  charters, `roost` serving the tools over stdio MCP, and an e2e test with two
+  roles.
 - **P2 — control tower dashboard.** Built alongside in its own app; roost stays
   stdio-only and headless.
 - **P3 — hardening.** Hop brake, token redaction, search over mail, restart/cancel

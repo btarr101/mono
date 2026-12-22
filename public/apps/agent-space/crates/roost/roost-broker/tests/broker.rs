@@ -4,15 +4,18 @@ use roost_broker::prelude::*;
 use roost_core::prelude::*;
 use roost_store::SqliteStore;
 
-fn test_broker_with_max_hops(max_hops: u32) -> RoostBroker {
+fn test_broker_with(max_hops: u32, token_idle_timeout_secs: u64) -> RoostBroker {
     RoostBroker::new(
         SqliteStore::open_in_memory().unwrap(),
         RoostConfig {
             roles_dir: PathBuf::from("/nonexistent"),
             max_hops,
+            token_idle_timeout_secs,
         },
     )
 }
+
+fn test_broker_with_max_hops(max_hops: u32) -> RoostBroker { test_broker_with(max_hops, DEFAULT_TOKEN_IDLE_TIMEOUT_SECS) }
 
 fn test_broker() -> RoostBroker { test_broker_with_max_hops(DEFAULT_MAX_HOPS) }
 
@@ -276,6 +279,83 @@ fn limits_redaction_and_reply_validation() {
         .send_message(&bob.token, "alice", "re: ping", "hi", Some(first.id))
         .unwrap();
     assert_eq!(reply.hop, 1);
+}
+
+#[test]
+fn list_roles_includes_charter_files_and_known_roles() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let roles_dir = std::env::temp_dir().join(format!("roost-broker-roles-{}-{nonce}", std::process::id()));
+    std::fs::create_dir_all(&roles_dir).unwrap();
+    std::fs::write(roles_dir.join("designer.md"), "# designer\n").unwrap();
+    std::fs::write(roles_dir.join("bad name.md"), "# ignored\n").unwrap();
+    let broker = RoostBroker::new(
+        SqliteStore::open_in_memory().unwrap(),
+        RoostConfig {
+            roles_dir: roles_dir.clone(),
+            max_hops: DEFAULT_MAX_HOPS,
+            token_idle_timeout_secs: DEFAULT_TOKEN_IDLE_TIMEOUT_SECS,
+        },
+    );
+    let _dev = broker.assume_role("dev-agent").unwrap();
+
+    let roles: Vec<_> = broker
+        .list_roles()
+        .unwrap()
+        .into_iter()
+        .map(|info| (info.role, info.has_charter, info.online, info.unread))
+        .collect();
+    assert_eq!(
+        roles,
+        vec![
+            ("designer".to_owned(), true, false, 0),
+            ("dev-agent".to_owned(), false, false, 0)
+        ]
+    );
+
+    std::fs::remove_dir_all(&roles_dir).unwrap();
+}
+
+#[tokio::test]
+async fn idle_token_expires_and_requeues_claimed_mail() {
+    let broker = test_broker_with(DEFAULT_MAX_HOPS, 1);
+    let alice = broker.assume_role("alice").unwrap();
+    let bob = broker.assume_role("bob").unwrap();
+    let sent = broker.send_message(&bob.token, "alice", "ping", "hello", None).unwrap();
+
+    match broker.wait_for_messages(&alice.token, Some(1_000)).await.unwrap() {
+        WaitOutcome::Messages(messages) => assert_eq!(messages[0].id, sent.id),
+        other => panic!("expected messages, got {other:?}"),
+    }
+    // Alice is unparked with claimed mail; let her idle timeout pass.
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+
+    let agents = broker.list_agents().unwrap();
+    let alice_status = agents.iter().find(|agent| agent.role == "alice").unwrap();
+    assert_eq!(alice_status.unread, 1);
+    assert_eq!(alice_status.in_flight, 0);
+    match broker.ack(&alice.token, &[sent.id]) {
+        Err(BrokerError::TokenRevoked(_)) => {}
+        other => panic!("expected revoked token, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn parked_wait_heartbeat_keeps_token_alive() {
+    let broker = test_broker_with(DEFAULT_MAX_HOPS, 2);
+    let alice = broker.assume_role("alice").unwrap();
+
+    // Parked longer than the idle timeout; the heartbeat must keep the token active.
+    match broker.wait_for_messages(&alice.token, Some(2_500)).await.unwrap() {
+        WaitOutcome::Timeout => {}
+        other => panic!("expected timeout, got {other:?}"),
+    }
+    match broker.wait_for_messages(&alice.token, Some(50)).await.unwrap() {
+        WaitOutcome::Timeout => {}
+        other => panic!("token should still be valid, got {other:?}"),
+    }
 }
 
 #[tokio::test]

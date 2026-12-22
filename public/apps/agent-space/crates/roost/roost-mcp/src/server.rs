@@ -25,7 +25,7 @@ impl RoostMcpServer {
     pub fn new(broker: RoostBroker) -> Self { Self { broker } }
 
     #[tool(
-        description = "Claim or take over a role. Revokes the previous host's token (its parked wait returns revoked and its unacked mail is requeued). Returns a token and the role charter. Call this when the human tells you to assume a role."
+        description = "Claim or take over a role. Revokes the previous host's token (its parked wait returns revoked and its unacked mail is requeued). Returns a token and the role charter. When the human tells you to assume a role, call list_roles first and confirm the exact name so a typo doesn't create a new role."
     )]
     pub async fn assume_role(&self, Parameters(request): Parameters<AssumeRoleRequest>) -> Result<String, String> {
         let result = self.broker.assume_role(&request.role).map_err(|error| error.to_string())?;
@@ -88,6 +88,15 @@ impl RoostMcpServer {
         let agents = self.broker.list_agents().map_err(|error| error.to_string())?;
         let agents = agents.into_iter().map(AgentStatusDto::from).collect();
         to_json(&ListAgentsResponse { agents })
+    }
+
+    #[tool(
+        description = "List roles available to assume: charter files in the roles directory plus roles already known to the store, with has_charter, online, unread, in-flight, and needs_human state. Call this before assume_role when the human names a role so typos are caught rather than becoming new roles."
+    )]
+    pub async fn list_roles(&self, Parameters(_request): Parameters<ListRolesRequest>) -> Result<String, String> {
+        let roles = self.broker.list_roles().map_err(|error| error.to_string())?;
+        let roles = roles.into_iter().map(RoleInfoDto::from).collect();
+        to_json(&ListRolesResponse { roles })
     }
 }
 
