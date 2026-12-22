@@ -568,7 +568,8 @@ async fn message_board_archives_and_unarchives_posts() {
 
 #[tokio::test]
 async fn message_board_human_mentions_create_dismissible_notifications() {
-    let (web, _, _) = app();
+    let (web, broker, _) = app();
+    let human = broker.assume_role("human").unwrap();
 
     let response = request(
         &web,
@@ -584,6 +585,7 @@ async fn message_board_human_mentions_create_dismissible_notifications() {
     .await;
     let post: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
     let post_id = post["id"].as_i64().unwrap();
+    assert!(broker.read_messages(&human.token, None, None, None).unwrap().is_empty());
 
     let response = request(
         &web,
