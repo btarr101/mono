@@ -11,7 +11,7 @@ export const App = () => {
   const [to, setTo] = useState('')
 
   return (
-    <Container size="lg" py="xl">
+    <Container fluid py="xl">
       <Stack gap="lg">
         <Title order={2}>Control Tower</Title>
 

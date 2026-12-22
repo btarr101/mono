@@ -15,7 +15,7 @@ The process builds the roost store + broker in-process and shares it between the
 | `--roost-roles-dir`         | `CONTROL_TOWER_ROOST_ROLES_DIR`         | `.roost/roles`               |
 | `--max-hops`                | `CONTROL_TOWER_MAX_HOPS`                | `6`                          |
 | `--token-idle-timeout-secs` | `CONTROL_TOWER_TOKEN_IDLE_TIMEOUT_SECS` | `3600` (`0` disables)        |
-| `--web-addr`                | `CONTROL_TOWER_WEB_ADDR`                | `127.0.0.1:0` (ephemeral)    |
+| `--web-addr`                | `CONTROL_TOWER_WEB_ADDR`                | `127.0.0.1:8787`             |
 | `--server-info`             | `CONTROL_TOWER_SERVER_INFO`             | `.control-tower/server.json` |
 
 Run one control-tower process per project/store; the SQLite store takes an exclusive lock file and waiters live in memory, so a second process on the same `.roost/roost.sqlite3` fails with a store-in-use error.

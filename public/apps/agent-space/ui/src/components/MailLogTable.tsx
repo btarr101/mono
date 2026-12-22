@@ -44,12 +44,12 @@ export const MailLogTable = ({ messages }: MailLogTableProps) => (
             messages.map(entry => (
               <Table.Tr key={`${entry.id}-${entry.recipient}`}>
                 <Table.Td>
-                  <Text size="sm" c="dimmed">
+                  <Text size="sm" c="dimmed" textWrap="nowrap">
                     {entry.id}
                   </Text>
                 </Table.Td>
                 <Table.Td>
-                  <Text size="sm">
+                  <Text size="sm" textWrap="nowrap">
                     {entry.from} → {entry.recipient || entry.to}
                   </Text>
                 </Table.Td>
@@ -69,7 +69,9 @@ export const MailLogTable = ({ messages }: MailLogTableProps) => (
                   </Badge>
                 </Table.Td>
                 <Table.Td>
-                  <Code>{entry.created_at}</Code>
+                  <Text size="sm" textWrap="nowrap">
+                    <Code>{entry.created_at}</Code>
+                  </Text>
                 </Table.Td>
               </Table.Tr>
             ))

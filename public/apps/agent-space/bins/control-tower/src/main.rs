@@ -35,7 +35,7 @@ struct Args {
         default_value_t = DEFAULT_ROOST_TOKEN_IDLE_TIMEOUT_SECS
     )]
     token_idle_timeout_secs: u64,
-    #[arg(long, env = "CONTROL_TOWER_WEB_ADDR", default_value = "127.0.0.1:0")]
+    #[arg(long, env = "CONTROL_TOWER_WEB_ADDR", default_value = "127.0.0.1:8787")]
     web_addr: String,
     #[arg(
         long = "server-info",
