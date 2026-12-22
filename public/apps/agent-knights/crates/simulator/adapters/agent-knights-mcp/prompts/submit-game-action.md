@@ -23,3 +23,5 @@ Payload shapes (`action`):
 - distribution: {"kind":"distribution","distribution":[{"target":{...},"amount":<u32>}...]}, total = choices.total, each at least min_per_target.
 
 Each pending action view includes a concrete submission_template for its current choices.kind. Use the ids/indices in the view.
+
+Retries: resubmitting an already-committed action with the same seat, action_id, and payload is safe — the server returns the original outcome even if the game has advanced or finished. A different payload for a resolved action still fails. The idempotency memo is per seat, holds the last 32 committed actions, and lives in memory only, so a retry after a server restart or resume may still fail; check `get_game_actions` if unsure what is pending.

@@ -660,6 +660,113 @@ async fn retrying_a_committed_action_is_idempotent_while_a_later_action_is_pendi
 }
 
 #[tokio::test]
+async fn retrying_a_committed_action_after_the_game_finishes_is_idempotent() {
+    let action = priority_action(GameActionId::new(), SeatId::from_index(0));
+    let env = test_env(
+        vec![
+            FakeEngineStep::Decision {
+                action: action.clone(),
+                snapshot: Some(secret_snapshot()),
+            },
+            FakeEngineStep::Finish {
+                outcome: EngineOutcome::Aborted {
+                    error: "test finish".to_owned(),
+                },
+                snapshot: Some(secret_snapshot()),
+                events: Vec::new(),
+            },
+        ],
+        Duration::seconds(30),
+    );
+    let driver = env.driver.clone();
+    let service = service(env);
+    let created = create_game(&service, None).await;
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+
+    let pending = wait_for_pending(&seat0).await;
+    assert_eq!(pending.action_id, action.action_id);
+    let outcome = seat0
+        .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
+        .unwrap();
+
+    wait_for_terminal(&created.game).await;
+    let duplicate = seat0
+        .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
+        .unwrap();
+    assert_eq!(duplicate, outcome);
+    match seat0
+        .submit_game_action(action.action_id, GameActionPayload::Boolean(true))
+        .await
+        .unwrap_err()
+    {
+        GameError::Core(CoreError::GameFinished) => {}
+        other => panic!("expected game finished, got {other:?}"),
+    }
+
+    wait_until(
+        || driver.replies() == vec![GameActionPayload::Priority { action_index: 0 }],
+        "engine never received exactly the one committed action",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn committed_action_memo_is_scoped_per_seat() {
+    let seat1_first = priority_action(GameActionId::new(), SeatId::from_index(1));
+    let mut steps = vec![FakeEngineStep::Decision {
+        action: seat1_first.clone(),
+        snapshot: Some(secret_snapshot()),
+    }];
+    // One more than the 32-entry per-seat memo window.
+    let seat0_actions: Vec<_> = (0..33)
+        .map(|_| priority_action(GameActionId::new(), SeatId::from_index(0)))
+        .collect();
+    for action in &seat0_actions {
+        steps.push(FakeEngineStep::Decision {
+            action: action.clone(),
+            snapshot: Some(secret_snapshot()),
+        });
+    }
+    let seat1_last = priority_action(GameActionId::new(), SeatId::from_index(1));
+    steps.push(FakeEngineStep::Decision {
+        action: seat1_last.clone(),
+        snapshot: Some(secret_snapshot()),
+    });
+
+    let env = test_env(steps, Duration::seconds(30));
+    let service = service(env);
+    let created = create_game(&service, None).await;
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    let seat1 = created.game.seat(&created.seat_tokens[1]).unwrap();
+
+    let pending = wait_for_pending(&seat1).await;
+    assert_eq!(pending.action_id, seat1_first.action_id);
+    let first_outcome = seat1
+        .submit_game_action(seat1_first.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
+        .unwrap();
+
+    for action in &seat0_actions {
+        let pending = wait_for_pending(&seat0).await;
+        assert_eq!(pending.action_id, action.action_id);
+        seat0
+            .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 0 })
+            .await
+            .unwrap();
+    }
+
+    let pending = wait_for_pending(&seat1).await;
+    assert_eq!(pending.action_id, seat1_last.action_id);
+    let duplicate = seat1
+        .submit_game_action(seat1_first.action_id, GameActionPayload::Priority { action_index: 0 })
+        .await
+        .unwrap();
+    assert_eq!(duplicate, first_outcome);
+}
+
+#[tokio::test]
 async fn message_round_rotation_and_finish_closure() {
     let action = priority_action(GameActionId::new(), SeatId::from_index(0));
     let env = test_env(
