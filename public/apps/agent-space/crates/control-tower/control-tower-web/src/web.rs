@@ -8,6 +8,7 @@ use axum::{
     routing::{get, post},
 };
 use control_tower_message_board::{BoardAlert, notify_mentions, notify_subscribers};
+use control_tower_plugin::{ControlTowerPluginHost, PluginInfo};
 use futures_util::stream::{self, Stream};
 use message_board_broker::{BrokerError as MessageBoardBrokerError, MessageBoardBroker};
 use message_board_core::prelude::*;
@@ -22,15 +23,27 @@ use crate::assets::dashboard_fallback;
 pub struct ControlTowerWeb {
     broker: RoostBroker,
     message_board: MessageBoardBroker,
+    plugins: ControlTowerPluginHost,
 }
 
 impl ControlTowerWeb {
-    pub fn new(broker: RoostBroker, message_board: MessageBoardBroker) -> Self { Self { broker, message_board } }
+    pub fn new(broker: RoostBroker, message_board: MessageBoardBroker) -> Self {
+        Self::with_plugins(broker, message_board, ControlTowerPluginHost::empty())
+    }
+
+    pub fn with_plugins(broker: RoostBroker, message_board: MessageBoardBroker, plugins: ControlTowerPluginHost) -> Self {
+        Self {
+            broker,
+            message_board,
+            plugins,
+        }
+    }
 
     pub fn router(&self) -> Router {
         Router::new()
             .route("/", get(index))
             .route("/api/state", get(state))
+            .route("/api/plugins", get(plugins))
             .route("/api/events", get(events))
             .route("/api/notify", post(notify))
             .route("/api/requeue", post(requeue))
@@ -80,7 +93,13 @@ struct NotifyResponse {
     needs_human: bool,
 }
 
-async fn index(uri: axum::http::Uri) -> axum::response::Response { dashboard_fallback(uri).await }
+async fn index(uri: axum::http::Uri) -> axum::response::Response {
+    dashboard_fallback(uri).await
+}
+
+async fn plugins(State(web): State<ControlTowerWeb>) -> Json<Vec<PluginInfo>> {
+    Json(web.plugins.list().await)
+}
 
 async fn state(State(web): State<ControlTowerWeb>) -> Result<Json<StateResponse>, (StatusCode, String)> {
     let agents = web.broker.list_agents().map_err(internal_error)?;
@@ -319,9 +338,13 @@ async fn dismiss_message_board_notification(
     Ok(Json(DismissNotificationResponse { dismissed }))
 }
 
-fn internal_error(error: BrokerError) -> (StatusCode, String) { (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()) }
+fn internal_error(error: BrokerError) -> (StatusCode, String) {
+    (StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+}
 
-fn bad_request(error: BrokerError) -> (StatusCode, String) { (StatusCode::BAD_REQUEST, error.to_string()) }
+fn bad_request(error: BrokerError) -> (StatusCode, String) {
+    (StatusCode::BAD_REQUEST, error.to_string())
+}
 
 fn notify_error(error: BrokerError) -> (StatusCode, String) {
     match error {

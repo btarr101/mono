@@ -39,8 +39,13 @@ pub async fn dashboard_fallback(uri: Uri) -> Response {
 }
 
 fn index_html() -> Response {
-    match ClientAssets::get("index.html") {
+    let mut response = match ClientAssets::get("index.html") {
         Some(content) => Html(content.data).into_response(),
         None => Html(FALLBACK_HTML).into_response(),
-    }
+    };
+    response.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        "frame-ancestors 'none'".parse().expect("static CSP header is valid"),
+    );
+    response
 }

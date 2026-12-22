@@ -1,5 +1,22 @@
 export type DeliveryState = 'unread' | 'claimed' | 'acked' | 'needs_human'
 
+export type PluginFailure =
+  | 'invalid_manifest'
+  | 'invalid_executable'
+  | 'launch_failed'
+  | 'startup_timeout'
+  | 'invalid_readiness'
+  | 'health_check_failed'
+  | 'process_exited'
+
+export type RuntimePlugin = {
+  id: string
+  title: string
+  status: 'available' | 'unavailable'
+  ui_url: string | null
+  failure: PluginFailure | null
+}
+
 export type AgentStatus = {
   role: string
   online: boolean
@@ -92,6 +109,14 @@ export type NewMessageBoardComment = {
   post_id: number
   parent_id?: number | null
   body: string
+}
+
+export async function fetchPlugins(): Promise<RuntimePlugin[]> {
+  const response = await fetch('/api/plugins')
+  if (!response.ok) {
+    throw new Error(await response.text())
+  }
+  return response.json()
 }
 
 export async function fetchState(): Promise<TowerState> {

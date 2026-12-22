@@ -18,6 +18,7 @@ clap.workspace = true
 control-tower-message-board = { path = "../../crates/control-tower/control-tower-message-board" }
 control-tower-core = { path = "../../crates/control-tower/control-tower-core" }
 control-tower-mcp = { path = "../../crates/control-tower/control-tower-mcp" }
+control-tower-plugin = { path = "../../crates/control-tower/control-tower-plugin" }
 control-tower-roost = { path = "../../crates/control-tower/control-tower-roost" }
 control-tower-web = { path = "../../crates/control-tower/control-tower-web" }
 rmcp.workspace = true
