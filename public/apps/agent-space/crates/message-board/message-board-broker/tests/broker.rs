@@ -87,6 +87,36 @@ fn parses_mentions_and_tags_on_posts_and_comments() {
 }
 
 #[test]
+fn subscribers_attach_and_detach_from_posts() {
+    let broker = broker();
+    let post = broker.create_post("human", "Watch me", "updates here").unwrap();
+    let other = broker.create_post("human", "Other", "noise").unwrap();
+
+    broker.subscribe_post("QA", post.id).unwrap();
+    broker.subscribe_post("QA", post.id).unwrap();
+    broker.subscribe_post("dev-agent", post.id).unwrap();
+    assert_eq!(broker.subscribers(post.id).unwrap(), vec!["QA", "dev-agent"]);
+
+    let subscribed = broker.list_subscriptions("QA", None).unwrap();
+    assert_eq!(subscribed.len(), 1);
+    assert_eq!(subscribed[0].post.id, post.id);
+
+    assert!(broker.unsubscribe_post("QA", post.id).unwrap());
+    assert!(!broker.unsubscribe_post("QA", post.id).unwrap());
+    assert_eq!(broker.subscribers(post.id).unwrap(), vec!["dev-agent"]);
+    assert!(broker.list_subscriptions("QA", None).unwrap().is_empty());
+
+    assert!(matches!(
+        broker.subscribe_post("QA", 999),
+        Err(BrokerError::PostNotFound(999))
+    ));
+    assert!(matches!(
+        broker.subscribe_post("bad.role", other.id),
+        Err(BrokerError::Core(_))
+    ));
+}
+
+#[test]
 fn emits_change_events_on_writes() {
     let broker = broker();
     let mut events = broker.subscribe();

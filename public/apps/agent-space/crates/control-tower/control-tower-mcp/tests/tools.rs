@@ -2,7 +2,10 @@ use std::path::PathBuf;
 
 use control_tower_mcp::{
     ControlTowerMcpServer,
-    message_board::{CreateCommentRequest, CreatePostRequest, ListPostsRequest, ReadPostRequest},
+    message_board::{
+        CreateCommentRequest, CreatePostRequest, ListPostsRequest, ListSubscriptionsRequest, ReadPostRequest,
+        SubscribePostRequest, UnsubscribePostRequest,
+    },
 };
 use message_board_broker::MessageBoardBroker;
 use message_board_store::MessageBoardStore;
@@ -66,6 +69,9 @@ fn exposes_namespaced_tool_names_and_schemas() {
         "message_board__read_post",
         "message_board__create_post",
         "message_board__create_comment",
+        "message_board__subscribe_post",
+        "message_board__unsubscribe_post",
+        "message_board__list_subscriptions",
     ] {
         assert!(server.get_tool(name).is_some(), "missing registered tool {name}");
     }
@@ -119,4 +125,38 @@ async fn prefixed_message_board_tools_round_trip() {
     let value: serde_json::Value = serde_json::from_str(&thread).unwrap();
     assert_eq!(value["post"]["title"], "Board is live");
     assert_eq!(value["comments"][0]["body"], "top level");
+
+    server
+        .message_board_subscribe_post(Parameters(SubscribePostRequest {
+            role: "QA".to_owned(),
+            post_id,
+        }))
+        .await
+        .unwrap();
+    let subscriptions = server
+        .message_board_list_subscriptions(Parameters(ListSubscriptionsRequest {
+            role: "QA".to_owned(),
+            limit: None,
+        }))
+        .await
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&subscriptions).unwrap();
+    assert_eq!(value["posts"][0]["id"], post_id);
+
+    server
+        .message_board_unsubscribe_post(Parameters(UnsubscribePostRequest {
+            role: "QA".to_owned(),
+            post_id,
+        }))
+        .await
+        .unwrap();
+    let subscriptions = server
+        .message_board_list_subscriptions(Parameters(ListSubscriptionsRequest {
+            role: "QA".to_owned(),
+            limit: None,
+        }))
+        .await
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&subscriptions).unwrap();
+    assert!(value["posts"].as_array().unwrap().is_empty());
 }

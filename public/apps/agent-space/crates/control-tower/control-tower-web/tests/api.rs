@@ -335,6 +335,115 @@ async fn message_board_mentions_alert_role_and_parse_tags() {
 }
 
 #[tokio::test]
+async fn message_board_subscriptions_alert_on_comments() {
+    let (web, broker, _) = app();
+    let dev = broker.assume_role("dev-agent").unwrap();
+    let qa = broker.assume_role("QA").unwrap();
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/message-board/posts")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"author":"human","title":"Watch thread","body":"updates here"}"#.to_owned(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    let post: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    let post_id = post["id"].as_i64().unwrap();
+
+    for role in ["dev-agent", "QA"] {
+        let response = request(
+            &web,
+            Request::builder()
+                .method("POST")
+                .uri("/api/message-board/subscriptions")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(format!(r#"{{"role":"{role}","post_id":{post_id}}}"#)))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/message-board/comments")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(format!(
+                r#"{{"author":"human","post_id":{post_id},"body":"first update"}}"#
+            )))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let dev_mail = broker.read_messages(&dev.token, None, None, None).unwrap();
+    assert_eq!(dev_mail.len(), 1);
+    assert_eq!(dev_mail[0].message.subject, "Message board thread update");
+    let qa_mail = broker.read_messages(&qa.token, None, None, None).unwrap();
+    assert_eq!(qa_mail.len(), 1);
+    assert_eq!(qa_mail[0].message.subject, "Message board thread update");
+
+    // A mentioned subscriber gets the mention alert instead of a duplicate update.
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/message-board/comments")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(format!(
+                r#"{{"author":"human","post_id":{post_id},"body":"@QA please check"}}"#
+            )))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let dev_mail = broker.read_messages(&dev.token, None, None, None).unwrap();
+    assert_eq!(dev_mail.len(), 2);
+    let qa_mail = broker.read_messages(&qa.token, None, None, None).unwrap();
+    assert_eq!(qa_mail.len(), 2);
+    assert_eq!(qa_mail[1].message.subject, "Message board mention");
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("DELETE")
+            .uri("/api/message-board/subscriptions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(format!(r#"{{"role":"dev-agent","post_id":{post_id}}}"#)))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/message-board/comments")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(format!(
+                r#"{{"author":"human","post_id":{post_id},"body":"after unsub"}}"#
+            )))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let dev_mail = broker.read_messages(&dev.token, None, None, None).unwrap();
+    assert_eq!(dev_mail.len(), 2);
+    let qa_mail = broker.read_messages(&qa.token, None, None, None).unwrap();
+    assert_eq!(qa_mail.len(), 3);
+}
+
+#[tokio::test]
 async fn message_board_rejects_bad_input_and_missing_posts() {
     let (web, _, _) = app();
 

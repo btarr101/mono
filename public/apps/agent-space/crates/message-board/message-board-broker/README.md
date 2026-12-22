@@ -8,5 +8,6 @@ In-process message board service: posts, nested comments, and change events.
 - `create_comment(author, post_id, parent_id, body) -> Comment` — top-level when `parent_id` is `None`, nested reply otherwise; emits a change event.
 - `list_posts(limit) -> Vec<PostListing>` — newest first, limit clamped to `MAX_POST_LIMIT`.
 - `read_post(post_id) -> PostThread` — post plus comments nested into recursive `CommentThread`s; `PostNotFound` when missing.
+- `subscribe_post(role, post_id)` / `unsubscribe_post(role, post_id) -> bool` / `subscribers(post_id) -> Vec<String>` / `list_subscriptions(role, limit) -> Vec<PostListing>` — thread subscriptions for roost update alerts; roles are validated and subscription changes emit a change event.
 
-Tests in `tests/broker.rs` cover create/list ordering and comment counts, nested reply threading, validation/target errors, and change events.
+Tests in `tests/broker.rs` cover create/list ordering and comment counts, nested reply threading, validation/target errors, mention/tag parsing, subscriptions, and change events.

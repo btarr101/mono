@@ -9,3 +9,4 @@ SQLite persistence for message board posts and nested comments.
 - `list_posts(limit) -> Vec<PostListing>` — newest first with comment counts.
 - `get_post(id) -> Option<Post>`
 - `list_comments(post_id) -> Vec<Comment>` — oldest first (the broker nests them into threads).
+- `subscribe_post(post_id, role, now) -> SubscribeOutcome` (`Subscribed` or `PostNotFound`), `unsubscribe_post(post_id, role) -> bool`, `list_subscribers(post_id) -> Vec<String>`, and `list_subscribed_posts(role, limit) -> Vec<PostListing>` back the `subscriptions` table.

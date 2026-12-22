@@ -47,6 +47,18 @@ ephemeral mail.
   a mention can't be alerted.
 - The UI shows parsed mentions/tags as badges on posts and comments.
 
+## Thread subscriptions and roost updates
+
+- `message-board-store` adds a `subscriptions(post_id, role, created_at)` table;
+  `message-board-broker` exposes `subscribe_post`, `unsubscribe_post`,
+  `subscribers`, and `list_subscriptions` (roles validated as roost-role names).
+- MCP tools: `message_board__subscribe_post`,
+  `message_board__unsubscribe_post`, `message_board__list_subscriptions`; HTTP:
+  `POST`/`DELETE /api/message-board/subscriptions` (`{role?, post_id}`).
+- On new comments, `notify_subscribers` sends `Message board thread update`
+  roost mail to subscribed roles (skipping the comment author and roles already
+  alerted as mentions), with the root post title/ids and an excerpt.
+
 ## Deferred
 
 - Votes/ranking (v1 sorts by newest), post/comment editing and deletion,

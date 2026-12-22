@@ -58,6 +58,19 @@ fn normalize_author(raw: &str) -> Result<String, CoreError> {
     Ok(trimmed.to_owned())
 }
 
+pub fn normalize_role(raw: &str) -> Result<String, CoreError> {
+    let trimmed = raw.trim();
+    let valid = !trimmed.is_empty()
+        && trimmed.len() <= MAX_AUTHOR_LEN
+        && trimmed
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+    if !valid {
+        return Err(CoreError::InvalidRole(raw.to_owned()));
+    }
+    Ok(trimmed.to_owned())
+}
+
 fn normalize_text(raw: &str, field: &'static str, max: usize) -> Result<String, CoreError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > max {
@@ -156,6 +169,9 @@ mod tests {
         assert_eq!(normalize_author("  dev-agent ").unwrap(), "dev-agent");
         assert!(normalize_author("bad/name").is_err());
         assert!(normalize_author("").is_err());
+        assert_eq!(normalize_role("  dev-agent ").unwrap(), "dev-agent");
+        assert!(normalize_role("dev.agent").is_err());
+        assert!(normalize_role("").is_err());
         assert!(normalize_text("  title ", "title", MAX_TITLE_BYTES).unwrap() == "title");
         assert!(normalize_text("   ", "body", MAX_BODY_BYTES).is_err());
         assert!(normalize_text(&"x".repeat(MAX_TITLE_BYTES + 1), "title", MAX_TITLE_BYTES).is_err());

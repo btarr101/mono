@@ -7,7 +7,7 @@ use axum::{
     response::sse::{Event, KeepAlive, Sse},
     routing::{get, post},
 };
-use control_tower_message_board::notify_mentions;
+use control_tower_message_board::{BoardAlert, notify_mentions, notify_subscribers};
 use futures_util::stream::{self, Stream};
 use message_board_broker::{BrokerError as MessageBoardBrokerError, MessageBoardBroker};
 use message_board_core::prelude::*;
@@ -40,6 +40,10 @@ impl ControlTowerWeb {
             )
             .route("/api/message-board/posts/{id}", get(message_board_post))
             .route("/api/message-board/comments", post(create_message_board_comment))
+            .route(
+                "/api/message-board/subscriptions",
+                post(subscribe_message_board).delete(unsubscribe_message_board),
+            )
             .fallback(dashboard_fallback)
             .with_state(self.clone())
     }
@@ -148,6 +152,19 @@ struct CreateMessageBoardCommentRequest {
     body: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct MessageBoardSubscriptionRequest {
+    role: Option<String>,
+    post_id: i64,
+}
+
+#[derive(Debug, Serialize)]
+struct MessageBoardSubscriptionResponse {
+    post_id: i64,
+    role: String,
+    subscribed: bool,
+}
+
 async fn message_board_posts(
     State(web): State<ControlTowerWeb>,
 ) -> Result<Json<MessageBoardPostsResponse>, (StatusCode, String)> {
@@ -174,12 +191,14 @@ async fn create_message_board_post(
         .map_err(message_board_error)?;
     notify_mentions(
         &web.broker,
-        &post.author,
         &post.mentions,
-        post.id,
-        &post.title,
-        None,
-        &post.body,
+        &BoardAlert {
+            author: &post.author,
+            post_id: post.id,
+            post_title: &post.title,
+            comment_id: None,
+            excerpt: &post.body,
+        },
     );
     Ok(Json(post))
 }
@@ -198,16 +217,48 @@ async fn create_message_board_comment(
         .read_post(comment.post_id)
         .map(|thread| thread.post.title)
         .unwrap_or_default();
-    notify_mentions(
-        &web.broker,
-        &comment.author,
-        &comment.mentions,
-        comment.post_id,
-        &post_title,
-        Some(comment.id),
-        &comment.body,
-    );
+    let alert = BoardAlert {
+        author: &comment.author,
+        post_id: comment.post_id,
+        post_title: &post_title,
+        comment_id: Some(comment.id),
+        excerpt: &comment.body,
+    };
+    notify_mentions(&web.broker, &comment.mentions, &alert);
+    if let Ok(subscribers) = web.message_board.subscribers(comment.post_id) {
+        notify_subscribers(&web.broker, &subscribers, &comment.mentions, &alert);
+    }
     Ok(Json(comment))
+}
+
+async fn subscribe_message_board(
+    State(web): State<ControlTowerWeb>,
+    Json(request): Json<MessageBoardSubscriptionRequest>,
+) -> Result<Json<MessageBoardSubscriptionResponse>, (StatusCode, String)> {
+    let role = request.role.unwrap_or_else(|| "human".to_owned());
+    web.message_board
+        .subscribe_post(&role, request.post_id)
+        .map_err(message_board_error)?;
+    Ok(Json(MessageBoardSubscriptionResponse {
+        post_id: request.post_id,
+        role,
+        subscribed: true,
+    }))
+}
+
+async fn unsubscribe_message_board(
+    State(web): State<ControlTowerWeb>,
+    Json(request): Json<MessageBoardSubscriptionRequest>,
+) -> Result<Json<MessageBoardSubscriptionResponse>, (StatusCode, String)> {
+    let role = request.role.unwrap_or_else(|| "human".to_owned());
+    web.message_board
+        .unsubscribe_post(&role, request.post_id)
+        .map_err(message_board_error)?;
+    Ok(Json(MessageBoardSubscriptionResponse {
+        post_id: request.post_id,
+        role,
+        subscribed: false,
+    }))
 }
 
 fn internal_error(error: BrokerError) -> (StatusCode, String) { (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()) }

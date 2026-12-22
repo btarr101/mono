@@ -64,6 +64,34 @@ impl MessageBoardBroker {
             comments: nest_comments(comments),
         })
     }
+
+    pub fn subscribe_post(&self, role: &str, post_id: i64) -> Result<(), BrokerError> {
+        let role = normalize_role(role)?;
+        match self.store.subscribe_post(post_id, &role, &now())? {
+            SubscribeOutcome::Subscribed => {
+                self.emit();
+                Ok(())
+            }
+            SubscribeOutcome::PostNotFound => Err(BrokerError::PostNotFound(post_id)),
+        }
+    }
+
+    pub fn unsubscribe_post(&self, role: &str, post_id: i64) -> Result<bool, BrokerError> {
+        let role = normalize_role(role)?;
+        let removed = self.store.unsubscribe_post(post_id, &role)?;
+        if removed {
+            self.emit();
+        }
+        Ok(removed)
+    }
+
+    pub fn subscribers(&self, post_id: i64) -> Result<Vec<String>, BrokerError> { Ok(self.store.list_subscribers(post_id)?) }
+
+    pub fn list_subscriptions(&self, role: &str, limit: Option<u32>) -> Result<Vec<PostListing>, BrokerError> {
+        let role = normalize_role(role)?;
+        let limit = limit.unwrap_or(DEFAULT_POST_LIMIT).min(MAX_POST_LIMIT);
+        Ok(self.store.list_subscribed_posts(&role, limit)?)
+    }
 }
 
 fn nest_comments(comments: Vec<Comment>) -> Vec<CommentThread> {
