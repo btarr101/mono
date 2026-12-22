@@ -45,6 +45,7 @@ type CommentNodeProps = {
   author: string
   roles: string[]
   targetCommentId: number | null
+  targetKey: number | null
   submitting: boolean
   onSubmit: (input: NewMessageBoardComment) => Promise<boolean>
 }
@@ -61,6 +62,7 @@ const CommentNode = ({
   author,
   roles,
   targetCommentId,
+  targetKey,
   submitting,
   onSubmit,
 }: CommentNodeProps) => {
@@ -74,7 +76,7 @@ const CommentNode = ({
 
   useEffect(() => {
     if (hasTargetReply) setRepliesOpen(true)
-  }, [hasTargetReply])
+  }, [hasTargetReply, targetCommentId, targetKey])
 
   async function handleReply() {
     const posted = await onSubmit({
@@ -86,6 +88,7 @@ const CommentNode = ({
     if (posted) {
       setReplyBody('')
       setReplying(false)
+      setRepliesOpen(true)
     }
   }
 
@@ -108,6 +111,7 @@ const CommentNode = ({
             variant="subtle"
             color="gray"
             aria-expanded={repliesOpen}
+            aria-controls={`board-comment-replies-${comment.id}`}
             onClick={() => setRepliesOpen(value => !value)}
           >
             {repliesOpen ? '▾' : '▸'} {comment.replies.length}{' '}
@@ -140,7 +144,7 @@ const CommentNode = ({
         </Stack>
       )}
       {comment.replies.length > 0 && repliesOpen && (
-        <Box pl="md" mt="sm">
+        <Box id={`board-comment-replies-${comment.id}`} pl="md" mt="sm">
           <Stack gap="sm">
             {comment.replies.map(reply => (
               <CommentNode
@@ -150,6 +154,7 @@ const CommentNode = ({
                 author={author}
                 roles={roles}
                 targetCommentId={targetCommentId}
+                targetKey={targetKey}
                 submitting={submitting}
                 onSubmit={onSubmit}
               />
@@ -193,12 +198,13 @@ export const MessageBoard = ({
   const [commentBody, setCommentBody] = useState('')
   const [search, setSearch] = useState('')
   const [pendingCommentId, setPendingCommentId] = useState<number | null | undefined>(undefined)
-  const [scrollTick, setScrollTick] = useState(0)
+  const [scrollAttempts, setScrollAttempts] = useState(0)
 
   useEffect(() => {
     if (!target) return
     selectPost(target.postId)
     setPendingCommentId(target.commentId)
+    setScrollAttempts(0)
   }, [target])
 
   useEffect(() => {
@@ -207,13 +213,17 @@ export const MessageBoard = ({
     if (pendingCommentId !== null) {
       const element = document.getElementById(`board-comment-${pendingCommentId}`)
       if (!element) {
-        const timer = window.setTimeout(() => setScrollTick(value => value + 1), 100)
-        return () => window.clearTimeout(timer)
+        if (scrollAttempts < 20) {
+          const timer = window.setTimeout(() => setScrollAttempts(value => value + 1), 100)
+          return () => window.clearTimeout(timer)
+        }
+      } else {
+        element.scrollIntoView({ behavior: 'smooth', block: 'center' })
       }
-      element.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }
     setPendingCommentId(undefined)
-  }, [thread, pendingCommentId, target, scrollTick])
+    setScrollAttempts(0)
+  }, [thread, pendingCommentId, target, scrollAttempts])
 
   const normalizedSearch = search.trim().toLowerCase()
   const visiblePosts = posts.filter(
@@ -410,6 +420,7 @@ export const MessageBoard = ({
                   author={author}
                   roles={roles}
                   targetCommentId={target?.commentId ?? null}
+                  targetKey={target?.key ?? null}
                   submitting={submitting}
                   onSubmit={handleCreateComment}
                 />
