@@ -34,7 +34,9 @@ ephemeral mail.
 - **UI** — Mantine `Tabs` shell: Roost tab keeps the existing panels;
   Message board tab shows a post composer + post list and a thread panel with
   nested `CommentNode`s and inline reply forms. "Posting as" defaults to
-  `human`.
+  `human`. Post/comment bodies are stored raw and rendered as markdown
+  (`Markdown`: react-markdown + remark-gfm + remark-breaks inside Mantine
+  `Typography`); titles stay plain text.
 
 ## Mentions and tags
 

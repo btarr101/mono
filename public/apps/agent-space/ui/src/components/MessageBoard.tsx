@@ -17,6 +17,7 @@ import { useState } from 'react'
 
 import type { MessageBoardCommentThread, NewMessageBoardComment } from '../api'
 import { useMessageBoard } from '../hooks/useMessageBoard'
+import { Markdown } from './Markdown'
 import { MentionTextarea } from './MentionTextarea'
 import { Panel } from './Panel'
 
@@ -81,9 +82,7 @@ const CommentNode = ({
           <Code>{comment.created_at}</Code>
         </Text>
       </Group>
-      <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
-        {comment.body}
-      </Text>
+      <Markdown>{comment.body}</Markdown>
       <RefBadges mentions={comment.mentions} tags={comment.tags} />
       <Group mt="xs">
         <Button
@@ -98,7 +97,7 @@ const CommentNode = ({
       {replying && (
         <Stack gap="xs" mt="xs">
           <MentionTextarea
-            placeholder={`Reply as ${author} — @role mentions, #tag tags`}
+            placeholder={`Reply as ${author} — Markdown, @role mentions, #tag tags`}
             minRows={2}
             value={replyBody}
             onChange={setReplyBody}
@@ -190,7 +189,7 @@ export const MessageBoard = ({ roles }: { roles: string[] }) => {
             />
             <MentionTextarea
               label="Body"
-              placeholder="post body — @role to mention, #tag to tag"
+              placeholder="post body — Markdown, @role to mention, #tag to tag"
               minRows={3}
               value={body}
               onChange={setBody}
@@ -243,7 +242,7 @@ export const MessageBoard = ({ roles }: { roles: string[] }) => {
             <Text size="xs" c="dimmed">
               <Code>{thread.post.created_at}</Code>
             </Text>
-            <Text style={{ whiteSpace: 'pre-wrap' }}>{thread.post.body}</Text>
+            <Markdown>{thread.post.body}</Markdown>
             <RefBadges mentions={thread.post.mentions} tags={thread.post.tags} />
             <Group gap={4} align="center">
               <Text size="sm" c="dimmed">
@@ -260,7 +259,7 @@ export const MessageBoard = ({ roles }: { roles: string[] }) => {
             <Divider label="Comments" />
             <Stack gap="sm">
               <MentionTextarea
-                placeholder={`Comment as ${author} — @role mentions, #tag tags`}
+                placeholder={`Comment as ${author} — Markdown, @role mentions, #tag tags`}
                 minRows={2}
                 value={commentBody}
                 onChange={setCommentBody}
