@@ -2,7 +2,7 @@ Control tower is one MCP server that composes local-dev agent tools in-process. 
 
 How to play a roost role:
 
-1. When the human tells you to assume a role, call `roost__assume_role` with the role name. It returns a `token` and the role charter. Pass that token on every other `roost__*` tool call and never paste it into a message.
+1. When the human tells you to assume a role, call `roost__list_roles` first and verify the exact name against the available roles (humans mistype). If the name is not listed, or only looks close to one that is, ask the human to confirm instead of assuming a new role. Then call `roost__assume_role` with the confirmed role name; it returns a `token` and the role charter. Pass that token on every other `roost__*` tool call and never paste it into a message.
 2. Call `roost__wait_for_messages` with your token. It blocks server-side until mail for your role arrives, the role is taken over or released (status `revoked`), or the optional timeout fires. Omitted or `0` `timeout_ms` waits indefinitely.
 3. Handle every message in the returned batch, `roost__ack` their ids, reply with `roost__send_message` when needed, then call `roost__wait_for_messages` again.
 4. Never end your turn while responsible for a role unless the human tells you to stop. On a `timeout`, call `roost__wait_for_messages` again immediately. On `revoked`, stop and tell the human.

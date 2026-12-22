@@ -4,7 +4,7 @@ use control_tower_mcp::ControlTowerMcpServer;
 use rmcp::{ServerHandler, handler::server::wrapper::Parameters};
 use roost_broker::RoostBroker;
 use roost_core::RoostConfig;
-use roost_mcp::prelude::{AssumeRoleRequest, ListAgentsRequest};
+use roost_mcp::prelude::{AssumeRoleRequest, ListAgentsRequest, ListRolesRequest};
 use roost_store::SqliteStore;
 
 fn server() -> ControlTowerMcpServer {
@@ -13,6 +13,7 @@ fn server() -> ControlTowerMcpServer {
         RoostConfig {
             roles_dir: PathBuf::from("/nonexistent"),
             max_hops: roost_core::DEFAULT_MAX_HOPS,
+            token_idle_timeout_secs: roost_core::DEFAULT_TOKEN_IDLE_TIMEOUT_SECS,
         },
     );
     ControlTowerMcpServer::new(broker)
@@ -36,12 +37,18 @@ async fn prefixed_roost_tools_round_trip() {
     let value: serde_json::Value = serde_json::from_str(&agents).unwrap();
     assert_eq!(value["agents"][0]["role"], "dev-agent");
     assert_eq!(value["agents"][0]["online"], false);
+
+    let roles = server.roost_list_roles(Parameters(ListRolesRequest {})).await.unwrap();
+    let value: serde_json::Value = serde_json::from_str(&roles).unwrap();
+    assert_eq!(value["roles"][0]["role"], "dev-agent");
+    assert_eq!(value["roles"][0]["has_charter"], false);
 }
 
 #[test]
 fn exposes_namespaced_tool_names_and_schemas() {
     let server = server();
     for name in [
+        "roost__list_roles",
         "roost__assume_role",
         "roost__wait_for_messages",
         "roost__send_message",

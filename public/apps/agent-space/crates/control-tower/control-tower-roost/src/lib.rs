@@ -30,6 +30,7 @@ pub fn build_roost_broker(config: &ControlTowerConfig) -> Result<RoostBroker, Ro
     let roost_config = RoostConfig {
         roles_dir: config.roost_roles_dir.clone(),
         max_hops: config.max_hops,
+        token_idle_timeout_secs: config.token_idle_timeout_secs,
     };
     Ok(RoostBroker::new(store, roost_config))
 }

@@ -18,6 +18,7 @@ fn app() -> (ControlTowerWeb, RoostBroker) {
         RoostConfig {
             roles_dir: PathBuf::from("/nonexistent"),
             max_hops: roost_core::DEFAULT_MAX_HOPS,
+            token_idle_timeout_secs: roost_core::DEFAULT_TOKEN_IDLE_TIMEOUT_SECS,
         },
     );
     let web = ControlTowerWeb::new(broker.clone());

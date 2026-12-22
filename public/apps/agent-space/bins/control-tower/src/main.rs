@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
-use control_tower_core::{ControlTowerConfig, DEFAULT_ROOST_MAX_HOPS};
+use control_tower_core::{ControlTowerConfig, DEFAULT_ROOST_MAX_HOPS, DEFAULT_ROOST_TOKEN_IDLE_TIMEOUT_SECS};
 use control_tower_mcp::ControlTowerMcpServer;
 use control_tower_roost::build_roost_broker;
 use control_tower_web::ControlTowerWeb;
@@ -29,6 +29,12 @@ struct Args {
     roost_roles_dir: PathBuf,
     #[arg(long, env = "CONTROL_TOWER_MAX_HOPS", default_value_t = DEFAULT_ROOST_MAX_HOPS)]
     max_hops: u32,
+    #[arg(
+        long,
+        env = "CONTROL_TOWER_TOKEN_IDLE_TIMEOUT_SECS",
+        default_value_t = DEFAULT_ROOST_TOKEN_IDLE_TIMEOUT_SECS
+    )]
+    token_idle_timeout_secs: u64,
     #[arg(long, env = "CONTROL_TOWER_WEB_ADDR", default_value = "127.0.0.1:0")]
     web_addr: String,
     #[arg(
@@ -69,6 +75,7 @@ async fn main() -> Result<()> {
         roost_state_path: args.roost_state_path.clone(),
         roost_roles_dir: args.roost_roles_dir.clone(),
         max_hops: args.max_hops,
+        token_idle_timeout_secs: args.token_idle_timeout_secs,
         web_addr: args.web_addr.clone(),
         server_info_path: args.server_info_path.clone(),
     };
