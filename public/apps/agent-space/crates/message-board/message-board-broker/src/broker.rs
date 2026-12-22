@@ -10,7 +10,10 @@ use crate::BrokerError;
 fn now() -> String { Utc::now().to_rfc3339() }
 
 fn mentions_human(mentions: &[String], author: &str) -> bool {
-    !author.eq_ignore_ascii_case(HUMAN_RECIPIENT) && mentions.iter().any(|mention| mention.eq_ignore_ascii_case(HUMAN_RECIPIENT))
+    !author.eq_ignore_ascii_case(HUMAN_RECIPIENT)
+        && mentions
+            .iter()
+            .any(|mention| mention.eq_ignore_ascii_case(HUMAN_RECIPIENT) || is_everyone_mention(mention))
 }
 
 #[derive(Clone)]

@@ -9,6 +9,7 @@ description = "Builds the message board component's store and broker in-process 
 
 [dependencies]
 message-board-broker = { path = "../../message-board/message-board-broker" }
+message-board-core = { path = "../../message-board/message-board-core" }
 message-board-store = { path = "../../message-board/message-board-store" }
 control-tower-core = { path = "../control-tower-core" }
 roost-broker = { path = "../../roost/roost-broker" }

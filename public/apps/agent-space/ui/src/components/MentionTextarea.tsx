@@ -10,6 +10,8 @@ export type MentionTextareaProps = {
   roles: string[]
 }
 
+const EVERYONE_MENTION = 'everyone'
+
 type MentionToken = {
   start: number
   query: string
@@ -37,14 +39,20 @@ export const MentionTextarea = ({
   const [mention, setMention] = useState<MentionToken | null>(null)
   const combobox = useCombobox({ onDropdownClose: () => combobox.resetSelectedOption() })
 
+  const mentionRoles = roles.some(role => role.toLowerCase() === EVERYONE_MENTION)
+    ? roles
+    : [EVERYONE_MENTION, ...roles]
   const options = mention
-    ? roles.filter(role => role.toLowerCase().startsWith(mention.query.toLowerCase()))
+    ? mentionRoles.filter(role => role.toLowerCase().startsWith(mention.query.toLowerCase()))
     : []
 
   function syncMention(text: string, caret: number) {
     const next = mentionAt(text, caret)
     setMention(next)
-    if (next && roles.some(role => role.toLowerCase().startsWith(next.query.toLowerCase()))) {
+    if (
+      next &&
+      mentionRoles.some(role => role.toLowerCase().startsWith(next.query.toLowerCase()))
+    ) {
       combobox.openDropdown()
     } else {
       combobox.closeDropdown()

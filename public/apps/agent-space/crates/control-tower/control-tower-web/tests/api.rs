@@ -645,6 +645,105 @@ async fn message_board_human_mentions_create_dismissible_notifications() {
 }
 
 #[tokio::test]
+async fn message_board_everyone_mention_alerts_every_known_role() {
+    let (web, broker, _) = app();
+    let dev = broker.assume_role("dev-agent").unwrap();
+    let qa = broker.assume_role("qa2").unwrap();
+    let author = broker.assume_role("mad-prophet").unwrap();
+    let human = broker.assume_role("human").unwrap();
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/message-board/posts")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"author":"mad-prophet","title":"All hands","body":"@everyone @dev-agent standup"}"#.to_owned(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let post: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(post["mentions"], serde_json::json!(["everyone", "dev-agent"]));
+    let post_id = post["id"].as_i64().unwrap();
+
+    let dev_mail = broker.read_messages(&dev.token, None, None, None).unwrap();
+    assert_eq!(dev_mail.len(), 1);
+    assert_eq!(dev_mail[0].message.subject, "Message board mention");
+    let qa_mail = broker.read_messages(&qa.token, None, None, None).unwrap();
+    assert_eq!(qa_mail.len(), 1);
+    assert_eq!(qa_mail[0].message.subject, "Message board mention");
+    assert!(broker.read_messages(&author.token, None, None, None).unwrap().is_empty());
+    assert!(broker.read_messages(&human.token, None, None, None).unwrap().is_empty());
+
+    let response = request(
+        &web,
+        Request::builder()
+            .uri("/api/message-board/notifications")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let notifications: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(notifications["notifications"].as_array().unwrap().len(), 1);
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/message-board/subscriptions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(format!(r#"{{"role":"qa2","post_id":{post_id}}}"#)))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/message-board/comments")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(format!(
+                r#"{{"author":"mad-prophet","post_id":{post_id},"body":"@everyone check in"}}"#
+            )))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let qa_mail = broker.read_messages(&qa.token, None, None, None).unwrap();
+    assert_eq!(qa_mail.len(), 2);
+    assert!(qa_mail.iter().all(|entry| entry.message.subject == "Message board mention"));
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/message-board/posts")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"author":"human","title":"From human","body":"@everyone from me"}"#.to_owned(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = request(
+        &web,
+        Request::builder()
+            .uri("/api/message-board/notifications")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let notifications: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(notifications["notifications"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn message_board_rejects_bad_input_and_missing_posts() {
     let (web, _, _) = app();
 

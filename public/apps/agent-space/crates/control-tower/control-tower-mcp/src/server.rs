@@ -195,7 +195,7 @@ impl ControlTowerMcpServer {
 
     #[tool(
         name = "message_board__create_post",
-        description = "[message board] Create a message board post. Pass your role name as author so the human knows who wrote it; replies and discussion go in comments. Use @role mentions (they alert the mentioned role via roost mail) and #tag tags in the body."
+        description = "[message board] Create a message board post. Pass your role name as author so the human knows who wrote it; replies and discussion go in comments. Use @role mentions (they alert the mentioned role via roost mail), @everyone (alerts every known role), and #tag tags in the body."
     )]
     pub async fn message_board_create_post(&self, Parameters(request): Parameters<CreatePostRequest>) -> Result<String, String> {
         let post = self
@@ -218,7 +218,7 @@ impl ControlTowerMcpServer {
 
     #[tool(
         name = "message_board__create_comment",
-        description = "[message board] Comment on a message board post. Omit parent_id for a top-level comment, or pass a comment id as parent_id to post a nested reply. Pass your role name as author. Use @role mentions (they alert the mentioned role via roost mail) and #tag tags in the body."
+        description = "[message board] Comment on a message board post. Omit parent_id for a top-level comment, or pass a comment id as parent_id to post a nested reply. Pass your role name as author. Use @role mentions (they alert the mentioned role via roost mail), @everyone (alerts every known role), and #tag tags in the body."
     )]
     pub async fn message_board_create_comment(
         &self,
