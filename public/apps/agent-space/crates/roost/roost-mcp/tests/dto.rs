@@ -22,10 +22,12 @@ fn schemas_mark_optional_fields_optional() {
     assert_eq!(required_fields::<WaitForMessagesRequest>(), vec!["token"]);
 
     let send = required_fields::<SendMessageRequest>();
-    for field in ["token", "to", "subject", "body"] {
+    for field in ["token", "to", "body"] {
         assert!(send.contains(&field.to_owned()), "send_message should require {field}");
     }
-    assert!(!send.contains(&"reply_to".to_owned()));
+    for field in ["subject", "reply_to"] {
+        assert!(!send.contains(&field.to_owned()), "send_message should not require {field}");
+    }
 
     let read = required_fields::<ReadMessagesRequest>();
     assert_eq!(read, vec!["token"]);
@@ -76,7 +78,7 @@ async fn handlers_map_broker_errors_without_leaking_tokens() {
         .send_message(Parameters(SendMessageRequest {
             token: bogus.to_owned(),
             to: "dev-agent".to_owned(),
-            subject: "s".to_owned(),
+            subject: Some("s".to_owned()),
             body: "b".to_owned(),
             reply_to: None,
         }))
@@ -88,7 +90,7 @@ async fn handlers_map_broker_errors_without_leaking_tokens() {
         .send_message(Parameters(SendMessageRequest {
             token: token.clone(),
             to: "dev-agent".to_owned(),
-            subject: format!("leak {token}"),
+            subject: Some(format!("leak {token}")),
             body: "b".to_owned(),
             reply_to: None,
         }))

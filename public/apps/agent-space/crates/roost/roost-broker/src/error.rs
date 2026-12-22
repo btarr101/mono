@@ -18,8 +18,6 @@ pub enum BrokerError {
     TokenLeak,
     #[error("sender {0:?} is invalid or collides with a role")]
     InvalidSender(String),
-    #[error("message subject must not be empty")]
-    EmptySubject,
     #[error("{field} is {bytes} bytes; max is {max} bytes")]
     MessageTooLong { field: &'static str, bytes: usize, max: usize },
     #[error("reply_to message {0} not found for this role")]

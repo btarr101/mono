@@ -29,7 +29,7 @@ export type TowerState = {
 export type NotifyInput = {
   from?: string
   to: string
-  subject: string
+  subject?: string
   body: string
 }
 

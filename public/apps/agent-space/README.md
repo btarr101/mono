@@ -49,7 +49,7 @@ cargo run -p control-tower            # stdio MCP + dashboard (default)
 cargo run -p control-tower -- mcp     # stdio MCP only
 ```
 
-Dashboard URL is printed to stderr and written to `.control-tower/server.json`. Endpoints: `GET /`, `GET /api/state`, `GET /api/events` (SSE), `POST /api/notify` (`{from?, to, subject, body, reply_to?}`, default `from: human`), `POST /api/requeue` (`{role}` — releases `needs_human` mail back to `unread` and wakes the role). Mail entries include their delivery `recipient` (broadcasts expand per role).
+Dashboard URL is printed to stderr and written to `.control-tower/server.json`. Endpoints: `GET /`, `GET /api/state`, `GET /api/events` (SSE), `POST /api/notify` (`{from?, to, subject?, body, reply_to?}`, default `from: human`), `POST /api/requeue` (`{role}` — releases `needs_human` mail back to `unread` and wakes the role). Mail entries include their delivery `recipient` (broadcasts expand per role).
 
 One process per store: `SqliteStore::open` takes an exclusive lock file next to the database (`roost.sqlite3.lock`) so a second roost/control-tower process on the same store fails with `store ... is already in use by another process`.
 

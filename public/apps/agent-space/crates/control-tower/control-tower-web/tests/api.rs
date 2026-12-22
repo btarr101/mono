@@ -88,7 +88,6 @@ async fn notify_rejects_bad_input() {
     for body in [
         r#"{"from":"human","to":"dev-agent","subject":"hi","body":"x"}"#,
         r#"{"to":"bad/role","subject":"hi","body":"x"}"#,
-        r#"{"to":"dev-agent","subject":"   ","body":"x"}"#,
     ] {
         let response = request(
             &web,
@@ -102,6 +101,36 @@ async fn notify_rejects_bad_input() {
         .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "body: {body}");
     }
+}
+
+#[tokio::test]
+async fn notify_subject_is_optional() {
+    let (web, broker) = app();
+    let _dev = broker.assume_role("dev-agent").unwrap();
+
+    for body in [
+        r#"{"to":"dev-agent","body":"no subject"}"#,
+        r#"{"to":"dev-agent","subject":"","body":"empty subject"}"#,
+        r#"{"to":"dev-agent","subject":"   ","body":"whitespace subject"}"#,
+    ] {
+        let response = request(
+            &web,
+            Request::builder()
+                .method("POST")
+                .uri("/api/notify")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK, "body: {body}");
+    }
+
+    let response = request(&web, Request::builder().uri("/api/state").body(Body::empty()).unwrap()).await;
+    let state: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    let messages = state["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 3);
+    assert!(messages.iter().all(|entry| entry["subject"] == ""));
 }
 
 #[tokio::test]

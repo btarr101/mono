@@ -54,9 +54,11 @@ export const MailLogTable = ({ messages }: MailLogTableProps) => (
                   </Text>
                 </Table.Td>
                 <Table.Td>
-                  <Text size="sm" fw={600}>
-                    {entry.subject}
-                  </Text>
+                  {entry.subject && (
+                    <Text size="sm" fw={600}>
+                      {entry.subject}
+                    </Text>
+                  )}
                   <Text size="sm" c="dimmed">
                     {entry.body}
                   </Text>

@@ -45,6 +45,7 @@ struct StateResponse {
 struct NotifyRequest {
     from: Option<String>,
     to: String,
+    #[serde(default)]
     subject: String,
     body: String,
     reply_to: Option<i64>,
@@ -126,7 +127,6 @@ fn notify_error(error: BrokerError) -> (StatusCode, String) {
         | BrokerError::RoleAlreadyParked(_)
         | BrokerError::TokenLeak
         | BrokerError::InvalidSender(_)
-        | BrokerError::EmptySubject
         | BrokerError::MessageTooLong { .. }
         | BrokerError::ReplyTargetNotFound(_) => bad_request(error),
     }

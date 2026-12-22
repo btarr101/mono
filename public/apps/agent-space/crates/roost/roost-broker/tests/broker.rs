@@ -320,9 +320,13 @@ fn limits_redaction_and_reply_validation() {
         other => panic!("expected invalid role name, got {other:?}"),
     }
 
-    match broker.send_message(&alice.token, "bob", "   ", "hi", None) {
-        Err(BrokerError::EmptySubject) => {}
-        other => panic!("expected empty subject error, got {other:?}"),
+    for subject in ["", "   "] {
+        let no_subject = broker.send_message(&alice.token, "bob", subject, "hi", None).unwrap();
+        let mail = broker.read_messages(&bob.token, None, None, None).unwrap();
+        assert!(
+            mail.iter()
+                .any(|entry| entry.message.id == no_subject.id && entry.message.subject.is_empty())
+        );
     }
     let long_subject = "x".repeat(MAX_SUBJECT_BYTES + 1);
     match broker.send_message(&alice.token, "bob", &long_subject, "hi", None) {

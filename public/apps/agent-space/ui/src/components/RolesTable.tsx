@@ -1,4 +1,4 @@
-import { Badge, Button, Group, Table, Text } from '@mantine/core'
+import { Badge, Button, Group, Table, Text, UnstyledButton } from '@mantine/core'
 
 import type { AgentStatus } from '../api'
 import { Panel } from './Panel'
@@ -7,9 +7,10 @@ export type RolesTableProps = {
   agents: AgentStatus[]
   requeuing: string | null
   onRequeue: (role: string) => void
+  onSelectRole: (role: string) => void
 }
 
-export const RolesTable = ({ agents, requeuing, onRequeue }: RolesTableProps) => (
+export const RolesTable = ({ agents, requeuing, onRequeue, onSelectRole }: RolesTableProps) => (
   <Panel title="Roles">
     <Table.ScrollContainer minWidth={560}>
       <Table striped highlightOnHover withTableBorder>
@@ -33,7 +34,9 @@ export const RolesTable = ({ agents, requeuing, onRequeue }: RolesTableProps) =>
             agents.map(agent => (
               <Table.Tr key={agent.role}>
                 <Table.Td>
-                  <Text fw={600}>{agent.role}</Text>
+                  <UnstyledButton fw={600} onClick={() => onSelectRole(agent.role)}>
+                    {agent.role}
+                  </UnstyledButton>
                 </Table.Td>
                 <Table.Td>
                   <Badge variant="light" color={agent.online ? 'green' : 'gray'}>
@@ -44,7 +47,10 @@ export const RolesTable = ({ agents, requeuing, onRequeue }: RolesTableProps) =>
                 <Table.Td>{agent.in_flight}</Table.Td>
                 <Table.Td>
                   <Group gap="xs">
-                    <Text c={agent.needs_human > 0 ? 'orange' : 'dimmed'} fw={agent.needs_human > 0 ? 600 : 400}>
+                    <Text
+                      c={agent.needs_human > 0 ? 'orange' : 'dimmed'}
+                      fw={agent.needs_human > 0 ? 600 : 400}
+                    >
                       {agent.needs_human}
                     </Text>
                     {agent.needs_human > 0 && (

@@ -18,7 +18,7 @@ pub struct WaitForMessagesRequest {
 pub struct SendMessageRequest {
     pub token: String,
     pub to: String,
-    pub subject: String,
+    pub subject: Option<String>,
     pub body: String,
     pub reply_to: Option<i64>,
 }

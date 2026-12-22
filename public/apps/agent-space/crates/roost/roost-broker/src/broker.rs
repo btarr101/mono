@@ -307,14 +307,12 @@ impl RoostBroker {
         body: &str,
         reply_to: Option<i64>,
     ) -> Result<SendResult, BrokerError> {
+        let subject = subject.trim();
         let to_role = if to.trim() == "*" {
             "*".to_owned()
         } else {
             RoleName::parse(to)?.as_str().to_owned()
         };
-        if subject.trim().is_empty() {
-            return Err(BrokerError::EmptySubject);
-        }
         if subject.len() > MAX_SUBJECT_BYTES {
             return Err(BrokerError::MessageTooLong {
                 field: "subject",

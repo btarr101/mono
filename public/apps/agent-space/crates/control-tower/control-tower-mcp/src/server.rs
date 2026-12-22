@@ -50,12 +50,18 @@ impl ControlTowerMcpServer {
 
     #[tool(
         name = "roost__send_message",
-        description = "[roost] Send mail to a role (or '*' to broadcast to every known role). Wakes a parked host. reply_to threads a reply and increments hop; over max_hops mail is held for a human."
+        description = "[roost] Send mail to a role (or '*' to broadcast to every known role). Subject is optional. Wakes a parked host. reply_to threads a reply and increments hop; over max_hops mail is held for a human."
     )]
     pub async fn roost_send_message(&self, Parameters(request): Parameters<SendMessageRequest>) -> Result<String, String> {
         let result = self
             .roost
-            .send_message(&request.token, &request.to, &request.subject, &request.body, request.reply_to)
+            .send_message(
+                &request.token,
+                &request.to,
+                request.subject.as_deref().unwrap_or_default(),
+                &request.body,
+                request.reply_to,
+            )
             .map_err(|error| error.to_string())?;
         to_json(&SendMessageResponse::from(result))
     }
