@@ -39,6 +39,11 @@ const RefBadges = ({ mentions, tags }: { mentions: string[]; tags: string[] }) =
   )
 }
 
+const HIGHLIGHT_STYLE = {
+  outline: '2px solid var(--mantine-color-blue-5)',
+  outlineOffset: 2,
+}
+
 type CommentNodeProps = {
   comment: MessageBoardCommentThread
   postId: number
@@ -46,6 +51,7 @@ type CommentNodeProps = {
   roles: string[]
   targetCommentId: number | null
   targetKey: number | null
+  highlightedCommentId: number | null
   submitting: boolean
   onSubmit: (input: NewMessageBoardComment) => Promise<boolean>
 }
@@ -63,6 +69,7 @@ const CommentNode = ({
   roles,
   targetCommentId,
   targetKey,
+  highlightedCommentId,
   submitting,
   onSubmit,
 }: CommentNodeProps) => {
@@ -92,8 +99,16 @@ const CommentNode = ({
     }
   }
 
+  const highlighted = highlightedCommentId === comment.id
+
   return (
-    <Paper id={`board-comment-${comment.id}`} withBorder p="sm" radius="sm">
+    <Paper
+      id={`board-comment-${comment.id}`}
+      withBorder
+      p="sm"
+      radius="sm"
+      style={highlighted ? HIGHLIGHT_STYLE : undefined}
+    >
       <Group justify="space-between" gap="xs">
         <Text size="sm" fw={600}>
           {comment.author}
@@ -155,6 +170,7 @@ const CommentNode = ({
                 roles={roles}
                 targetCommentId={targetCommentId}
                 targetKey={targetKey}
+                highlightedCommentId={highlightedCommentId}
                 submitting={submitting}
                 onSubmit={onSubmit}
               />
@@ -199,6 +215,10 @@ export const MessageBoard = ({
   const [search, setSearch] = useState('')
   const [pendingCommentId, setPendingCommentId] = useState<number | null | undefined>(undefined)
   const [scrollAttempts, setScrollAttempts] = useState(0)
+  const [highlight, setHighlight] = useState<{
+    postId: number
+    commentId: number | null
+  } | null>(null)
 
   useEffect(() => {
     if (!target) return
@@ -217,13 +237,26 @@ export const MessageBoard = ({
           const timer = window.setTimeout(() => setScrollAttempts(value => value + 1), 100)
           return () => window.clearTimeout(timer)
         }
-      } else {
-        element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        setPendingCommentId(undefined)
+        setScrollAttempts(0)
+        return
       }
+      element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    } else {
+      document
+        .getElementById(`board-post-${thread.post.id}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
+    setHighlight({ postId: target.postId, commentId: pendingCommentId })
     setPendingCommentId(undefined)
     setScrollAttempts(0)
   }, [thread, pendingCommentId, target, scrollAttempts])
+
+  useEffect(() => {
+    if (highlight === null) return
+    const timer = window.setTimeout(() => setHighlight(null), 1200)
+    return () => window.clearTimeout(timer)
+  }, [highlight])
 
   const normalizedSearch = search.trim().toLowerCase()
   const visiblePosts = posts.filter(
@@ -351,49 +384,62 @@ export const MessageBoard = ({
           <Text c="dimmed">Select a post to read and reply.</Text>
         ) : (
           <Stack gap="sm">
-            <Group justify="space-between" align="flex-start">
-              <Title order={4}>{thread.post.title}</Title>
-              <Group gap="xs">
-                <Badge variant="light">{thread.post.author}</Badge>
-                {thread.post.archived_at ? (
-                  <Button
-                    size="xs"
-                    variant="light"
-                    loading={submitting}
-                    onClick={() => void unarchivePost(thread.post.id)}
-                  >
-                    Unarchive
-                  </Button>
-                ) : (
-                  <Button
-                    size="xs"
-                    variant="light"
-                    color="gray"
-                    loading={submitting}
-                    onClick={() => void archivePost(thread.post.id)}
-                  >
-                    Archive
-                  </Button>
-                )}
-              </Group>
-            </Group>
-            <Text size="xs" c="dimmed">
-              <Code>{thread.post.created_at}</Code>
-            </Text>
-            <Markdown>{thread.post.body}</Markdown>
-            <RefBadges mentions={thread.post.mentions} tags={thread.post.tags} />
-            <Group gap={4} align="center">
-              <Text size="sm" c="dimmed">
-                Subscribers:
-              </Text>
-              {thread.subscribers.length === 0 ? (
-                <Text size="sm" c="dimmed">
-                  none
+            <Box
+              id={`board-post-${thread.post.id}`}
+              style={
+                highlight !== null &&
+                highlight.postId === thread.post.id &&
+                highlight.commentId === null
+                  ? HIGHLIGHT_STYLE
+                  : undefined
+              }
+            >
+              <Stack gap="sm">
+                <Group justify="space-between" align="flex-start">
+                  <Title order={4}>{thread.post.title}</Title>
+                  <Group gap="xs">
+                    <Badge variant="light">{thread.post.author}</Badge>
+                    {thread.post.archived_at ? (
+                      <Button
+                        size="xs"
+                        variant="light"
+                        loading={submitting}
+                        onClick={() => void unarchivePost(thread.post.id)}
+                      >
+                        Unarchive
+                      </Button>
+                    ) : (
+                      <Button
+                        size="xs"
+                        variant="light"
+                        color="gray"
+                        loading={submitting}
+                        onClick={() => void archivePost(thread.post.id)}
+                      >
+                        Archive
+                      </Button>
+                    )}
+                  </Group>
+                </Group>
+                <Text size="xs" c="dimmed">
+                  <Code>{thread.post.created_at}</Code>
                 </Text>
-              ) : (
-                <RefBadges mentions={thread.subscribers} tags={[]} />
-              )}
-            </Group>
+                <Markdown>{thread.post.body}</Markdown>
+                <RefBadges mentions={thread.post.mentions} tags={thread.post.tags} />
+                <Group gap={4} align="center">
+                  <Text size="sm" c="dimmed">
+                    Subscribers:
+                  </Text>
+                  {thread.subscribers.length === 0 ? (
+                    <Text size="sm" c="dimmed">
+                      none
+                    </Text>
+                  ) : (
+                    <RefBadges mentions={thread.subscribers} tags={[]} />
+                  )}
+                </Group>
+              </Stack>
+            </Box>
             <Divider label="Comments" />
             <Stack gap="sm">
               <MentionTextarea
@@ -421,6 +467,11 @@ export const MessageBoard = ({
                   roles={roles}
                   targetCommentId={target?.commentId ?? null}
                   targetKey={target?.key ?? null}
+                  highlightedCommentId={
+                    highlight !== null && highlight.postId === thread.post.id
+                      ? highlight.commentId
+                      : null
+                  }
                   submitting={submitting}
                   onSubmit={handleCreateComment}
                 />
