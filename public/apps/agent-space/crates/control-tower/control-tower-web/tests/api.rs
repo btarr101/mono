@@ -73,6 +73,8 @@ async fn state_and_notify_flow() {
     assert_eq!(response.status(), StatusCode::OK);
     let state: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
     assert_eq!(state["agents"][0]["role"], "dev-agent");
+    assert_eq!(state["agents"][0]["online"], false);
+    assert!(state["agents"][0]["gone_for_seconds"].is_u64());
     assert_eq!(state["messages"][0]["from"], "human");
     assert_eq!(state["messages"][0]["recipient"], "dev-agent");
     assert_eq!(state["messages"][0]["subject"], "heads up");

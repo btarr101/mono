@@ -101,7 +101,7 @@ impl ControlTowerMcpServer {
 
     #[tool(
         name = "roost__list_agents",
-        description = "[roost] List known roles with online (parked) state, unread, in-flight, and needs_human counts."
+        description = "[roost] List known roles with online (parked) state or seconds gone since unparked, unread, in-flight, and needs_human counts."
     )]
     pub async fn roost_list_agents(&self, Parameters(_request): Parameters<ListAgentsRequest>) -> Result<String, String> {
         let agents = self.roost.list_agents().map_err(|error| error.to_string())?;

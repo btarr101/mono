@@ -1,7 +1,65 @@
-import { Badge, Button, Group, Table, Text, UnstyledButton } from '@mantine/core'
+import {
+  Badge,
+  Button,
+  Group,
+  Table,
+  Text,
+  UnstyledButton,
+  useMantineTheme,
+} from '@mantine/core'
 
 import type { AgentStatus } from '../api'
 import { Panel } from './Panel'
+
+const GONE_COLOR_STOPS = [
+  ['blue', 6],
+  ['indigo', 6],
+  ['violet', 6],
+  ['grape', 6],
+  ['pink', 7],
+  ['red', 8],
+] as const
+
+const GONE_RED_AT_SECONDS = 120
+
+function parseHexColor(hex: string): [number, number, number] {
+  const value = hex.replace('#', '')
+  return [
+    Number.parseInt(value.slice(0, 2), 16),
+    Number.parseInt(value.slice(2, 4), 16),
+    Number.parseInt(value.slice(4, 6), 16),
+  ]
+}
+
+function goneColor(theme: ReturnType<typeof useMantineTheme>, seconds: number): string {
+  const progress = Math.min(Math.max(seconds, 0) / GONE_RED_AT_SECONDS, 1)
+  const scaled = progress * (GONE_COLOR_STOPS.length - 1)
+  const lower = Math.min(Math.floor(scaled), GONE_COLOR_STOPS.length - 2)
+  const mix = scaled - lower
+  const [fromName, fromShade] = GONE_COLOR_STOPS[lower]
+  const [toName, toShade] = GONE_COLOR_STOPS[lower + 1]
+  const from = parseHexColor(theme.colors[fromName][fromShade])
+  const to = parseHexColor(theme.colors[toName][toShade])
+  const channels = from.map((channel, index) => Math.round(channel + (to[index] - channel) * mix))
+  return `rgb(${channels[0]}, ${channels[1]}, ${channels[2]})`
+}
+
+const RoleStateBadge = ({ agent }: { agent: AgentStatus }) => {
+  const theme = useMantineTheme()
+  if (agent.online) {
+    return (
+      <Badge variant="light" color="green">
+        parked
+      </Badge>
+    )
+  }
+  const seconds = agent.gone_for_seconds ?? 0
+  return (
+    <Badge variant="light" color={goneColor(theme, seconds)}>
+      gone for {seconds}s
+    </Badge>
+  )
+}
 
 export type RolesTableProps = {
   agents: AgentStatus[]
@@ -34,14 +92,15 @@ export const RolesTable = ({ agents, requeuing, onRequeue, onSelectRole }: Roles
             agents.map(agent => (
               <Table.Tr key={agent.role}>
                 <Table.Td>
-                  <UnstyledButton fw={600} onClick={() => onSelectRole(agent.role)}>
+                  <UnstyledButton
+                    fw={600}
+                    onClick={() => onSelectRole(agent.role)}
+                  >
                     {agent.role}
                   </UnstyledButton>
                 </Table.Td>
                 <Table.Td>
-                  <Badge variant="light" color={agent.online ? 'green' : 'gray'}>
-                    {agent.online ? 'parked' : 'offline'}
-                  </Badge>
+                  <RoleStateBadge agent={agent} />
                 </Table.Td>
                 <Table.Td>{agent.unread}</Table.Td>
                 <Table.Td>{agent.in_flight}</Table.Td>

@@ -129,6 +129,7 @@ pub struct ReleaseRoleResponse {
 pub struct AgentStatusDto {
     pub role: String,
     pub online: bool,
+    pub gone_for_seconds: Option<u64>,
     pub unread: u32,
     pub in_flight: u32,
     pub needs_human: u32,
@@ -139,6 +140,7 @@ impl From<AgentStatus> for AgentStatusDto {
         Self {
             role: status.role,
             online: status.online,
+            gone_for_seconds: status.gone_for_seconds,
             unread: status.unread,
             in_flight: status.in_flight,
             needs_human: status.needs_human,

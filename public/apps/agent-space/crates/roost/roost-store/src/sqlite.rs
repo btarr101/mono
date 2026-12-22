@@ -227,6 +227,18 @@ impl SqliteStore {
         Ok(status)
     }
 
+    /// Most recent activity across the role's tokens; lets the dashboard age its
+    /// "gone for" timer when the broker has no in-memory drop time (fresh start).
+    pub fn role_last_seen_at(&self, role: &str) -> Result<Option<String>, StoreError> {
+        let conn = self.lock();
+        let last_seen = conn.query_row(
+            "SELECT MAX(COALESCE(last_seen_at, issued_at)) FROM tokens WHERE role = ?1",
+            params![role],
+            |row| row.get(0),
+        )?;
+        Ok(last_seen)
+    }
+
     /// Records host activity so idle-token expiry doesn't revoke a live token.
     pub fn touch_token(&self, token_hash: &[u8; 32], now: &str) -> Result<bool, StoreError> {
         let conn = self.lock();

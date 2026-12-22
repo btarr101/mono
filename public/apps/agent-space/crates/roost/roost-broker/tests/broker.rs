@@ -463,3 +463,59 @@ async fn read_limit_clamps_and_large_timeout_does_not_panic() {
     assert_eq!(queried.len(), 1);
     assert_eq!(queried[0].message.body, "body 1");
 }
+
+#[tokio::test]
+async fn offline_role_reports_gone_for_seconds() {
+    let broker = test_broker();
+    let alice = broker.assume_role("alice").unwrap();
+
+    let status = broker
+        .list_agents()
+        .unwrap()
+        .into_iter()
+        .find(|agent| agent.role == "alice")
+        .unwrap();
+    assert!(!status.online);
+    assert!(status.gone_for_seconds.is_some());
+
+    let waiter = {
+        let broker = broker.clone();
+        let token = alice.token.clone();
+        tokio::spawn(async move { broker.wait_for_messages(&token, Some(5_000)).await })
+    };
+    wait_until_online(&broker, "alice").await;
+
+    let status = broker
+        .list_agents()
+        .unwrap()
+        .into_iter()
+        .find(|agent| agent.role == "alice")
+        .unwrap();
+    assert!(status.online);
+    assert_eq!(status.gone_for_seconds, None);
+
+    broker.release_role(&alice.token).unwrap();
+    match waiter.await.unwrap().unwrap() {
+        WaitOutcome::Revoked => {}
+        WaitOutcome::Messages(_) | WaitOutcome::Timeout => panic!("expected revoked waiter"),
+    }
+
+    let first = broker
+        .list_agents()
+        .unwrap()
+        .into_iter()
+        .find(|agent| agent.role == "alice")
+        .unwrap()
+        .gone_for_seconds
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    let later = broker
+        .list_agents()
+        .unwrap()
+        .into_iter()
+        .find(|agent| agent.role == "alice")
+        .unwrap()
+        .gone_for_seconds
+        .unwrap();
+    assert!(later > first, "expected gone_for_seconds to grow: {first} -> {later}");
+}

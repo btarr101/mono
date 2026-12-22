@@ -10,6 +10,6 @@ pnpm build    # writes dist/, embedded by control-tower-web via rust-embed
 
 Run the tower with a fixed port while developing the UI, e.g. `cargo run -p control-tower -- --web-addr 127.0.0.1:8787`.
 
-Layout: `src/App.tsx` composes the `components/` panels (`Panel`, `RolesTable`, `SendMailForm`, `MailLogTable`); `hooks/useTower.ts` owns fetch/poll/SSE state and actions; `api.ts` holds the fetch wrappers and types. Components use Mantine props only (no raw CSS). Formatting follows `.prettierrc.json` (single quotes, no semicolons, 2-space indent, width 100, trailing commas).
+Layout: `src/App.tsx` composes the `components/` panels (`Panel`, `RolesTable`, `SendMailForm`, `MailLogTable`); `hooks/useTower.ts` owns fetch/poll/SSE state and actions; `api.ts` holds the fetch wrappers and types. `RolesTable` shows parked roles in green and offline roles as `gone for Xs`, blending from blue toward red over two minutes. Components use Mantine props only (no raw CSS). Formatting follows `.prettierrc.json` (single quotes, no semicolons, 2-space indent, width 100, trailing commas).
 
 `dist/` is gitignored; the Rust server serves a small "assets not built" fallback page until `pnpm build` has been run.

@@ -89,7 +89,9 @@ impl RoostMcpServer {
         to_json(&ReleaseRoleResponse { released: true })
     }
 
-    #[tool(description = "List known roles with online (parked) state, unread, in-flight, and needs_human counts.")]
+    #[tool(
+        description = "List known roles with online (parked) state or seconds gone since unparked, unread, in-flight, and needs_human counts."
+    )]
     pub async fn list_agents(&self, Parameters(_request): Parameters<ListAgentsRequest>) -> Result<String, String> {
         let agents = self.broker.list_agents().map_err(|error| error.to_string())?;
         let agents = agents.into_iter().map(AgentStatusDto::from).collect();
