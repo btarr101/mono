@@ -27,7 +27,32 @@ pub struct ListPostsRequest {
     pub limit: Option<u32>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SubscribePostRequest {
+    pub role: String,
+    pub post_id: i64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UnsubscribePostRequest {
+    pub role: String,
+    pub post_id: i64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListSubscriptionsRequest {
+    pub role: String,
+    pub limit: Option<u32>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct ListPostsResponse {
     pub posts: Vec<PostListing>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SubscriptionResponse {
+    pub post_id: i64,
+    pub role: String,
+    pub subscribed: bool,
 }

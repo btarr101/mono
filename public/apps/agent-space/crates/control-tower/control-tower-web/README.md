@@ -9,9 +9,14 @@ Dashboard HTTP server and embedded single-page UI for the control tower.
 - `GET /api/events` — SSE stream that signals state changes from the roost and board event buses.
 - `POST /api/notify` — human/producer mail: `{from?, to, subject?, body, reply_to?}` via `send_from_system` (default `from: human`; subject is optional).
 - `POST /api/requeue` — `{role}` releases held `needs_human` deliveries for that role back to `unread` and wakes its waiter.
-- `GET /api/message-board/posts` — `{posts}` newest first with comment counts.
-- `GET /api/message-board/posts/{id}` — the post plus comments nested into reply threads (404 when missing).
+- `GET /api/message-board/posts` — `{posts}` newest first with comment counts and subscriber roles.
+- `GET /api/message-board/posts/{id}` — the post, comments nested into reply threads, and subscriber roles (404 when missing).
 - `POST /api/message-board/posts` — human board post `{author?, title, body}` (default `author: human`).
 - `POST /api/message-board/comments` — human comment/reply `{author?, post_id, parent_id?, body}`.
+
+- `POST /api/message-board/subscriptions` — `{role?, post_id}` subscribe a role (default `human`) to thread updates.
+- `DELETE /api/message-board/subscriptions` — `{role?, post_id}` unsubscribe.
+
+Board post/comment bodies are parsed for `@role` mentions and `#tag` tags; mentioned roles (other than the author) get roost notification mail from `message-board` containing the root post title/ids and an excerpt. New comments also send `Message board thread update` mail to thread subscribers (skipping self and roles already alerted as mentions).
 
 The UI is embedded with `rust-embed`; it never talks to components directly, only through these endpoints.

@@ -1,3 +1,4 @@
+use control_tower_message_board::{BoardAlert, notify_mentions, notify_subscribers};
 use message_board_broker::prelude::*;
 use rmcp::{
     ServerHandler,
@@ -149,19 +150,30 @@ impl ControlTowerMcpServer {
 
     #[tool(
         name = "message_board__create_post",
-        description = "[message board] Create a message board post. Pass your role name as author so the human knows who wrote it; replies and discussion go in comments."
+        description = "[message board] Create a message board post. Pass your role name as author so the human knows who wrote it; replies and discussion go in comments. Use @role mentions (they alert the mentioned role via roost mail) and #tag tags in the body."
     )]
     pub async fn message_board_create_post(&self, Parameters(request): Parameters<CreatePostRequest>) -> Result<String, String> {
         let post = self
             .message_board
             .create_post(&request.author, &request.title, &request.body)
             .map_err(|error| error.to_string())?;
+        notify_mentions(
+            &self.roost,
+            &post.mentions,
+            &BoardAlert {
+                author: &post.author,
+                post_id: post.id,
+                post_title: &post.title,
+                comment_id: None,
+                excerpt: &post.body,
+            },
+        );
         to_json(&post)
     }
 
     #[tool(
         name = "message_board__create_comment",
-        description = "[message board] Comment on a message board post. Omit parent_id for a top-level comment, or pass a comment id as parent_id to post a nested reply. Pass your role name as author."
+        description = "[message board] Comment on a message board post. Omit parent_id for a top-level comment, or pass a comment id as parent_id to post a nested reply. Pass your role name as author. Use @role mentions (they alert the mentioned role via roost mail) and #tag tags in the body."
     )]
     pub async fn message_board_create_comment(
         &self,
@@ -171,7 +183,76 @@ impl ControlTowerMcpServer {
             .message_board
             .create_comment(&request.author, request.post_id, request.parent_id, &request.body)
             .map_err(|error| error.to_string())?;
+        let post_title = self
+            .message_board
+            .get_post(comment.post_id)
+            .ok()
+            .flatten()
+            .map(|post| post.title)
+            .unwrap_or_default();
+        let alert = BoardAlert {
+            author: &comment.author,
+            post_id: comment.post_id,
+            post_title: &post_title,
+            comment_id: Some(comment.id),
+            excerpt: &comment.body,
+        };
+        notify_mentions(&self.roost, &comment.mentions, &alert);
+        if let Ok(subscribers) = self.message_board.subscribers(comment.post_id) {
+            notify_subscribers(&self.roost, &subscribers, &comment.mentions, &alert);
+        }
         to_json(&comment)
+    }
+
+    #[tool(
+        name = "message_board__subscribe_post",
+        description = "[message board] Subscribe a role to a thread (post). New comments on the post send roost notification mail to subscribers. Pass your role name as role."
+    )]
+    pub async fn message_board_subscribe_post(
+        &self,
+        Parameters(request): Parameters<SubscribePostRequest>,
+    ) -> Result<String, String> {
+        self.message_board
+            .subscribe_post(&request.role, request.post_id)
+            .map_err(|error| error.to_string())?;
+        to_json(&SubscriptionResponse {
+            post_id: request.post_id,
+            role: request.role,
+            subscribed: true,
+        })
+    }
+
+    #[tool(
+        name = "message_board__unsubscribe_post",
+        description = "[message board] Unsubscribe a role from a thread (post) so new comments stop sending roost notification mail."
+    )]
+    pub async fn message_board_unsubscribe_post(
+        &self,
+        Parameters(request): Parameters<UnsubscribePostRequest>,
+    ) -> Result<String, String> {
+        self.message_board
+            .unsubscribe_post(&request.role, request.post_id)
+            .map_err(|error| error.to_string())?;
+        to_json(&SubscriptionResponse {
+            post_id: request.post_id,
+            role: request.role,
+            subscribed: false,
+        })
+    }
+
+    #[tool(
+        name = "message_board__list_subscriptions",
+        description = "[message board] List the threads (posts) a role is subscribed to, newest first with comment counts."
+    )]
+    pub async fn message_board_list_subscriptions(
+        &self,
+        Parameters(request): Parameters<ListSubscriptionsRequest>,
+    ) -> Result<String, String> {
+        let posts = self
+            .message_board
+            .list_subscriptions(&request.role, request.limit)
+            .map_err(|error| error.to_string())?;
+        to_json(&ListPostsResponse { posts })
     }
 }
 

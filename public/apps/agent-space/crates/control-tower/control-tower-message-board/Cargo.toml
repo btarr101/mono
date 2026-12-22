@@ -11,4 +11,5 @@ description = "Builds the message board component's store and broker in-process 
 message-board-broker = { path = "../../message-board/message-board-broker" }
 message-board-store = { path = "../../message-board/message-board-store" }
 control-tower-core = { path = "../control-tower-core" }
+roost-broker = { path = "../../roost/roost-broker" }
 thiserror.workspace = true

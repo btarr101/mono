@@ -30,6 +30,13 @@ CREATE TABLE IF NOT EXISTS comments (
 );
 
 CREATE INDEX IF NOT EXISTS comments_post_id_index ON comments(post_id);
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+    post_id INTEGER NOT NULL REFERENCES posts(id),
+    role TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (post_id, role)
+);
 ";
 
 pub struct MessageBoardStore {
@@ -45,6 +52,12 @@ pub enum CreateCommentOutcome {
     ParentPostMismatch,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SubscribeOutcome {
+    Subscribed,
+    PostNotFound,
+}
+
 fn lock_path_for(path: &Path) -> PathBuf {
     let mut name = path.file_name().map(|name| name.to_os_string()).unwrap_or_default();
     name.push(".lock");
@@ -52,23 +65,31 @@ fn lock_path_for(path: &Path) -> PathBuf {
 }
 
 fn row_to_post(row: &Row<'_>) -> rusqlite::Result<Post> {
+    let body: String = row.get(3)?;
+    let refs = parse_refs(&body);
     Ok(Post {
         id: row.get(0)?,
         author: row.get(1)?,
         title: row.get(2)?,
-        body: row.get(3)?,
+        body,
         created_at: row.get(4)?,
+        mentions: refs.mentions,
+        tags: refs.tags,
     })
 }
 
 fn row_to_comment(row: &Row<'_>) -> rusqlite::Result<Comment> {
+    let body: String = row.get(4)?;
+    let refs = parse_refs(&body);
     Ok(Comment {
         id: row.get(0)?,
         post_id: row.get(1)?,
         parent_id: row.get(2)?,
         author: row.get(3)?,
-        body: row.get(4)?,
+        body,
         created_at: row.get(5)?,
+        mentions: refs.mentions,
+        tags: refs.tags,
     })
 }
 
@@ -110,12 +131,15 @@ impl MessageBoardStore {
             params![author, title, body, now],
         )?;
         let id = conn.last_insert_rowid();
+        let refs = parse_refs(body);
         Ok(Post {
             id,
             author: author.to_owned(),
             title: title.to_owned(),
             body: body.to_owned(),
             created_at: now.to_owned(),
+            mentions: refs.mentions,
+            tags: refs.tags,
         })
     }
 
@@ -156,6 +180,7 @@ impl MessageBoardStore {
         )?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
+        let refs = parse_refs(body);
         Ok(CreateCommentOutcome::Created(Comment {
             id,
             post_id,
@@ -163,6 +188,8 @@ impl MessageBoardStore {
             author: author.to_owned(),
             body: body.to_owned(),
             created_at: now.to_owned(),
+            mentions: refs.mentions,
+            tags: refs.tags,
         }))
     }
 
@@ -178,6 +205,7 @@ impl MessageBoardStore {
             Ok(PostListing {
                 post: row_to_post(row)?,
                 comment_count: u32::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
+                subscribers: Vec::new(),
             })
         })?;
         rows.collect::<rusqlite::Result<_>>().map_err(StoreError::from)
@@ -203,6 +231,58 @@ impl MessageBoardStore {
              FROM comments WHERE post_id = ?1 ORDER BY id ASC",
         )?;
         let rows = statement.query_map(params![post_id], row_to_comment)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(StoreError::from)
+    }
+
+    pub fn subscribe_post(&self, post_id: i64, role: &str, now: &str) -> Result<SubscribeOutcome, StoreError> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let exists: Option<i64> = tx
+            .query_row("SELECT 1 FROM posts WHERE id = ?1", params![post_id], |row| row.get(0))
+            .optional()?;
+        if exists.is_none() {
+            return Ok(SubscribeOutcome::PostNotFound);
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO subscriptions (post_id, role, created_at) VALUES (?1, ?2, ?3)",
+            params![post_id, role, now],
+        )?;
+        tx.commit()?;
+        Ok(SubscribeOutcome::Subscribed)
+    }
+
+    pub fn unsubscribe_post(&self, post_id: i64, role: &str) -> Result<bool, StoreError> {
+        let conn = self.lock();
+        let changed = conn.execute(
+            "DELETE FROM subscriptions WHERE post_id = ?1 AND role = ?2",
+            params![post_id, role],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn list_subscribers(&self, post_id: i64) -> Result<Vec<String>, StoreError> {
+        let conn = self.lock();
+        let mut statement = conn.prepare("SELECT role FROM subscriptions WHERE post_id = ?1 ORDER BY role ASC")?;
+        let rows = statement.query_map(params![post_id], |row| row.get(0))?;
+        rows.collect::<rusqlite::Result<_>>().map_err(StoreError::from)
+    }
+
+    /// Posts the role is subscribed to, newest first with comment counts.
+    pub fn list_subscribed_posts(&self, role: &str, limit: u32) -> Result<Vec<PostListing>, StoreError> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT p.id, p.author, p.title, p.body, p.created_at, COUNT(c.id) \
+             FROM subscriptions s JOIN posts p ON p.id = s.post_id \
+             LEFT JOIN comments c ON c.post_id = p.id \
+             WHERE s.role = ?1 GROUP BY p.id ORDER BY p.id DESC LIMIT ?2",
+        )?;
+        let rows = statement.query_map(params![role, i64::from(limit)], |row| {
+            Ok(PostListing {
+                post: row_to_post(row)?,
+                comment_count: u32::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
+                subscribers: Vec::new(),
+            })
+        })?;
         rows.collect::<rusqlite::Result<_>>().map_err(StoreError::from)
     }
 }

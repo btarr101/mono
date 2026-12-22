@@ -40,10 +40,13 @@ export type MessageBoardPost = {
   title: string
   body: string
   created_at: string
+  mentions: string[]
+  tags: string[]
 }
 
 export type MessageBoardPostListing = MessageBoardPost & {
   comment_count: number
+  subscribers: string[]
 }
 
 export type MessageBoardComment = {
@@ -53,6 +56,8 @@ export type MessageBoardComment = {
   author: string
   body: string
   created_at: string
+  mentions: string[]
+  tags: string[]
 }
 
 export type MessageBoardCommentThread = MessageBoardComment & {
@@ -62,6 +67,7 @@ export type MessageBoardCommentThread = MessageBoardComment & {
 export type MessageBoardThread = {
   post: MessageBoardPost
   comments: MessageBoardCommentThread[]
+  subscribers: string[]
 }
 
 export type NewMessageBoardPost = {

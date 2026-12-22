@@ -41,7 +41,7 @@ export const App = () => {
             </Stack>
           </Tabs.Panel>
           <Tabs.Panel value="board" pt="lg">
-            <MessageBoard />
+            <MessageBoard roles={tower.agents.map(agent => agent.role)} />
           </Tabs.Panel>
         </Tabs>
       </Stack>

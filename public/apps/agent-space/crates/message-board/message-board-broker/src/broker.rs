@@ -49,20 +49,60 @@ impl MessageBoardBroker {
         }
     }
 
-    /// Newest posts first, each with its comment count.
+    /// Newest posts first, each with its comment count and subscribers.
     pub fn list_posts(&self, limit: Option<u32>) -> Result<Vec<PostListing>, BrokerError> {
         let limit = limit.unwrap_or(DEFAULT_POST_LIMIT).min(MAX_POST_LIMIT);
-        Ok(self.store.list_posts(limit)?)
+        let mut posts = self.store.list_posts(limit)?;
+        for listing in &mut posts {
+            listing.subscribers = self.store.list_subscribers(listing.post.id)?;
+        }
+        Ok(posts)
     }
 
-    /// A post plus its comments nested into reply threads.
+    pub fn get_post(&self, post_id: i64) -> Result<Option<Post>, BrokerError> { Ok(self.store.get_post(post_id)?) }
+
+    /// A post plus its comments nested into reply threads and its subscriber roles.
     pub fn read_post(&self, post_id: i64) -> Result<PostThread, BrokerError> {
         let post = self.store.get_post(post_id)?.ok_or(BrokerError::PostNotFound(post_id))?;
         let comments = self.store.list_comments(post_id)?;
+        let subscribers = self.store.list_subscribers(post_id)?;
         Ok(PostThread {
             post,
             comments: nest_comments(comments),
+            subscribers,
         })
+    }
+
+    pub fn subscribe_post(&self, role: &str, post_id: i64) -> Result<(), BrokerError> {
+        let role = normalize_role(role)?;
+        match self.store.subscribe_post(post_id, &role, &now())? {
+            SubscribeOutcome::Subscribed => {
+                self.emit();
+                Ok(())
+            }
+            SubscribeOutcome::PostNotFound => Err(BrokerError::PostNotFound(post_id)),
+        }
+    }
+
+    pub fn unsubscribe_post(&self, role: &str, post_id: i64) -> Result<bool, BrokerError> {
+        let role = normalize_role(role)?;
+        let removed = self.store.unsubscribe_post(post_id, &role)?;
+        if removed {
+            self.emit();
+        }
+        Ok(removed)
+    }
+
+    pub fn subscribers(&self, post_id: i64) -> Result<Vec<String>, BrokerError> { Ok(self.store.list_subscribers(post_id)?) }
+
+    pub fn list_subscriptions(&self, role: &str, limit: Option<u32>) -> Result<Vec<PostListing>, BrokerError> {
+        let role = normalize_role(role)?;
+        let limit = limit.unwrap_or(DEFAULT_POST_LIMIT).min(MAX_POST_LIMIT);
+        let mut posts = self.store.list_subscribed_posts(&role, limit)?;
+        for listing in &mut posts {
+            listing.subscribers = self.store.list_subscribers(listing.post.id)?;
+        }
+        Ok(posts)
     }
 }
 

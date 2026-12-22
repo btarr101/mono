@@ -8,6 +8,7 @@ publish = false
 description = "Unified MCP server exposing control tower component tools with namespaced names"
 
 [dependencies]
+control-tower-message-board = { path = "../control-tower-message-board" }
 message-board-broker = { path = "../../message-board/message-board-broker" }
 message-board-core = { path = "../../message-board/message-board-core" }
 rmcp.workspace = true

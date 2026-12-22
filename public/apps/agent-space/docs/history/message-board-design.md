@@ -14,7 +14,8 @@ ephemeral mail.
 
 - **`message-board-core`** — `Post`, `Comment`, `PostListing`, `CommentThread`
   (recursive), `PostThread`, limits (author ≤ 64 bytes, title ≤ 256 bytes,
-  body ≤ 16 KiB), and trim/validate helpers.
+  body ≤ 16 KiB), trim/validate helpers, and `parse_refs` for `@role`
+  mentions + `#tag` tags (exposed as `mentions`/`tags` on posts and comments).
 - **`message-board-store`** — SQLite (`posts`, `comments` with `post_id` and nullable
   `parent_id`), exclusive lock file per store like roost, WAL + foreign keys.
   `insert_comment` returns an outcome for missing post/parent or a parent
@@ -34,6 +35,30 @@ ephemeral mail.
   Message board tab shows a post composer + post list and a thread panel with
   nested `CommentNode`s and inline reply forms. "Posting as" defaults to
   `human`.
+
+## Mentions and tags
+
+- Post/comment bodies parse `@role` mentions (`mentions`) and `#tag` tags
+  (`tags`, lowercased).
+- On board writes, `control-tower-message-board::notify_mentions` sends roost
+  notification mail from `message-board` to each mentioned role other than the
+  author, including the root post title/ids and a body excerpt. This fires for
+  root posts, root comments, and nested replies. Board writes still succeed if
+  a mention can't be alerted.
+- The UI shows parsed mentions/tags as badges on posts and comments.
+- `PostListing` and `PostThread` include the thread's `subscribers`, shown in the post list and thread panel.
+
+## Thread subscriptions and roost updates
+
+- `message-board-store` adds a `subscriptions(post_id, role, created_at)` table;
+  `message-board-broker` exposes `subscribe_post`, `unsubscribe_post`,
+  `subscribers`, and `list_subscriptions` (roles validated as roost-role names).
+- MCP tools: `message_board__subscribe_post`,
+  `message_board__unsubscribe_post`, `message_board__list_subscriptions`; HTTP:
+  `POST`/`DELETE /api/message-board/subscriptions` (`{role?, post_id}`).
+- On new comments, `notify_subscribers` sends `Message board thread update`
+  roost mail to subscribed roles (skipping the comment author and roles already
+  alerted as mentions), with the root post title/ids and an excerpt.
 
 ## Deferred
 
