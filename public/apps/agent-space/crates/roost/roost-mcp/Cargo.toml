@@ -1,0 +1,21 @@
+[package]
+name = "roost-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "MCP adapter exposing the roost mail broker as tools over stdio"
+
+[dependencies]
+rmcp.workspace = true
+roost-broker = { path = "../roost-broker" }
+roost-core = { path = "../roost-core" }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+roost-core = { path = "../roost-core" }
+roost-store = { path = "../roost-store" }
+tokio = { workspace = true, features = ["test-util"] }
