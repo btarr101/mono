@@ -111,14 +111,15 @@ add a matching glue crate or a small module in `control-tower-core`.
 
 - **T0 — in-process roost.** `control-tower` builds the roost store + broker
   in-process, registers only control tower in Zed (stdio MCP), and serves
-  `roost__assume_role` / `roost__wait_for_messages` / `roost__send_message` /
-  `roost__ack` / `roost__read_messages` / `roost__list_agents` from the shared
-  service. Proves the library composition and that wake works through control
-  tower.
+  `roost__list_roles` / `roost__assume_role` / `roost__wait_for_messages` /
+  `roost__send_message` / `roost__ack` / `roost__read_messages` /
+  `roost__release_role` / `roost__list_agents` from the shared service. Proves
+  the library composition and that wake works through control tower.
 - **T1 — dashboard shell.** `control-tower` serving the UI on localhost from the
   same process; `control-tower-web` reads the same `Arc<RoostBroker>` for roles,
   parked/online, mail log, in-flight/needs-human, and subscribes to its event
-  stream; send-as-human action.
+  stream; send-as-human action and `POST /api/requeue` for held `needs_human`
+  mail.
 - **T2 — second component.** Wire a board component (library or external proxy)
   through the same registry; generic health panel; child restart/backoff for
   external components.
