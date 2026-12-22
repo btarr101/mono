@@ -1,8 +1,9 @@
 use std::sync::{Arc, Mutex};
 
 use agent_knights_core::{
-    CoreError, GameId, GameTimeline, HistoryPageRequest, HistoryPayload, InMemoryGameTimeline, PaginationError, SeatId,
-    SeatScope, SeatToken, Thought, ThoughtPage, ThoughtPageRequest, ThoughtStore, TokenConfig, TokenSigner, ViewerRole,
+    CoreError, GameId, GameTimeline, HistoryPageRequest, HistoryPayload, InMemoryGameTimeline, NewHistoryEvent, PaginationError,
+    SeatId, SeatScope, SeatToken, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecorded, ThoughtStore,
+    TokenConfig, TokenSigner, ViewerRole,
 };
 use agent_knights_thoughts::{ThoughtService, ThoughtServiceConfig};
 use async_trait::async_trait;
@@ -263,4 +264,89 @@ async fn writes_through_to_thought_store_when_configured() {
 
     let stored = store.thoughts.lock().unwrap();
     assert_eq!(stored.as_slice(), &[thought]);
+}
+
+#[tokio::test]
+async fn repeated_and_near_identical_thoughts_are_collapsed() {
+    let env = setup();
+    let game_id = GameId::new();
+    let journal = env.service.journal(&seat_token(&env.signer, game_id, 0)).unwrap();
+
+    let first = journal
+        .record("Keep putting Wick's +1/+1 counters on the Snail Token.".to_owned())
+        .await
+        .unwrap();
+    let exact = journal
+        .record("Keep putting Wick's +1/+1 counters on the Snail Token.".to_owned())
+        .await
+        .unwrap();
+    let near = journal
+        .record("Keep putting Wick's +1/+1 counters on the Snail Token".to_owned())
+        .await
+        .unwrap();
+    let distinct = journal
+        .record("Attack the open blue player with everything next turn.".to_owned())
+        .await
+        .unwrap();
+
+    assert_eq!(first.thought_id, exact.thought_id);
+    assert_eq!(first.thought_id, near.thought_id);
+    assert_eq!(distinct.thought_id.raw(), 2);
+    let page = journal.entries(ThoughtPageRequest::first(10).unwrap()).await.unwrap();
+    assert_eq!(page.thoughts.len(), 2);
+}
+
+async fn seed_thought(env: &TestService, game_id: GameId, seat: SeatId, id: u64, text: &str, age: Duration) {
+    let created_at = chrono::Utc::now() - age;
+    env.timeline
+        .append(
+            game_id,
+            NewHistoryEvent::at_seat(
+                created_at,
+                seat,
+                HistoryPayload::ThoughtRecorded(ThoughtRecorded {
+                    thought_id: ThoughtId::from_raw(id),
+                    seat,
+                    text: text.to_owned(),
+                    created_at,
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn repeated_thoughts_after_their_windows_are_kept() {
+    let env = setup();
+    let game_id = GameId::new();
+    let seat = SeatId::from_index(0);
+    let journal = env.service.journal(&seat_token(&env.signer, game_id, 0)).unwrap();
+
+    seed_thought(
+        &env,
+        game_id,
+        seat,
+        100,
+        "Keep mana open for the blue player",
+        Duration::seconds(200),
+    )
+    .await;
+    let exact_after_window = journal.record("Keep mana open for the blue player".to_owned()).await.unwrap();
+    assert_eq!(exact_after_window.thought_id, ThoughtId::from_raw(101));
+
+    seed_thought(
+        &env,
+        game_id,
+        seat,
+        200,
+        "Keep putting Wick's +1/+1 counters on the Snail Token.",
+        Duration::seconds(90),
+    )
+    .await;
+    let near_after_window = journal
+        .record("Keep putting Wick's +1/+1 counters on the Snail Token".to_owned())
+        .await
+        .unwrap();
+    assert_eq!(near_after_window.thought_id, ThoughtId::from_raw(102));
 }

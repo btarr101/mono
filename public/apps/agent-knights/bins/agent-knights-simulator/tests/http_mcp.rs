@@ -329,8 +329,9 @@ async fn web_mode_serves_mcp_over_streamable_http() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(names.len(), 16);
+    assert_eq!(names.len(), 17);
     assert!(names.contains(&"create_game"));
+    assert!(names.contains(&"export_game"));
     assert!(names.contains(&"get_create_status"));
     assert!(names.contains(&"submit_game_action"));
 

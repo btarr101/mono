@@ -192,6 +192,8 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
                     object: Some("Sol Ring".to_owned()),
                     source: None,
                     summary: "Cast: Sol Ring".to_owned(),
+                    amount: None,
+                    life: None,
                 },
                 RawGameEvent {
                     turn: 1,
@@ -200,6 +202,8 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
                     object: Some("Seat 0 Top".to_owned()),
                     source: None,
                     summary: "Draw: Seat 0 Top".to_owned(),
+                    amount: None,
+                    life: None,
                 },
                 RawGameEvent {
                     turn: 1,
@@ -208,6 +212,8 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
                     object: Some("Seat 1 Top".to_owned()),
                     source: None,
                     summary: "Draw: Seat 1 Top".to_owned(),
+                    amount: None,
+                    life: None,
                 },
             ],
         },
@@ -231,6 +237,7 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
             table_talk: None,
             priority_prompt_policy: None,
             simulator_revision: None,
+            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         })
@@ -441,6 +448,7 @@ async fn message_timeout_auto_passes_through_facade() {
             table_talk: None,
             priority_prompt_policy: None,
             simulator_revision: None,
+            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         })

@@ -29,6 +29,9 @@ pub trait GameTimeline: Send + Sync {
 
     async fn thoughts_page(&self, scope: SeatScope, page: &ThoughtPageRequest) -> Result<ThoughtPage, CoreError>;
 
+    /// Most recent thoughts for a seat in chronological order, up to `limit`.
+    async fn latest_thoughts(&self, scope: SeatScope, limit: usize) -> Result<Vec<Thought>, CoreError>;
+
     async fn latest_thought_id(&self, scope: SeatScope) -> Result<Option<ThoughtId>, CoreError>;
 
     /// Remove journal/history entries recorded after `cutoff`. Used only to
@@ -142,6 +145,29 @@ impl GameTimeline for InMemoryGameTimeline {
         Ok(ThoughtPage { thoughts, next })
     }
 
+    async fn latest_thoughts(&self, scope: SeatScope, limit: usize) -> Result<Vec<Thought>, CoreError> {
+        let games = self.lock_games()?;
+        let events = games.get(&scope.game_id).map(Vec::as_slice).unwrap_or(&[]);
+        let mut thoughts: Vec<Thought> = events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                HistoryPayload::Game(_) => None,
+                HistoryPayload::ThoughtRecorded(recorded) if recorded.seat == scope.seat => Some(Thought {
+                    thought_id: recorded.thought_id,
+                    game_id: scope.game_id,
+                    seat: recorded.seat,
+                    text: recorded.text.clone(),
+                    created_at: recorded.created_at,
+                }),
+                HistoryPayload::ThoughtRecorded(_) => None,
+            })
+            .collect();
+        if thoughts.len() > limit {
+            thoughts.drain(0..thoughts.len() - limit);
+        }
+        Ok(thoughts)
+    }
+
     async fn remove_events_after(&self, game_id: GameId, cutoff: DateTime<Utc>) -> Result<usize, CoreError> {
         let mut games = self.lock_games()?;
         let Some(events) = games.get_mut(&game_id) else {
@@ -174,6 +200,8 @@ mod tests {
             object: None,
             source: None,
             summary: summary.to_owned(),
+            amount: None,
+            life: None,
         })
     }
 

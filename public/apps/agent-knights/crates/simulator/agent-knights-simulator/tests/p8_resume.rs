@@ -61,6 +61,7 @@ fn setup() -> GameSetup {
         table_talk: None,
         priority_prompt_policy: None,
         simulator_revision: None,
+        deck_sources: None,
         simulator_revision_segments: None,
         lazy_priority_seats: None,
     }
@@ -115,6 +116,8 @@ fn raw_event(kind: &str, actor: SeatId, summary: &str) -> RawGameEvent {
         object: Some(summary.to_owned()),
         source: None,
         summary: summary.to_owned(),
+        amount: None,
+        life: None,
     }
 }
 

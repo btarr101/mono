@@ -7,9 +7,8 @@ use std::{
 };
 
 use agent_knights_core::{
-    PriorityPromptPolicy,
-    GameActionChoices, GameActionPayload, ManaPaymentAction, ManaPaymentInput, PendingGameAction, ProliferateInput, SeatId,
-    TargetInput,
+    GameActionChoices, GameActionPayload, ManaPaymentAction, ManaPaymentInput, PendingGameAction, PriorityPromptPolicy,
+    ProliferateInput, SeatId, TargetInput,
 };
 use agent_knights_mtg::{CardCatalog, EngineDriver, EngineEvent, EngineSetup, IronsmithEngine, PreparedSeat, validate_deck_text};
 
@@ -18,14 +17,20 @@ fn reply(action: &PendingGameAction, blocked: &std::collections::HashSet<String>
         GameActionChoices::Priority { actions } => {
             let pick = ["keep_opening_hand", "play_land", "cast_spell", "pass_priority"]
                 .iter()
-                .find_map(|kind| actions.iter().find(|action| action.kind == *kind && !blocked.contains(&action.label)))
+                .find_map(|kind| {
+                    actions
+                        .iter()
+                        .find(|action| action.kind == *kind && !blocked.contains(&action.label))
+                })
                 .or_else(|| actions.first());
             GameActionPayload::Priority {
                 action_index: pick.map(|action| action.index).unwrap_or(0),
             }
         }
         GameActionChoices::Boolean { .. } => GameActionPayload::Boolean(true),
-        GameActionChoices::Number { min, max, is_x_value, .. } => GameActionPayload::Number(if *is_x_value { *max } else { *min }),
+        GameActionChoices::Number {
+            min, max, is_x_value, ..
+        } => GameActionPayload::Number(if *is_x_value { *max } else { *min }),
         GameActionChoices::Text {
             initial_value,
             allowed_names,
@@ -37,7 +42,9 @@ fn reply(action: &PendingGameAction, blocked: &std::collections::HashSet<String>
                 .or_else(|| initial_value.clone())
                 .unwrap_or_default(),
         ),
-        GameActionChoices::Objects { candidates, min, max, .. } => GameActionPayload::Objects(
+        GameActionChoices::Objects {
+            candidates, min, max, ..
+        } => GameActionPayload::Objects(
             candidates
                 .iter()
                 .filter(|candidate| candidate.legal)
@@ -125,7 +132,11 @@ async fn main() {
         seed,
         max_turns: 200,
         // New games use the current policy; set AK_BENCH_LEGACY_PROMPTS to ask on every window.
-        priority_prompt_policy: if std::env::var_os("AK_BENCH_LEGACY_PROMPTS").is_some() { PriorityPromptPolicy::Legacy } else { PriorityPromptPolicy::CURRENT },
+        priority_prompt_policy: if std::env::var_os("AK_BENCH_LEGACY_PROMPTS").is_some() {
+            PriorityPromptPolicy::Legacy
+        } else {
+            PriorityPromptPolicy::CURRENT
+        },
         lazy_priority_seats: Vec::new(),
     };
     let mut session = IronsmithEngine::new(catalog).spawn(setup).unwrap();
@@ -144,7 +155,10 @@ async fn main() {
                 gaps.push(since.elapsed());
                 decisions += 1;
                 if since.elapsed() > Duration::from_secs(1) {
-                    let kind = format!("{:?}", request.action.choices).chars().take_while(|c| c.is_alphanumeric()).collect::<String>();
+                    let kind = format!("{:?}", request.action.choices)
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric())
+                        .collect::<String>();
                     eprintln!(
                         "SLOW #{decisions} turn={turns} {:.1}s after {:?} -> seat {:?} {kind}: {:?}",
                         since.elapsed().as_secs_f64(),
@@ -155,25 +169,34 @@ async fn main() {
                 }
                 let payload = reply(&request.action, &blocked);
                 if std::env::var_os("BENCH_DUMP").is_some() {
-                    eprintln!("D{decisions} turn={turns} seat={:?} {:?} -> {:?}", request.action.seat, request.action.choices, payload);
+                    eprintln!(
+                        "D{decisions} turn={turns} seat={:?} {:?} -> {:?}",
+                        request.action.seat, request.action.choices, payload
+                    );
                 }
                 {
                     use std::hash::{Hash, Hasher};
                     format!("{:?}|{:?}|{:?}", request.action.seat, request.action.choices, payload).hash(&mut trace);
                     let _ = trace.finish();
                 }
-                if let (GameActionChoices::ManaPayment { payable: false, .. }, Some(label)) = (&request.action.choices, &last_label) {
+                if let (GameActionChoices::ManaPayment { payable: false, .. }, Some(label)) =
+                    (&request.action.choices, &last_label)
+                {
                     blocked.insert(label.clone());
                 }
                 last_label = match (&request.action.choices, &payload) {
-                    (GameActionChoices::Priority { actions }, GameActionPayload::Priority { action_index }) => {
-                        actions.iter().find(|action| action.index == *action_index).map(|action| action.label.clone())
-                    }
+                    (GameActionChoices::Priority { actions }, GameActionPayload::Priority { action_index }) => actions
+                        .iter()
+                        .find(|action| action.index == *action_index)
+                        .map(|action| action.label.clone()),
                     _ => last_label.take(),
                 };
                 let accepted = match request.action.parse_submission(payload) {
                     Ok(accepted) => accepted,
-                    Err(_) => request.action.parse_submission(fallback(&request.action)).expect("fallback reply"),
+                    Err(_) => request
+                        .action
+                        .parse_submission(fallback(&request.action))
+                        .expect("fallback reply"),
                 };
                 let _ = request.responder.send(accepted);
                 since = Instant::now();

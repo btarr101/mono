@@ -33,9 +33,24 @@ export interface SeatLife {
   life: number
 }
 
+export interface GameSetupSummary {
+  table_talk: string | null
+  message_timeout_ms: number | null
+  action_timeout_ms: number | null
+  silent_seats: number[]
+  deck_sources: (string | null)[]
+  deck_names: string[] | null
+  player_names: string[] | null
+  base_seed: number | null
+  max_turns: number | null
+  priority_prompt_policy: string | null
+  simulator_revision: string | null
+}
+
 export interface GameDetail extends GameMetadata {
   live: boolean
   seat_lives: SeatLife[] | null
+  setup: GameSetupSummary | null
 }
 
 export interface GameListEntry extends GameMetadata {
@@ -409,6 +424,8 @@ export type HistoryPayload =
       object: string | null
       source: string | null
       summary: string
+      amount?: number | null
+      life?: number | null
     }
   | {
       type: 'thought_recorded'

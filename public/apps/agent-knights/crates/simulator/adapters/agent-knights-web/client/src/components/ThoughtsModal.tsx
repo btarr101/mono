@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { HistoryEvent, PublicPlayerState, ThoughtRecord } from '../api/types'
 import { seatAvatar } from '../brand'
@@ -12,6 +12,9 @@ interface ThoughtsModalProps {
   thoughts: ThoughtRecord[]
   events: HistoryEvent[]
   initialSeat: number | null
+  hasOlder?: boolean
+  loadingOlder?: boolean
+  onLoadOlder?: () => void
 }
 
 export const ThoughtsModal = ({
@@ -20,8 +23,13 @@ export const ThoughtsModal = ({
   thoughts,
   events,
   initialSeat,
+  hasOlder = false,
+  loadingOlder = false,
+  onLoadOlder,
 }: ThoughtsModalProps) => {
   const [seatFilter, setSeatFilter] = useState<number | null>(initialSeat)
+  const listRef = useRef<HTMLDivElement>(null)
+  const autoLoadedSeat = useRef<number | null | undefined>(undefined)
 
   const ordered = useMemo(
     () => thoughts.slice().sort((left, right) => right.thought_id - left.thought_id),
@@ -33,6 +41,28 @@ export const ThoughtsModal = ({
       ? null
       : (players.find(player => player.seat === seatFilter)?.player_name ?? `Seat ${seatFilter}`)
   const title = selectedName ? `${selectedName}'s thoughts` : 'Thoughts'
+
+  useEffect(() => {
+    autoLoadedSeat.current = undefined
+    listRef.current?.scrollTo({ top: 0 })
+  }, [seatFilter])
+
+  // A seat switch resets pagination; if the current window has no thoughts for
+  // that seat yet, pull one older page automatically so the tab isn't empty.
+  useEffect(() => {
+    if (!hasOlder || loadingOlder || !onLoadOlder || filtered.length > 0) return
+    if (autoLoadedSeat.current === seatFilter) return
+    autoLoadedSeat.current = seatFilter
+    onLoadOlder()
+  }, [seatFilter, filtered.length, hasOlder, loadingOlder, onLoadOlder])
+
+  const handleScroll = () => {
+    const list = listRef.current
+    if (!list || !hasOlder || loadingOlder || !onLoadOlder) return
+    if (list.scrollHeight - list.scrollTop - list.clientHeight < 120) {
+      onLoadOlder()
+    }
+  }
 
   return (
     <GameSheet opened title={title} onClose={onClose}>
@@ -56,26 +86,45 @@ export const ThoughtsModal = ({
           </button>
         ))}
       </div>
-      {filtered.length === 0 && <p className="muted-empty">No thoughts recorded yet.</p>}
-      {filtered.map(thought => {
-        const name =
-          players.find(player => player.seat === thought.seat)?.player_name ??
-          `Seat ${thought.seat}`
-        return (
-          <div className={`thought-item thought-seat-${thought.seat % 4}`} key={thought.thought_id}>
-            <img alt="" src={seatAvatar(thought.seat)} />
-            <div>
-              <div className="meta">
-                <b className={`pn pn-${thought.seat % 4}`}>{name}</b> ·{' '}
-                {thoughtStamp(thought, events)}
+      <div className="thoughts-list" ref={listRef} onScroll={handleScroll}>
+        {filtered.length === 0 && !loadingOlder && (
+          <p className="muted-empty">
+            {hasOlder
+              ? 'No thoughts in the loaded window yet — load older thoughts.'
+              : 'No thoughts recorded yet.'}
+          </p>
+        )}
+        {filtered.map(thought => {
+          const name =
+            players.find(player => player.seat === thought.seat)?.player_name ??
+            `Seat ${thought.seat}`
+          return (
+            <div
+              className={`thought-item thought-seat-${thought.seat % 4}`}
+              key={thought.thought_id}
+            >
+              <img alt="" src={seatAvatar(thought.seat)} />
+              <div>
+                <div className="meta">
+                  <b className={`pn pn-${thought.seat % 4}`}>{name}</b> ·{' '}
+                  {thoughtStamp(thought, events)}
+                </div>
+                <p>
+                  <ProseText players={players} text={thought.text} />
+                </p>
               </div>
-              <p>
-                <ProseText players={players} text={thought.text} />
-              </p>
             </div>
+          )
+        })}
+        {loadingOlder && <p className="muted-empty">Loading older thoughts…</p>}
+        {hasOlder && onLoadOlder && (
+          <div className="load-more-row">
+            <button className="btn" disabled={loadingOlder} type="button" onClick={onLoadOlder}>
+              {loadingOlder ? 'Loading…' : 'Load older thoughts'}
+            </button>
           </div>
-        )
-      })}
+        )}
+      </div>
     </GameSheet>
   )
 }

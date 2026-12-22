@@ -11,6 +11,7 @@ use std::{
 use ironsmith::{
     card::LinkedFaceLayout,
     cards::{CardDefinition, CardRegistry},
+    color::ColorSet,
 };
 use ironsmith_card_source::{RegistryCardInput, build_parse_input, face_metadata_lines, normalize_lookup_name, value_to_string};
 use serde::{
@@ -21,9 +22,18 @@ use serde_json::Value;
 
 use crate::error::{MtgError, MtgResult};
 
+/// How many copies of a card a Commander deck may contain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyLimit {
+    Singleton,
+    UpTo(u32),
+    Unlimited,
+}
+
 struct CatalogState {
     registry: CardRegistry,
     aliases: HashMap<String, String>,
+    copy_limits: HashMap<String, CopyLimit>,
 }
 
 pub struct CardCatalog {
@@ -39,6 +49,7 @@ impl CardCatalog {
             state: RwLock::new(CatalogState {
                 registry: CardRegistry::new(),
                 aliases: HashMap::new(),
+                copy_limits: HashMap::new(),
             }),
             load_lock: Mutex::new(()),
         }
@@ -123,6 +134,17 @@ impl CardCatalog {
         state.registry.get(canonical).cloned()
     }
 
+    /// Maximum legal copies for `name`; unknown names default to singleton.
+    pub fn copy_limit(&self, name: &str) -> CopyLimit {
+        let Ok(state) = self.state.read() else {
+            return CopyLimit::Singleton;
+        };
+        let Some(canonical) = state.aliases.get(&lookup_key(name)) else {
+            return CopyLimit::Singleton;
+        };
+        state.copy_limits.get(canonical).copied().unwrap_or(CopyLimit::Singleton)
+    }
+
     pub fn with_registry<R>(&self, f: impl FnOnce(&CardRegistry) -> MtgResult<R>) -> MtgResult<R> {
         let state = self.read_state()?;
         f(&state.registry)
@@ -147,13 +169,15 @@ impl CardCatalog {
 struct LoadedCard {
     definitions: Vec<CardDefinition>,
     aliases: Vec<(String, String)>,
+    copy_limit: CopyLimit,
 }
 
 fn register_loaded(state: &mut CatalogState, loaded: LoadedCard) {
     for definition in loaded.definitions {
         let canonical = definition.card.name.to_string();
         state.registry.register(definition);
-        state.aliases.insert(lookup_key(&canonical), canonical);
+        state.aliases.insert(lookup_key(&canonical), canonical.clone());
+        state.copy_limits.insert(canonical, loaded.copy_limit);
     }
     for (alias, canonical) in loaded.aliases {
         let key = lookup_key(&alias);
@@ -232,8 +256,10 @@ fn load_card_record(card: &Value, requested: &BTreeSet<String>) -> MtgResult<Opt
         .filter(|faces| !faces.is_empty());
     let names = card_lookup_names(card);
 
+    let copy_limit = copy_limit_for_card(card);
     if let Some(faces) = faces {
         let layout = linked_face_layout(card);
+        let transforming_dfc = is_transforming_dfc(card);
         let mut definitions = Vec::with_capacity(faces.len());
         for face in faces {
             let Some(face_name) = face.get("name").and_then(Value::as_str).map(str::trim) else {
@@ -254,10 +280,17 @@ fn load_card_record(card: &Value, requested: &BTreeSet<String>) -> MtgResult<Opt
             });
         }
 
+        // Color identity belongs to the whole card (CR 903.4), not just the
+        // face printed in the decklist slot.
+        let combined_identity = definitions.iter().fold(ColorSet::COLORLESS, |identity, definition| {
+            identity.union(definition.card.color_identity())
+        });
         for index in 0..definitions.len() {
             let other_index = (0..definitions.len()).find(|other| *other != index);
             definitions[index].card.linked_face_layout = layout;
-            definitions[index].card.transforming_dfc = layout == LinkedFaceLayout::TransformLike;
+            definitions[index].card.transforming_dfc = transforming_dfc;
+            definitions[index].card.rules_text_color_identity =
+                definitions[index].card.rules_text_color_identity.union(combined_identity);
             if let Some(other_index) = other_index {
                 let other_name = definitions[other_index].card.name.to_string();
                 let other_id = definitions[other_index].card.id;
@@ -278,7 +311,11 @@ fn load_card_record(card: &Value, requested: &BTreeSet<String>) -> MtgResult<Opt
             }
         }
         aliases.push((input.record.name.clone(), front_name));
-        Ok(Some(LoadedCard { definitions, aliases }))
+        Ok(Some(LoadedCard {
+            definitions,
+            aliases,
+            copy_limit,
+        }))
     } else {
         let definition = compile_definition(&input.record.name, &input.record.parse_input, &input.record.raw_oracle_text)?;
         let canonical = definition.card.name.to_string();
@@ -290,6 +327,7 @@ fn load_card_record(card: &Value, requested: &BTreeSet<String>) -> MtgResult<Opt
         Ok(Some(LoadedCard {
             definitions: vec![definition],
             aliases,
+            copy_limit,
         }))
     }
 }
@@ -360,11 +398,89 @@ fn card_lookup_names(card: &Value) -> Vec<String> {
 
 fn linked_face_layout(card: &Value) -> LinkedFaceLayout {
     match card.get("layout").and_then(Value::as_str).map(str::trim) {
-        Some("transform") => LinkedFaceLayout::TransformLike,
+        // Modal DFCs share the linked-face machinery, but transforming_dfc
+        // distinguishes them from true transforming DFCs (CR 712.8a/12).
+        Some("transform") | Some("modal_dfc") => LinkedFaceLayout::TransformLike,
         Some("split") => LinkedFaceLayout::Split,
         Some("flip") => LinkedFaceLayout::Flip,
+        Some("prepare") => LinkedFaceLayout::Prepare,
         _ => LinkedFaceLayout::None,
     }
+}
+
+fn is_transforming_dfc(card: &Value) -> bool { card.get("layout").and_then(Value::as_str).map(str::trim) == Some("transform") }
+
+fn copy_limit_for_card(card: &Value) -> CopyLimit {
+    let mut texts = Vec::new();
+    if let Some(text) = card.get("oracle_text").and_then(Value::as_str) {
+        texts.push(text);
+    }
+    if let Some(faces) = card.get("card_faces").and_then(Value::as_array) {
+        for face in faces {
+            if let Some(text) = face.get("oracle_text").and_then(Value::as_str) {
+                texts.push(text);
+            }
+        }
+    }
+    let text = texts.join("\n").to_lowercase();
+    let card_names = card_lookup_names(card);
+    let mut search = 0usize;
+    while let Some(offset) = text[search..].find("cards named ") {
+        let index = search + offset;
+        let prefix_start = text[..index].rfind(['.', '\n', ';']).map(|at| at + 1).unwrap_or(0);
+        let prefix = &text[prefix_start..index];
+        let allowed_by_deck =
+            prefix.contains("deck can have") || prefix.contains("deck may have") || prefix.contains("you may have");
+        if allowed_by_deck {
+            let tail = &text[index + "cards named ".len()..];
+            let name_list = tail.split('.').next().unwrap_or(tail);
+            if card_names.iter().any(|name| name_list.contains(name.as_str())) {
+                if prefix.contains("any number of") {
+                    return CopyLimit::Unlimited;
+                }
+                if let Some(position) = prefix.rfind("up to ") {
+                    if let Some(limit) = parse_count_word(&prefix[position + "up to ".len()..]) {
+                        return CopyLimit::UpTo(limit);
+                    }
+                }
+            }
+        }
+        search = index + "cards named ".len();
+    }
+    CopyLimit::Singleton
+}
+
+fn parse_count_word(raw: &str) -> Option<u32> {
+    let token = raw.split_whitespace().next()?.trim_matches(|ch: char| !ch.is_alphanumeric());
+    if let Ok(value) = token.parse::<u32>() {
+        return Some(value);
+    }
+    const WORDS: [&str; 20] = [
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+        "twenty",
+    ];
+    WORDS
+        .iter()
+        .position(|word| *word == token)
+        .and_then(|index| u32::try_from(index + 1).ok())
 }
 
 fn lookup_key(name: &str) -> String { normalize_lookup_name(name.trim()).to_lowercase() }

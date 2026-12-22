@@ -5,7 +5,7 @@ interface ActionTimerProps {
   className?: string
 }
 
-export const ActionTimer = ({ expiresAt, className }: ActionTimerProps) => {
+const ActionTimerBasis = ({ expiresAt, className }: ActionTimerProps) => {
   const expiresAtMs = expiresAt ? new Date(expiresAt).getTime() : Number.NaN
   const [maxMs] = useState(() => {
     if (!Number.isFinite(expiresAtMs)) return 1000
@@ -34,3 +34,7 @@ export const ActionTimer = ({ expiresAt, className }: ActionTimerProps) => {
     </span>
   )
 }
+
+export const ActionTimer = (props: ActionTimerProps) => (
+  <ActionTimerBasis key={props.expiresAt ?? 'none'} {...props} />
+)

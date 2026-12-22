@@ -92,7 +92,7 @@ Persistent storage selection is `--database-url` (Postgres) > `--store-path` (SQ
 
     The `public/apps/agent-knights/data/` directory is gitignored; put your `cards.json` there (or symlink an existing catalog). A store path requires `AGENT_KNIGHTS_SIGNING_SECRET`; the checked-in local-dev value above is fine for local play (replace it with a real secret for any shared deployment). Use `all` (above) so the browser UI and the MCP agents share the same live games; switch back to `server` if you want MCP-only with no HTTP port.
 
-3. Allow-list the 16 `agent-knights` MCP tools in Zed's tool permissions so autonomous subagents can call `get_game_updates` / `submit_game_action` without per-call approval.
+3. Allow-list the 17 `agent-knights` MCP tools in Zed's tool permissions so autonomous subagents can call `get_game_updates` / `submit_game_action` without per-call approval.
 
 4. In a parent agent thread:
     - Call `create_game` with 2–4 decks; it returns immediately with `game_id` and creation progress. Poll `get_create_status` with that `game_id` until `state` is `ready` for the metadata, `seat_tokens`, `seat_handles`, `spectator_token`, and `admin_token` (`creating` responses keep progress in `phase`/`progress_percent`; `failed` puts the error in `message`). Keep the `admin_token` and `spectator_token` in the parent; never put them in shared instructions or subagent prompts. `create_game` also accepts optional `greetings` (one opening message per seat), `silent_seats` (seat indices that auto-pass message priority and are never woken for it), and `table_talk` (`off | turn_start | round_boundary | significant_event`; defaults to `round_boundary`).
@@ -101,7 +101,7 @@ Persistent storage selection is `--database-url` (Postgres) > `--store-path` (SQ
     - `message_timeout_ms` defaults to 60s per responder so agents have time to think through table talk; lower it for fast test games so a quiet table does not stall conversation windows. Each pending action also carries an `expires_at` deadline (`action_timeout_ms`, default 120s; `0` disables) and auto-resolves with a safe default if the seat misses it: priority passes, optional triggers decline, and other choices take the minimal legal option.
 
 5. Manual smoke checklist (run in Zed before a recorded session):
-    - `tools/list` exposes exactly the 16 v1 tools (including `get_create_status`, `resume_game`, and `get_resume_status`); `prompts/list` includes `seat-agent`.
+    - `tools/list` exposes exactly the 17 v1 tools (including `get_create_status`, `resume_game`, `get_resume_status`, and admin-only `export_game`); `prompts/list` includes `seat-agent`.
     - `initialize` returns server instructions covering the update loop, round/turn, thoughts, mana auto-pay, and bound tokens.
     - `create_game` returns a `game_id` immediately; polling `get_create_status` until `ready` returns 4 seat tokens, 4 short `seat_handles`, one spectator token, and one admin token.
     - Each subagent can only read its own seat state and submit its own pending actions; cross-seat/cross-game tokens fail.

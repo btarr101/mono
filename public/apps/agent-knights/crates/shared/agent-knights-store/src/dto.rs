@@ -183,6 +183,8 @@ pub struct GameSetupDto {
     #[serde(default)]
     pub simulator_revision: Option<SimulatorRevisionDto>,
     #[serde(default)]
+    pub deck_sources: Option<Vec<Option<String>>>,
+    #[serde(default)]
     pub simulator_revision_segments: Option<Vec<SimulatorRevisionSegmentDto>>,
     #[serde(default)]
     pub lazy_priority_seats: Option<Vec<usize>>,
@@ -249,6 +251,7 @@ pub enum SimulatorRevisionDto {
     AutoResolveV1,
     BoundedMenuV1,
     QaFixesV1,
+    PacingV1,
 }
 
 impl From<SimulatorRevision> for SimulatorRevisionDto {
@@ -259,6 +262,7 @@ impl From<SimulatorRevision> for SimulatorRevisionDto {
             SimulatorRevision::AutoResolveV1 => SimulatorRevisionDto::AutoResolveV1,
             SimulatorRevision::BoundedMenuV1 => SimulatorRevisionDto::BoundedMenuV1,
             SimulatorRevision::QaFixesV1 => SimulatorRevisionDto::QaFixesV1,
+            SimulatorRevision::PacingV1 => SimulatorRevisionDto::PacingV1,
         }
     }
 }
@@ -271,6 +275,7 @@ impl From<SimulatorRevisionDto> for SimulatorRevision {
             SimulatorRevisionDto::AutoResolveV1 => SimulatorRevision::AutoResolveV1,
             SimulatorRevisionDto::BoundedMenuV1 => SimulatorRevision::BoundedMenuV1,
             SimulatorRevisionDto::QaFixesV1 => SimulatorRevision::QaFixesV1,
+            SimulatorRevisionDto::PacingV1 => SimulatorRevision::PacingV1,
         }
     }
 }
@@ -321,6 +326,7 @@ impl From<&GameSetup> for GameSetupDto {
             table_talk: setup.table_talk.map(TableTalkModeDto::from),
             priority_prompt_policy: setup.priority_prompt_policy.map(PriorityPromptPolicyDto::from),
             simulator_revision: setup.simulator_revision.map(SimulatorRevisionDto::from),
+            deck_sources: setup.deck_sources.clone(),
             simulator_revision_segments: setup
                 .simulator_revision_segments
                 .as_ref()
@@ -345,6 +351,7 @@ impl From<GameSetupDto> for GameSetup {
             table_talk: setup.table_talk.map(TableTalkMode::from),
             priority_prompt_policy: setup.priority_prompt_policy.map(PriorityPromptPolicy::from),
             simulator_revision: setup.simulator_revision.map(SimulatorRevision::from),
+            deck_sources: setup.deck_sources,
             simulator_revision_segments: setup
                 .simulator_revision_segments
                 .map(|segments| segments.into_iter().map(SimulatorRevisionSegment::from).collect()),
@@ -736,6 +743,10 @@ pub struct GameHistoryEventDto {
     pub object: Option<String>,
     pub source: Option<String>,
     pub summary: String,
+    #[serde(default)]
+    pub amount: Option<u32>,
+    #[serde(default)]
+    pub life: Option<i32>,
 }
 
 impl From<&GameHistoryEvent> for GameHistoryEventDto {
@@ -749,6 +760,8 @@ impl From<&GameHistoryEvent> for GameHistoryEventDto {
             object: event.object.clone(),
             source: event.source.clone(),
             summary: event.summary.clone(),
+            amount: event.amount,
+            life: event.life,
         }
     }
 }
@@ -764,6 +777,8 @@ impl From<GameHistoryEventDto> for GameHistoryEvent {
             object: event.object,
             source: event.source,
             summary: event.summary,
+            amount: event.amount,
+            life: event.life,
         }
     }
 }
@@ -935,6 +950,7 @@ mod tests {
             table_talk: Some(TableTalkMode::RoundBoundary),
             priority_prompt_policy: Some(PriorityPromptPolicy::SkipEmptyStackPasses),
             simulator_revision: Some(SimulatorRevision::BoundedMenuV1),
+            deck_sources: Some(vec![None]),
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         };
@@ -958,6 +974,8 @@ mod tests {
                 object: Some("Sol Ring".to_owned()),
                 source: Some("hand".to_owned()),
                 summary: "cast Sol Ring".to_owned(),
+                amount: None,
+                life: None,
             }),
             HistoryPayload::ThoughtRecorded(ThoughtRecorded {
                 thought_id: ThoughtId::from_raw(4),

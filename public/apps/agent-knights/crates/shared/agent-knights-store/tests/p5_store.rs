@@ -30,6 +30,8 @@ fn game_payload(summary: &str) -> HistoryPayload {
         object: Some("Sol Ring".to_owned()),
         source: Some("hand".to_owned()),
         summary: summary.to_owned(),
+        amount: None,
+        life: None,
     })
 }
 
@@ -85,6 +87,7 @@ fn sample_record(
             table_talk: None,
             priority_prompt_policy: None,
             simulator_revision: None,
+            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: None,
         },
@@ -374,6 +377,20 @@ async fn run_timeline_contract(timeline: &dyn GameTimeline) {
     assert_eq!(
         timeline.latest_thought_id(SeatScope::new(game_b, seat_one)).await.unwrap(),
         None
+    );
+    let latest = timeline.latest_thoughts(scope_one, 1).await.unwrap();
+    assert_eq!(latest.len(), 1);
+    assert_eq!(latest[0].thought_id, ThoughtId::from_raw(12));
+    assert_eq!(latest[0].text, "thought two");
+    assert_eq!(
+        timeline
+            .latest_thoughts(scope_one, 5)
+            .await
+            .unwrap()
+            .iter()
+            .map(|thought| thought.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["thought one", "thought two"]
     );
 
     assert_eq!(

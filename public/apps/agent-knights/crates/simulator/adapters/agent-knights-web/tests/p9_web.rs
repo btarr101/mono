@@ -6,7 +6,7 @@ use std::{
 
 use agent_knights_core::prelude::*;
 use agent_knights_game::SeatHandle;
-use agent_knights_mtg::{EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep, RawGameEvent};
+use agent_knights_mtg::{EngineOutcome, EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep, RawGameEvent};
 use agent_knights_simulator::{Simulator, SimulatorConfig, StoreConfig};
 use agent_knights_web::{AdminAuth, AgentKnightsWeb};
 use axum::{
@@ -52,6 +52,7 @@ fn setup() -> GameSetup {
         table_talk: None,
         priority_prompt_policy: None,
         simulator_revision: None,
+        deck_sources: None,
         simulator_revision_segments: None,
         lazy_priority_seats: None,
     }
@@ -78,6 +79,8 @@ fn raw_event(kind: &str, actor: SeatId, summary: &str) -> RawGameEvent {
         object: Some(summary.to_owned()),
         source: None,
         summary: summary.to_owned(),
+        amount: None,
+        life: None,
     }
 }
 
@@ -855,6 +858,198 @@ async fn watch_session_admin_login_creation_and_handoff() {
     let (status, me) = get_json(&env.web, with_cookie(get("/api/auth/me", None), &login_cookie)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(me["admin"], false);
+}
+
+#[tokio::test]
+async fn health_stays_responsive_while_large_game_setup_runs() {
+    let fixture = std::fs::read_to_string(fixture_path()).unwrap();
+    let fixture_body = fixture.trim().trim_start_matches('[').trim_end_matches(']').trim();
+    let mut cards = String::from("[");
+    cards.push_str(fixture_body);
+    for index in 0..80_000u32 {
+        cards.push_str(&format!(
+            ",{{\"name\":\"Dummy {index}\",\"legalities\":{{\"commander\":\"not_legal\"}}}}"
+        ));
+    }
+    cards.push(']');
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let cards_path = std::env::temp_dir().join(format!("agent-knights-web-large-{}-{nanos}.json", std::process::id()));
+    std::fs::write(&cards_path, cards).unwrap();
+
+    let driver = Arc::new(FakeEngineDriver::new(Vec::new()));
+    let simulator = Simulator::with_engine_driver(
+        SimulatorConfig::new(cards_path.clone())
+            .with_token_config(TokenConfig::new(
+                "agent-knights",
+                SIGNING_SECRET.to_vec(),
+                Duration::seconds(3600),
+            ))
+            .with_store(StoreConfig::Memory)
+            .with_default_max_turns(5)
+            .with_default_message_timeout(Duration::seconds(30)),
+        driver,
+    )
+    .await
+    .unwrap();
+    let web = AgentKnightsWeb::new(simulator.game_service().clone(), simulator.thought_service().clone());
+    let started_at = Instant::now();
+    let started = simulator.game_service().start_create_game(setup()).await.unwrap();
+    tokio::time::sleep(StdDuration::from_millis(20)).await;
+    let (status, health) = get_json(&web, get("/api/health", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(health, json!({"ok": true}));
+    let elapsed = started_at.elapsed();
+    assert!(
+        elapsed < StdDuration::from_millis(400),
+        "health waited on blocking game setup: {elapsed:?}"
+    );
+
+    let deadline = Instant::now() + StdDuration::from_secs(15);
+    loop {
+        let creation = simulator.game_service().create_status(started.game_id).await.unwrap();
+        match creation.state {
+            agent_knights_game::CreateState::Ready => break,
+            agent_knights_game::CreateState::Failed => panic!("create failed: {:?}", creation.message),
+            agent_knights_game::CreateState::Creating => {}
+        }
+        assert!(Instant::now() < deadline, "large create job timed out");
+        tokio::time::sleep(StdDuration::from_millis(20)).await;
+    }
+    let _ = std::fs::remove_file(cards_path);
+}
+
+#[tokio::test]
+async fn finished_game_export_setup_history_and_list_classification() {
+    let mut loss = raw_event("LifeLoss", SeatId::from_index(1), "LifeLoss");
+    loss.amount = Some(2);
+    loss.life = Some(0);
+    let mut final_snapshot = snapshot_with_hands(2);
+    final_snapshot.players[1].public.eliminated = true;
+    final_snapshot.players[1].public.life = 0;
+    let env = web_env(vec![
+        FakeEngineStep::Decision {
+            action: boolean_action(SeatId::from_index(0)),
+            snapshot: Some(snapshot_with_hands(2)),
+        },
+        FakeEngineStep::Events { events: vec![loss] },
+        FakeEngineStep::Finish {
+            outcome: EngineOutcome {
+                outcome: Some(GameOutcome::Winner {
+                    seat: SeatId::from_index(0),
+                    reason: "test victory".to_owned(),
+                }),
+                error: None,
+            },
+            snapshot: Some(final_snapshot),
+            events: Vec::new(),
+        },
+    ])
+    .await;
+    let created = env.simulator.game_service().create_game(setup()).await.unwrap();
+    let game_id = created.metadata.game_id.to_string();
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    let pending = wait_for_pending(&seat0).await;
+    seat0
+        .submit_game_action(pending.action_id, GameActionPayload::Boolean(true))
+        .await
+        .unwrap();
+    let deadline = Instant::now() + StdDuration::from_secs(5);
+    loop {
+        if env
+            .simulator
+            .game_service()
+            .game_metadata(created.metadata.game_id)
+            .await
+            .unwrap()
+            .status
+            == GameStatus::Finished
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "game did not finish");
+        tokio::time::sleep(StdDuration::from_millis(10)).await;
+    }
+
+    let (status, state) = get_json(&env.web, get(&format!("/api/games/{game_id}/state"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(state["state"]["players"][1]["eliminated"], true);
+
+    let (status, history) = get_json(&env.web, get(&format!("/api/games/{game_id}/history"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let loss_event = history["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["payload"]["kind"] == "LifeLoss")
+        .expect("life loss history event");
+    assert_eq!(loss_event["payload"]["amount"], 2);
+    assert_eq!(loss_event["payload"]["life"], 0);
+
+    let (status, detail) = get_json(&env.web, get(&format!("/api/games/{game_id}"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["live"], false);
+    assert_eq!(detail["setup"]["table_talk"], "off");
+    assert_eq!(detail["setup"]["message_timeout_ms"], 30_000);
+    assert_eq!(detail["setup"]["silent_seats"], json!([]));
+    assert_eq!(detail["setup"]["deck_sources"], json!([null, null]));
+
+    let (status, listed) = get_json(&env.web, get("/api/games", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let entry = listed["games"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["game_id"] == game_id)
+        .expect("finished game in list");
+    assert_eq!(entry["status"], "finished");
+    assert_eq!(entry["live"], false);
+
+    let export_uri = format!("/api/games/{game_id}/admin/export");
+    let (status, _) = get_json(&env.web, get(&export_uri, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, archive) = get_json(&env.web, get(&export_uri, Some(created.admin_token.as_str()))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(archive["metadata"]["status"], "finished");
+    assert_eq!(archive["setup"]["table_talk"], "off");
+    assert_eq!(archive["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(archive["actions"][0]["seat"], 0);
+    assert_eq!(archive["actions"][0]["payload"]["kind"], "boolean");
+    assert_eq!(archive["actions"][0]["payload"]["value"], true);
+}
+
+#[tokio::test]
+async fn game_detail_sanitizes_file_deck_sources() {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let deck_path = std::env::temp_dir().join(format!("agent-knights-web-deck-{}-{nanos}.txt", std::process::id()));
+    std::fs::write(&deck_path, DECK).unwrap();
+    let deck_path_text = deck_path.to_string_lossy().into_owned();
+    let env = web_env(vec![FakeEngineStep::Decision {
+        action: boolean_action(SeatId::from_index(0)),
+        snapshot: Some(snapshot_with_hands(2)),
+    }])
+    .await;
+    let mut game_setup = setup();
+    game_setup.decks = vec![deck_path_text.clone(), DECK.to_owned()];
+    let created = env.simulator.game_service().create_game(game_setup).await.unwrap();
+    let game_id = created.metadata.game_id.to_string();
+
+    let (status, detail) = get_json(&env.web, get(&format!("/api/games/{game_id}"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["setup"]["deck_sources"], json!([null, null]));
+    assert!(!detail.to_string().contains(&deck_path_text));
+
+    let (status, archive) = get_json(
+        &env.web,
+        get(
+            &format!("/api/games/{game_id}/admin/export"),
+            Some(created.admin_token.as_str()),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(archive["setup"]["deck_sources"], json!([null, null]));
+    assert!(!archive.to_string().contains(&deck_path_text));
+    let _ = std::fs::remove_file(deck_path);
 }
 
 #[tokio::test]

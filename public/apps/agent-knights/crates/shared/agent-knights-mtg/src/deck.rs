@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use agent_knights_core::{GameSetup, PriorityPromptPolicy, SeatId};
 use ironsmith::{
@@ -8,7 +8,7 @@ use ironsmith::{
 };
 
 use crate::{
-    catalog::CardCatalog,
+    catalog::{CardCatalog, CopyLimit},
     error::{MtgError, MtgResult},
     import::DeckImporter,
 };
@@ -194,25 +194,43 @@ pub fn validate_parsed_deck(
         commander_identity = commander_identity.union(definition.card.color_identity());
     }
 
-    let mut counts: BTreeMap<String, (u32, bool)> = BTreeMap::new();
+    let mut counts: BTreeMap<String, CopyCount> = BTreeMap::new();
     for (count, definition) in &commander_definitions {
+        let limit = if is_basic_land(definition) {
+            CopyLimit::Unlimited
+        } else {
+            catalog.copy_limit(&definition.card.name)
+        };
         counts
             .entry(definition.card.name.to_string())
-            .or_insert((0, is_basic_land(definition)))
-            .0 += *count;
+            .and_modify(|entry| entry.count += *count)
+            .or_insert(CopyCount { count: *count, limit });
     }
     for (count, definition) in &mainboard_definitions {
         if !commander_identity.contains_all(definition.card.color_identity()) {
             errors.push(format!("{} is outside the commander's color identity", definition.card.name));
         }
+        let limit = if is_basic_land(definition) {
+            CopyLimit::Unlimited
+        } else {
+            catalog.copy_limit(&definition.card.name)
+        };
         counts
             .entry(definition.card.name.to_string())
-            .or_insert((0, is_basic_land(definition)))
-            .0 += *count;
+            .and_modify(|entry| entry.count += *count)
+            .or_insert(CopyCount { count: *count, limit });
     }
-    for (card_name, (count, basic)) in counts {
-        if count > 1 && !basic {
-            errors.push(format!("{card_name} appears {count} times (singleton rule)"));
+    for (card_name, CopyCount { count, limit }) in counts {
+        match limit {
+            CopyLimit::Unlimited => {}
+            CopyLimit::UpTo(max) if count > max => {
+                errors.push(format!("{card_name} appears {count} times (maximum {max})"));
+            }
+            CopyLimit::UpTo(_) => {}
+            CopyLimit::Singleton if count > 1 => {
+                errors.push(format!("{card_name} appears {count} times (singleton rule)"));
+            }
+            CopyLimit::Singleton => {}
         }
     }
 
@@ -228,6 +246,11 @@ pub fn validate_parsed_deck(
     }
 }
 
+struct CopyCount {
+    count: u32,
+    limit: CopyLimit,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SetupProgress {
     ResolvingDecks { completed: usize, total: usize },
@@ -235,15 +258,19 @@ pub enum SetupProgress {
     ValidatingDecks { completed: usize, total: usize },
 }
 
-pub async fn prepare_engine_setup(catalog: &CardCatalog, importer: &DeckImporter, setup: &GameSetup) -> MtgResult<EngineSetup> {
+pub async fn prepare_engine_setup(
+    catalog: Arc<CardCatalog>,
+    importer: &DeckImporter,
+    setup: &GameSetup,
+) -> MtgResult<EngineSetup> {
     prepare_engine_setup_with_progress(catalog, importer, setup, |_| {}).await
 }
 
 pub async fn prepare_engine_setup_with_progress(
-    catalog: &CardCatalog,
+    catalog: Arc<CardCatalog>,
     importer: &DeckImporter,
     setup: &GameSetup,
-    mut on_progress: impl FnMut(SetupProgress),
+    on_progress: impl Fn(SetupProgress) + Send + Sync + 'static,
 ) -> MtgResult<EngineSetup> {
     if !(2..=4).contains(&setup.decks.len()) {
         return Err(MtgError::InvalidSetup(format!(
@@ -274,54 +301,62 @@ pub async fn prepare_engine_setup_with_progress(
         });
     }
 
-    // Load every deck's cards in one catalog pass. Each `ensure_cards` call can
-    // stream the full cards.json, so validating decks one-by-one scans it once
-    // per seat (minutes on the real catalog during resume).
-    let mut parsed_decks = Vec::with_capacity(resolved_inputs.len());
-    for resolved_input in &resolved_inputs {
-        parsed_decks.push(parse_deck_text(&resolved_input.text)?);
-    }
-    on_progress(SetupProgress::LoadingCards);
-    let requested_names = parsed_decks
-        .iter()
-        .flat_map(|parsed| parsed.commander.iter().chain(&parsed.mainboard))
-        .map(|entry| entry.name.as_str());
-    catalog.ensure_cards(requested_names)?;
+    // Parsing, catalog streaming, and validation are CPU/disk heavy; keep
+    // them off the async runtime so HTTP/SSE/MCP tasks stay responsive.
+    let setup_for_setup = setup.clone();
+    let engine_setup = tokio::task::spawn_blocking(move || -> MtgResult<EngineSetup> {
+        // Load every deck's cards in one catalog pass. Each `ensure_cards` call
+        // can stream the full cards.json, so validating decks one-by-one scans
+        // it once per seat (minutes on the real catalog during resume).
+        let mut parsed_decks = Vec::with_capacity(resolved_inputs.len());
+        for resolved_input in &resolved_inputs {
+            parsed_decks.push(parse_deck_text(&resolved_input.text)?);
+        }
+        on_progress(SetupProgress::LoadingCards);
+        let requested_names = parsed_decks
+            .iter()
+            .flat_map(|parsed| parsed.commander.iter().chain(&parsed.mainboard))
+            .map(|entry| entry.name.as_str());
+        catalog.ensure_cards(requested_names)?;
 
-    on_progress(SetupProgress::ValidatingDecks { completed: 0, total });
-    let mut seats = Vec::with_capacity(total);
-    for (index, (resolved_input, parsed)) in resolved_inputs.into_iter().zip(parsed_decks).enumerate() {
-        let deck_name = setup
-            .deck_names
-            .as_ref()
-            .map(|names| names[index].clone())
-            .unwrap_or(resolved_input.suggested_name);
-        let player_name = setup
-            .player_names
-            .as_ref()
-            .map(|names| names[index].clone())
-            .unwrap_or_else(|| format!("Seat {}", index + 1));
-        let deck = validate_parsed_deck(catalog, parsed, deck_name, resolved_input.source)?;
-        seats.push(PreparedSeat {
-            seat: SeatId::from_index(index),
-            player_name,
-            deck,
-        });
-        on_progress(SetupProgress::ValidatingDecks {
-            completed: index + 1,
-            total,
-        });
-    }
+        on_progress(SetupProgress::ValidatingDecks { completed: 0, total });
+        let mut seats = Vec::with_capacity(total);
+        for (index, (resolved_input, parsed)) in resolved_inputs.into_iter().zip(parsed_decks).enumerate() {
+            let deck_name = setup_for_setup
+                .deck_names
+                .as_ref()
+                .map(|names| names[index].clone())
+                .unwrap_or(resolved_input.suggested_name);
+            let player_name = setup_for_setup
+                .player_names
+                .as_ref()
+                .map(|names| names[index].clone())
+                .unwrap_or_else(|| format!("Seat {}", index + 1));
+            let deck = validate_parsed_deck(&catalog, parsed, deck_name, resolved_input.source)?;
+            seats.push(PreparedSeat {
+                seat: SeatId::from_index(index),
+                player_name,
+                deck,
+            });
+            on_progress(SetupProgress::ValidatingDecks {
+                completed: index + 1,
+                total,
+            });
+        }
 
-    let lazy_priority_seats = resolve_lazy_priority_seats(setup, seats.len())?;
+        let lazy_priority_seats = resolve_lazy_priority_seats(&setup_for_setup, seats.len())?;
 
-    Ok(EngineSetup {
-        seats,
-        seed: setup.base_seed.unwrap_or(0),
-        max_turns: setup.max_turns.unwrap_or(DEFAULT_MAX_TURNS).max(1),
-        priority_prompt_policy: setup.resolved_priority_prompt_policy(),
-        lazy_priority_seats,
+        Ok(EngineSetup {
+            seats,
+            seed: setup_for_setup.base_seed.unwrap_or(0),
+            max_turns: setup_for_setup.max_turns.unwrap_or(DEFAULT_MAX_TURNS).max(1),
+            priority_prompt_policy: setup_for_setup.resolved_priority_prompt_policy(),
+            lazy_priority_seats,
+        })
     })
+    .await
+    .map_err(|error| MtgError::Engine(format!("deck setup task failed: {error}")))?;
+    engine_setup
 }
 
 fn resolve_lazy_priority_seats(setup: &GameSetup, seat_count: usize) -> MtgResult<Vec<SeatId>> {
@@ -445,6 +480,7 @@ mod tests {
             table_talk: None,
             priority_prompt_policy: None,
             simulator_revision: revision,
+            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: seats,
         }
@@ -529,5 +565,207 @@ mod tests {
     fn zero_count_is_rejected() {
         let error = parse_deck_text("Deck\n0 Forest\n").unwrap_err();
         assert!(matches!(error, MtgError::DeckParse(_)));
+    }
+
+    fn copy_limit_fixture() -> (std::path::PathBuf, CardCatalog) {
+        let path = std::env::temp_dir().join(format!(
+            "agent-knights-deck-rules-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let legal = serde_json::json!({ "commander": "legal" });
+        let cards = serde_json::json!([
+            {
+                "name": "Black Commander", "layout": "normal", "mana_cost": "{2}{B}{B}",
+                "type_line": "Legendary Creature — Human", "oracle_text": "", "power": "3", "toughness": "3",
+                "legalities": legal
+            },
+            {
+                "name": "Blue Commander", "layout": "normal", "mana_cost": "{2}{U}{U}",
+                "type_line": "Legendary Creature — Human", "oracle_text": "", "power": "3", "toughness": "3",
+                "legalities": legal
+            },
+            {
+                "name": "Swamp", "layout": "normal", "mana_cost": "",
+                "type_line": "Basic Land — Swamp", "oracle_text": "({T}: Add {B}.)",
+                "legalities": legal
+            },
+            {
+                "name": "Wastes", "layout": "normal", "mana_cost": "",
+                "type_line": "Basic Land — Wastes", "oracle_text": "({T}: Add {C}.)",
+                "legalities": legal
+            },
+            {
+                "name": "Sol Ring", "layout": "normal", "mana_cost": "{1}",
+                "type_line": "Artifact", "oracle_text": "{T}: Add {C}{C}.",
+                "legalities": legal
+            },
+            {
+                "name": "Nazgûl", "layout": "normal", "mana_cost": "{2}{B}",
+                "type_line": "Creature — Wraith Knight", "power": "2", "toughness": "3",
+                "oracle_text": "A deck can have up to nine cards named Nazgûl.",
+                "legalities": legal
+            },
+            {
+                "name": "Relentless Rats", "layout": "normal", "mana_cost": "{2}{B}",
+                "type_line": "Creature — Rat", "power": "2", "toughness": "2",
+                "oracle_text": "A deck can have any number of cards named Relentless Rats.",
+                "legalities": legal
+            },
+            {
+                "name": "Fell the Profane // Fell Mire", "layout": "modal_dfc",
+                "card_faces": [
+                    {
+                        "name": "Fell the Profane", "mana_cost": "{2}{B}{B}", "type_line": "Instant",
+                        "oracle_text": "Destroy target creature or planeswalker."
+                    },
+                    {
+                        "name": "Fell Mire", "mana_cost": "", "type_line": "Land",
+                        "oracle_text": "{T}: Add {B}."
+                    }
+                ],
+                "legalities": legal
+            },
+            {
+                "name": "Clearwater Pathway // Murkwater Pathway", "layout": "modal_dfc",
+                "card_faces": [
+                    {
+                        "name": "Clearwater Pathway", "mana_cost": "", "type_line": "Land",
+                        "oracle_text": "{T}: Add {U}."
+                    },
+                    {
+                        "name": "Murkwater Pathway", "mana_cost": "", "type_line": "Land",
+                        "oracle_text": "{T}: Add {B}."
+                    }
+                ],
+                "legalities": legal
+            }
+        ]);
+        std::fs::write(&path, serde_json::to_string(&cards).unwrap()).unwrap();
+        let catalog = CardCatalog::new(&path);
+        (path, catalog)
+    }
+
+    fn commander_deck(commander: &str, mainboard: &[(&str, u32)]) -> ParsedDeck {
+        let mut mainboard_entries: BTreeMap<String, u32> = BTreeMap::new();
+        let mut total = 0;
+        for (name, count) in mainboard {
+            *mainboard_entries.entry((*name).to_owned()).or_insert(0) += *count;
+            total += *count;
+        }
+        if total < 99 {
+            *mainboard_entries.entry("Wastes".to_owned()).or_insert(0) += 99 - total;
+        }
+        ParsedDeck {
+            commander: vec![DeckEntry {
+                count: 1,
+                name: commander.to_owned(),
+            }],
+            mainboard: into_entries(mainboard_entries),
+            sideboard: Vec::new(),
+        }
+    }
+
+    fn run_with_large_stack(test: impl FnOnce() + Send + 'static) {
+        // Card compilation for cards with deck-construction rules text is
+        // recursive and needs more than the default test-thread stack in debug.
+        std::thread::Builder::new()
+            .name("deck-rules-test".to_owned())
+            .stack_size(32 * 1024 * 1024)
+            .spawn(test)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn commander_copy_limits_follow_card_rules_text() {
+        run_with_large_stack(|| {
+            let (path, catalog) = copy_limit_fixture();
+            catalog
+                .ensure_cards(["Black Commander", "Nazgûl", "Relentless Rats", "Sol Ring"])
+                .unwrap();
+            assert_eq!(catalog.copy_limit("Nazgûl"), CopyLimit::UpTo(9));
+            assert_eq!(catalog.copy_limit("Relentless Rats"), CopyLimit::Unlimited);
+            assert_eq!(catalog.copy_limit("Sol Ring"), CopyLimit::Singleton);
+
+            let nine_nazgul = validate_parsed_deck(
+                &catalog,
+                commander_deck("Black Commander", &[("Nazgûl", 9)]),
+                "nazgul".to_owned(),
+                None,
+            );
+            assert!(nine_nazgul.is_ok(), "9x Nazgul should be legal: {nine_nazgul:?}");
+
+            let ten_nazgul = validate_parsed_deck(
+                &catalog,
+                commander_deck("Black Commander", &[("Nazgûl", 10)]),
+                "nazgul-over".to_owned(),
+                None,
+            );
+            assert!(matches!(ten_nazgul, Err(MtgError::InvalidDeck(_))), "{ten_nazgul:?}");
+
+            let rats = validate_parsed_deck(
+                &catalog,
+                commander_deck("Black Commander", &[("Relentless Rats", 20)]),
+                "rats".to_owned(),
+                None,
+            );
+            assert!(rats.is_ok(), "any-number cards should pass: {rats:?}");
+
+            let two_rings = validate_parsed_deck(
+                &catalog,
+                commander_deck("Black Commander", &[("Sol Ring", 2)]),
+                "rings".to_owned(),
+                None,
+            );
+            assert!(matches!(two_rings, Err(MtgError::InvalidDeck(_))), "{two_rings:?}");
+            std::fs::remove_file(path).ok();
+        });
+    }
+
+    #[test]
+    fn modal_dfc_decks_validate_in_full_and_front_face_forms() {
+        run_with_large_stack(|| {
+            let (path, catalog) = copy_limit_fixture();
+            catalog
+                .ensure_cards(["Fell the Profane // Fell Mire", "Clearwater Pathway // Murkwater Pathway"])
+                .unwrap();
+            let full = catalog.definition("Fell the Profane // Fell Mire").unwrap();
+            assert_eq!(full.card.name.to_string(), "Fell the Profane");
+            assert_eq!(full.card.linked_face_layout, ironsmith::card::LinkedFaceLayout::TransformLike);
+            assert!(!full.card.transforming_dfc);
+            assert_eq!(catalog.definition("Fell Mire").unwrap().card.name.to_string(), "Fell Mire");
+
+            for name in ["Fell the Profane // Fell Mire", "Fell the Profane"] {
+                let deck = validate_parsed_deck(
+                    &catalog,
+                    commander_deck("Black Commander", &[(name, 1)]),
+                    format!("mdfc-{name}"),
+                    None,
+                );
+                assert!(deck.is_ok(), "{name} should validate: {deck:?}");
+            }
+
+            let pathway = validate_parsed_deck(
+                &catalog,
+                commander_deck("Blue Commander", &[("Clearwater Pathway // Murkwater Pathway", 1)]),
+                "pathway".to_owned(),
+                None,
+            );
+            match pathway {
+                Err(MtgError::InvalidDeck(errors)) => assert!(
+                    errors
+                        .iter()
+                        .any(|error| error.contains("outside the commander's color identity")),
+                    "{errors:?}"
+                ),
+                other => panic!("blue-only commander must reject the black back face: {other:?}"),
+            }
+            std::fs::remove_file(path).ok();
+        });
     }
 }

@@ -295,6 +295,7 @@ impl AgentKnightsMcpServer {
             table_talk: Some(table_talk),
             priority_prompt_policy: None,
             simulator_revision: None,
+            deck_sources: None,
             simulator_revision_segments: None,
             lazy_priority_seats: request.lazy_priority_seats,
         };
@@ -324,11 +325,47 @@ impl AgentKnightsMcpServer {
         to_toon(&GameListPageDto::from(&page))
     }
 
-    #[tool(description = "Read a game's public metadata and status")]
+    #[tool(description = "Read a game's public metadata and status, including sanitized creation setup when persisted")]
     pub async fn get_game(&self, Parameters(request): Parameters<GetGameRequest>) -> Result<String, String> {
         let game_id = self.resolve_game_id(request.game_id)?;
         let metadata = self.games.game_metadata(game_id).await.map_err(|error| error.to_string())?;
-        to_toon(&GameMetadataDto::from(&metadata))
+        let setup = self
+            .games
+            .game_setup(game_id)
+            .await
+            .map_err(|error| error.to_string())?
+            .as_ref()
+            .map(GameSetupSummaryDto::from);
+        to_toon(&GameDetailDto {
+            metadata: GameMetadataDto::from(&metadata),
+            setup,
+        })
+    }
+
+    #[tool(
+        description = "Export a game's metadata, sanitized creation setup, and committed action log for archival; requires admin auth. Works for finished games."
+    )]
+    pub async fn export_game(
+        &self,
+        auth: AdminAuthContext,
+        Parameters(request): Parameters<GetGameRequest>,
+    ) -> Result<String, String> {
+        self.require_admin(&auth)?;
+        let game_id = self.resolve_game_id(request.game_id)?;
+        let metadata = self.games.game_metadata(game_id).await.map_err(|error| error.to_string())?;
+        let setup = self
+            .games
+            .game_setup(game_id)
+            .await
+            .map_err(|error| error.to_string())?
+            .as_ref()
+            .map(GameSetupSummaryDto::from);
+        let actions = self.games.game_actions(game_id).await.map_err(|error| error.to_string())?;
+        to_toon(&GameArchiveDto {
+            metadata: GameMetadataDto::from(&metadata),
+            setup,
+            actions: actions.iter().map(CommittedGameActionDto::from).collect(),
+        })
     }
 
     #[tool(

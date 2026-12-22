@@ -553,6 +553,29 @@ impl GameTimeline for PostgresStore {
         Ok(ThoughtPage { thoughts, next })
     }
 
+    async fn latest_thoughts(&self, scope: SeatScope, limit: usize) -> Result<Vec<Thought>, CoreError> {
+        let limit = to_usize_i64(limit, "thought history limit")?;
+        let mut conn = self.connection().await?;
+        let rows = sqlx::query(
+            "SELECT payload_json FROM timeline_events
+             WHERE game_id = $1 AND payload_type = 'thought' AND thought_seat = $2
+             ORDER BY thought_id DESC LIMIT $3",
+        )
+        .bind(scope.game_id.to_string())
+        .bind(to_usize_i64(scope.seat.index(), "thought scope seat")?)
+        .bind(limit)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(|error| storage_error("query latest thoughts", error))?;
+        let mut thoughts = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let payload_json: String = col(row, 0, "thought payload_json")?;
+            thoughts.push(decode_thought_payload(scope.game_id, &payload_json)?);
+        }
+        thoughts.reverse();
+        Ok(thoughts)
+    }
+
     async fn remove_events_after(&self, game_id: GameId, cutoff: chrono::DateTime<Utc>) -> Result<usize, CoreError> {
         let mut conn = self.connection().await?;
         let cutoff = format_timestamp(cutoff);
