@@ -47,6 +47,11 @@ impl ControlTowerWeb {
                 "/api/message-board/subscriptions",
                 post(subscribe_message_board).delete(unsubscribe_message_board),
             )
+            .route("/api/message-board/notifications", get(message_board_notifications))
+            .route(
+                "/api/message-board/notifications/{id}/dismiss",
+                post(dismiss_message_board_notification),
+            )
             .fallback(dashboard_fallback)
             .with_state(self.clone())
     }
@@ -168,6 +173,16 @@ struct MessageBoardSubscriptionResponse {
     subscribed: bool,
 }
 
+#[derive(Debug, Serialize)]
+struct NotificationListResponse {
+    notifications: Vec<Notification>,
+}
+
+#[derive(Debug, Serialize)]
+struct DismissNotificationResponse {
+    dismissed: bool,
+}
+
 async fn message_board_posts(
     State(web): State<ControlTowerWeb>,
 ) -> Result<Json<MessageBoardPostsResponse>, (StatusCode, String)> {
@@ -287,6 +302,21 @@ async fn unsubscribe_message_board(
         role,
         subscribed: false,
     }))
+}
+
+async fn message_board_notifications(
+    State(web): State<ControlTowerWeb>,
+) -> Result<Json<NotificationListResponse>, (StatusCode, String)> {
+    let notifications = web.message_board.notifications().map_err(message_board_error)?;
+    Ok(Json(NotificationListResponse { notifications }))
+}
+
+async fn dismiss_message_board_notification(
+    State(web): State<ControlTowerWeb>,
+    Path(id): Path<i64>,
+) -> Result<Json<DismissNotificationResponse>, (StatusCode, String)> {
+    let dismissed = web.message_board.dismiss_notification(id).map_err(message_board_error)?;
+    Ok(Json(DismissNotificationResponse { dismissed }))
 }
 
 fn internal_error(error: BrokerError) -> (StatusCode, String) { (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()) }

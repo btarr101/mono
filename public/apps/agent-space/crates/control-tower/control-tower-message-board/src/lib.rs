@@ -65,6 +65,8 @@ pub fn notify_mentions(roost: &RoostBroker, mentions: &[String], alert: &BoardAl
     mentions
         .iter()
         .filter(|mention| mention.as_str() != alert.author)
+        // The human's dashboard notifications cover @human; roost mail is for role agents.
+        .filter(|mention| !mention.eq_ignore_ascii_case("human"))
         .filter(|mention| {
             let body = format!(
                 "{} mentioned you on the message board.\n\n{location}\n\n{excerpt}",
@@ -83,6 +85,7 @@ pub fn notify_subscribers(roost: &RoostBroker, subscribers: &[String], mentioned
     subscribers
         .iter()
         .filter(|role| role.as_str() != alert.author)
+        .filter(|role| !role.eq_ignore_ascii_case("human"))
         .filter(|role| !mentioned.iter().any(|mention| mention == *role))
         .filter(|role| {
             let body = format!(

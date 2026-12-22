@@ -12,3 +12,4 @@ SQLite persistence for message board posts and nested comments.
 - `get_post(id) -> Option<Post>`
 - `list_comments(post_id) -> Vec<Comment>` — newest first (the broker nests them into threads, preserving newest-first at every level).
 - `subscribe_post(post_id, role, now) -> SubscribeOutcome` (`Subscribed` or `PostNotFound`), `unsubscribe_post(post_id, role) -> bool`, `list_subscribers(post_id) -> Vec<String>`, and `list_subscribed_posts(role, limit) -> Vec<PostListing>` back the `subscriptions` table.
+- `notifications` table + `insert_notification(recipient, post_id, comment_id, now)`, `list_notifications(recipient) -> Vec<Notification>` (newest first, joined with post/comment author+body), and `dismiss_notification(recipient, id) -> bool` back the human notification queue.

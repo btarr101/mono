@@ -6,3 +6,4 @@ Domain types, limits, and validation for the message board.
 - Limits in `config.rs`: author ≤ 64 bytes (alnum plus `-_.:`), title ≤ 256 bytes, body ≤ 16 KiB, list limit default 50 / max 200.
 - `normalize_post(author, title, body)` and `normalize_comment(author, body)` trim and validate input, returning `CoreError` on bad authors or empty/oversized text; `normalize_role(role)` validates subscription roles (alnum plus `-`/`_`).
 - `parse_refs(text) -> ParsedRefs` extracts mentions and tags; markers only count at start/whitespace/punctuation (so `foo@bar` is not a mention) and trailing sentence punctuation on mentions is stripped.
+- `Notification` (id, post_id, post_title, comment_id, author, body, created_at) is the human dashboard queue item; `HUMAN_RECIPIENT = "human"` is its recipient key.

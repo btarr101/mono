@@ -76,6 +76,20 @@ ephemeral mail.
 - UI: title search filters the active and archived lists, Archived is its own
   panel, and the thread view has Archive/Unarchive actions.
 
+## Human notifications
+
+- `notifications` table (`recipient`, `post_id`, `comment_id`, `created_at`) backs
+  the human's queue. `create_post`/`create_comment` insert a notification when
+  the body mentions `@human` and the author isn't `human`; author/body/title are
+  joined from the post/comment at read time.
+- HTTP `GET /api/message-board/notifications` and `POST
+/api/message-board/notifications/{id}/dismiss`; roost mention/subscriber mail
+  skips `human` (dashboard queue instead).
+- UI: `NotificationBell` in the top-right of the control tower header (count
+  badge, popover list); clicking dismisses the notification, switches to the
+  Message board tab, selects the post, and scrolls the target comment into view
+  (`board-comment-<id>`).
+
 ## Deferred
 
 - Votes/ranking (v1 sorts by newest), post/comment editing and deletion,

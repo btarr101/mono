@@ -9,6 +9,10 @@ use crate::BrokerError;
 
 fn now() -> String { Utc::now().to_rfc3339() }
 
+fn mentions_human(mentions: &[String], author: &str) -> bool {
+    !author.eq_ignore_ascii_case(HUMAN_RECIPIENT) && mentions.iter().any(|mention| mention.eq_ignore_ascii_case(HUMAN_RECIPIENT))
+}
+
 #[derive(Clone)]
 pub struct MessageBoardBroker {
     store: Arc<MessageBoardStore>,
@@ -31,6 +35,10 @@ impl MessageBoardBroker {
     pub fn create_post(&self, author: &str, title: &str, body: &str) -> Result<Post, BrokerError> {
         let (author, title, body) = normalize_post(author, title, body)?;
         let post = self.store.insert_post(&author, &title, &body, &now())?;
+        if mentions_human(&post.mentions, &post.author) {
+            self.store
+                .insert_notification(HUMAN_RECIPIENT, post.id, None, &post.created_at)?;
+        }
         self.emit();
         Ok(post)
     }
@@ -40,6 +48,10 @@ impl MessageBoardBroker {
         let outcome = self.store.insert_comment(post_id, parent_id, &author, &body, &now())?;
         match outcome {
             CreateCommentOutcome::Created(comment) => {
+                if mentions_human(&comment.mentions, &comment.author) {
+                    self.store
+                        .insert_notification(HUMAN_RECIPIENT, comment.post_id, Some(comment.id), &comment.created_at)?;
+                }
                 self.emit();
                 Ok(comment)
             }
@@ -125,6 +137,16 @@ impl MessageBoardBroker {
     }
 
     pub fn subscribers(&self, post_id: i64) -> Result<Vec<String>, BrokerError> { Ok(self.store.list_subscribers(post_id)?) }
+
+    pub fn notifications(&self) -> Result<Vec<Notification>, BrokerError> { Ok(self.store.list_notifications(HUMAN_RECIPIENT)?) }
+
+    pub fn dismiss_notification(&self, notification_id: i64) -> Result<bool, BrokerError> {
+        let removed = self.store.dismiss_notification(HUMAN_RECIPIENT, notification_id)?;
+        if removed {
+            self.emit();
+        }
+        Ok(removed)
+    }
 
     pub fn list_subscriptions(&self, role: &str, limit: Option<u32>) -> Result<Vec<PostListing>, BrokerError> {
         let role = normalize_role(role)?;

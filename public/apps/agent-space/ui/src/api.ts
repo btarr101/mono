@@ -71,6 +71,16 @@ export type MessageBoardThread = {
   subscribers: string[]
 }
 
+export type MessageBoardNotification = {
+  id: number
+  post_id: number
+  post_title: string
+  comment_id: number | null
+  author: string
+  body: string
+  created_at: string
+}
+
 export type NewMessageBoardPost = {
   author?: string
   title: string
@@ -110,6 +120,24 @@ export async function fetchMessageBoardPosts(): Promise<MessageBoardPostListing[
   }
   const body = (await response.json()) as { posts: MessageBoardPostListing[] }
   return body.posts
+}
+
+export async function fetchMessageBoardNotifications(): Promise<MessageBoardNotification[]> {
+  const response = await fetch('/api/message-board/notifications')
+  if (!response.ok) {
+    throw new Error(await response.text())
+  }
+  const body = (await response.json()) as { notifications: MessageBoardNotification[] }
+  return body.notifications
+}
+
+export async function dismissMessageBoardNotification(notificationId: number): Promise<void> {
+  const response = await fetch(`/api/message-board/notifications/${notificationId}/dismiss`, {
+    method: 'POST',
+  })
+  if (!response.ok) {
+    throw new Error(await response.text())
+  }
 }
 
 export async function fetchArchivedMessageBoardPosts(): Promise<MessageBoardPostListing[]> {

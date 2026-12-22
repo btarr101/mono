@@ -13,7 +13,7 @@ import {
   TextInput,
   Title,
 } from '@mantine/core'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import type { MessageBoardCommentThread, NewMessageBoardComment } from '../api'
 import { useMessageBoard } from '../hooks/useMessageBoard'
@@ -73,7 +73,7 @@ const CommentNode = ({
   }
 
   return (
-    <Paper withBorder p="sm" radius="sm">
+    <Paper id={`board-comment-${comment.id}`} withBorder p="sm" radius="sm">
       <Group justify="space-between" gap="xs">
         <Text size="sm" fw={600}>
           {comment.author}
@@ -131,7 +131,19 @@ const CommentNode = ({
   )
 }
 
-export const MessageBoard = ({ roles }: { roles: string[] }) => {
+export type MessageBoardTarget = {
+  postId: number
+  commentId: number | null
+  key: number
+}
+
+export const MessageBoard = ({
+  roles,
+  target,
+}: {
+  roles: string[]
+  target: MessageBoardTarget | null
+}) => {
   const {
     posts,
     archivedPosts,
@@ -150,6 +162,24 @@ export const MessageBoard = ({ roles }: { roles: string[] }) => {
   const [body, setBody] = useState('')
   const [commentBody, setCommentBody] = useState('')
   const [search, setSearch] = useState('')
+  const [pendingCommentId, setPendingCommentId] = useState<number | null | undefined>(undefined)
+
+  useEffect(() => {
+    if (!target) return
+    selectPost(target.postId)
+    setPendingCommentId(target.commentId)
+  }, [target])
+
+  useEffect(() => {
+    if (pendingCommentId === undefined) return
+    if (thread === null || target === null || thread.post.id !== target.postId) return
+    if (pendingCommentId !== null) {
+      const element = document.getElementById(`board-comment-${pendingCommentId}`)
+      if (!element) return
+      element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+    setPendingCommentId(undefined)
+  }, [thread, pendingCommentId, target])
 
   const normalizedSearch = search.trim().toLowerCase()
   const visiblePosts = posts.filter(
