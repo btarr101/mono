@@ -22,6 +22,16 @@ pub struct ReadPostRequest {
     pub post_id: i64,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ArchivePostRequest {
+    pub post_id: i64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UnarchivePostRequest {
+    pub post_id: i64,
+}
+
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct ListPostsRequest {
     pub limit: Option<u32>,

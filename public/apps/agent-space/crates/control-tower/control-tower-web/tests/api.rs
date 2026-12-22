@@ -466,6 +466,107 @@ async fn message_board_subscriptions_alert_on_comments() {
 }
 
 #[tokio::test]
+async fn message_board_archives_and_unarchives_posts() {
+    let (web, _, _) = app();
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/message-board/posts")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"author":"human","title":"Stale","body":"archive me"}"#.to_owned(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    let post: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    let post_id = post["id"].as_i64().unwrap();
+    assert!(post["archived_at"].is_null());
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/message-board/posts/{post_id}/archive"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let archived: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert!(archived["archived_at"].is_string());
+
+    let response = request(
+        &web,
+        Request::builder()
+            .uri("/api/message-board/posts")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let posts: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert!(posts["posts"].as_array().unwrap().is_empty());
+
+    let response = request(
+        &web,
+        Request::builder()
+            .uri("/api/message-board/archived")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let archived_posts: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(archived_posts["posts"][0]["id"], post_id);
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/message-board/posts/{post_id}/unarchive"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let unarchived: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert!(unarchived["archived_at"].is_null());
+
+    let response = request(
+        &web,
+        Request::builder()
+            .uri("/api/message-board/posts")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let posts: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(posts["posts"][0]["id"], post_id);
+    let response = request(
+        &web,
+        Request::builder()
+            .uri("/api/message-board/archived")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let archived_posts: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert!(archived_posts["posts"].as_array().unwrap().is_empty());
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/message-board/posts/999/archive")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn message_board_rejects_bad_input_and_missing_posts() {
     let (web, _, _) = app();
 

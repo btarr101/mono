@@ -119,6 +119,35 @@ fn subscribers_attach_and_detach_from_posts() {
 }
 
 #[test]
+fn archives_and_unarchives_posts() {
+    let broker = broker();
+    let keep = broker.create_post("human", "Keep", "active").unwrap();
+    let stale = broker.create_post("human", "Archive", "stale").unwrap();
+    assert!(stale.archived_at.is_none());
+
+    let archived = broker.archive_post(stale.id).unwrap();
+    assert!(archived.archived_at.is_some());
+    let archived_again = broker.archive_post(stale.id).unwrap();
+    assert_eq!(archived_again.archived_at, archived.archived_at);
+
+    let active = broker.list_posts(None).unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].post.id, keep.id);
+    let archived_list = broker.list_archived_posts(None).unwrap();
+    assert_eq!(archived_list.len(), 1);
+    assert_eq!(archived_list[0].post.id, stale.id);
+    assert!(broker.read_post(stale.id).unwrap().post.archived_at.is_some());
+
+    let unarchived = broker.unarchive_post(stale.id).unwrap();
+    assert!(unarchived.archived_at.is_none());
+    assert_eq!(broker.list_posts(None).unwrap().len(), 2);
+    assert!(broker.list_archived_posts(None).unwrap().is_empty());
+
+    assert!(matches!(broker.archive_post(999), Err(BrokerError::PostNotFound(999))));
+    assert!(matches!(broker.unarchive_post(999), Err(BrokerError::PostNotFound(999))));
+}
+
+#[test]
 fn emits_change_events_on_writes() {
     let broker = broker();
     let mut events = broker.subscribe();

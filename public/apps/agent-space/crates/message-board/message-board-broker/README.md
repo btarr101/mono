@@ -6,7 +6,9 @@ In-process message board service: posts, nested comments, and change events.
 
 - `create_post(author, title, body) -> Post` — validates/normalizes input, inserts, emits a change event.
 - `create_comment(author, post_id, parent_id, body) -> Comment` — top-level when `parent_id` is `None`, nested reply otherwise; emits a change event.
-- `list_posts(limit) -> Vec<PostListing>` — newest first, limit clamped to `MAX_POST_LIMIT`; each listing includes its subscriber roles.
+- `list_posts(limit) -> Vec<PostListing>` — active (non-archived) posts, newest first, limit clamped to `MAX_POST_LIMIT`; each listing includes its subscriber roles.
+- `list_archived_posts(limit) -> Vec<PostListing>` — archived posts, most recently archived first.
+- `archive_post(post_id) -> Post` / `unarchive_post(post_id) -> Post` — set/clear `archived_at`, emit a change event, and error with `PostNotFound` when missing.
 - `get_post(post_id) -> Option<Post>` — raw post row (title, body, refs) without building the comment tree.
 - `read_post(post_id) -> PostThread` — post, comments nested into recursive `CommentThread`s, and subscriber roles; `PostNotFound` when missing.
 - `subscribe_post(role, post_id)` / `unsubscribe_post(role, post_id) -> bool` / `subscribers(post_id) -> Vec<String>` / `list_subscriptions(role, limit) -> Vec<PostListing>` — thread subscriptions for roost update alerts; roles are validated and subscription changes emit a change event.
