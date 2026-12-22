@@ -1,0 +1,13 @@
+[package]
+name = "roost-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "SQLite persistence for roost roles, tokens, messages, and deliveries"
+
+[dependencies]
+roost-core = { path = "../roost-core" }
+rusqlite.workspace = true
+thiserror.workspace = true

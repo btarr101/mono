@@ -1,0 +1,17 @@
+# roost-broker
+
+In-process roost broker: roles, tokens, addressed mail delivery, and blocking wake.
+
+`RoostBroker::new(store: SqliteStore, config: RoostConfig)` is cheap to clone and owns the waiter registry.
+
+- `assume_role(role)` — claim/take over a role; returns token, charter (from `roles_dir/<role>.md`, else default), unread count. Takeover revokes the old token, wakes its parked waiter (`revoked`), and requeues its unclaimed mail.
+- `wait_for_messages(token, timeout_ms)` — async. Parks the role (one waiter per role) and returns `WaitOutcome::Messages`, `Timeout`, or `Revoked`. `None`/`Some(0)` waits indefinitely. Returned mail is marked claimed.
+- `send_message(token, to, subject, body, reply_to)` — enqueues mail (or broadcast `*` over roles known at send time), wakes a parked recipient, increments reply hop; over `max_hops` deliveries are stored `needs_human` and do not wake. Rejects empty/oversized subject/body (256 / 16 KiB), token-looking subject/body, and `reply_to` targets this role did not author or receive.
+- `ack(token, ids)` — moves this token's claimed deliveries to `acked` (already-acked/unknown ids are no-ops).
+- `read_messages(token, since_id, limit, query)` — this role's mail log ordered by message id, including `acked` and `needs_human`; does not change delivery state.
+- `release_role(token)` — revokes the token, requeues its claimed-unacked deliveries, and wakes any parked waiter with `revoked`.
+- `list_agents()` — per role: online (parked waiter), unread, in-flight, needs_human.
+
+`needs_human` mail is visible via `read_messages`/`list_agents` and skipped by `wait_for_messages`; a human requeue action is a control-tower follow-up. Run one broker/process per store: waiters are in-memory.
+
+Tests in `tests/broker.rs` cover parked wake + ack, takeover revocation, requeue of unacked mail, and hop-limit holding.
