@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -87,14 +87,13 @@ struct GameInner {
     replay_failure: Option<MtgError>,
     message_timer: Option<JoinHandle<()>>,
     action_timer: Option<JoinHandle<()>>,
-    recent_committed_actions: VecDeque<CommittedActionMemo>,
+    recent_committed_actions: HashMap<SeatId, VecDeque<CommittedActionMemo>>,
 }
 
 /// A recent successful submission, so a client retrying after a dropped
 /// response gets its success back instead of a stale-action error.
 struct CommittedActionMemo {
     action_id: GameActionId,
-    seat: SeatId,
     payload: GameActionPayload,
 }
 
@@ -104,20 +103,19 @@ impl GameInner {
     fn pending_view(&self) -> Option<PendingGameAction> { self.pending.as_ref().map(PendingActionState::view) }
 
     fn remember_committed_action(&mut self, seat: SeatId, action_id: GameActionId, payload: GameActionPayload) {
-        self.recent_committed_actions.push_back(CommittedActionMemo {
-            action_id,
-            seat,
-            payload,
-        });
-        if self.recent_committed_actions.len() > RECENT_COMMITTED_ACTION_LIMIT {
-            self.recent_committed_actions.pop_front();
+        let memos = self.recent_committed_actions.entry(seat).or_default();
+        memos.push_back(CommittedActionMemo { action_id, payload });
+        if memos.len() > RECENT_COMMITTED_ACTION_LIMIT {
+            memos.pop_front();
         }
     }
 
     fn has_committed_action(&self, seat: SeatId, action_id: GameActionId, payload: &GameActionPayload) -> bool {
-        self.recent_committed_actions
-            .iter()
-            .any(|memo| memo.action_id == action_id && memo.seat == seat && memo.payload == *payload)
+        self.recent_committed_actions.get(&seat).is_some_and(|memos| {
+            memos
+                .iter()
+                .any(|memo| memo.action_id == action_id && memo.payload == *payload)
+        })
     }
 }
 
@@ -170,7 +168,7 @@ impl Game {
                 replay_failure: None,
                 message_timer: None,
                 action_timer: None,
-                recent_committed_actions: VecDeque::new(),
+                recent_committed_actions: HashMap::new(),
             }),
             submit_lock: AsyncMutex::new(()),
             update_notify,
