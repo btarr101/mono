@@ -8,6 +8,7 @@ publish = false
 description = "SQLite persistence for roost roles, tokens, messages, and deliveries"
 
 [dependencies]
+fs2.workspace = true
 roost-core = { path = "../roost-core" }
 rusqlite.workspace = true
 thiserror.workspace = true

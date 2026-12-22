@@ -51,3 +51,16 @@ export async function notify(input: NotifyInput): Promise<void> {
     throw new Error(await response.text())
   }
 }
+
+export async function requeueRole(role: string): Promise<number> {
+  const response = await fetch('/api/requeue', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ role }),
+  })
+  if (!response.ok) {
+    throw new Error(await response.text())
+  }
+  const body = (await response.json()) as { requeued: number }
+  return body.requeued
+}

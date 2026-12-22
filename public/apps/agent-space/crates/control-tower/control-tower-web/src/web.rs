@@ -29,6 +29,7 @@ impl ControlTowerWeb {
             .route("/api/state", get(state))
             .route("/api/events", get(events))
             .route("/api/notify", post(notify))
+            .route("/api/requeue", post(requeue))
             .fallback(dashboard_fallback)
             .with_state(self.clone())
     }
@@ -92,6 +93,24 @@ async fn notify(
         hop: sent.hop,
         needs_human: sent.needs_human,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+struct RequeueRequest {
+    role: String,
+}
+
+#[derive(Debug, Serialize)]
+struct RequeueResponse {
+    requeued: u32,
+}
+
+async fn requeue(
+    State(web): State<ControlTowerWeb>,
+    Json(request): Json<RequeueRequest>,
+) -> Result<Json<RequeueResponse>, (StatusCode, String)> {
+    let requeued = web.broker.requeue_held(&request.role).map_err(notify_error)?;
+    Ok(Json(RequeueResponse { requeued }))
 }
 
 fn internal_error(error: BrokerError) -> (StatusCode, String) { (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()) }

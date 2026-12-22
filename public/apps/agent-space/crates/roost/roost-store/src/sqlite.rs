@@ -1,11 +1,13 @@
 use std::{
+    fs::{File, OpenOptions},
     path::Path,
     sync::{Mutex, MutexGuard},
     time::Duration,
 };
 
+use fs2::FileExt;
 use roost_core::prelude::*;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::StoreError;
 
@@ -47,6 +49,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
 
 pub struct SqliteStore {
     conn: Mutex<Connection>,
+    _lock: Option<File>,
 }
 
 #[derive(Clone, Debug)]
@@ -122,11 +125,23 @@ fn entries_from_raw(raw_rows: Vec<(Message, String, String)>) -> Result<Vec<Mail
 }
 
 impl SqliteStore {
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> { Self::init(Connection::open(path)?) }
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
+        let path = path.as_ref();
+        let lock_path = path.with_extension("lock");
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)?;
+        lock.try_lock_exclusive()
+            .map_err(|_| StoreError::StoreInUse(lock_path.display().to_string()))?;
+        Self::init(Connection::open(path)?, Some(lock))
+    }
 
-    pub fn open_in_memory() -> Result<Self, StoreError> { Self::init(Connection::open_in_memory()?) }
+    pub fn open_in_memory() -> Result<Self, StoreError> { Self::init(Connection::open_in_memory()?, None) }
 
-    fn init(conn: Connection) -> Result<Self, StoreError> {
+    fn init(conn: Connection, lock: Option<File>) -> Result<Self, StoreError> {
         conn.busy_timeout(Duration::from_millis(5000))?;
         // journal_mode returns a row ("wal" or "memory"), so query_row rather than execute_batch.
         let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
@@ -143,7 +158,10 @@ impl SqliteStore {
         if !has_last_seen {
             conn.execute_batch("ALTER TABLE tokens ADD COLUMN last_seen_at TEXT")?;
         }
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self {
+            conn: Mutex::new(conn),
+            _lock: lock,
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> { self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) }
@@ -447,6 +465,19 @@ impl SqliteStore {
             })?
             .collect::<rusqlite::Result<_>>()?;
         entries_from_raw(raw_rows)
+    }
+
+    /// Releases held (`needs_human`) mail for a role back to `unread`.
+    pub fn requeue_needs_human(&self, role: &str) -> Result<u32, StoreError> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let changed = tx.execute(
+            "UPDATE deliveries SET state = 'unread', claimed_by = NULL, claimed_at = NULL, acked_at = NULL \
+             WHERE recipient_role = ?1 AND state = 'needs_human'",
+            params![role],
+        )?;
+        tx.commit()?;
+        Ok(u32::try_from(changed).unwrap_or(0))
     }
 
     pub fn unread_count(&self, role: &str) -> Result<u32, StoreError> {
