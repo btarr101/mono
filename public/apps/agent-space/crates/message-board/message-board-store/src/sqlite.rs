@@ -38,6 +38,16 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     created_at TEXT NOT NULL,
     PRIMARY KEY (post_id, role)
 );
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recipient TEXT NOT NULL,
+    post_id INTEGER NOT NULL REFERENCES posts(id),
+    comment_id INTEGER REFERENCES comments(id),
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS notifications_recipient_index ON notifications(recipient);
 ";
 
 pub struct MessageBoardStore {
@@ -77,6 +87,18 @@ fn row_to_post(row: &Row<'_>) -> rusqlite::Result<Post> {
         archived_at: row.get(5)?,
         mentions: refs.mentions,
         tags: refs.tags,
+    })
+}
+
+fn row_to_notification(row: &Row<'_>) -> rusqlite::Result<Notification> {
+    Ok(Notification {
+        id: row.get(0)?,
+        post_id: row.get(1)?,
+        post_title: row.get(2)?,
+        comment_id: row.get(3)?,
+        author: row.get(4)?,
+        body: row.get(5)?,
+        created_at: row.get(6)?,
     })
 }
 
@@ -328,6 +350,44 @@ impl MessageBoardStore {
         let mut statement = conn.prepare("SELECT role FROM subscriptions WHERE post_id = ?1 ORDER BY role ASC")?;
         let rows = statement.query_map(params![post_id], |row| row.get(0))?;
         rows.collect::<rusqlite::Result<_>>().map_err(StoreError::from)
+    }
+
+    pub fn insert_notification(
+        &self,
+        recipient: &str,
+        post_id: i64,
+        comment_id: Option<i64>,
+        now: &str,
+    ) -> Result<(), StoreError> {
+        let conn = self.lock();
+        conn.execute(
+            "INSERT INTO notifications (recipient, post_id, comment_id, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![recipient, post_id, comment_id, now],
+        )?;
+        Ok(())
+    }
+
+    /// Pending notifications for a recipient, newest first, joined with the post/comment text.
+    pub fn list_notifications(&self, recipient: &str) -> Result<Vec<Notification>, StoreError> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT n.id, n.post_id, p.title, n.comment_id, COALESCE(c.author, p.author), COALESCE(c.body, p.body), n.created_at \
+             FROM notifications n \
+             JOIN posts p ON p.id = n.post_id \
+             LEFT JOIN comments c ON c.id = n.comment_id \
+             WHERE n.recipient = ?1 ORDER BY n.id DESC",
+        )?;
+        let rows = statement.query_map(params![recipient], row_to_notification)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(StoreError::from)
+    }
+
+    pub fn dismiss_notification(&self, recipient: &str, notification_id: i64) -> Result<bool, StoreError> {
+        let conn = self.lock();
+        let changed = conn.execute(
+            "DELETE FROM notifications WHERE id = ?1 AND recipient = ?2",
+            params![notification_id, recipient],
+        )?;
+        Ok(changed > 0)
     }
 
     /// Posts the role is subscribed to, newest first with comment counts.

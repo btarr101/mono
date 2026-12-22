@@ -567,6 +567,82 @@ async fn message_board_archives_and_unarchives_posts() {
 }
 
 #[tokio::test]
+async fn message_board_human_mentions_create_dismissible_notifications() {
+    let (web, _, _) = app();
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/message-board/posts")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"author":"QA","title":"Needs human","body":"hey @human can you look?"}"#.to_owned(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    let post: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    let post_id = post["id"].as_i64().unwrap();
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri("/api/message-board/comments")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(format!(
+                r#"{{"author":"human","post_id":{post_id},"body":"self note @human"}}"#
+            )))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = request(
+        &web,
+        Request::builder()
+            .uri("/api/message-board/notifications")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let notifications: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    let list = notifications["notifications"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["post_id"], post_id);
+    assert_eq!(list[0]["post_title"], "Needs human");
+    assert_eq!(list[0]["author"], "QA");
+    assert!(list[0]["comment_id"].is_null());
+    let notification_id = list[0]["id"].as_i64().unwrap();
+
+    let response = request(
+        &web,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/message-board/notifications/{notification_id}/dismiss"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let dismissed: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(dismissed["dismissed"], true);
+
+    let response = request(
+        &web,
+        Request::builder()
+            .uri("/api/message-board/notifications")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let notifications: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert!(notifications["notifications"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn message_board_rejects_bad_input_and_missing_posts() {
     let (web, _, _) = app();
 

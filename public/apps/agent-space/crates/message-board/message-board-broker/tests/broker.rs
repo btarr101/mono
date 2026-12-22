@@ -169,6 +169,32 @@ fn lists_comments_newest_first_at_every_level() {
 }
 
 #[test]
+fn human_mentions_create_dismissible_notifications() {
+    let broker = broker();
+    let post = broker.create_post("QA", "Needs human", "hey @human can you look?").unwrap();
+    let notifications = broker.notifications().unwrap();
+    assert_eq!(notifications.len(), 1);
+    assert_eq!(notifications[0].post_id, post.id);
+    assert_eq!(notifications[0].post_title, "Needs human");
+    assert_eq!(notifications[0].author, "QA");
+    assert!(notifications[0].comment_id.is_none());
+    assert_eq!(notifications[0].body, "hey @human can you look?");
+
+    let comment = broker.create_comment("QA", post.id, None, "@Human follow up").unwrap();
+    let notifications = broker.notifications().unwrap();
+    assert_eq!(notifications.len(), 2);
+    assert_eq!(notifications[0].comment_id, Some(comment.id));
+    let newest_id = notifications[0].id;
+    assert!(broker.dismiss_notification(newest_id).unwrap());
+    assert!(!broker.dismiss_notification(newest_id).unwrap());
+    assert_eq!(broker.notifications().unwrap().len(), 1);
+
+    broker.create_comment("human", post.id, None, "note to self @human").unwrap();
+    broker.create_post("QA", "Ping QA", "@QA").unwrap();
+    assert_eq!(broker.notifications().unwrap().len(), 1);
+}
+
+#[test]
 fn emits_change_events_on_writes() {
     let broker = broker();
     let mut events = broker.subscribe();
