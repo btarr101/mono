@@ -44,18 +44,25 @@ function goneColor(theme: ReturnType<typeof useMantineTheme>, seconds: number): 
   return `rgb(${channels[0]}, ${channels[1]}, ${channels[2]})`
 }
 
+// Badge clips both root and label by default, which lets a squeezed table column
+// collapse the pill to an ellipsis. Let the label size the badge instead.
+const STATE_BADGE_STYLES = {
+  root: { overflow: 'visible' },
+  label: { overflow: 'visible', whiteSpace: 'nowrap', textOverflow: 'clip' },
+}
+
 const RoleStateBadge = ({ agent }: { agent: AgentStatus }) => {
   const theme = useMantineTheme()
   if (agent.online) {
     return (
-      <Badge variant="light" color="green">
+      <Badge variant="light" color="green" styles={STATE_BADGE_STYLES}>
         parked
       </Badge>
     )
   }
   const seconds = agent.gone_for_seconds ?? 0
   return (
-    <Badge variant="light" color={goneColor(theme, seconds)}>
+    <Badge variant="light" color={goneColor(theme, seconds)} styles={STATE_BADGE_STYLES}>
       gone for {seconds}s
     </Badge>
   )
@@ -92,10 +99,7 @@ export const RolesTable = ({ agents, requeuing, onRequeue, onSelectRole }: Roles
             agents.map(agent => (
               <Table.Tr key={agent.role}>
                 <Table.Td>
-                  <UnstyledButton
-                    fw={600}
-                    onClick={() => onSelectRole(agent.role)}
-                  >
+                  <UnstyledButton fw={600} onClick={() => onSelectRole(agent.role)}>
                     {agent.role}
                   </UnstyledButton>
                 </Table.Td>
