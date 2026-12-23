@@ -28,7 +28,7 @@ Add the crate to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-tuply = "0.1"
+tuply = "0.2"
 ```
 
 ## Example
@@ -95,7 +95,7 @@ fn borrow_refs() {
 ## Status & limitations
 
 - The provided macro currently fans out implementations for tuple arities
-  up to five elements. Extending to larger tuples just requires updating
+  up to 40 elements. Extending to larger tuples just requires updating
   `impl_tuple_trait!` in `src/macros.rs`.
 - The crate depends only on the Rust standard library. There are no runtime
   allocations, but `std::marker::PhantomData` is used for index markers.
