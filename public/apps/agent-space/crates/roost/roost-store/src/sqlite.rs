@@ -145,7 +145,9 @@ impl SqliteStore {
         Self::init(Connection::open(path)?, Some(lock))
     }
 
-    pub fn open_in_memory() -> Result<Self, StoreError> { Self::init(Connection::open_in_memory()?, None) }
+    pub fn open_in_memory() -> Result<Self, StoreError> {
+        Self::init(Connection::open_in_memory()?, None)
+    }
 
     fn init(conn: Connection, lock: Option<File>) -> Result<Self, StoreError> {
         conn.busy_timeout(Duration::from_millis(5000))?;
@@ -170,7 +172,9 @@ impl SqliteStore {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, Connection> { self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) }
+    fn lock(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     /// Claims a role for a fresh token: the previous active token is revoked and
     /// any mail it had claimed but not acked goes back to unread so the new host

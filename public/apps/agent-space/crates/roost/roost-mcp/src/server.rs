@@ -22,7 +22,9 @@ fn to_json<T: Serialize>(value: &T) -> Result<String, String> {
 
 #[tool_router]
 impl RoostMcpServer {
-    pub fn new(broker: RoostBroker) -> Self { Self { broker } }
+    pub fn new(broker: RoostBroker) -> Self {
+        Self { broker }
+    }
 
     #[tool(
         description = "Claim or take over a role. Revokes the previous host's token (its parked wait returns revoked and its unacked mail is requeued). Returns a token and the role charter. When the human tells you to assume a role, call list_roles first and confirm the exact name so a typo doesn't create a new role."

@@ -132,7 +132,9 @@ impl MessageBoardStore {
         Self::init(Connection::open(path)?, Some(lock))
     }
 
-    pub fn open_in_memory() -> Result<Self, StoreError> { Self::init(Connection::open_in_memory()?, None) }
+    pub fn open_in_memory() -> Result<Self, StoreError> {
+        Self::init(Connection::open_in_memory()?, None)
+    }
 
     fn init(conn: Connection, lock: Option<File>) -> Result<Self, StoreError> {
         conn.busy_timeout(Duration::from_millis(5000))?;
@@ -157,7 +159,9 @@ impl MessageBoardStore {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, Connection> { self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) }
+    fn lock(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     pub fn insert_post(&self, author: &str, title: &str, body: &str, now: &str) -> Result<Post, StoreError> {
         let conn = self.lock();

@@ -1,12 +1,14 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
-use control_tower_core::{ControlTowerConfig, DEFAULT_ROOST_MAX_HOPS, DEFAULT_ROOST_TOKEN_IDLE_TIMEOUT_SECS};
+use control_tower_core::{DEFAULT_ROOST_MAX_HOPS, DEFAULT_ROOST_TOKEN_IDLE_TIMEOUT_SECS};
 use control_tower_mcp::ControlTowerMcpServer;
-use control_tower_message_board::build_message_board_broker;
 use control_tower_plugin::ControlTowerPluginHost;
-use control_tower_roost::build_roost_broker;
 use control_tower_web::ControlTowerWeb;
 use rmcp::ServiceExt;
 use serde_json::json;
@@ -51,9 +53,13 @@ struct Args {
         default_value = ".control-tower/server.json"
     )]
     server_info_path: PathBuf,
-    /// Root directory containing explicitly enabled runtime plugin directories.
-    #[arg(long, env = "CONTROL_TOWER_PLUGIN_DIR")]
-    plugin_dir: Option<PathBuf>,
+    /// JSON manifest containing explicitly enabled runtime plugins.
+    #[arg(
+        long,
+        env = "CONTROL_TOWER_PLUGIN_MANIFEST",
+        default_value = "examples/control-tower-plugins/plugins.json"
+    )]
+    plugin_manifest: PathBuf,
     /// The dashboard/notify API is unauthenticated; binding non-loopback is opt-in only.
     #[arg(long, env = "CONTROL_TOWER_ALLOW_REMOTE_WEB")]
     allow_remote_web: bool,
@@ -81,75 +87,96 @@ impl Drop for ServerInfoFile {
     }
 }
 
+fn plugin_environments(args: &Args) -> HashMap<String, Vec<(OsString, OsString)>> {
+    let roost = vec![
+        ("ROOST_STATE_PATH", args.roost_state_path.as_os_str().to_owned()),
+        ("ROOST_ROLES_DIR", args.roost_roles_dir.as_os_str().to_owned()),
+        ("ROOST_MAX_HOPS", OsString::from(args.max_hops.to_string())),
+        (
+            "ROOST_TOKEN_IDLE_TIMEOUT_SECS",
+            OsString::from(args.token_idle_timeout_secs.to_string()),
+        ),
+    ];
+    let message_board = vec![(
+        "MESSAGE_BOARD_STATE_PATH",
+        args.message_board_state_path.as_os_str().to_owned(),
+    )];
+    HashMap::from([
+        (
+            "roost".to_owned(),
+            roost.into_iter().map(|(name, value)| (OsString::from(name), value)).collect(),
+        ),
+        (
+            "message-board".to_owned(),
+            message_board
+                .into_iter()
+                .map(|(name, value)| (OsString::from(name), value))
+                .collect(),
+        ),
+    ])
+}
+
 #[tokio::main(flavor = "multi_thread")]
 async fn main() -> Result<()> {
     let args = Args::parse();
-    let config = ControlTowerConfig {
-        roost_state_path: args.roost_state_path.clone(),
-        roost_roles_dir: args.roost_roles_dir.clone(),
-        message_board_state_path: args.message_board_state_path.clone(),
-        max_hops: args.max_hops,
-        token_idle_timeout_secs: args.token_idle_timeout_secs,
-        web_addr: args.web_addr.clone(),
-        server_info_path: args.server_info_path.clone(),
+    let plugins = ControlTowerPluginHost::load_with_env(Some(&args.plugin_manifest), &plugin_environments(&args))
+        .await
+        .context("load runtime plugins")?;
+    let mcp = ControlTowerMcpServer::new(plugins.clone());
+
+    let outcome = match args.mode {
+        RunMode::Mcp => run_mcp(mcp).await,
+        RunMode::All => run_all(&args, mcp, plugins.clone()).await,
     };
+    plugins.shutdown().await;
+    outcome
+}
 
-    let broker = build_roost_broker(&config).context("build roost component")?;
-    let message_board = build_message_board_broker(&config).context("build message board component")?;
-    let mcp = ControlTowerMcpServer::new(broker.clone(), message_board.clone());
+async fn run_mcp(mcp: ControlTowerMcpServer) -> Result<()> {
+    let service = mcp
+        .serve(rmcp::transport::stdio())
+        .await
+        .context("serve control tower MCP over stdio")?;
+    service.waiting().await.context("wait for MCP client").map(|_| ())
+}
 
-    match args.mode {
-        RunMode::Mcp => {
-            let service = mcp
-                .serve(rmcp::transport::stdio())
-                .await
-                .context("serve control tower MCP over stdio")?;
-            service.waiting().await.context("wait for MCP client")?;
-            Ok(())
-        }
-        RunMode::All => {
-            let plugins = ControlTowerPluginHost::load(args.plugin_dir.as_deref())
-                .await
-                .context("load runtime plugins")?;
-            let web = ControlTowerWeb::with_plugins(broker, message_board, plugins.clone());
-            let listener = tokio::net::TcpListener::bind(&args.web_addr)
-                .await
-                .with_context(|| format!("bind dashboard at {}", args.web_addr))?;
-            let addr = listener.local_addr().context("read dashboard address")?;
-            if !addr.ip().is_loopback() && !args.allow_remote_web {
-                anyhow::bail!(
-                    "refusing to bind dashboard to non-loopback address {addr}: /api/notify is unauthenticated; \
-                     pass --allow-remote-web (CONTROL_TOWER_ALLOW_REMOTE_WEB) to override"
-                );
-            }
-            let url = format!("http://{addr}");
-            let _server_info = ServerInfoFile::write(&args.server_info_path, &url, addr.port())?;
-            eprintln!("control-tower dashboard on {url}");
-
-            let mut web_task = tokio::spawn(async move { axum::serve(listener, web.router()).await });
-            let service = mcp
-                .serve(rmcp::transport::stdio())
-                .await
-                .context("serve control tower MCP over stdio")?;
-            let outcome = tokio::select! {
-                wait = service.waiting() => {
-                    web_task.abort();
-                    wait.context("wait for MCP client").map(|_| ())
-                }
-                joined = &mut web_task => match joined {
-                    Ok(Ok(())) => Ok(()),
-                    Ok(Err(error)) => Err(anyhow::Error::new(error).context("serve dashboard")),
-                    Err(error) => Err(anyhow::Error::new(error).context("join dashboard task")),
-                },
-                signal = tokio::signal::ctrl_c() => {
-                    web_task.abort();
-                    signal.context("listen for ctrl-c").map(|_| ())
-                }
-            };
-            plugins.shutdown().await;
-            outcome
-        }
+async fn run_all(args: &Args, mcp: ControlTowerMcpServer, plugins: ControlTowerPluginHost) -> Result<()> {
+    let web = ControlTowerWeb::new(plugins);
+    let listener = tokio::net::TcpListener::bind(&args.web_addr)
+        .await
+        .with_context(|| format!("bind dashboard at {}", args.web_addr))?;
+    let addr = listener.local_addr().context("read dashboard address")?;
+    if !addr.ip().is_loopback() && !args.allow_remote_web {
+        anyhow::bail!(
+            "refusing to bind dashboard to non-loopback address {addr}: /api/plugins is unauthenticated; \
+             pass --allow-remote-web (CONTROL_TOWER_ALLOW_REMOTE_WEB) to override"
+        );
     }
+    let url = format!("http://{addr}");
+    let _server_info = ServerInfoFile::write(&args.server_info_path, &url, addr.port())?;
+    eprintln!("control-tower dashboard on {url}");
+
+    let mut web_task = tokio::spawn(async move { axum::serve(listener, web.router()).await });
+    let service = mcp
+        .serve(rmcp::transport::stdio())
+        .await
+        .context("serve control tower MCP over stdio")?;
+    let outcome = tokio::select! {
+        wait = service.waiting() => {
+            web_task.abort();
+            wait.context("wait for MCP client").map(|_| ())
+        }
+        joined = &mut web_task => match joined {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(anyhow::Error::new(error).context("serve dashboard")),
+            Err(error) => Err(anyhow::Error::new(error).context("join dashboard task")),
+        },
+        signal = tokio::signal::ctrl_c() => {
+            web_task.abort();
+            signal.context("listen for ctrl-c").map(|_| ())
+        }
+    };
+    outcome
 }
 
 #[cfg(test)]
@@ -160,5 +187,30 @@ mod tests {
     fn parses_server_info_flag() {
         let args = Args::try_parse_from(["control-tower", "--server-info", "custom.json"]).unwrap();
         assert_eq!(args.server_info_path, PathBuf::from("custom.json"));
+    }
+
+    #[test]
+    fn parses_plugin_manifest_flag() {
+        let args = Args::try_parse_from(["control-tower", "--plugin-manifest", "plugins/local.json"]).unwrap();
+        assert_eq!(args.plugin_manifest, PathBuf::from("plugins/local.json"));
+    }
+
+    #[test]
+    fn forwards_state_paths_to_first_party_plugins() {
+        let args = Args::try_parse_from([
+            "control-tower",
+            "--roost-state-path",
+            "store/roost.sqlite3",
+            "--message-board-state-path",
+            "store/board.sqlite3",
+        ])
+        .unwrap();
+        let environments = plugin_environments(&args);
+        let roost = &environments["roost"];
+        assert!(roost.contains(&(OsString::from("ROOST_STATE_PATH"), OsString::from("store/roost.sqlite3"))));
+        assert!(environments["message-board"].contains(&(
+            OsString::from("MESSAGE_BOARD_STATE_PATH"),
+            OsString::from("store/board.sqlite3"),
+        )));
     }
 }

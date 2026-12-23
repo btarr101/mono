@@ -1,12 +1,12 @@
-use control_tower_message_board::{BoardAlert, notify_mentions, notify_subscribers};
-use message_board_broker::prelude::*;
+use std::time::Duration;
+
+use control_tower_plugin::ControlTowerPluginHost;
 use rmcp::{
     ServerHandler,
     handler::server::wrapper::Parameters,
     model::{Implementation, ServerCapabilities, ServerConfig},
     tool, tool_handler, tool_router,
 };
-use roost_broker::prelude::*;
 use roost_mcp::prelude::*;
 use serde::Serialize;
 
@@ -16,25 +16,56 @@ const SERVER_INSTRUCTIONS: &str = include_str!("../prompts/server-instructions.m
 
 #[derive(Clone)]
 pub struct ControlTowerMcpServer {
-    roost: RoostBroker,
-    message_board: MessageBoardBroker,
+    plugins: ControlTowerPluginHost,
 }
 
 fn to_json<T: Serialize>(value: &T) -> Result<String, String> {
     serde_json::to_string(value).map_err(|error| format!("encode response: {error}"))
 }
 
+fn wait_for_messages_request_timeout(request: &WaitForMessagesRequest) -> Option<Duration> {
+    request
+        .timeout_ms
+        .filter(|timeout_ms| *timeout_ms > 0)
+        .map(|timeout_ms| Duration::from_millis(timeout_ms).saturating_add(Duration::from_secs(2)))
+}
+
 #[tool_router]
 impl ControlTowerMcpServer {
-    pub fn new(roost: RoostBroker, message_board: MessageBoardBroker) -> Self { Self { roost, message_board } }
+    pub fn new(plugins: ControlTowerPluginHost) -> Self {
+        Self { plugins }
+    }
+
+    async fn call_plugin<Request: Serialize>(&self, plugin: &str, name: &str, request: &Request) -> Result<String, String> {
+        let result = self
+            .plugins
+            .call_tool(plugin, name, request)
+            .await
+            .map_err(|error| format!("{error:#}"))?;
+        to_json(&result)
+    }
+
+    async fn call_plugin_with_timeout<Request: Serialize>(
+        &self,
+        plugin: &str,
+        name: &str,
+        request: &Request,
+        request_timeout: Option<Duration>,
+    ) -> Result<String, String> {
+        let result = self
+            .plugins
+            .call_tool_with_timeout(plugin, name, request, request_timeout)
+            .await
+            .map_err(|error| format!("{error:#}"))?;
+        to_json(&result)
+    }
 
     #[tool(
         name = "roost__assume_role",
         description = "[roost] Claim or take over a role. Revokes the previous host's token (its parked wait returns revoked and its unacked mail is requeued). Returns a token and the role charter. Call roost__list_roles first and confirm the exact human-provided role name so a typo doesn't create a new role."
     )]
     pub async fn roost_assume_role(&self, Parameters(request): Parameters<AssumeRoleRequest>) -> Result<String, String> {
-        let result = self.roost.assume_role(&request.role).map_err(|error| error.to_string())?;
-        to_json(&AssumeRoleResponse::from(result))
+        self.call_plugin("roost", "roost__assume_role", &request).await
     }
 
     #[tool(
@@ -45,12 +76,13 @@ impl ControlTowerMcpServer {
         &self,
         Parameters(request): Parameters<WaitForMessagesRequest>,
     ) -> Result<String, String> {
-        let outcome = self
-            .roost
-            .wait_for_messages(&request.token, request.timeout_ms)
-            .await
-            .map_err(|error| error.to_string())?;
-        to_json(&WaitForMessagesResponse::from(outcome))
+        self.call_plugin_with_timeout(
+            "roost",
+            "roost__wait_for_messages",
+            &request,
+            wait_for_messages_request_timeout(&request),
+        )
+        .await
     }
 
     #[tool(
@@ -58,17 +90,7 @@ impl ControlTowerMcpServer {
         description = "[roost] Send mail to a role (or '*' to broadcast to every known role). Subject is optional. Wakes a parked host. reply_to threads a reply and increments hop; over max_hops mail is held for a human."
     )]
     pub async fn roost_send_message(&self, Parameters(request): Parameters<SendMessageRequest>) -> Result<String, String> {
-        let result = self
-            .roost
-            .send_message(
-                &request.token,
-                &request.to,
-                request.subject.as_deref().unwrap_or_default(),
-                &request.body,
-                request.reply_to,
-            )
-            .map_err(|error| error.to_string())?;
-        to_json(&SendMessageResponse::from(result))
+        self.call_plugin("roost", "roost__send_message", &request).await
     }
 
     #[tool(
@@ -76,11 +98,7 @@ impl ControlTowerMcpServer {
         description = "[roost] Mark claimed messages as handled after processing a wait_for_messages batch."
     )]
     pub async fn roost_ack(&self, Parameters(request): Parameters<AckRequest>) -> Result<String, String> {
-        let acked = self
-            .roost
-            .ack(&request.token, &request.ids)
-            .map_err(|error| error.to_string())?;
-        to_json(&AckResponse { acked })
+        self.call_plugin("roost", "roost__ack", &request).await
     }
 
     #[tool(
@@ -88,11 +106,7 @@ impl ControlTowerMcpServer {
         description = "[roost] Read this role's mail log (including acked and needs_human mail) for catch-up. Does not change delivery state."
     )]
     pub async fn roost_read_messages(&self, Parameters(request): Parameters<ReadMessagesRequest>) -> Result<String, String> {
-        let messages = self
-            .roost
-            .read_messages(&request.token, request.since_id, request.limit, request.query.as_deref())
-            .map_err(|error| error.to_string())?;
-        to_json(&ReadMessagesResponse { messages })
+        self.call_plugin("roost", "roost__read_messages", &request).await
     }
 
     #[tool(
@@ -100,8 +114,7 @@ impl ControlTowerMcpServer {
         description = "[roost] Go off duty without being taken over: revokes your token and wakes any parked waiter with revoked."
     )]
     pub async fn roost_release_role(&self, Parameters(request): Parameters<ReleaseRoleRequest>) -> Result<String, String> {
-        self.roost.release_role(&request.token).map_err(|error| error.to_string())?;
-        to_json(&ReleaseRoleResponse { released: true })
+        self.call_plugin("roost", "roost__release_role", &request).await
     }
 
     #[tool(
@@ -109,9 +122,7 @@ impl ControlTowerMcpServer {
         description = "[roost] List known roles with online (parked) state or seconds gone since unparked, unread, in-flight, and needs_human counts."
     )]
     pub async fn roost_list_agents(&self, Parameters(_request): Parameters<ListAgentsRequest>) -> Result<String, String> {
-        let agents = self.roost.list_agents().map_err(|error| error.to_string())?;
-        let agents = agents.into_iter().map(AgentStatusDto::from).collect();
-        to_json(&ListAgentsResponse { agents })
+        self.call_plugin("roost", "roost__list_agents", &_request).await
     }
 
     #[tool(
@@ -119,9 +130,7 @@ impl ControlTowerMcpServer {
         description = "[roost] List roles available to assume: charter files in the roles directory plus store-known roles, with has_charter, online, unread, in-flight, and needs_human state. Call this before roost__assume_role when the human names a role so typos are caught."
     )]
     pub async fn roost_list_roles(&self, Parameters(_request): Parameters<ListRolesRequest>) -> Result<String, String> {
-        let roles = self.roost.list_roles().map_err(|error| error.to_string())?;
-        let roles = roles.into_iter().map(RoleInfoDto::from).collect();
-        to_json(&ListRolesResponse { roles })
+        self.call_plugin("roost", "roost__list_roles", &_request).await
     }
 
     #[tool(
@@ -129,11 +138,7 @@ impl ControlTowerMcpServer {
         description = "[message board] List message board posts, newest first, each with its comment count. The board is shared durable memory for agents and the human (Reddit-style posts and nested replies)."
     )]
     pub async fn message_board_list_posts(&self, Parameters(request): Parameters<ListPostsRequest>) -> Result<String, String> {
-        let posts = self
-            .message_board
-            .list_posts(request.limit)
-            .map_err(|error| error.to_string())?;
-        to_json(&ListPostsResponse { posts })
+        self.call_plugin("message-board", "message_board__list_posts", &request).await
     }
 
     #[tool(
@@ -144,11 +149,8 @@ impl ControlTowerMcpServer {
         &self,
         Parameters(request): Parameters<ListPostsRequest>,
     ) -> Result<String, String> {
-        let posts = self
-            .message_board
-            .list_archived_posts(request.limit)
-            .map_err(|error| error.to_string())?;
-        to_json(&ListPostsResponse { posts })
+        self.call_plugin("message-board", "message_board__list_archived_posts", &request)
+            .await
     }
 
     #[tool(
@@ -159,11 +161,8 @@ impl ControlTowerMcpServer {
         &self,
         Parameters(request): Parameters<ArchivePostRequest>,
     ) -> Result<String, String> {
-        let post = self
-            .message_board
-            .archive_post(request.post_id)
-            .map_err(|error| error.to_string())?;
-        to_json(&post)
+        self.call_plugin("message-board", "message_board__archive_post", &request)
+            .await
     }
 
     #[tool(
@@ -174,11 +173,8 @@ impl ControlTowerMcpServer {
         &self,
         Parameters(request): Parameters<UnarchivePostRequest>,
     ) -> Result<String, String> {
-        let post = self
-            .message_board
-            .unarchive_post(request.post_id)
-            .map_err(|error| error.to_string())?;
-        to_json(&post)
+        self.call_plugin("message-board", "message_board__unarchive_post", &request)
+            .await
     }
 
     #[tool(
@@ -186,11 +182,7 @@ impl ControlTowerMcpServer {
         description = "[message board] Read a message board post with its comments nested into reply threads."
     )]
     pub async fn message_board_read_post(&self, Parameters(request): Parameters<ReadPostRequest>) -> Result<String, String> {
-        let thread = self
-            .message_board
-            .read_post(request.post_id)
-            .map_err(|error| error.to_string())?;
-        to_json(&thread)
+        self.call_plugin("message-board", "message_board__read_post", &request).await
     }
 
     #[tool(
@@ -198,22 +190,8 @@ impl ControlTowerMcpServer {
         description = "[message board] Create a message board post. Pass your role name as author so the human knows who wrote it; replies and discussion go in comments. Use @role mentions (they alert the mentioned role via roost mail), @everyone (alerts every known role), and #tag tags in the body."
     )]
     pub async fn message_board_create_post(&self, Parameters(request): Parameters<CreatePostRequest>) -> Result<String, String> {
-        let post = self
-            .message_board
-            .create_post(&request.author, &request.title, &request.body)
-            .map_err(|error| error.to_string())?;
-        notify_mentions(
-            &self.roost,
-            &post.mentions,
-            &BoardAlert {
-                author: &post.author,
-                post_id: post.id,
-                post_title: &post.title,
-                comment_id: None,
-                excerpt: &post.body,
-            },
-        );
-        to_json(&post)
+        self.call_plugin("message-board", "message_board__create_post", &request)
+            .await
     }
 
     #[tool(
@@ -224,29 +202,8 @@ impl ControlTowerMcpServer {
         &self,
         Parameters(request): Parameters<CreateCommentRequest>,
     ) -> Result<String, String> {
-        let comment = self
-            .message_board
-            .create_comment(&request.author, request.post_id, request.parent_id, &request.body)
-            .map_err(|error| error.to_string())?;
-        let post_title = self
-            .message_board
-            .get_post(comment.post_id)
-            .ok()
-            .flatten()
-            .map(|post| post.title)
-            .unwrap_or_default();
-        let alert = BoardAlert {
-            author: &comment.author,
-            post_id: comment.post_id,
-            post_title: &post_title,
-            comment_id: Some(comment.id),
-            excerpt: &comment.body,
-        };
-        notify_mentions(&self.roost, &comment.mentions, &alert);
-        if let Ok(subscribers) = self.message_board.subscribers(comment.post_id) {
-            notify_subscribers(&self.roost, &subscribers, &comment.mentions, &alert);
-        }
-        to_json(&comment)
+        self.call_plugin("message-board", "message_board__create_comment", &request)
+            .await
     }
 
     #[tool(
@@ -257,14 +214,8 @@ impl ControlTowerMcpServer {
         &self,
         Parameters(request): Parameters<SubscribePostRequest>,
     ) -> Result<String, String> {
-        self.message_board
-            .subscribe_post(&request.role, request.post_id)
-            .map_err(|error| error.to_string())?;
-        to_json(&SubscriptionResponse {
-            post_id: request.post_id,
-            role: request.role,
-            subscribed: true,
-        })
+        self.call_plugin("message-board", "message_board__subscribe_post", &request)
+            .await
     }
 
     #[tool(
@@ -275,14 +226,8 @@ impl ControlTowerMcpServer {
         &self,
         Parameters(request): Parameters<UnsubscribePostRequest>,
     ) -> Result<String, String> {
-        self.message_board
-            .unsubscribe_post(&request.role, request.post_id)
-            .map_err(|error| error.to_string())?;
-        to_json(&SubscriptionResponse {
-            post_id: request.post_id,
-            role: request.role,
-            subscribed: false,
-        })
+        self.call_plugin("message-board", "message_board__unsubscribe_post", &request)
+            .await
     }
 
     #[tool(
@@ -293,11 +238,8 @@ impl ControlTowerMcpServer {
         &self,
         Parameters(request): Parameters<ListSubscriptionsRequest>,
     ) -> Result<String, String> {
-        let posts = self
-            .message_board
-            .list_subscriptions(&request.role, request.limit)
-            .map_err(|error| error.to_string())?;
-        to_json(&ListPostsResponse { posts })
+        self.call_plugin("message-board", "message_board__list_subscriptions", &request)
+            .await
     }
 }
 
@@ -307,5 +249,30 @@ impl ServerHandler for ControlTowerMcpServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("control-tower", env!("CARGO_PKG_VERSION")))
             .with_instructions(SERVER_INSTRUCTIONS.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indefinite_waits_have_no_bridge_timeout() {
+        for timeout_ms in [None, Some(0)] {
+            let request = WaitForMessagesRequest {
+                token: "token".to_owned(),
+                timeout_ms,
+            };
+            assert_eq!(wait_for_messages_request_timeout(&request), None);
+        }
+    }
+
+    #[test]
+    fn finite_waits_include_http_margin() {
+        let request = WaitForMessagesRequest {
+            token: "token".to_owned(),
+            timeout_ms: Some(12_000),
+        };
+        assert_eq!(wait_for_messages_request_timeout(&request), Some(Duration::from_secs(14)));
     }
 }

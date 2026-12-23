@@ -6,7 +6,9 @@ pub const HUMAN_RECIPIENT: &str = "human";
 /// Magic mention token that addresses every known role.
 pub const EVERYONE_MENTION: &str = "everyone";
 
-pub fn is_everyone_mention(mention: &str) -> bool { mention.eq_ignore_ascii_case(EVERYONE_MENTION) }
+pub fn is_everyone_mention(mention: &str) -> bool {
+    mention.eq_ignore_ascii_case(EVERYONE_MENTION)
+}
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Notification {

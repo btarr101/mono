@@ -6,7 +6,9 @@ use std::{
 use roost_core::prelude::*;
 use roost_store::prelude::*;
 
-fn hash(tag: &str) -> [u8; 32] { token_hash(&format!("rk1.{tag}")) }
+fn hash(tag: &str) -> [u8; 32] {
+    token_hash(&format!("rk1.{tag}"))
+}
 
 fn temp_db_path(tag: &str) -> PathBuf {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();

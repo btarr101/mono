@@ -100,9 +100,13 @@ pub struct ParsedRefs {
     pub tags: Vec<String>,
 }
 
-fn is_mention_char(ch: char) -> bool { ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':') }
+fn is_mention_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':')
+}
 
-fn is_tag_char(ch: char) -> bool { ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') }
+fn is_tag_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_')
+}
 
 /// Extracts `@role` mentions (in order, deduped) and `#tag` tags (lowercased,
 /// deduped) from board text. A marker only counts after start/whitespace/punct so

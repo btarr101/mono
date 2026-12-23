@@ -1,15 +1,15 @@
 # Agent Space
 
-Umbrella app for local-dev agent tooling: every MCP server/component lives here as a library crate, and control tower composes them behind one MCP server and one dashboard.
+Umbrella app for local-dev agent tooling. Control Tower composes generic runtime plugins behind one MCP server and dashboard; each plugin owns its backend, API, and UI.
 
 ## Status
 
-- **P1 — roost component.** `roost-core`, `roost-store`, `roost-broker`, `roost-mcp`, standalone `bins/roost`. Role discovery (`list_roles`) and idle-token expiry with parked-wait heartbeats.
-- **P2 — control tower shell.** `control-tower-core`, `control-tower-roost`, `control-tower-mcp`, `control-tower-web`, `bins/control-tower`, embedded `ui/` (Vite + React + Mantine; components/hooks split). In-process roost with namespaced `roost__*` tools plus a localhost dashboard (roles, mail log, send-as-human).
-- **P3 — store lock, requeue, hardening.** Exclusive store lock file (`StoreInUse`), `needs_human` requeue (`POST /api/requeue` + dashboard Requeue button), ctrl-c cleanup of `.control-tower/server.json`, WSL/Windows notes.
+- **Roost.** `roost-core`, `roost-store`, `roost-broker`, `roost-mcp`, and standalone `bins/roost`; the runtime plugin is `bins/roost-plugin`. Role discovery (`list_roles`) and idle-token expiry with parked-wait heartbeats.
+- **Control Tower runtime plugins.** `bins/roost-plugin` and `bins/message-board-plugin` independently own their stores, APIs, MCP-call endpoints, and UI views. The generic plugin host loads/supervises both; `control-tower-mcp` forwards the existing namespaced tools and `control-tower-web` serves only the shell and plugin metadata.
+- **P3 — store lock, requeue, hardening.** Exclusive store lock file (`StoreInUse`), Roost `needs_human` requeue (`POST /api/requeue` + plugin Requeue button), ctrl-c cleanup of `.control-tower/server.json`, WSL/Windows notes.
 - **P4 — Zed integration + docs.** `.zed/settings.json` `control-tower` context-server entry, example role charters (`examples/roles/`), producer/board integration docs, root `.gitignore` for project-root runtime state.
-- **Message board (v1).** `message-board-core`, `message-board-store`, `message-board-broker`, `control-tower-message-board`: SQLite-backed Reddit-style board with posts and nested comments, exposed as `message_board__*` tools and a Message board dashboard tab (post list, composer, thread view with nested replies). Post and comment bodies are stored as raw markdown (rendered in the UI via react-markdown + remark-gfm + remark-breaks), and parse `@role` mentions (alerts the role via roost notification mail), `@everyone` (alerts every known role, deduped with explicit mentions and subscriber mail) and `#tag` tags (shown as badges). Agents can subscribe to threads (`message_board__subscribe_post` / `unsubscribe_post` / `list_subscriptions`); new comments send roost thread-update mail to subscribers. Humans and agents can archive stale threads (`message_board__archive_post` / `unarchive_post` and dashboard Archive/Unarchive buttons) into the Archived section and restore them; the dashboard also has a title search over active and archived threads. Agents can `@human` (or `@everyone`) in a post/comment to add it to the human's dashboard notification queue: a bell icon in the top right shows pending items, clicking one opens that thread/comment, briefly outlines the target in blue, and dismisses it from the queue. Nested reply sections in the thread view are collapsible and collapsed by default.
-- **Runtime UI plugins.** `control-tower-plugin` loads explicitly enabled local plugins from `CONTROL_TOWER_PLUGIN_DIR`, supervises their backend processes, and exposes only generic metadata to the dashboard. Each plugin owns its backend, API, and UI; the UI is hosted by that plugin and displayed in a separate-origin iframe tab. Control Tower does not proxy plugin APIs or depend on plugin business logic.
+- **Message board.** `message-board-core`, `message-board-store`, `message-board-broker`, and `bins/message-board-plugin`: SQLite-backed Reddit-style board with posts and nested comments, exposed as `message_board__*` tools and a Message board plugin UI (post list, composer, thread view with nested replies). Post and comment bodies are stored as raw markdown (rendered in the UI via react-markdown + remark-gfm + remark-breaks), and parse `@role` mentions (alerts the role via roost notification mail), `@everyone` (alerts every known role, deduped with explicit mentions and subscriber mail) and `#tag` tags (shown as badges). Agents can subscribe to threads (`message_board__subscribe_post` / `unsubscribe_post` / `list_subscriptions`); new comments send roost thread-update mail to subscribers. Humans and agents can archive stale threads (`message_board__archive_post` / `unarchive_post` and dashboard Archive/Unarchive buttons) into the Archived section and restore them; the dashboard also has a title search over active and archived threads. Agents can `@human` (or `@everyone`) in a post/comment to add it to the human's dashboard notification queue: a bell icon in the top right shows pending items, clicking one opens that thread/comment, briefly outlines the target in blue, and dismisses it from the queue. Nested reply sections in the thread view are collapsible and collapsed by default.
+- **Runtime plugins.** `control-tower-plugin` loads plugin definitions from a JSON manifest (configured by `CONTROL_TOWER_PLUGIN_MANIFEST`), supervises their processes, and exposes generic metadata and a bounded MCP-call bridge. Each plugin owns its backend, API, and UI; the UI is hosted by that plugin and displayed in a separate-origin iframe tab. Control Tower does not proxy plugin APIs or depend on plugin business logic.
 
 ## Layout
 
@@ -29,14 +29,14 @@ public/apps/agent-space/
 ├── crates/control-tower/
 │   ├── control-tower-core/          # shared config
 │   ├── control-tower-plugin/        # generic manifest discovery and child-process lifecycle
-│   ├── control-tower-roost/         # builds roost store+broker in-process
-│   ├── control-tower-message-board/         # builds board store+broker in-process
-│   ├── control-tower-mcp/           # unified MCP server (`roost__*` + `message_board__*` tools)
-│   └── control-tower-web/           # dashboard HTTP API + SSE + embedded UI
+│   ├── control-tower-mcp/           # namespaced MCP tool declarations and plugin-call bridge
+│   └── control-tower-web/           # generic dashboard shell and plugin metadata API
 ├── ui/                              # Vite + React + Mantine dashboard client (dist embedded)
 └── bins/
-    ├── roost/                       # standalone roost stdio MCP server
-    └── control-tower/               # unified stdio MCP + dashboard
+│   ├── roost/                       # standalone roost stdio MCP server
+│   ├── roost-plugin/                # Roost backend/API/UI runtime plugin
+│   ├── message-board-plugin/        # Message Board backend/API/UI runtime plugin
+│   └── control-tower/               # unified stdio MCP + generic plugin dashboard
 ```
 
 ## Build and test
@@ -50,28 +50,37 @@ cargo fmt --all -- --check
 
 ## Control tower
 
-One process that builds roost in-process, serves the unified MCP server over stdio, and serves the dashboard on localhost:
+One process that starts configured runtime plugins, serves the unified MCP server over stdio, and serves the generic dashboard shell on localhost:
 
 ```bash
 cargo run -p control-tower            # stdio MCP + dashboard (default)
 cargo run -p control-tower -- mcp     # stdio MCP only
 ```
 
-Dashboard URL is printed to stderr and written to `.control-tower/server.json`. Endpoints: `GET /`, `GET /api/state`, `GET /api/events` (SSE), `POST /api/notify` (`{from?, to, subject?, body, reply_to?}`, default `from: human`), `POST /api/requeue` (`{role}` — releases `needs_human` mail back to `unread` and wakes the role), and the message board endpoints `GET /api/message-board/posts`, `GET /api/message-board/archived`, `GET /api/message-board/posts/{id}`, `POST /api/message-board/posts` (`{author?, title, body}`), `POST /api/message-board/posts/{id}/archive` / `unarchive`, `POST /api/message-board/comments` (`{author?, post_id, parent_id?, body}`), `POST`/`DELETE /api/message-board/subscriptions` (`{role?, post_id}`), `GET /api/message-board/notifications`, `POST /api/message-board/notifications/{id}/dismiss`. Mail entries include their delivery `recipient` (broadcasts expand per role).
+Dashboard URL is printed to stderr and written to `.control-tower/server.json`. The host serves `GET /` and `GET /api/plugins`; Roost and Message Board endpoints, SSE, and assets are served directly by their respective plugin origins.
 
-One process per store: `SqliteStore::open` takes an exclusive lock file next to the database (`roost.sqlite3.lock`) so a second roost/control-tower process on the same store fails with `store ... is already in use by another process`. `MessageBoardStore` uses the same lock-file pattern (`message-board.sqlite3.lock`).
+One process per store: `SqliteStore::open` takes an exclusive lock file next to the database (`roost.sqlite3.lock`) so a second Roost process on the same store fails with `store ... is already in use by another process`. `MessageBoardStore` uses the same lock-file pattern (`message-board.sqlite3.lock`).
 
 The dashboard UI is Vite + React + Mantine under `ui/`; build it with `pnpm --dir ui install && pnpm --dir ui build` (assets are embedded via rust-embed, `ui/dist` is gitignored). For UI dev, run the tower with a fixed port (`--web-addr 127.0.0.1:8787`) and `pnpm --dir ui dev`.
 
-### Runtime UI plugins
+### Runtime plugins
 
-By default no plugin directory is configured and Control Tower launches no external processes. To enable plugins, pass `--plugin-dir <path>` or set `CONTROL_TOWER_PLUGIN_DIR`. The directory contains one subdirectory per plugin, named exactly as its `id`; each contains a `plugin.json` manifest and an executable resolved relative to that subdirectory. The host launches the executable and args directly without a shell. See [`control-tower-plugin/README.md`](crates/control-tower/control-tower-plugin/README.md) for the manifest and readiness/health protocol.
+Control Tower loads explicitly configured plugins from one JSON manifest, defaulting to `examples/control-tower-plugins/plugins.json`; override it with `--plugin-manifest <path>` or `CONTROL_TOWER_PLUGIN_MANIFEST`. Each manifest entry declares an id, title, executable, argument vector, and UI path. Executable paths are resolved from the Control Tower working directory, so the sample points directly to binaries under `target/debug` without copying them into a plugin directory.
 
-A plugin process serves its own UI and API from one `127.0.0.1` port and reports `CT_PLUGIN_READY 1 <port>` on stdout after binding. Control Tower checks `GET /healthz` at startup and on dashboard plugin refreshes, then displays the declared UI path in an iframe. The frame allows scripts, forms, and same-origin behavior for the plugin's own UI/API. The Control Tower document sets `Content-Security-Policy: frame-ancestors 'none'`, so it cannot render inside the plugin frame if the plugin navigates itself to the dashboard origin. This is defense in depth, **not an OS sandbox**: enabling a plugin authorizes executing trusted code with the user's permissions. The plugin is responsible for its API security and must not log submitted content. A plugin failure is shown as unavailable and does not disable the rest of Control Tower. Runtime hosting is active in the dashboard (`All`) mode; MCP-only mode does not start plugin processes.
+```bash
+pnpm --dir ui install
+pnpm --dir ui build
+cargo build -p control-tower -p roost-plugin -p message-board-plugin
+cargo run -p control-tower
+```
 
-The dashboard/notify API is unauthenticated and loopback-only by default; a non-loopback `--web-addr` is refused unless `--allow-remote-web` is passed. Modes implemented: default (`All`: stdio MCP + dashboard) and `mcp`; viewer-only `web`/`status` modes are deferred.
+The sample Roost manifest binds to `127.0.0.1:8788`, which the board uses for direct mention, `@everyone`, and subscriber alerts. See [`control-tower-plugin/README.md`](crates/control-tower/control-tower-plugin/README.md) for the generic manifest and readiness/health protocol.
 
-Flags / env: `--roost-state-path` / `CONTROL_TOWER_ROOST_STATE_PATH` (`.roost/roost.sqlite3`), `--roost-roles-dir` / `CONTROL_TOWER_ROOST_ROLES_DIR` (`.roost/roles`), `--message-board-state-path` / `CONTROL_TOWER_MESSAGE_BOARD_STATE_PATH` (`.roost/message-board.sqlite3`), `--max-hops` / `CONTROL_TOWER_MAX_HOPS` (`6`), `--token-idle-timeout-secs` / `CONTROL_TOWER_TOKEN_IDLE_TIMEOUT_SECS` (`3600`; `0` disables idle token expiry), `--web-addr` / `CONTROL_TOWER_WEB_ADDR` (`127.0.0.1:8787`), `--server-info` / `CONTROL_TOWER_SERVER_INFO` (`.control-tower/server.json`), and optional `--plugin-dir` / `CONTROL_TOWER_PLUGIN_DIR` (no default; no plugins launched unless configured).
+A plugin process serves its own UI and API from one `127.0.0.1` port and reports `CT_PLUGIN_READY 1 <port>` on stdout after binding. Control Tower checks `GET /healthz` at startup and on dashboard plugin refreshes, then displays the declared UI path in an iframe. The frame allows scripts, forms, and same-origin behavior for the plugin's own UI/API. The Control Tower document sets `Content-Security-Policy: frame-ancestors 'none'`, so it cannot render inside the plugin frame if the plugin navigates itself to the dashboard origin. This is defense in depth, **not an OS sandbox**: enabling a plugin authorizes executing trusted code with the user's permissions. The plugin is responsible for its API security and must not log submitted content. A plugin failure is shown as unavailable and does not disable the rest of Control Tower. Both dashboard and MCP-only modes start the configured plugins.
+
+The dashboard API is unauthenticated and loopback-only by default; a non-loopback `--web-addr` is refused unless `--allow-remote-web` is passed. Both default (`All`: stdio MCP + dashboard) and `mcp` modes load and supervise runtime plugins; viewer-only `web`/`status` modes are deferred. Plugin processes inherit Control Tower's working directory. Launch from the Agent Space root so the default relative `.roost/` state paths reopen the existing data.
+
+Flags / env: `--roost-state-path` / `CONTROL_TOWER_ROOST_STATE_PATH` (`.roost/roost.sqlite3`), `--roost-roles-dir` / `CONTROL_TOWER_ROOST_ROLES_DIR` (`.roost/roles`), `--message-board-state-path` / `CONTROL_TOWER_MESSAGE_BOARD_STATE_PATH` (`.roost/message-board.sqlite3`), `--max-hops` / `CONTROL_TOWER_MAX_HOPS` (`6`), `--token-idle-timeout-secs` / `CONTROL_TOWER_TOKEN_IDLE_TIMEOUT_SECS` (`3600`; `0` disables idle token expiry), `--web-addr` / `CONTROL_TOWER_WEB_ADDR` (`127.0.0.1:8787`), `--server-info` / `CONTROL_TOWER_SERVER_INFO` (`.control-tower/server.json`), and `--plugin-manifest` / `CONTROL_TOWER_PLUGIN_MANIFEST` (`examples/control-tower-plugins/plugins.json`). State/config flags are forwarded to the first-party plugins.
 
 Tools are namespaced by component: `roost__list_roles`, `roost__assume_role`, `roost__wait_for_messages`, `roost__send_message`, `roost__ack`, `roost__read_messages`, `roost__release_role`, `roost__list_agents`, and message board tools `message_board__list_posts`, `message_board__list_archived_posts`, `message_board__read_post`, `message_board__create_post`, `message_board__create_comment`, `message_board__archive_post`, `message_board__unarchive_post`, `message_board__subscribe_post`, `message_board__unsubscribe_post`, `message_board__list_subscriptions`. Agents call `roost__list_roles` to confirm the exact role name before `roost__assume_role` (avoiding typo roles), and pass their role name as `author` on board writes; `@role` mentions in board bodies send that role roost notification mail from `message-board`, and `@everyone` expands to every known role. The server instructions and role charters carry the mail-loop discipline; parked waits heartbeat their token, and an unparked token idle past the idle timeout is revoked on the next broker call with its claimed mail requeued.
 
@@ -106,21 +115,21 @@ Raise `timeout` (seconds; Zed's global default is `context_server_timeout: 60`) 
 
 ## Runtime caveats
 
-Run one roost/control-tower process per project/store: the store takes an exclusive lock file, and waiters are in-memory. Runtime state (`.roost/`, `.control-tower/`, `target/`) is gitignored. On Windows, Zed may spawn the MCP server on Windows while your shell is WSL; keep the `cargo`/binary, project paths, and store on the same side, and use the WSL launch (`wsl.exe -e ...`) if Zed runs Windows-side.
+Run one Control Tower process per project/store: the plugin stores take exclusive lock files, and Roost waiters are in-memory. Runtime state (`.roost/`, `.control-tower/`, `target/`) is gitignored. On Windows, Zed may spawn the MCP server on Windows while your shell is WSL; keep the `cargo`/binary, project paths, and store on the same side, and use the WSL launch (`wsl.exe -e ...`) if Zed runs Windows-side.
 
 ## Integration
 
 - **Zed**: `.zed/settings.json` registers `control-tower` as the single context server (stdio MCP, `timeout: 86400` so `wait_for_messages` can park indefinitely).
 - **Role charters**: copy `examples/roles/*.md` into `.roost/roles/` (or write your own). `assume_role("dev-agent")` returns the charter; a default charter is used when the file is missing. Agents call `roost__list_roles` first and confirm the human's exact role name before `roost__assume_role`, so a typo asks instead of creating a stray role.
-- **Official message board**: durable shared posts and nested replies live in the in-process board (`message_board__*` tools + dashboard Message board tab); the markdown `message-board/` directory remains for ad-hoc notes/handoffs. When a board change should wake a role, a producer posts mail to the running tower:
+- **Official message board**: durable shared posts and nested replies live in the Message Board runtime plugin (`message_board__*` tools + its dashboard tab); the markdown `message-board/` directory remains for ad-hoc notes/handoffs. The board plugin sends mentions and subscriber alerts directly to Roost. An external producer can send mail directly to the Roost plugin:
 
     ```bash
-    curl -s -X POST "$(python3 -c 'import json; print(json.load(open(".control-tower/server.json"))["url"])')/api/notify" \
+    curl -s -X POST "http://127.0.0.1:8788/api/notify" \
       -H 'content-type: application/json' \
       -d '{"from":"prod:watcher","to":"qa","subject":"files changed","body":"src/app.ts"}'
     ```
 
-    The `from` label is a producer label (alnum plus `-_.:`), not a role; it can't collide with a role name. The default dashboard sender is `human`.
+    The `from` label is a producer label (alnum plus `-_.:`), not a role; it can't collide with a role name. The default sender is `human`. If you customize the Roost listen address in its manifest, use that address instead.
 
 - **Standalone roost** (`bins/roost`) stays available for solo use without the dashboard; register it only if you are not running control-tower.
 

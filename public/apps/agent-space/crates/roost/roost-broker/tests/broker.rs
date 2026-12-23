@@ -15,9 +15,13 @@ fn test_broker_with(max_hops: u32, token_idle_timeout_secs: u64) -> RoostBroker 
     )
 }
 
-fn test_broker_with_max_hops(max_hops: u32) -> RoostBroker { test_broker_with(max_hops, DEFAULT_TOKEN_IDLE_TIMEOUT_SECS) }
+fn test_broker_with_max_hops(max_hops: u32) -> RoostBroker {
+    test_broker_with(max_hops, DEFAULT_TOKEN_IDLE_TIMEOUT_SECS)
+}
 
-fn test_broker() -> RoostBroker { test_broker_with_max_hops(DEFAULT_MAX_HOPS) }
+fn test_broker() -> RoostBroker {
+    test_broker_with_max_hops(DEFAULT_MAX_HOPS)
+}
 
 async fn wait_until_online(broker: &RoostBroker, role: &str) {
     for _ in 0..200 {

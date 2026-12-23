@@ -7,7 +7,9 @@ use tokio::sync::broadcast;
 
 use crate::BrokerError;
 
-fn now() -> String { Utc::now().to_rfc3339() }
+fn now() -> String {
+    Utc::now().to_rfc3339()
+}
 
 fn mentions_human(mentions: &[String], author: &str) -> bool {
     !author.eq_ignore_ascii_case(HUMAN_RECIPIENT)
@@ -31,9 +33,13 @@ impl MessageBoardBroker {
         }
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<()> { self.events.subscribe() }
+    pub fn subscribe(&self) -> broadcast::Receiver<()> {
+        self.events.subscribe()
+    }
 
-    fn emit(&self) { let _ = self.events.send(()); }
+    fn emit(&self) {
+        let _ = self.events.send(());
+    }
 
     pub fn create_post(&self, author: &str, title: &str, body: &str) -> Result<Post, BrokerError> {
         let (author, title, body) = normalize_post(author, title, body)?;
@@ -87,7 +93,9 @@ impl MessageBoardBroker {
         Ok(posts)
     }
 
-    pub fn get_post(&self, post_id: i64) -> Result<Option<Post>, BrokerError> { Ok(self.store.get_post(post_id)?) }
+    pub fn get_post(&self, post_id: i64) -> Result<Option<Post>, BrokerError> {
+        Ok(self.store.get_post(post_id)?)
+    }
 
     pub fn archive_post(&self, post_id: i64) -> Result<Post, BrokerError> {
         let post = self
@@ -139,9 +147,13 @@ impl MessageBoardBroker {
         Ok(removed)
     }
 
-    pub fn subscribers(&self, post_id: i64) -> Result<Vec<String>, BrokerError> { Ok(self.store.list_subscribers(post_id)?) }
+    pub fn subscribers(&self, post_id: i64) -> Result<Vec<String>, BrokerError> {
+        Ok(self.store.list_subscribers(post_id)?)
+    }
 
-    pub fn notifications(&self) -> Result<Vec<Notification>, BrokerError> { Ok(self.store.list_notifications(HUMAN_RECIPIENT)?) }
+    pub fn notifications(&self) -> Result<Vec<Notification>, BrokerError> {
+        Ok(self.store.list_notifications(HUMAN_RECIPIENT)?)
+    }
 
     pub fn dismiss_notification(&self, notification_id: i64) -> Result<bool, BrokerError> {
         let removed = self.store.dismiss_notification(HUMAN_RECIPIENT, notification_id)?;
