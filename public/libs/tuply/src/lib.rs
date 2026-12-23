@@ -1,7 +1,7 @@
 #![deny(missing_docs)]
-// Tuple traits are generated up to 16 elements by a muncher whose expansion
+// Tuple traits are generated up to 40 elements by a muncher whose expansion
 // depth grows quadratically with the arity.
-#![recursion_limit = "512"]
+#![recursion_limit = "1024"]
 
 //! Tuple-oriented type-level utilities.
 //!
@@ -66,3 +66,55 @@
 pub mod index;
 pub(crate) mod macros;
 pub mod traits;
+
+#[cfg(test)]
+mod tests {
+    use crate::traits::{as_cons_tuple::AsConsTuple, flat::ToFlat};
+
+    #[test]
+    fn forty_element_tuple_flattens() {
+        let tuple = (
+            false,
+            1u8,
+            2u16,
+            3u32,
+            4u64,
+            5i8,
+            6i16,
+            7i32,
+            8i64,
+            12.0f32,
+            13.0f64,
+            'a',
+            (),
+            [0u8; 0],
+            [1u8; 1],
+            [2u8; 2],
+            16u8,
+            17u8,
+            18u8,
+            19u8,
+            20u8,
+            21u8,
+            22u8,
+            23u8,
+            24u8,
+            25u8,
+            26u8,
+            27u8,
+            28u8,
+            29u8,
+            30u8,
+            31u8,
+            32u8,
+            33u8,
+            34u8,
+            35u8,
+            36u8,
+            37u8,
+            38u8,
+            39u8,
+        );
+        let _flat = tuple.to_cons_tuple().flatten();
+    }
+}
