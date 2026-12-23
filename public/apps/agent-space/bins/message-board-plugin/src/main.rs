@@ -11,7 +11,7 @@ use axum::{
     routing::get,
 };
 use clap::Parser;
-use control_tower_plugin::LoopbackJsonClient;
+use control_tower_plugin::ControlTowerPluginClient;
 use futures_util::stream::{self, Stream};
 use message_board_broker::{BrokerError as MessageBoardBrokerError, MessageBoardBroker};
 use message_board_core::prelude::*;
@@ -25,8 +25,7 @@ use tokio::sync::broadcast;
 struct Args {
     #[arg(long, env = "MESSAGE_BOARD_STATE_PATH", default_value = ".roost/message-board.sqlite3")]
     state_path: PathBuf,
-    #[arg(long, env = "ROOST_PLUGIN_ADDRESS", default_value = "127.0.0.1:8788")]
-    roost_address: SocketAddr,
+
     #[arg(long, env = "MESSAGE_BOARD_PLUGIN_LISTEN_ADDR", default_value = "127.0.0.1:0")]
     listen_address: SocketAddr,
 }
@@ -34,7 +33,7 @@ struct Args {
 #[derive(Clone)]
 struct AppState {
     board: MessageBoardBroker,
-    roost: LoopbackJsonClient,
+    roost: ControlTowerPluginClient,
 }
 
 #[derive(Debug, Deserialize)]
@@ -130,7 +129,7 @@ struct ListSubscriptionsToolRequest {
     limit: Option<u32>,
 }
 
-fn router(board: MessageBoardBroker, roost: LoopbackJsonClient) -> Router {
+fn router(board: MessageBoardBroker, roost: ControlTowerPluginClient) -> Router {
     let state = AppState { board, roost };
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
@@ -171,7 +170,7 @@ fn router(board: MessageBoardBroker, roost: LoopbackJsonClient) -> Router {
 async fn state_endpoint(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, String)> {
     state
         .roost
-        .get_json("/api/state")
+        .invoke("roost", "state", &Value::Null)
         .await
         .map(Json)
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))
@@ -483,7 +482,7 @@ impl BoardAlert<'_> {
     }
 }
 
-async fn notify_mentions(roost: &LoopbackJsonClient, mentions: &[String], alert: &BoardAlert<'_>) -> Vec<String> {
+async fn notify_mentions(roost: &ControlTowerPluginClient, mentions: &[String], alert: &BoardAlert<'_>) -> Vec<String> {
     let recipients = mention_recipients(roost, mentions, alert.author).await;
     let body = mention_body(alert);
     for recipient in &recipients {
@@ -492,7 +491,7 @@ async fn notify_mentions(roost: &LoopbackJsonClient, mentions: &[String], alert:
     recipients
 }
 
-async fn mention_recipients(roost: &LoopbackJsonClient, mentions: &[String], author: &str) -> Vec<String> {
+async fn mention_recipients(roost: &ControlTowerPluginClient, mentions: &[String], author: &str) -> Vec<String> {
     let mut recipients = Vec::new();
     let mut add_recipient = |role: &str| {
         if role.eq_ignore_ascii_case(author)
@@ -509,13 +508,8 @@ async fn mention_recipients(roost: &LoopbackJsonClient, mentions: &[String], aut
     }
 
     if mentions.iter().any(|mention| is_everyone_mention(mention))
-        && let Ok(response) = roost
-            .post_json::<_, Value>("/api/mcp/call", &json!({ "name": "roost__list_roles", "arguments": {} }))
-            .await
-        && let Some(roles) = response
-            .get("result")
-            .and_then(|result| result.get("roles"))
-            .and_then(Value::as_array)
+        && let Ok(response) = roost.invoke::<_, Value>("roost", "list_roles", &json!({})).await
+        && let Some(roles) = response.get("roles").and_then(Value::as_array)
     {
         for role in roles.iter().filter_map(|role| role.get("role").and_then(Value::as_str)) {
             add_recipient(role);
@@ -533,7 +527,12 @@ fn mention_body(alert: &BoardAlert<'_>) -> String {
     )
 }
 
-async fn notify_subscribers(roost: &LoopbackJsonClient, subscribers: &[String], mentioned: &[String], alert: &BoardAlert<'_>) {
+async fn notify_subscribers(
+    roost: &ControlTowerPluginClient,
+    subscribers: &[String],
+    mentioned: &[String],
+    alert: &BoardAlert<'_>,
+) {
     let covered: HashSet<String> = mentioned.iter().map(|role| role.to_ascii_lowercase()).collect();
     let location = alert.location();
     let excerpt = alert.excerpt();
@@ -552,10 +551,11 @@ async fn notify_subscribers(roost: &LoopbackJsonClient, subscribers: &[String], 
     }
 }
 
-async fn send_board_mail(roost: &LoopbackJsonClient, to: &str, subject: &str, body: &str) {
+async fn send_board_mail(roost: &ControlTowerPluginClient, to: &str, subject: &str, body: &str) {
     let _ = roost
-        .post_json::<_, Value>(
-            "/api/notify",
+        .invoke::<_, Value>(
+            "roost",
+            "notify",
             &json!({ "from": "message-board", "to": to, "subject": subject, "body": body }),
         )
         .await;
@@ -577,7 +577,7 @@ async fn main() -> Result<()> {
     if !args.listen_address.ip().is_loopback() {
         bail!("listen address must be loopback: {}", args.listen_address);
     }
-    let roost = LoopbackJsonClient::new(args.roost_address).context("configure Roost plugin address")?;
+    let roost = ControlTowerPluginClient::from_env().context("configure Control Tower plugin bridge")?;
 
     if let Some(parent) = args.state_path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).with_context(|| format!("create state directory {}", parent.display()))?;
@@ -606,7 +606,7 @@ mod tests {
     use axum::{
         body::{Body, to_bytes},
         http::{Method, Request, Response},
-        routing::post,
+        routing::{get, post},
     };
     use serde_json::Value;
     use tokio::{net::TcpListener, sync::Mutex};
@@ -619,26 +619,46 @@ mod tests {
         notifications: Arc<Mutex<Vec<Value>>>,
     }
 
-    async fn mock_roost_state() -> Json<Value> {
-        Json(json!({ "agents": [], "messages": [] }))
+    async fn mock_bridge_plugins() -> Json<Value> {
+        Json(
+            json!({ "plugins": [{ "id": "roost", "title": "Roost", "status": "available", "ui_url": null, "operations": ["state", "list_roles", "notify"], "failure": null }] }),
+        )
     }
 
-    async fn mock_roost_mcp(Json(_request): Json<Value>) -> Json<Value> {
-        Json(json!({
-            "result": {
+    async fn mock_bridge_invoke(State(mock): State<RoostMock>, Json(request): Json<Value>) -> Json<Value> {
+        let result = match request["operation"].as_str().unwrap() {
+            "state" => json!({ "agents": [], "messages": [] }),
+            "list_roles" => json!({
                 "roles": [
                     { "role": "writer" },
                     { "role": "human" },
                     { "role": "qa" },
                     { "role": "subscriber" }
                 ]
+            }),
+            "notify" => {
+                mock.notifications.lock().await.push(request["input"].clone());
+                json!({ "id": 1, "hop": 0, "needs_human": false })
             }
-        }))
+            operation => panic!("unexpected bridge operation: {operation}"),
+        };
+        Json(json!({ "result": result }))
     }
 
-    async fn mock_roost_notify(State(mock): State<RoostMock>, Json(request): Json<Value>) -> Json<Value> {
-        mock.notifications.lock().await.push(request);
-        Json(json!({ "id": 1, "hop": 0, "needs_human": false }))
+    async fn mock_bridge(mock: RoostMock) -> (ControlTowerPluginClient, tokio::task::JoinHandle<()>) {
+        let app = Router::new()
+            .route("/v1/plugins", get(mock_bridge_plugins))
+            .route("/v1/invoke", post(mock_bridge_invoke))
+            .with_state(mock);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = ControlTowerPluginClient::new(address, "message-board", "test-token").unwrap();
+        (client, task)
+    }
+
+    fn unavailable_bridge() -> ControlTowerPluginClient {
+        ControlTowerPluginClient::new("127.0.0.1:1".parse().unwrap(), "message-board", "test-token").unwrap()
     }
 
     async fn request(app: &Router, method: Method, uri: &str, body: Option<Value>) -> Response<Body> {
@@ -664,7 +684,7 @@ mod tests {
     #[tokio::test]
     async fn plugin_http_api_preserves_board_dtos_and_nested_replies() {
         let board = test_board();
-        let roost = LoopbackJsonClient::new("127.0.0.1:1".parse().unwrap()).unwrap();
+        let roost = unavailable_bridge();
         let app = router(board, roost);
         let created = request(
             &app,
@@ -748,17 +768,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn direct_roost_alerts_expand_mentions_and_skip_already_notified_subscribers() {
+    async fn bridge_alerts_expand_mentions_and_skip_already_notified_subscribers() {
         let mock = RoostMock::default();
-        let roost_app = Router::new()
-            .route("/api/state", get(mock_roost_state))
-            .route("/api/mcp/call", post(mock_roost_mcp))
-            .route("/api/notify", post(mock_roost_notify))
-            .with_state(mock.clone());
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let task = tokio::spawn(async move { axum::serve(listener, roost_app).await.unwrap() });
-        let roost = LoopbackJsonClient::new(address).unwrap();
+        let (roost, task) = mock_bridge(mock.clone()).await;
+        let plugins = roost.list_plugins().await.unwrap();
+        assert_eq!(plugins[0].id, "roost");
+        assert!(plugins[0].operations.contains(&"notify".to_owned()));
 
         let board = test_board();
         let app = router(board, roost);
@@ -805,7 +820,7 @@ mod tests {
     #[tokio::test]
     async fn board_write_succeeds_when_roost_alert_is_unavailable() {
         let board = test_board();
-        let roost = LoopbackJsonClient::new("127.0.0.1:1".parse().unwrap()).unwrap();
+        let roost = unavailable_bridge();
         let app = router(board, roost);
         let response = request(
             &app,
@@ -821,7 +836,7 @@ mod tests {
     #[tokio::test]
     async fn mcp_dispatch_preserves_tool_outputs() {
         let board = test_board();
-        let roost = LoopbackJsonClient::new("127.0.0.1:1".parse().unwrap()).unwrap();
+        let roost = unavailable_bridge();
         let state = AppState { board, roost };
         let post = dispatch_mcp_call(
             &state,
@@ -895,11 +910,8 @@ mod tests {
 
     #[tokio::test]
     async fn plugin_serves_health_state_and_spa_without_frame_csp() {
-        let roost_app = Router::new().route("/api/state", get(mock_roost_state));
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let task = tokio::spawn(async move { axum::serve(listener, roost_app).await.unwrap() });
-        let app = router(test_board(), LoopbackJsonClient::new(address).unwrap());
+        let (roost, task) = mock_bridge(RoostMock::default()).await;
+        let app = router(test_board(), roost);
         let health = request(&app, Method::GET, "/healthz", None).await;
         assert_eq!(health.status(), StatusCode::OK);
         let state = request(&app, Method::GET, "/api/state", None).await;
