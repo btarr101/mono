@@ -3,9 +3,13 @@ use uuid::Uuid;
 
 pub const TOKEN_PREFIX: &str = "rk1.";
 
-pub fn new_token() -> String { format!("{TOKEN_PREFIX}{}", Uuid::new_v4().simple()) }
+pub fn new_token() -> String {
+    format!("{TOKEN_PREFIX}{}", Uuid::new_v4().simple())
+}
 
-pub fn normalize_token(raw: &str) -> &str { raw.trim().trim_matches(['"', '\'']).trim() }
+pub fn normalize_token(raw: &str) -> &str {
+    raw.trim().trim_matches(['"', '\'']).trim()
+}
 
 pub fn token_hash(token: &str) -> [u8; 32] {
     let mut digest = Sha256::new();

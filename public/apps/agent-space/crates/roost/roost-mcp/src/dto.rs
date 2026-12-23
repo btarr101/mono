@@ -3,18 +3,18 @@ use roost_core::prelude::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema, Serialize)]
 pub struct AssumeRoleRequest {
     pub role: String,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema, Serialize)]
 pub struct WaitForMessagesRequest {
     pub token: String,
     pub timeout_ms: Option<u64>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema, Serialize)]
 pub struct SendMessageRequest {
     pub token: String,
     pub to: String,
@@ -23,13 +23,13 @@ pub struct SendMessageRequest {
     pub reply_to: Option<i64>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema, Serialize)]
 pub struct AckRequest {
     pub token: String,
     pub ids: Vec<i64>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema, Serialize)]
 pub struct ReadMessagesRequest {
     pub token: String,
     pub since_id: Option<i64>,
@@ -37,12 +37,12 @@ pub struct ReadMessagesRequest {
     pub query: Option<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema, Serialize)]
 pub struct ReleaseRoleRequest {
     pub token: String,
 }
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema, Serialize)]
 pub struct ListAgentsRequest {}
 
 #[derive(Debug, Serialize)]
@@ -153,7 +153,7 @@ pub struct ListAgentsResponse {
     pub agents: Vec<AgentStatusDto>,
 }
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema, Serialize)]
 pub struct ListRolesRequest {}
 
 #[derive(Debug, Serialize)]

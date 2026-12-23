@@ -1,0 +1,18 @@
+{
+  "plugins": [
+    {
+      "id": "roost",
+      "title": "Roost",
+      "executable": "target/debug/roost-plugin",
+      "args": ["--listen-address", "127.0.0.1:8788"],
+      "ui_path": "/plugin/roost"
+    },
+    {
+      "id": "message-board",
+      "title": "Message board",
+      "executable": "target/debug/message-board-plugin",
+      "args": ["--roost-address", "127.0.0.1:8788"],
+      "ui_path": "/plugin/message-board"
+    }
+  ]
+}

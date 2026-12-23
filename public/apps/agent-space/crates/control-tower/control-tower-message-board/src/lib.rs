@@ -31,7 +31,9 @@ pub fn build_message_board_broker(config: &ControlTowerConfig) -> Result<Message
     Ok(MessageBoardBroker::new(store))
 }
 
-fn truncate_excerpt(text: &str) -> String { text.chars().take(500).collect() }
+fn truncate_excerpt(text: &str) -> String {
+    text.chars().take(500).collect()
+}
 
 fn send_board_mail(roost: &RoostBroker, to: &str, subject: &str, body: &str) -> bool {
     roost.send_from_system("message-board", to, subject, body, None).is_ok()
@@ -54,7 +56,9 @@ impl BoardAlert<'_> {
         }
     }
 
-    fn excerpt(&self) -> String { truncate_excerpt(self.excerpt) }
+    fn excerpt(&self) -> String {
+        truncate_excerpt(self.excerpt)
+    }
 }
 
 /// Mention targets in send order: explicit `@role` mentions first, then every

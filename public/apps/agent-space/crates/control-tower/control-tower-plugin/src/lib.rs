@@ -1,9 +1,12 @@
 //! Generic runtime plugin discovery and lifecycle for the Control Tower dashboard.
 
 use std::{
+    collections::{HashMap, HashSet},
+    ffi::OsString,
     fs,
-    io::Read,
-    path::{Component, Path, PathBuf},
+    io::{self, Read, Write},
+    net::SocketAddr,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
     time::Duration,
@@ -11,7 +14,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use futures_util::future::join_all;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -20,13 +23,16 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 
-const MANIFEST_FILE: &str = "plugin.json";
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const MAX_PLUGINS: usize = 32;
 const MAX_READY_LINE_BYTES: usize = 128;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const HEALTH_PROBE_TIMEOUT: Duration = Duration::from_millis(300);
+const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_HTTP_REQUEST_BYTES: usize = 1024 * 1024;
+const MAX_HTTP_RESPONSE_BYTES: usize = 1024 * 1024;
+const MAX_HTTP_RESPONSE_HEADER_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct PluginInfo {
@@ -58,6 +64,12 @@ pub enum PluginFailure {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PluginConfig {
+    plugins: Vec<PluginManifest>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PluginManifest {
     id: String,
     title: String,
@@ -73,6 +85,129 @@ struct ManagedPlugin {
     port: Option<u16>,
 }
 
+/// Makes bounded JSON requests to a plugin over loopback HTTP.
+///
+/// Requests have a 10-second time limit, 1 MiB body limits, and a 16 KiB response-header limit.
+#[derive(Clone, Copy, Debug)]
+pub struct LoopbackJsonClient {
+    address: SocketAddr,
+}
+
+impl LoopbackJsonClient {
+    /// Creates a client for a loopback socket address.
+    pub fn new(address: SocketAddr) -> Result<Self> {
+        if !address.ip().is_loopback() || address.port() == 0 {
+            bail!("plugin HTTP client requires a nonzero loopback address");
+        }
+        Ok(Self { address })
+    }
+
+    /// Creates a client for a plugin listening on the IPv4 loopback interface.
+    pub fn from_port(port: u16) -> Result<Self> {
+        Self::new(SocketAddr::from(([127, 0, 0, 1], port)))
+    }
+
+    /// Sends a GET request and deserializes its JSON response.
+    pub async fn get_json<Response>(&self, path: &str) -> Result<Response>
+    where
+        Response: DeserializeOwned,
+    {
+        validate_absolute_path(path)?;
+        timeout(HTTP_REQUEST_TIMEOUT, self.send_request("GET", path, None))
+            .await
+            .context("plugin HTTP request timed out")?
+    }
+
+    /// Sends a JSON POST request and deserializes its JSON response.
+    pub async fn post_json<Request, Response>(&self, path: &str, request: &Request) -> Result<Response>
+    where
+        Request: Serialize + ?Sized,
+        Response: DeserializeOwned,
+    {
+        self.post_json_with_timeout(path, request, Some(HTTP_REQUEST_TIMEOUT)).await
+    }
+
+    /// Sends a JSON POST request with an optional timeout.
+    pub async fn post_json_with_timeout<Request, Response>(
+        &self,
+        path: &str,
+        request: &Request,
+        request_timeout: Option<Duration>,
+    ) -> Result<Response>
+    where
+        Request: Serialize + ?Sized,
+        Response: DeserializeOwned,
+    {
+        let request = async {
+            validate_absolute_path(path)?;
+            let mut body = BoundedJsonBody::default();
+            serde_json::to_writer(&mut body, request).context("serialize HTTP JSON request")?;
+            self.send_request("POST", path, Some(body.bytes)).await
+        };
+        match request_timeout {
+            Some(request_timeout) => timeout(request_timeout, request)
+                .await
+                .context("plugin HTTP request timed out")?,
+            None => request.await,
+        }
+    }
+
+    async fn send_request<Response>(&self, method: &str, path: &str, body: Option<Vec<u8>>) -> Result<Response>
+    where
+        Response: DeserializeOwned,
+    {
+        let body = body.unwrap_or_default();
+        let host = self.address;
+        let mut stream = TcpStream::connect(host)
+            .await
+            .with_context(|| format!("connect to plugin at {host}"))?;
+        let request_head = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nAccept: application/json\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n",
+            body.len(),
+            if method == "POST" {
+                "Content-Type: application/json\r\n"
+            } else {
+                ""
+            },
+        );
+        stream
+            .write_all(request_head.as_bytes())
+            .await
+            .context("send plugin HTTP request headers")?;
+        stream.write_all(&body).await.context("send plugin HTTP request body")?;
+
+        let max_response_bytes = MAX_HTTP_RESPONSE_BYTES + MAX_HTTP_RESPONSE_HEADER_BYTES;
+        let mut response = Vec::new();
+        stream
+            .take((max_response_bytes + 1) as u64)
+            .read_to_end(&mut response)
+            .await
+            .context("read plugin HTTP response")?;
+        if response.len() > max_response_bytes {
+            bail!("plugin HTTP response exceeds the size limit");
+        }
+
+        let (status, response_body) = parse_http_response(&response)?;
+        if status != 200 {
+            bail!("plugin HTTP endpoint returned HTTP status {status}");
+        }
+        serde_json::from_slice(&response_body).context("parse plugin HTTP JSON response")
+    }
+}
+
+fn validate_absolute_path(path: &str) -> Result<()> {
+    if !path.starts_with('/')
+        || path.starts_with("//")
+        || path
+            .bytes()
+            .any(|byte| !byte.is_ascii_graphic() || matches!(byte, b'?' | b'#' | b'\\'))
+        || path.split('/').any(|segment| matches!(segment, "." | ".."))
+    {
+        bail!("plugin HTTP path must be a safe absolute path");
+    }
+    Ok(())
+}
+
 /// Owns child processes for explicitly configured runtime plugins.
 #[derive(Clone, Default)]
 pub struct ControlTowerPluginHost {
@@ -84,32 +219,35 @@ impl ControlTowerPluginHost {
         Self::default()
     }
 
-    /// Loads immediate child directories containing `plugin.json` and starts each plugin.
-    /// Individual plugin failures are kept as unavailable entries; an invalid plugin root is fatal.
-    pub async fn load(directory: Option<&Path>) -> Result<Self> {
-        let Some(directory) = directory else {
+    /// Loads plugin definitions from a JSON manifest and starts each plugin.
+    /// Individual plugin failures are kept as unavailable entries; an invalid manifest is fatal.
+    pub async fn load(manifest: Option<&Path>) -> Result<Self> {
+        Self::load_with_env(manifest, &HashMap::new()).await
+    }
+
+    /// Loads plugins with per-plugin environment overrides, keyed by plugin id.
+    pub async fn load_with_env(
+        manifest_path: Option<&Path>,
+        environments: &HashMap<String, Vec<(OsString, OsString)>>,
+    ) -> Result<Self> {
+        let Some(manifest_path) = manifest_path else {
             return Ok(Self::empty());
         };
 
-        let root = fs::canonicalize(directory).with_context(|| format!("resolve plugin directory {}", directory.display()))?;
-        if !root.is_dir() {
-            bail!("plugin directory is not a directory: {}", directory.display());
+        let config = read_plugin_config(manifest_path)?;
+        if config.plugins.len() > MAX_PLUGINS {
+            bail!("plugin manifest exceeds the limit of {MAX_PLUGINS} plugins");
+        }
+        let mut ids = HashSet::new();
+        if config.plugins.iter().any(|plugin| !ids.insert(plugin.id.as_str())) {
+            bail!("plugin manifest contains duplicate plugin ids");
         }
 
-        let mut plugin_dirs = Vec::new();
-        for entry in fs::read_dir(&root).with_context(|| format!("read plugin directory {}", root.display()))? {
-            let entry = entry.context("read plugin directory entry")?;
-            if entry.file_type().context("inspect plugin directory entry")?.is_dir() {
-                plugin_dirs.push(entry.path());
-            }
-        }
-        plugin_dirs.sort();
-        plugin_dirs.retain(|plugin_dir| plugin_dir.join(MANIFEST_FILE).exists());
-        if plugin_dirs.len() > MAX_PLUGINS {
-            bail!("plugin directory exceeds the limit of {MAX_PLUGINS} manifests");
-        }
-
-        let plugins = join_all(plugin_dirs.iter().map(|plugin_dir| load_plugin(plugin_dir))).await;
+        let plugins = join_all(config.plugins.into_iter().map(|plugin| {
+            let environment = environments.get(&plugin.id);
+            load_plugin(plugin, environment.map(Vec::as_slice))
+        }))
+        .await;
 
         Ok(Self {
             plugins: Arc::new(Mutex::new(plugins)),
@@ -165,43 +303,79 @@ impl ControlTowerPluginHost {
         plugins.iter().map(|plugin| plugin.info.clone()).collect()
     }
 
+    /// Calls a named tool exposed by a running plugin using the default request timeout.
+    pub async fn call_tool<Request: Serialize>(
+        &self,
+        plugin_id: &str,
+        name: &str,
+        arguments: &Request,
+    ) -> Result<serde_json::Value> {
+        self.call_tool_with_timeout(plugin_id, name, arguments, Some(HTTP_REQUEST_TIMEOUT))
+            .await
+    }
+
+    /// Calls a named tool exposed by a running plugin with an optional request timeout.
+    pub async fn call_tool_with_timeout<Request: Serialize>(
+        &self,
+        plugin_id: &str,
+        name: &str,
+        arguments: &Request,
+        request_timeout: Option<Duration>,
+    ) -> Result<serde_json::Value> {
+        let port = {
+            let mut plugins = self.plugins.lock().await;
+            let plugin = plugins
+                .iter_mut()
+                .find(|plugin| plugin.info.id == plugin_id)
+                .with_context(|| format!("plugin {plugin_id} is not loaded"))?;
+
+            if plugin.info.status != PluginStatus::Available {
+                bail!("plugin {plugin_id} is unavailable");
+            }
+            let port = plugin
+                .port
+                .with_context(|| format!("plugin {plugin_id} is stopped or unavailable"))?;
+            let running = plugin.child.as_mut().is_some_and(|child| match child.try_wait() {
+                Ok(None) => true,
+                Ok(Some(_)) | Err(_) => false,
+            });
+            if !running {
+                plugin.child = None;
+                plugin.port = None;
+                plugin.info.status = PluginStatus::Unavailable;
+                plugin.info.ui_url = None;
+                plugin.info.failure = Some(PluginFailure::ProcessExited);
+                bail!("plugin {plugin_id} is stopped or unavailable");
+            }
+            port
+        };
+
+        let request = PluginToolRequest { name, arguments };
+        let response: PluginToolResponse = LoopbackJsonClient::from_port(port)?
+            .post_json_with_timeout("/api/mcp/call", &request, request_timeout)
+            .await?;
+        if let Some(error) = response.error {
+            bail!("plugin tool call failed: {error}");
+        }
+        response.result.context("plugin tool response omitted its result")
+    }
+
     /// Terminates managed children and waits briefly for each process to exit.
     pub async fn shutdown(&self) {
         let mut plugins = self.plugins.lock().await;
         for plugin in &mut *plugins {
-            if let Some(mut child) = plugin.child.take() {
-                if child.try_wait().ok().flatten().is_none() {
-                    let _ = child.start_kill();
-                    let _ = timeout(Duration::from_secs(2), child.wait()).await;
-                }
+            if let Some(mut child) = plugin.child.take()
+                && child.try_wait().ok().flatten().is_none()
+            {
+                let _ = child.start_kill();
+                let _ = timeout(Duration::from_secs(2), child.wait()).await;
             }
         }
     }
 }
 
-async fn load_plugin(plugin_dir: &Path) -> ManagedPlugin {
-    let fallback_id = plugin_dir
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "plugin".to_owned());
-    let fallback_title = fallback_id.clone();
-    let mut info = unavailable(fallback_id, fallback_title, PluginFailure::InvalidManifest);
-
-    let manifest = match read_manifest(plugin_dir) {
-        Ok(manifest) => manifest,
-        Err((failure, error)) => {
-            eprintln!("control-tower plugin {} unavailable: {error:#}", info.id);
-            info.failure = Some(failure);
-            return ManagedPlugin {
-                info,
-                child: None,
-                port: None,
-            };
-        }
-    };
-
-    info.id.clone_from(&manifest.id);
-    info.title.clone_from(&manifest.title);
+async fn load_plugin(manifest: PluginManifest, environment: Option<&[(OsString, OsString)]>) -> ManagedPlugin {
+    let mut info = unavailable(manifest.id.clone(), manifest.title.clone(), PluginFailure::InvalidManifest);
     if let Err(error) = validate_manifest(&manifest) {
         eprintln!("control-tower plugin {} unavailable: {error:#}", info.id);
         info.failure = Some(PluginFailure::InvalidManifest);
@@ -211,20 +385,8 @@ async fn load_plugin(plugin_dir: &Path) -> ManagedPlugin {
             port: None,
         };
     }
-    if plugin_dir.file_name().is_none_or(|name| name != manifest.id.as_str()) {
-        eprintln!(
-            "control-tower plugin {} unavailable: directory name must match plugin id",
-            info.id
-        );
-        info.failure = Some(PluginFailure::InvalidManifest);
-        return ManagedPlugin {
-            info,
-            child: None,
-            port: None,
-        };
-    }
 
-    let executable = match resolve_executable(plugin_dir, &manifest.executable) {
+    let executable = match resolve_executable(&manifest.executable) {
         Ok(executable) => executable,
         Err(error) => {
             eprintln!("control-tower plugin {} unavailable: {error:#}", info.id);
@@ -237,15 +399,17 @@ async fn load_plugin(plugin_dir: &Path) -> ManagedPlugin {
         }
     };
 
-    let mut child = match Command::new(&executable)
+    let mut command = Command::new(&executable);
+    command
         .args(&manifest.args)
-        .current_dir(plugin_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
-        .kill_on_drop(true)
-        .spawn()
-    {
+        .kill_on_drop(true);
+    if let Some(environment) = environment {
+        command.envs(environment.iter().cloned());
+    }
+    let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
             eprintln!("control-tower plugin {} unavailable: {error}", info.id);
@@ -303,43 +467,24 @@ async fn load_plugin(plugin_dir: &Path) -> ManagedPlugin {
     }
 }
 
-fn read_manifest(plugin_dir: &Path) -> std::result::Result<PluginManifest, (PluginFailure, anyhow::Error)> {
-    let manifest_path = plugin_dir.join(MANIFEST_FILE);
-    let canonical = fs::canonicalize(&manifest_path)
-        .with_context(|| format!("resolve manifest {}", manifest_path.display()))
-        .map_err(|error| (PluginFailure::InvalidManifest, error))?;
-    if !canonical.starts_with(plugin_dir) {
-        return Err((
-            PluginFailure::InvalidManifest,
-            anyhow::anyhow!("manifest resolves outside the plugin directory"),
-        ));
-    }
-    let metadata = fs::metadata(&canonical)
-        .with_context(|| format!("inspect manifest {}", canonical.display()))
-        .map_err(|error| (PluginFailure::InvalidManifest, error))?;
+fn read_plugin_config(manifest_path: &Path) -> Result<PluginConfig> {
+    let canonical =
+        fs::canonicalize(manifest_path).with_context(|| format!("resolve plugin manifest {}", manifest_path.display()))?;
+    let metadata = fs::metadata(&canonical).with_context(|| format!("inspect plugin manifest {}", canonical.display()))?;
     if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES {
-        return Err((
-            PluginFailure::InvalidManifest,
-            anyhow::anyhow!("manifest is not a regular file or exceeds the size limit"),
-        ));
+        bail!("plugin manifest is not a regular file or exceeds the size limit");
     }
+
     let mut contents = Vec::with_capacity(metadata.len() as usize);
-    let file = fs::File::open(&canonical)
-        .with_context(|| format!("open manifest {}", canonical.display()))
-        .map_err(|error| (PluginFailure::InvalidManifest, error))?;
-    file.take(MAX_MANIFEST_BYTES + 1)
+    fs::File::open(&canonical)
+        .with_context(|| format!("open plugin manifest {}", canonical.display()))?
+        .take(MAX_MANIFEST_BYTES + 1)
         .read_to_end(&mut contents)
-        .with_context(|| format!("read manifest {}", canonical.display()))
-        .map_err(|error| (PluginFailure::InvalidManifest, error))?;
+        .with_context(|| format!("read plugin manifest {}", canonical.display()))?;
     if contents.len() as u64 > MAX_MANIFEST_BYTES {
-        return Err((
-            PluginFailure::InvalidManifest,
-            anyhow::anyhow!("manifest exceeds the size limit"),
-        ));
+        bail!("plugin manifest exceeds the size limit");
     }
-    serde_json::from_slice(&contents)
-        .context("parse plugin manifest JSON")
-        .map_err(|error| (PluginFailure::InvalidManifest, error))
+    serde_json::from_slice(&contents).context("parse plugin manifest JSON")
 }
 
 fn validate_manifest(manifest: &PluginManifest) -> Result<()> {
@@ -377,19 +522,11 @@ fn valid_ui_path(path: &str) -> bool {
         && path.split('/').all(|segment| segment != "." && segment != "..")
 }
 
-fn resolve_executable(plugin_dir: &Path, executable: &Path) -> Result<PathBuf> {
-    if executable.is_absolute()
-        || executable.components().any(|part| match part {
-            Component::Normal(_) => false,
-            Component::CurDir | Component::ParentDir | Component::RootDir | Component::Prefix(_) => true,
-        })
-    {
-        bail!("executable must be a relative path using normal path components");
+fn resolve_executable(executable: &Path) -> Result<PathBuf> {
+    if executable.as_os_str().is_empty() {
+        bail!("executable path must not be empty");
     }
-    let canonical = fs::canonicalize(plugin_dir.join(executable)).context("resolve plugin executable")?;
-    if !canonical.starts_with(plugin_dir) {
-        bail!("executable resolves outside its plugin directory");
-    }
+    let canonical = fs::canonicalize(executable).context("resolve plugin executable")?;
     if !canonical.is_file() {
         bail!("executable is not a regular file");
     }
@@ -435,14 +572,157 @@ async fn wait_for_health(port: u16, child: &mut Child) -> bool {
         if child.try_wait().ok().flatten().is_some() {
             return false;
         }
-        match timeout(HEALTH_PROBE_TIMEOUT, health_probe(port)).await {
-            Ok(Ok(())) => return true,
-            Ok(Err(_)) | Err(_) => {}
+        if let Ok(Ok(())) = timeout(HEALTH_PROBE_TIMEOUT, health_probe(port)).await {
+            return true;
         }
         if Instant::now() >= deadline {
             return false;
         }
         sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[derive(Default)]
+struct BoundedJsonBody {
+    bytes: Vec<u8>,
+}
+
+impl Write for BoundedJsonBody {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.bytes.len().saturating_add(bytes.len()) > MAX_HTTP_REQUEST_BYTES {
+            return Err(io::Error::other("HTTP JSON request exceeds the size limit"));
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[derive(Serialize)]
+struct PluginToolRequest<'a, Arguments> {
+    name: &'a str,
+    arguments: &'a Arguments,
+}
+
+#[derive(Deserialize)]
+struct PluginToolResponse {
+    result: Option<serde_json::Value>,
+    error: Option<String>,
+}
+
+fn parse_http_response(response: &[u8]) -> Result<(u16, Vec<u8>)> {
+    let header_end = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .context("plugin returned an incomplete HTTP response header")?;
+    if header_end > MAX_HTTP_RESPONSE_HEADER_BYTES {
+        bail!("plugin HTTP response headers exceed the size limit");
+    }
+
+    let headers = std::str::from_utf8(&response[..header_end]).context("plugin returned invalid HTTP headers")?;
+    let mut lines = headers.split("\r\n");
+    let status_line = lines.next().context("plugin returned an empty HTTP response")?;
+    let mut status_fields = status_line.split_ascii_whitespace();
+    let version = status_fields.next().unwrap_or_default();
+    if version != "HTTP/1.0" && version != "HTTP/1.1" {
+        bail!("plugin returned an invalid HTTP status line");
+    }
+    let status = status_fields
+        .next()
+        .context("plugin returned an invalid HTTP status line")?
+        .parse::<u16>()
+        .context("plugin returned an invalid HTTP status code")?;
+
+    let mut content_length = None;
+    let mut chunked = false;
+    for line in lines {
+        let (name, value) = line.split_once(':').context("plugin returned a malformed HTTP header")?;
+        if name.eq_ignore_ascii_case("content-length") {
+            if content_length.is_some() {
+                bail!("plugin returned duplicate Content-Length headers");
+            }
+            content_length = Some(
+                value
+                    .trim()
+                    .parse::<usize>()
+                    .context("plugin returned an invalid Content-Length")?,
+            );
+        } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            if chunked || !value.trim().eq_ignore_ascii_case("chunked") {
+                bail!("plugin returned an unsupported Transfer-Encoding");
+            }
+            chunked = true;
+        }
+    }
+    if chunked && content_length.is_some() {
+        bail!("plugin response has both Transfer-Encoding and Content-Length");
+    }
+
+    let wire_body = &response[header_end + 4..];
+    let body = if chunked {
+        decode_chunked_body(wire_body)?
+    } else if let Some(length) = content_length {
+        if length > MAX_HTTP_RESPONSE_BYTES {
+            bail!("plugin HTTP response body exceeds the size limit");
+        }
+        if wire_body.len() != length {
+            bail!("plugin HTTP response body length does not match Content-Length");
+        }
+        wire_body.to_vec()
+    } else {
+        if wire_body.len() > MAX_HTTP_RESPONSE_BYTES {
+            bail!("plugin HTTP response body exceeds the size limit");
+        }
+        wire_body.to_vec()
+    };
+
+    Ok((status, body))
+}
+
+fn decode_chunked_body(mut wire_body: &[u8]) -> Result<Vec<u8>> {
+    let mut body = Vec::new();
+    loop {
+        let line_end = wire_body
+            .windows(2)
+            .position(|window| window == b"\r\n")
+            .context("plugin returned an incomplete chunked response")?;
+        let size_line = std::str::from_utf8(&wire_body[..line_end]).context("plugin returned an invalid chunk size")?;
+        let size = usize::from_str_radix(size_line.split(';').next().unwrap_or_default().trim(), 16)
+            .context("plugin returned an invalid chunk size")?;
+        wire_body = &wire_body[line_end + 2..];
+
+        if size == 0 {
+            loop {
+                let trailer_end = wire_body
+                    .windows(2)
+                    .position(|window| window == b"\r\n")
+                    .context("plugin returned incomplete chunk trailers")?;
+                if trailer_end == 0 {
+                    wire_body = &wire_body[2..];
+                    if wire_body.is_empty() {
+                        return Ok(body);
+                    }
+                    bail!("plugin returned data after the chunked response");
+                }
+                wire_body = &wire_body[trailer_end + 2..];
+            }
+        }
+
+        if body
+            .len()
+            .checked_add(size)
+            .is_none_or(|length| length > MAX_HTTP_RESPONSE_BYTES)
+        {
+            bail!("plugin HTTP response body exceeds the size limit");
+        }
+        if wire_body.len() < size + 2 || &wire_body[size..size + 2] != b"\r\n" {
+            bail!("plugin returned an incomplete chunked response");
+        }
+        body.extend_from_slice(&wire_body[..size]);
+        wire_body = &wire_body[size + 2..];
     }
 }
 
@@ -497,6 +777,236 @@ fn unavailable(id: String, title: String, failure: PluginFailure) -> PluginInfo 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn calls_tool_and_decodes_chunked_axum_response() {
+        let result_body = br#"{"result":{"ok":true}}"#;
+        let (port, request) = mock_tool_endpoint(chunked_http_response(result_body)).await;
+
+        let client = LoopbackJsonClient::from_port(port).unwrap();
+        let result: serde_json::Value = client
+            .post_json(
+                "/api/mcp/call",
+                &serde_json::json!({"name": "echo", "arguments": {"value": 7}}),
+            )
+            .await
+            .unwrap();
+        let request = request.await.unwrap();
+        let request_text = std::str::from_utf8(&request).unwrap();
+        let (headers, body) = request_text.split_once("\r\n\r\n").unwrap();
+        assert!(headers.starts_with("POST /api/mcp/call HTTP/1.1\r\n"));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(body).unwrap(),
+            serde_json::json!({"name": "echo", "arguments": {"value": 7}})
+        );
+        assert_eq!(result["result"], serde_json::json!({"ok": true}));
+
+        let body = br#"{"result":"length-delimited"}"#;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            std::str::from_utf8(body).unwrap()
+        );
+        let (port, _) = mock_tool_endpoint(response.into_bytes()).await;
+        let response: serde_json::Value = LoopbackJsonClient::from_port(port)
+            .unwrap()
+            .post_json("/api/mcp/call", &serde_json::json!({"name": "echo", "arguments": null}))
+            .await
+            .unwrap();
+        assert_eq!(response["result"], serde_json::json!("length-delimited"));
+    }
+
+    #[tokio::test]
+    async fn supports_plugin_calls_longer_than_ten_seconds() {
+        let (port, request) = mock_tool_endpoint_after(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 19\r\nConnection: close\r\n\r\n{\"result\":\"waited\"}".to_vec(),
+            Duration::from_millis(10_100),
+        )
+        .await;
+        let response: serde_json::Value = LoopbackJsonClient::from_port(port)
+            .unwrap()
+            .post_json_with_timeout("/api/mcp/call", &serde_json::json!({}), Some(Duration::from_secs(12)))
+            .await
+            .unwrap();
+        assert_eq!(response["result"], "waited");
+        request.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn supports_get_json_and_rejects_unsafe_paths() {
+        let (port, request) =
+            mock_tool_endpoint(b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{\"healthy\":true}".to_vec())
+                .await;
+        let client = LoopbackJsonClient::from_port(port).unwrap();
+        let response: serde_json::Value = client.get_json("/healthz").await.unwrap();
+        assert_eq!(response, serde_json::json!({"healthy": true}));
+        let request = request.await.unwrap();
+        assert!(
+            std::str::from_utf8(&request)
+                .unwrap()
+                .starts_with("GET /healthz HTTP/1.1\r\n")
+        );
+
+        for path in ["healthz", "//example.test/", "/../private", "/healthz?full=1", "/healthz\\x"] {
+            assert!(
+                client.get_json::<serde_json::Value>(path).await.is_err(),
+                "accepted path {path}"
+            );
+        }
+        assert!(LoopbackJsonClient::new("0.0.0.0:8000".parse().unwrap()).is_err());
+    }
+
+    #[tokio::test]
+    async fn bounds_serialized_tool_request_before_sending() {
+        #[derive(Serialize)]
+        struct LargeToolArguments {
+            body: String,
+        }
+
+        let client = LoopbackJsonClient::from_port(1).unwrap();
+        let arguments = LargeToolArguments {
+            body: "x".repeat(MAX_HTTP_REQUEST_BYTES),
+        };
+        let request = PluginToolRequest {
+            name: "echo",
+            arguments: &arguments,
+        };
+        let error = client
+            .post_json::<_, serde_json::Value>("/api/mcp/call", &request)
+            .await
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("HTTP JSON request exceeds the size limit"));
+    }
+
+    #[tokio::test]
+    async fn reports_bad_http_status_and_json_responses() {
+        let (port, _) =
+            mock_tool_endpoint(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()).await;
+        let error = LoopbackJsonClient::from_port(port)
+            .unwrap()
+            .post_json::<_, serde_json::Value>("/api/mcp/call", &serde_json::json!({}))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("HTTP status 503"));
+
+        let (port, _) =
+            mock_tool_endpoint(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nnot-json".to_vec()).await;
+        let error = LoopbackJsonClient::from_port(port)
+            .unwrap()
+            .post_json::<_, serde_json::Value>("/api/mcp/call", &serde_json::json!({}))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("plugin HTTP JSON response"));
+    }
+
+    #[tokio::test]
+    async fn rejects_malformed_http_and_oversized_requests() {
+        let (port, _) = mock_tool_endpoint(b"not an HTTP response".to_vec()).await;
+        let error = LoopbackJsonClient::from_port(port)
+            .unwrap()
+            .post_json::<_, serde_json::Value>("/api/mcp/call", &serde_json::json!({}))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("HTTP response header"));
+
+        let error = LoopbackJsonClient::from_port(1)
+            .unwrap()
+            .post_json::<_, serde_json::Value>("/", &serde_json::json!({"payload": "x".repeat(MAX_HTTP_REQUEST_BYTES)}))
+            .await
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("request exceeds the size limit"));
+
+        let oversized_length = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", MAX_HTTP_RESPONSE_BYTES + 1);
+        let error = parse_http_response(oversized_length.as_bytes()).unwrap_err();
+        assert!(error.to_string().contains("response body exceeds the size limit"));
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_stopped_and_unavailable_plugins() {
+        let host = ControlTowerPluginHost::empty();
+        let missing = host.call_tool("missing", "echo", &serde_json::Value::Null).await.unwrap_err();
+        assert!(missing.to_string().contains("not loaded"));
+
+        let stopped_host = host_with_plugin(PluginStatus::Available, None, Some(12345));
+        let stopped = stopped_host
+            .call_tool("fixture", "echo", &serde_json::Value::Null)
+            .await
+            .unwrap_err();
+        assert!(stopped.to_string().contains("stopped or unavailable"));
+
+        let unavailable_host = host_with_plugin(PluginStatus::Unavailable, None, None);
+        let unavailable = unavailable_host
+            .call_tool("fixture", "echo", &serde_json::Value::Null)
+            .await
+            .unwrap_err();
+        assert!(unavailable.to_string().contains("unavailable"));
+    }
+
+    async fn mock_tool_endpoint(response: Vec<u8>) -> (u16, tokio::task::JoinHandle<Vec<u8>>) {
+        mock_tool_endpoint_after(response, Duration::ZERO).await
+    }
+
+    async fn mock_tool_endpoint_after(response: Vec<u8>, delay: Duration) -> (u16, tokio::task::JoinHandle<Vec<u8>>) {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            let request_end = loop {
+                let read = stream.read(&mut buffer).await.unwrap();
+                assert_ne!(read, 0);
+                request.extend_from_slice(&buffer[..read]);
+                if let Some(header_end) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+                    let headers = std::str::from_utf8(&request[..header_end]).unwrap();
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            line.split_once(':')
+                                .filter(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                                .map(|(_, value)| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    let request_end = header_end + 4 + content_length;
+                    if request.len() >= request_end {
+                        break request_end;
+                    }
+                }
+            };
+            request.truncate(request_end);
+            tokio::time::sleep(delay).await;
+            stream.write_all(&response).await.unwrap();
+            request
+        });
+        (port, task)
+    }
+
+    fn chunked_http_response(body: &[u8]) -> Vec<u8> {
+        let mut response = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_vec();
+        for chunk in body.chunks(5) {
+            response.extend_from_slice(format!("{:X}\r\n", chunk.len()).as_bytes());
+            response.extend_from_slice(chunk);
+            response.extend_from_slice(b"\r\n");
+        }
+        response.extend_from_slice(b"0\r\n\r\n");
+        response
+    }
+
+    fn host_with_plugin(status: PluginStatus, child: Option<Child>, port: Option<u16>) -> ControlTowerPluginHost {
+        ControlTowerPluginHost {
+            plugins: Arc::new(Mutex::new(vec![ManagedPlugin {
+                info: PluginInfo {
+                    id: "fixture".to_owned(),
+                    title: "Fixture".to_owned(),
+                    status,
+                    ui_url: None,
+                    failure: None,
+                },
+                child,
+                port,
+            }])),
+        }
+    }
 
     #[test]
     fn validates_identity_and_ui_paths() {

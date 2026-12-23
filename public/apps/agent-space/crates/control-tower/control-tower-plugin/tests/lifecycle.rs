@@ -5,7 +5,7 @@ use std::{
 };
 
 use control_tower_plugin::{ControlTowerPluginHost, PluginFailure, PluginStatus};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn temporary_directory() -> PathBuf {
     static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
@@ -15,40 +15,39 @@ fn temporary_directory() -> PathBuf {
     path
 }
 
-fn write_manifest(plugin_dir: &Path, executable: &str, id: &str, ui_path: &str) {
-    write_manifest_with_args(plugin_dir, executable, id, ui_path, vec![]);
+fn write_manifest(manifest_path: &Path, plugins: Vec<Value>) {
+    fs::write(manifest_path, serde_json::to_vec(&json!({ "plugins": plugins })).unwrap()).unwrap();
 }
 
-fn write_manifest_with_args(plugin_dir: &Path, executable: &str, id: &str, ui_path: &str, args: Vec<String>) {
-    fs::write(
-        plugin_dir.join("plugin.json"),
-        serde_json::to_vec(&json!({
-            "id": id,
-            "title": "Fixture plugin",
-            "executable": executable,
-            "args": args,
-            "ui_path": ui_path,
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+fn plugin_definition(executable: &Path, id: &str, ui_path: &str, args: Vec<String>) -> Value {
+    json!({
+        "id": id,
+        "title": "Fixture plugin",
+        "executable": executable,
+        "args": args,
+        "ui_path": ui_path,
+    })
+}
+
+fn copy_fixture(root: &Path) -> PathBuf {
+    let bin_dir = root.join("target").join("debug");
+    fs::create_dir_all(&bin_dir).unwrap();
+    let executable = bin_dir.join(format!("test-plugin{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_control-tower-test-plugin"), &executable).unwrap();
+    executable
 }
 
 #[tokio::test]
-async fn starts_plugin_and_reports_its_separate_origin_ui_url() {
+async fn loads_plugins_from_manifest_and_runs_binary_outside_its_directory() {
     let root = temporary_directory();
-    let plugin_dir = root.join("fixture");
-    let bin_dir = plugin_dir.join("bin");
-    fs::create_dir_all(&bin_dir).unwrap();
-    let executable_relative = format!("bin/test-plugin{}", std::env::consts::EXE_SUFFIX);
-    fs::copy(
-        env!("CARGO_BIN_EXE_control-tower-test-plugin"),
-        plugin_dir.join(&executable_relative),
-    )
-    .unwrap();
-    write_manifest(&plugin_dir, &executable_relative, "fixture", "/panel");
+    let executable = copy_fixture(&root);
+    let manifest_path = root.join("plugins.json");
+    write_manifest(
+        &manifest_path,
+        vec![plugin_definition(&executable, "fixture", "/panel", vec![])],
+    );
 
-    let host = ControlTowerPluginHost::load(Some(&root)).await.unwrap();
+    let host = ControlTowerPluginHost::load(Some(&manifest_path)).await.unwrap();
     let plugins = host.list().await;
     assert_eq!(plugins.len(), 1);
     assert_eq!(plugins[0].id, "fixture");
@@ -69,25 +68,20 @@ async fn starts_plugin_and_reports_its_separate_origin_ui_url() {
 #[tokio::test]
 async fn unhealthy_running_plugin_is_marked_unavailable_and_can_recover() {
     let root = temporary_directory();
-    let plugin_dir = root.join("fixture");
-    let bin_dir = plugin_dir.join("bin");
-    fs::create_dir_all(&bin_dir).unwrap();
-    let executable_relative = format!("bin/test-plugin{}", std::env::consts::EXE_SUFFIX);
-    fs::copy(
-        env!("CARGO_BIN_EXE_control-tower-test-plugin"),
-        plugin_dir.join(&executable_relative),
-    )
-    .unwrap();
+    let executable = copy_fixture(&root);
+    let manifest_path = root.join("plugins.json");
     let unhealthy = root.join("unhealthy");
-    write_manifest_with_args(
-        &plugin_dir,
-        &executable_relative,
-        "fixture",
-        "/panel",
-        vec![unhealthy.to_string_lossy().into_owned()],
+    write_manifest(
+        &manifest_path,
+        vec![plugin_definition(
+            &executable,
+            "fixture",
+            "/panel",
+            vec![unhealthy.to_string_lossy().into_owned()],
+        )],
     );
 
-    let host = ControlTowerPluginHost::load(Some(&root)).await.unwrap();
+    let host = ControlTowerPluginHost::load(Some(&manifest_path)).await.unwrap();
     assert_eq!(host.list().await[0].status, PluginStatus::Available);
 
     fs::write(&unhealthy, "unhealthy").unwrap();
@@ -105,26 +99,31 @@ async fn unhealthy_running_plugin_is_marked_unavailable_and_can_recover() {
 }
 
 #[tokio::test]
-async fn invalid_manifest_and_executable_escape_are_reported_unavailable() {
+async fn invalid_plugin_entries_are_reported_unavailable() {
     let root = temporary_directory();
-    let invalid_dir = root.join("invalid");
-    fs::create_dir_all(&invalid_dir).unwrap();
-    fs::write(invalid_dir.join("plugin.json"), b"not json").unwrap();
+    let manifest_path = root.join("plugins.json");
+    write_manifest(
+        &manifest_path,
+        vec![
+            json!({
+                "id": "invalid/id",
+                "title": "Invalid plugin",
+                "executable": "target/debug/unused",
+                "ui_path": "/"
+            }),
+            plugin_definition(&root.join("missing-binary"), "missing", "/", vec![]),
+        ],
+    );
 
-    let escape_dir = root.join("escape");
-    fs::create_dir_all(&escape_dir).unwrap();
-    write_manifest(&escape_dir, "../outside", "escape", "/");
-
-    let host = ControlTowerPluginHost::load(Some(&root)).await.unwrap();
+    let host = ControlTowerPluginHost::load(Some(&manifest_path)).await.unwrap();
     let plugins = host.list().await;
     assert_eq!(plugins.len(), 2);
-    let escape = plugins.iter().find(|plugin| plugin.id == "escape").unwrap();
-    assert_eq!(escape.status, PluginStatus::Unavailable);
-    assert_eq!(escape.failure, Some(PluginFailure::InvalidExecutable));
-
-    let invalid = plugins.iter().find(|plugin| plugin.id == "invalid").unwrap();
+    let invalid = plugins.iter().find(|plugin| plugin.id == "invalid/id").unwrap();
     assert_eq!(invalid.status, PluginStatus::Unavailable);
     assert_eq!(invalid.failure, Some(PluginFailure::InvalidManifest));
+    let missing = plugins.iter().find(|plugin| plugin.id == "missing").unwrap();
+    assert_eq!(missing.status, PluginStatus::Unavailable);
+    assert_eq!(missing.failure, Some(PluginFailure::InvalidExecutable));
 
     host.shutdown().await;
     fs::remove_dir_all(root).unwrap();

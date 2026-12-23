@@ -15,7 +15,9 @@ use tokio::sync::{broadcast, mpsc, mpsc::UnboundedSender};
 
 use crate::BrokerError;
 
-fn is_sender_label_char(ch: char) -> bool { ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.' || ch == ':' }
+fn is_sender_label_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.' || ch == ':'
+}
 
 #[derive(Clone, Debug)]
 pub struct AssumeRoleResult {
@@ -111,7 +113,9 @@ fn lock_gone(gone_since: &Mutex<HashMap<String, DateTime<Utc>>>) -> MutexGuard<'
     gone_since.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn now() -> String { Utc::now().to_rfc3339() }
+fn now() -> String {
+    Utc::now().to_rfc3339()
+}
 
 fn wait_deadline(timeout_ms: Option<u64>) -> Option<tokio::time::Instant> {
     match timeout_ms {
@@ -152,9 +156,13 @@ impl RoostBroker {
         }
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<()> { self.events.subscribe() }
+    pub fn subscribe(&self) -> broadcast::Receiver<()> {
+        self.events.subscribe()
+    }
 
-    fn emit(&self) { let _ = self.events.send(()); }
+    fn emit(&self) {
+        let _ = self.events.send(());
+    }
 
     pub fn assume_role(&self, role: &str) -> Result<AssumeRoleResult, BrokerError> {
         self.expire_stale_tokens()?;
@@ -562,9 +570,13 @@ impl RoostBroker {
         std::fs::read_to_string(path).unwrap_or_else(|_| default_charter(role))
     }
 
-    fn charter_exists(&self, role: &str) -> bool { self.config.roles_dir.join(format!("{role}.md")).is_file() }
+    fn charter_exists(&self, role: &str) -> bool {
+        self.config.roles_dir.join(format!("{role}.md")).is_file()
+    }
 
-    fn mark_role_online(&self, role: &str) { lock_gone(&self.gone_since).remove(role); }
+    fn mark_role_online(&self, role: &str) {
+        lock_gone(&self.gone_since).remove(role);
+    }
 
     fn remove_waiter(&self, role: &str) -> Option<Waiter> {
         let waiter = lock_waiters(&self.waiters).remove(role);

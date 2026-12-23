@@ -277,9 +277,7 @@ dependencies = [
  "clap",
  "control-tower-core",
  "control-tower-mcp",
- "control-tower-message-board",
  "control-tower-plugin",
- "control-tower-roost",
  "control-tower-web",
  "rmcp",
  "serde_json",
@@ -297,15 +295,10 @@ dependencies = [
 name = "control-tower-mcp"
 version = "0.1.0"
 dependencies = [
- "control-tower-message-board",
- "message-board-broker",
+ "control-tower-plugin",
  "message-board-core",
- "message-board-store",
  "rmcp",
- "roost-broker",
- "roost-core",
  "roost-mcp",
- "roost-store",
  "schemars",
  "serde",
  "serde_json",
@@ -351,20 +344,10 @@ name = "control-tower-web"
 version = "0.1.0"
 dependencies = [
  "axum",
- "control-tower-message-board",
  "control-tower-plugin",
- "futures-util",
  "http-body-util",
- "message-board-broker",
- "message-board-core",
- "message-board-store",
  "mime_guess",
- "roost-broker",
- "roost-core",
- "roost-store",
  "rust-embed",
- "serde",
- "serde_json",
  "tokio",
  "tower",
 ]
@@ -910,6 +893,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "message-board-plugin"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "control-tower-plugin",
+ "futures-util",
+ "message-board-broker",
+ "message-board-core",
+ "message-board-store",
+ "mime_guess",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "message-board-store"
 version = "0.1.0"
 dependencies = [
@@ -1141,6 +1144,27 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "roost-plugin"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "futures-util",
+ "mime_guess",
+ "rmcp",
+ "roost-broker",
+ "roost-core",
+ "roost-mcp",
+ "roost-store",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
 ]
 
 [[package]]
