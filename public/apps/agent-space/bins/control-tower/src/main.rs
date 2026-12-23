@@ -5,6 +5,7 @@ use clap::{Parser, ValueEnum};
 use control_tower_core::{ControlTowerConfig, DEFAULT_ROOST_MAX_HOPS, DEFAULT_ROOST_TOKEN_IDLE_TIMEOUT_SECS};
 use control_tower_mcp::ControlTowerMcpServer;
 use control_tower_message_board::build_message_board_broker;
+use control_tower_plugin::ControlTowerPluginHost;
 use control_tower_roost::build_roost_broker;
 use control_tower_web::ControlTowerWeb;
 use rmcp::ServiceExt;
@@ -50,6 +51,9 @@ struct Args {
         default_value = ".control-tower/server.json"
     )]
     server_info_path: PathBuf,
+    /// Root directory containing explicitly enabled runtime plugin directories.
+    #[arg(long, env = "CONTROL_TOWER_PLUGIN_DIR")]
+    plugin_dir: Option<PathBuf>,
     /// The dashboard/notify API is unauthenticated; binding non-loopback is opt-in only.
     #[arg(long, env = "CONTROL_TOWER_ALLOW_REMOTE_WEB")]
     allow_remote_web: bool,
@@ -72,7 +76,9 @@ impl ServerInfoFile {
 }
 
 impl Drop for ServerInfoFile {
-    fn drop(&mut self) { let _ = std::fs::remove_file(&self.path); }
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 #[tokio::main(flavor = "multi_thread")]
@@ -102,7 +108,10 @@ async fn main() -> Result<()> {
             Ok(())
         }
         RunMode::All => {
-            let web = ControlTowerWeb::new(broker, message_board);
+            let plugins = ControlTowerPluginHost::load(args.plugin_dir.as_deref())
+                .await
+                .context("load runtime plugins")?;
+            let web = ControlTowerWeb::with_plugins(broker, message_board, plugins.clone());
             let listener = tokio::net::TcpListener::bind(&args.web_addr)
                 .await
                 .with_context(|| format!("bind dashboard at {}", args.web_addr))?;
@@ -137,6 +146,7 @@ async fn main() -> Result<()> {
                     signal.context("listen for ctrl-c").map(|_| ())
                 }
             };
+            plugins.shutdown().await;
             outcome
         }
     }

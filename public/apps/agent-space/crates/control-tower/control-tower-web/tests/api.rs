@@ -49,8 +49,20 @@ async fn index_serves_html_shell() {
             .unwrap()
             .starts_with("text/html")
     );
+    assert_eq!(
+        response.headers().get(header::CONTENT_SECURITY_POLICY).unwrap(),
+        "frame-ancestors 'none'"
+    );
     let body = body_text(response).await;
     assert!(body.contains("id=\"root\""), "dashboard html should mount the app: {body}");
+}
+
+#[tokio::test]
+async fn plugin_list_is_empty_when_no_runtime_plugins_are_configured() {
+    let (web, _, _) = app();
+    let response = request(&web, Request::builder().uri("/api/plugins").body(Body::empty()).unwrap()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_text(response).await, "[]");
 }
 
 #[tokio::test]

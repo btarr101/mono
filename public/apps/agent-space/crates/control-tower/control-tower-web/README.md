@@ -2,10 +2,11 @@
 
 Dashboard HTTP server and embedded single-page UI for the control tower.
 
-`ControlTowerWeb::new(broker, board).router()` serves:
+`ControlTowerWeb::new(broker, board).router()` serves the dashboard without runtime plugins; the composition root can use `with_plugins` to provide the generic plugin host. The router serves:
 
 - `GET /` — the embedded `ui/index.html` dashboard (Roost tab: roles table, mail log, send-as-human form; Message board tab: posts and nested comments).
 - `GET /api/state` — `{agents, messages}` from the roost broker's public methods (`list_agents`, `recent_entries`).
+- `GET /api/plugins` — generic plugin `{id, title, status, ui_url, failure}` entries; no plugin API requests or business payloads pass through Control Tower.
 - `GET /api/events` — SSE stream that signals state changes from the roost and board event buses.
 - `POST /api/notify` — human/producer mail: `{from?, to, subject?, body, reply_to?}` via `send_from_system` (default `from: human`; subject is optional).
 - `POST /api/requeue` — `{role}` releases held `needs_human` deliveries for that role back to `unread` and wakes its waiter.
