@@ -2,6 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    env,
     ffi::OsString,
     fs,
     io::{self, Read, Write},
@@ -13,15 +14,24 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderMap, StatusCode},
+    routing::{get, post},
+};
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
+    net::{TcpListener, TcpStream},
     process::{Child, Command},
     sync::Mutex,
+    task::JoinHandle,
     time::{Instant, sleep, timeout},
 };
+use uuid::Uuid;
 
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const MAX_PLUGINS: usize = 32;
@@ -34,23 +44,24 @@ const MAX_HTTP_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_HTTP_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_HTTP_RESPONSE_HEADER_BYTES: usize = 16 * 1024;
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PluginInfo {
     pub id: String,
     pub title: String,
     pub status: PluginStatus,
     pub ui_url: Option<String>,
+    pub operations: Vec<String>,
     pub failure: Option<PluginFailure>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginStatus {
     Available,
     Unavailable,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginFailure {
     InvalidManifest,
@@ -77,12 +88,40 @@ struct PluginManifest {
     #[serde(default)]
     args: Vec<String>,
     ui_path: String,
+    #[serde(default)]
+    operations: Vec<String>,
+    #[serde(default)]
+    invoke: Vec<String>,
 }
 
 struct ManagedPlugin {
     info: PluginInfo,
     child: Option<Child>,
     port: Option<u16>,
+}
+
+#[derive(Clone)]
+struct PluginAccess {
+    token: String,
+    invoke: HashSet<String>,
+}
+
+#[derive(Clone)]
+struct PluginBridgeState {
+    plugins: Arc<Mutex<Vec<ManagedPlugin>>>,
+    access: Arc<HashMap<String, PluginAccess>>,
+}
+
+struct PluginBridgeServer {
+    task: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Drop for PluginBridgeServer {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.get_mut().take() {
+            task.abort();
+        }
+    }
 }
 
 /// Makes bounded JSON requests to a plugin over loopback HTTP.
@@ -112,8 +151,17 @@ impl LoopbackJsonClient {
     where
         Response: DeserializeOwned,
     {
+        self.get_json_with_auth(path, None).await
+    }
+
+    async fn get_json_with_auth<Response>(&self, path: &str, auth: Option<(&str, &str)>) -> Result<Response>
+    where
+        Response: DeserializeOwned,
+    {
         validate_absolute_path(path)?;
-        timeout(HTTP_REQUEST_TIMEOUT, self.send_request("GET", path, None))
+        let authorization =
+            auth.map(|(plugin_id, token)| format!("X-Control-Tower-Plugin: {plugin_id}\r\nAuthorization: Bearer {token}\r\n"));
+        timeout(HTTP_REQUEST_TIMEOUT, self.send_request("GET", path, None, authorization))
             .await
             .context("plugin HTTP request timed out")?
     }
@@ -127,6 +175,55 @@ impl LoopbackJsonClient {
         self.post_json_with_timeout(path, request, Some(HTTP_REQUEST_TIMEOUT)).await
     }
 
+    async fn post_json_with_auth<Request, Response>(&self, path: &str, request: &Request, auth: (&str, &str)) -> Result<Response>
+    where
+        Request: Serialize + ?Sized,
+        Response: DeserializeOwned,
+    {
+        let authorization = format!("X-Control-Tower-Plugin: {}\r\nAuthorization: Bearer {}\r\n", auth.0, auth.1);
+        self.post_json_with_authorization(path, request, Some(authorization), Some(HTTP_REQUEST_TIMEOUT))
+            .await
+    }
+
+    async fn post_json_with_bearer<Request, Response>(&self, path: &str, request: &Request, token: &str) -> Result<Response>
+    where
+        Request: Serialize + ?Sized,
+        Response: DeserializeOwned,
+    {
+        self.post_json_with_authorization(
+            path,
+            request,
+            Some(format!("Authorization: Bearer {token}\r\n")),
+            Some(HTTP_REQUEST_TIMEOUT),
+        )
+        .await
+    }
+
+    async fn post_json_with_authorization<Request, Response>(
+        &self,
+        path: &str,
+        request: &Request,
+        authorization: Option<String>,
+        request_timeout: Option<Duration>,
+    ) -> Result<Response>
+    where
+        Request: Serialize + ?Sized,
+        Response: DeserializeOwned,
+    {
+        let request = async {
+            validate_absolute_path(path)?;
+            let mut body = BoundedJsonBody::default();
+            serde_json::to_writer(&mut body, request).context("serialize HTTP JSON request")?;
+            self.send_request("POST", path, Some(body.bytes), authorization).await
+        };
+        match request_timeout {
+            Some(request_timeout) => timeout(request_timeout, request)
+                .await
+                .context("plugin HTTP request timed out")?,
+            None => request.await,
+        }
+    }
+
     /// Sends a JSON POST request with an optional timeout.
     pub async fn post_json_with_timeout<Request, Response>(
         &self,
@@ -138,21 +235,16 @@ impl LoopbackJsonClient {
         Request: Serialize + ?Sized,
         Response: DeserializeOwned,
     {
-        let request = async {
-            validate_absolute_path(path)?;
-            let mut body = BoundedJsonBody::default();
-            serde_json::to_writer(&mut body, request).context("serialize HTTP JSON request")?;
-            self.send_request("POST", path, Some(body.bytes)).await
-        };
-        match request_timeout {
-            Some(request_timeout) => timeout(request_timeout, request)
-                .await
-                .context("plugin HTTP request timed out")?,
-            None => request.await,
-        }
+        self.post_json_with_authorization(path, request, None, request_timeout).await
     }
 
-    async fn send_request<Response>(&self, method: &str, path: &str, body: Option<Vec<u8>>) -> Result<Response>
+    async fn send_request<Response>(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Vec<u8>>,
+        authorization: Option<String>,
+    ) -> Result<Response>
     where
         Response: DeserializeOwned,
     {
@@ -162,13 +254,14 @@ impl LoopbackJsonClient {
             .await
             .with_context(|| format!("connect to plugin at {host}"))?;
         let request_head = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nAccept: application/json\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nAccept: application/json\r\nContent-Length: {}\r\n{}{}Connection: close\r\n\r\n",
             body.len(),
             if method == "POST" {
                 "Content-Type: application/json\r\n"
             } else {
                 ""
             },
+            authorization.as_deref().unwrap_or_default(),
         );
         stream
             .write_all(request_head.as_bytes())
@@ -195,6 +288,89 @@ impl LoopbackJsonClient {
     }
 }
 
+/// Discovers and invokes runtime plugins through Control Tower's loopback bridge.
+#[derive(Clone)]
+pub struct ControlTowerPluginClient {
+    plugin_id: String,
+    token: String,
+    bridge: LoopbackJsonClient,
+}
+
+impl ControlTowerPluginClient {
+    /// Creates a plugin bridge client from its loopback bridge address and injected credentials.
+    pub fn new(address: SocketAddr, plugin_id: impl Into<String>, token: impl Into<String>) -> Result<Self> {
+        let plugin_id = plugin_id.into();
+        let token = token.into();
+        if !valid_id(&plugin_id) || token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
+            bail!("invalid Control Tower plugin bridge credentials");
+        }
+        Ok(Self {
+            plugin_id,
+            token,
+            bridge: LoopbackJsonClient::new(address)?,
+        })
+    }
+
+    /// Reads bridge address and credentials injected by Control Tower at plugin startup.
+    pub fn from_env() -> Result<Self> {
+        let bridge_url = env::var("CONTROL_TOWER_PLUGIN_BRIDGE_URL").context("missing plugin bridge URL")?;
+        let address = bridge_url
+            .strip_prefix("http://")
+            .context("plugin bridge URL must use http://")?
+            .parse::<SocketAddr>()
+            .context("plugin bridge URL must contain a loopback socket address")?;
+        Self::new(
+            address,
+            env::var("CONTROL_TOWER_PLUGIN_ID").context("missing plugin bridge id")?,
+            env::var("CONTROL_TOWER_PLUGIN_TOKEN").context("missing plugin bridge token")?,
+        )
+    }
+
+    /// Lists runtime plugins and their declared operations.
+    pub async fn list_plugins(&self) -> Result<Vec<PluginInfo>> {
+        let response: PluginDiscoveryResponse = self
+            .bridge
+            .get_json_with_auth("/v1/plugins", Some((&self.plugin_id, &self.token)))
+            .await?;
+        Ok(response.plugins)
+    }
+
+    /// Invokes an operation declared by a permitted target plugin.
+    pub async fn invoke<Request, Response>(&self, target: &str, operation: &str, input: &Request) -> Result<Response>
+    where
+        Request: Serialize + ?Sized,
+        Response: DeserializeOwned,
+    {
+        let request = PluginInvokeRequest {
+            target,
+            operation,
+            input,
+        };
+        let response: PluginInvokeResponse<Response> = self
+            .bridge
+            .post_json_with_auth("/v1/invoke", &request, (&self.plugin_id, &self.token))
+            .await?;
+        Ok(response.result)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct PluginDiscoveryResponse {
+    plugins: Vec<PluginInfo>,
+}
+
+#[derive(Serialize)]
+struct PluginInvokeRequest<'a, Input: ?Sized> {
+    target: &'a str,
+    operation: &'a str,
+    input: &'a Input,
+}
+
+#[derive(Deserialize)]
+struct PluginInvokeResponse<Response> {
+    result: Response,
+}
+
 fn validate_absolute_path(path: &str) -> Result<()> {
     if !path.starts_with('/')
         || path.starts_with("//")
@@ -212,6 +388,7 @@ fn validate_absolute_path(path: &str) -> Result<()> {
 #[derive(Clone, Default)]
 pub struct ControlTowerPluginHost {
     plugins: Arc<Mutex<Vec<ManagedPlugin>>>,
+    bridge: Option<Arc<PluginBridgeServer>>,
 }
 
 impl ControlTowerPluginHost {
@@ -238,19 +415,76 @@ impl ControlTowerPluginHost {
         if config.plugins.len() > MAX_PLUGINS {
             bail!("plugin manifest exceeds the limit of {MAX_PLUGINS} plugins");
         }
-        let mut ids = HashSet::new();
-        if config.plugins.iter().any(|plugin| !ids.insert(plugin.id.as_str())) {
+        let ids = config.plugins.iter().map(|plugin| plugin.id.as_str()).collect::<HashSet<_>>();
+        if ids.len() != config.plugins.len() {
             bail!("plugin manifest contains duplicate plugin ids");
         }
+        for plugin in &config.plugins {
+            if plugin.invoke.iter().any(|target| !ids.contains(target.as_str())) {
+                bail!("plugin {} grants invocation to an unknown plugin", plugin.id);
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.context("bind plugin bridge")?;
+        let bridge_address = listener.local_addr().context("read plugin bridge address")?;
+        let tokens = config
+            .plugins
+            .iter()
+            .map(|plugin| (plugin.id.clone(), Uuid::new_v4().to_string()))
+            .collect::<HashMap<_, _>>();
+        let access = config
+            .plugins
+            .iter()
+            .map(|plugin| {
+                (
+                    plugin.id.clone(),
+                    PluginAccess {
+                        token: tokens[&plugin.id].clone(),
+                        invoke: plugin.invoke.iter().cloned().collect(),
+                    },
+                )
+            })
+            .collect::<HashMap<_, _>>();
 
         let plugins = join_all(config.plugins.into_iter().map(|plugin| {
-            let environment = environments.get(&plugin.id);
-            load_plugin(plugin, environment.map(Vec::as_slice))
+            let mut environment = environments.get(&plugin.id).cloned().unwrap_or_default();
+            environment.retain(|(name, _)| {
+                !name.to_str().is_some_and(|name| {
+                    name == "CONTROL_TOWER_PLUGIN_BRIDGE_URL"
+                        || name == "CONTROL_TOWER_PLUGIN_ID"
+                        || name == "CONTROL_TOWER_PLUGIN_TOKEN"
+                })
+            });
+            environment.extend([
+                (
+                    OsString::from("CONTROL_TOWER_PLUGIN_BRIDGE_URL"),
+                    OsString::from(format!("http://{bridge_address}")),
+                ),
+                (OsString::from("CONTROL_TOWER_PLUGIN_ID"), OsString::from(plugin.id.as_str())),
+                (
+                    OsString::from("CONTROL_TOWER_PLUGIN_TOKEN"),
+                    OsString::from(tokens[&plugin.id].as_str()),
+                ),
+            ]);
+            load_plugin(plugin, environment)
         }))
         .await;
 
+        let plugins = Arc::new(Mutex::new(plugins));
+        let bridge_state = PluginBridgeState {
+            plugins: plugins.clone(),
+            access: Arc::new(access),
+        };
+        let task = tokio::spawn(async move {
+            if let Err(error) = axum::serve(listener, plugin_bridge_router(bridge_state)).await {
+                eprintln!("control-tower plugin bridge stopped: {error}");
+            }
+        });
         Ok(Self {
-            plugins: Arc::new(Mutex::new(plugins)),
+            plugins,
+            bridge: Some(Arc::new(PluginBridgeServer {
+                task: Mutex::new(Some(task)),
+            })),
         })
     }
 
@@ -360,8 +594,13 @@ impl ControlTowerPluginHost {
         response.result.context("plugin tool response omitted its result")
     }
 
-    /// Terminates managed children and waits briefly for each process to exit.
+    /// Terminates the bridge and managed children, waiting briefly for each process to exit.
     pub async fn shutdown(&self) {
+        if let Some(bridge) = &self.bridge
+            && let Some(task) = bridge.task.lock().await.take()
+        {
+            task.abort();
+        }
         let mut plugins = self.plugins.lock().await;
         for plugin in &mut *plugins {
             if let Some(mut child) = plugin.child.take()
@@ -374,8 +613,153 @@ impl ControlTowerPluginHost {
     }
 }
 
-async fn load_plugin(manifest: PluginManifest, environment: Option<&[(OsString, OsString)]>) -> ManagedPlugin {
+#[derive(Serialize)]
+struct PluginOperationCall<'a> {
+    operation: &'a str,
+    input: &'a Value,
+}
+
+#[derive(Deserialize)]
+struct PluginOperationResponse {
+    result: Option<Value>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct PluginOperationResult {
+    result: Value,
+}
+
+fn plugin_bridge_router(state: PluginBridgeState) -> Router {
+    Router::new()
+        .route("/v1/plugins", get(bridge_discover))
+        .route("/v1/invoke", post(bridge_invoke))
+        .layer(DefaultBodyLimit::max(MAX_HTTP_REQUEST_BYTES))
+        .with_state(state)
+}
+
+async fn bridge_discover(
+    State(state): State<PluginBridgeState>,
+    headers: HeaderMap,
+) -> Result<Json<PluginDiscoveryResponse>, (StatusCode, String)> {
+    authenticate_plugin(&state, &headers)?;
+    let host = ControlTowerPluginHost {
+        plugins: state.plugins.clone(),
+        bridge: None,
+    };
+    Ok(Json(PluginDiscoveryResponse {
+        plugins: host.list().await,
+    }))
+}
+
+async fn bridge_invoke(
+    State(state): State<PluginBridgeState>,
+    headers: HeaderMap,
+    Json(request): Json<BridgeInvokeRequest>,
+) -> Result<Json<PluginOperationResult>, (StatusCode, String)> {
+    let caller = authenticate_plugin(&state, &headers)?;
+    let access = &state.access[&caller];
+    if !access.invoke.contains(&request.target) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            format!("plugin {caller} may not invoke {}", request.target),
+        ));
+    }
+
+    let port = available_plugin_port(&state.plugins, &request.target).await?;
+    {
+        let plugins = state.plugins.lock().await;
+        let target = plugins
+            .iter()
+            .find(|plugin| plugin.info.id == request.target)
+            .ok_or_else(|| (StatusCode::NOT_FOUND, format!("plugin {} is not loaded", request.target)))?;
+        if !target.info.operations.contains(&request.operation) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                format!("plugin {} does not expose operation {}", request.target, request.operation),
+            ));
+        }
+    }
+
+    let call = PluginOperationCall {
+        operation: &request.operation,
+        input: &request.input,
+    };
+    let target_token = state.access[&request.target].token.clone();
+    let response: PluginOperationResponse = LoopbackJsonClient::from_port(port)
+        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?
+        .post_json_with_bearer("/api/plugin/invoke", &call, &target_token)
+        .await
+        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    if let Some(error) = response.error {
+        return Err((StatusCode::BAD_GATEWAY, error));
+    }
+    response
+        .result
+        .map(|result| Json(PluginOperationResult { result }))
+        .ok_or_else(|| (StatusCode::BAD_GATEWAY, "plugin response omitted its result".to_owned()))
+}
+
+#[derive(Deserialize)]
+struct BridgeInvokeRequest {
+    target: String,
+    operation: String,
+    #[serde(default)]
+    input: Value,
+}
+
+fn authenticate_plugin(state: &PluginBridgeState, headers: &HeaderMap) -> Result<String, (StatusCode, String)> {
+    let plugin_id = headers
+        .get("x-control-tower-plugin")
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| (StatusCode::UNAUTHORIZED, "missing plugin identity".to_owned()))?;
+    let token = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .ok_or_else(|| (StatusCode::UNAUTHORIZED, "missing plugin bridge token".to_owned()))?;
+    match state.access.get(plugin_id) {
+        Some(access) if access.token == token => Ok(plugin_id.to_owned()),
+        Some(_) | None => Err((StatusCode::UNAUTHORIZED, "invalid plugin bridge credentials".to_owned())),
+    }
+}
+
+async fn available_plugin_port(plugins: &Arc<Mutex<Vec<ManagedPlugin>>>, plugin_id: &str) -> Result<u16, (StatusCode, String)> {
+    let mut plugins = plugins.lock().await;
+    let plugin = plugins
+        .iter_mut()
+        .find(|plugin| plugin.info.id == plugin_id)
+        .ok_or_else(|| (StatusCode::NOT_FOUND, format!("plugin {plugin_id} is not loaded")))?;
+    if plugin.info.status != PluginStatus::Available {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, format!("plugin {plugin_id} is unavailable")));
+    }
+    let port = plugin.port.ok_or_else(|| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("plugin {plugin_id} is stopped or unavailable"),
+        )
+    })?;
+    let running = plugin.child.as_mut().is_some_and(|child| match child.try_wait() {
+        Ok(None) => true,
+        Ok(Some(_)) | Err(_) => false,
+    });
+    if !running {
+        plugin.child = None;
+        plugin.port = None;
+        plugin.info.status = PluginStatus::Unavailable;
+        plugin.info.ui_url = None;
+        plugin.info.failure = Some(PluginFailure::ProcessExited);
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("plugin {plugin_id} is stopped or unavailable"),
+        ));
+    }
+    Ok(port)
+}
+
+async fn load_plugin(manifest: PluginManifest, environment: Vec<(OsString, OsString)>) -> ManagedPlugin {
     let mut info = unavailable(manifest.id.clone(), manifest.title.clone(), PluginFailure::InvalidManifest);
+    info.operations = manifest.operations.clone();
     if let Err(error) = validate_manifest(&manifest) {
         eprintln!("control-tower plugin {} unavailable: {error:#}", info.id);
         info.failure = Some(PluginFailure::InvalidManifest);
@@ -406,9 +790,7 @@ async fn load_plugin(manifest: PluginManifest, environment: Option<&[(OsString, 
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .kill_on_drop(true);
-    if let Some(environment) = environment {
-        command.envs(environment.iter().cloned());
-    }
+    command.envs(environment);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -497,10 +879,31 @@ fn validate_manifest(manifest: &PluginManifest) -> Result<()> {
     if manifest.args.len() > 64 || manifest.args.iter().any(|arg| arg.len() > 4096) {
         bail!("plugin argument list exceeds its configured limit");
     }
+    if manifest.operations.len() > 128
+        || manifest.operations.iter().any(|operation| !valid_operation(operation))
+        || manifest.operations.iter().collect::<HashSet<_>>().len() != manifest.operations.len()
+    {
+        bail!("plugin operations must be unique valid names");
+    }
+    if manifest.invoke.len() > MAX_PLUGINS
+        || manifest.invoke.iter().any(|plugin_id| !valid_id(plugin_id))
+        || manifest.invoke.iter().collect::<HashSet<_>>().len() != manifest.invoke.len()
+    {
+        bail!("plugin invocation permissions must be unique valid plugin ids");
+    }
     if !valid_ui_path(&manifest.ui_path) {
         bail!("plugin ui_path must be a safe absolute path without query, fragment, or parent segments");
     }
     Ok(())
+}
+
+fn valid_operation(operation: &str) -> bool {
+    !operation.is_empty()
+        && operation.len() <= 64
+        && operation.as_bytes()[0].is_ascii_alphanumeric()
+        && operation
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_')
 }
 
 fn valid_id(id: &str) -> bool {
@@ -770,6 +1173,7 @@ fn unavailable(id: String, title: String, failure: PluginFailure) -> PluginInfo 
         title,
         status: PluginStatus::Unavailable,
         ui_url: None,
+        operations: Vec::new(),
         failure: Some(failure),
     }
 }
@@ -1000,11 +1404,13 @@ mod tests {
                     title: "Fixture".to_owned(),
                     status,
                     ui_url: None,
+                    operations: vec!["echo".to_owned()],
                     failure: None,
                 },
                 child,
                 port,
             }])),
+            bridge: None,
         }
     }
 
@@ -1016,6 +1422,8 @@ mod tests {
             executable: PathBuf::from("bin/plugin"),
             args: vec![],
             ui_path: "/panel/index.html".to_owned(),
+            operations: vec!["echo".to_owned()],
+            invoke: vec![],
         };
         assert!(validate_manifest(&manifest).is_ok());
         assert!(!valid_id("../plugin"));

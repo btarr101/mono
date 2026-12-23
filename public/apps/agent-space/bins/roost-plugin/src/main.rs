@@ -39,6 +39,8 @@ struct Args {
         default_value_t = roost_core::DEFAULT_TOKEN_IDLE_TIMEOUT_SECS
     )]
     token_idle_timeout_secs: u64,
+    #[arg(env = "CONTROL_TOWER_PLUGIN_TOKEN")]
+    plugin_token: String,
     #[arg(long, env = "ROOST_PLUGIN_LISTEN_ADDR", default_value = "127.0.0.1:0")]
     listen_address: SocketAddr,
 }
@@ -47,6 +49,7 @@ struct Args {
 struct AppState {
     broker: RoostBroker,
     mcp: RoostMcpServer,
+    plugin_token: String,
 }
 
 #[derive(Serialize)]
@@ -89,16 +92,24 @@ struct McpCallRequest {
     arguments: Value,
 }
 
+#[derive(Debug, Deserialize)]
+struct PluginOperationRequest {
+    operation: String,
+    #[serde(default)]
+    input: Value,
+}
+
 #[derive(Serialize)]
 struct McpCallResponse {
     result: Option<Value>,
     error: Option<String>,
 }
 
-fn router(broker: RoostBroker) -> Router {
+fn router(broker: RoostBroker, plugin_token: String) -> Router {
     let state = AppState {
         mcp: RoostMcpServer::new(broker.clone()),
         broker,
+        plugin_token,
     };
 
     Router::new()
@@ -108,6 +119,7 @@ fn router(broker: RoostBroker) -> Router {
         .route("/api/requeue", post(requeue_endpoint))
         .route("/api/events", get(events_endpoint))
         .route("/api/mcp/call", post(mcp_call_endpoint))
+        .route("/api/plugin/invoke", post(plugin_invoke_endpoint))
         .fallback(assets::fallback)
         .with_state(state)
 }
@@ -168,6 +180,54 @@ async fn mcp_call_endpoint(State(state): State<AppState>, Json(request): Json<Mc
             result: None,
             error: Some(error),
         }),
+    }
+}
+
+async fn plugin_invoke_endpoint(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Json(request): Json<PluginOperationRequest>,
+) -> Result<Json<McpCallResponse>, (StatusCode, String)> {
+    let authorized = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .is_some_and(|token| token == state.plugin_token);
+    if !authorized {
+        return Err((StatusCode::UNAUTHORIZED, "invalid plugin authorization".to_owned()));
+    }
+
+    let response = match dispatch_plugin_operation(&state, &request.operation, request.input).await {
+        Ok(result) => McpCallResponse {
+            result: Some(result),
+            error: None,
+        },
+        Err(error) => McpCallResponse {
+            result: None,
+            error: Some(error),
+        },
+    };
+    Ok(Json(response))
+}
+
+async fn dispatch_plugin_operation(state: &AppState, operation: &str, input: Value) -> Result<Value, String> {
+    match operation {
+        "state" => {
+            let state = StateResponse {
+                agents: state.broker.list_agents().map_err(|error| error.to_string())?,
+                messages: state.broker.recent_entries(Some(100)).map_err(|error| error.to_string())?,
+            };
+            serde_json::to_value(state).map_err(|error| format!("encode Roost state: {error}"))
+        }
+        "list_roles" => dispatch_mcp_call(&state.mcp, "roost__list_roles", input).await,
+        "notify" => {
+            let request = decode_arguments::<NotifyRequest>(input)?;
+            let response = notify_endpoint(State(state.clone()), Json(request))
+                .await
+                .map_err(|(_, error)| error)?;
+            serde_json::to_value(response.0).map_err(|error| format!("encode Roost notification: {error}"))
+        }
+        _ => Err(format!("unknown Roost plugin operation: {operation}")),
     }
 }
 
@@ -252,7 +312,9 @@ async fn main() -> Result<()> {
     use std::io::Write;
     std::io::stdout().flush().context("flush plugin readiness")?;
 
-    axum::serve(listener, router(broker)).await.context("serve Roost plugin")?;
+    axum::serve(listener, router(broker, args.plugin_token))
+        .await
+        .context("serve Roost plugin")?;
     Ok(())
 }
 
@@ -268,7 +330,30 @@ mod tests {
     use tower::ServiceExt;
 
     async fn send_request(app: &Router, method: Method, uri: &str, body: Option<Value>) -> Response<axum::body::Body> {
+        send_request_with_token(app, method, uri, body, None).await
+    }
+
+    async fn send_authorized_request(
+        app: &Router,
+        method: Method,
+        uri: &str,
+        body: Option<Value>,
+        token: &str,
+    ) -> Response<axum::body::Body> {
+        send_request_with_token(app, method, uri, body, Some(token)).await
+    }
+
+    async fn send_request_with_token(
+        app: &Router,
+        method: Method,
+        uri: &str,
+        body: Option<Value>,
+        token: Option<&str>,
+    ) -> Response<axum::body::Body> {
         let mut request = Request::builder().method(method).uri(uri);
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
         let body = match body {
             Some(body) => {
                 request = request.header("content-type", "application/json");
@@ -304,7 +389,7 @@ mod tests {
                 ..RoostConfig::default()
             },
         );
-        let app = router(broker);
+        let app = router(broker, "test-token".to_owned());
 
         let assumed = send_request(
             &app,
@@ -361,6 +446,46 @@ mod tests {
 
         let spa_route = send_request(&app, Method::GET, "/roost/dashboard", None).await;
         assert_eq!(spa_route.status(), StatusCode::OK);
+
+        let unauthorized_roles = send_request(
+            &app,
+            Method::POST,
+            "/api/plugin/invoke",
+            Some(serde_json::json!({ "operation": "list_roles", "input": {} })),
+        )
+        .await;
+        assert_eq!(unauthorized_roles.status(), StatusCode::UNAUTHORIZED);
+
+        let roles = send_authorized_request(
+            &app,
+            Method::POST,
+            "/api/plugin/invoke",
+            Some(serde_json::json!({ "operation": "list_roles", "input": {} })),
+            "test-token",
+        )
+        .await;
+        assert_eq!(json_body(roles).await["result"]["roles"][0]["role"], "plugin-test");
+        let bridged_state = send_authorized_request(
+            &app,
+            Method::POST,
+            "/api/plugin/invoke",
+            Some(serde_json::json!({ "operation": "state", "input": null })),
+            "test-token",
+        )
+        .await;
+        assert_eq!(json_body(bridged_state).await["result"]["agents"][0]["role"], "plugin-test");
+        let bridged_notify = send_authorized_request(
+            &app,
+            Method::POST,
+            "/api/plugin/invoke",
+            Some(serde_json::json!({
+                "operation": "notify",
+                "input": { "from": "message-board", "to": "plugin-test", "subject": "board", "body": "bridge" }
+            })),
+            "test-token",
+        )
+        .await;
+        assert_eq!(json_body(bridged_notify).await["result"]["hop"], 0);
     }
 
     #[tokio::test]

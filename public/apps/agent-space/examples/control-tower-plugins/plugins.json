@@ -3,16 +3,18 @@
     {
       "id": "roost",
       "title": "Roost",
-      "executable": "target/debug/roost-plugin",
-      "args": ["--listen-address", "127.0.0.1:8788"],
-      "ui_path": "/plugin/roost"
+      "executable": "target/release/roost-plugin",
+      "args": [],
+      "ui_path": "/plugin/roost",
+      "operations": ["state", "list_roles", "notify"]
     },
     {
       "id": "message-board",
       "title": "Message board",
-      "executable": "target/debug/message-board-plugin",
-      "args": ["--roost-address", "127.0.0.1:8788"],
-      "ui_path": "/plugin/message-board"
+      "executable": "target/release/message-board-plugin",
+      "args": [],
+      "ui_path": "/plugin/message-board",
+      "invoke": ["roost"]
     }
   ]
 }

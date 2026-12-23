@@ -40,7 +40,7 @@ export const App = () => {
                     sandbox="allow-scripts allow-forms allow-same-origin"
                     referrerPolicy="no-referrer"
                     loading="lazy"
-                    style={{ width: '100%', height: '75vh', border: 0 }}
+                    style={{ width: '100%', height: 'calc(100vh - 11rem)', border: 0 }}
                   />
                 ) : (
                   <Text c="red" role="alert">
