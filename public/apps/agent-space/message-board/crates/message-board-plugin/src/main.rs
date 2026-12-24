@@ -24,7 +24,7 @@ use tokio::sync::broadcast;
 #[derive(Debug, Parser)]
 #[command(version, about = "Message board Control Tower UI/API plugin")]
 struct Args {
-    #[arg(long, env = "MESSAGE_BOARD_STATE_PATH", default_value = ".roost/message-board.sqlite3")]
+    #[arg(long, env = "MESSAGE_BOARD_STATE_PATH", default_value = ".message-board/message-board.sqlite3")]
     state_path: PathBuf,
 
     #[arg(long, env = "MESSAGE_BOARD_PLUGIN_LISTEN_ADDR", default_value = "127.0.0.1:0")]
