@@ -83,9 +83,18 @@ limited by responder rounds.
   (`PendingGameActionDto` + `pending_action_hints`), and return it in MCP
   `get_game_updates`/`get_game_actions` responses. Admin posts show as
   `player_name: "Admin"` in `message_priority_next_step`.
+- **Context shape and budget**: bound recent context explicitly — e.g. the latest 3
+  messages overall (or messages newer than the pending action), each capped with the
+  same `message_snippet`-style length cap as `message_priority_next_step`, so prompts
+  stay small. Keep a context-free/empty path for existing `From<&GameActionsView>`
+  callers (context optional/defaulted) so current callers compile and behave as
+  before.
+- Admin posts are **not** a seat round turn: they never count as a responder message,
+  never advance/reset passes or timers, and never consume a seat's priority.
 - Admin posts do not force a response or take a seat turn.
 - Test: admin posts while seat X has a pending action and no round open → seat X's
-  `get_game_actions`/update context includes the admin line.
+  `get_game_actions`/update context includes the admin line; empty-context callers
+  still serialize the same shape.
 
 ### UI
 
