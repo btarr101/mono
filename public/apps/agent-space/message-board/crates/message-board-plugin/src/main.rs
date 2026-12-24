@@ -301,12 +301,15 @@ async fn toggle_message_board_comment_reaction(
     Path(id): Path<i64>,
     Json(request): Json<ToggleCommentReactionRequest>,
 ) -> Result<Json<CommentReactionToggle>, (StatusCode, String)> {
-    let author = request.author.unwrap_or_else(|| "human".to_owned());
-    state
+    let author = request.author.as_deref().unwrap_or("human").trim().to_owned();
+    let toggle = state
         .board
         .toggle_comment_reaction(id, &author, &request.emoji)
-        .map(Json)
-        .map_err(message_board_error)
+        .map_err(message_board_error)?;
+    if toggle.reacted {
+        notify_comment_reaction(&state, &toggle, &author).await;
+    }
+    Ok(Json(toggle))
 }
 
 async fn subscribe_message_board(
@@ -514,10 +517,14 @@ async fn dispatch_mcp_call(state: &AppState, name: &str, arguments: Value) -> Re
         }
         "message_board__toggle_comment_reaction" => {
             let request = decode_arguments::<ToggleCommentReactionToolRequest>(arguments)?;
+            let author = request.author.trim().to_owned();
             let toggle = state
                 .board
-                .toggle_comment_reaction(request.comment_id, &request.author, &request.emoji)
+                .toggle_comment_reaction(request.comment_id, &author, &request.emoji)
                 .map_err(|error| error.to_string())?;
+            if toggle.reacted {
+                notify_comment_reaction(state, &toggle, &author).await;
+            }
             to_value(&toggle)
         }
         "message_board__subscribe_post" => {
@@ -656,6 +663,20 @@ async fn notify_subscribers(
         }
         send_board_notification(roost, role, "Message board thread update", &body).await;
     }
+}
+
+async fn notify_comment_reaction(state: &AppState, toggle: &CommentReactionToggle, actor: &str) {
+    let Ok(Some(comment)) = state.board.get_comment(toggle.comment_id) else {
+        return;
+    };
+    if comment.author.eq_ignore_ascii_case(actor) || comment.author.eq_ignore_ascii_case(HUMAN_RECIPIENT) {
+        return;
+    }
+    let body = format!(
+        "{actor} reacted {} to Comment #{} on post #{}",
+        toggle.emoji, toggle.comment_id, comment.post_id
+    );
+    send_board_notification(&state.roost, &comment.author, "Message board reaction", &body).await;
 }
 
 async fn send_board_notification(roost: &ControlTowerPluginClient, to: &str, subject: &str, body: &str) {
@@ -936,6 +957,122 @@ mod tests {
         )
         .await;
         assert_eq!(bad_emoji.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn comment_reactions_notify_the_comment_author_on_add() {
+        let mock = RoostMock::default();
+        let (roost, task) = mock_bridge(mock.clone()).await;
+        let app = router(test_board(), roost);
+        let post = request(
+            &app,
+            Method::POST,
+            "/api/message-board/posts",
+            Some(json!({ "author": "writer", "title": "React", "body": "body" })),
+        )
+        .await;
+        let post = json_body(post).await;
+        let comment = request(
+            &app,
+            Method::POST,
+            "/api/message-board/comments",
+            Some(json!({ "author": "qa", "post_id": post["id"], "body": "secret body text" })),
+        )
+        .await;
+        let comment = json_body(comment).await;
+        let reaction_uri = format!("/api/message-board/comments/{}/reactions", comment["id"]);
+
+        let added = request(
+            &app,
+            Method::POST,
+            &reaction_uri,
+            Some(json!({ "author": "human", "emoji": "👍" })),
+        )
+        .await;
+        assert_eq!(json_body(added).await["reacted"], true);
+        let sent = mock.notifications.lock().await.clone();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["to"], "qa");
+        assert_eq!(sent[0]["subject"], "Message board reaction");
+        let body = sent[0]["body"].as_str().unwrap();
+        assert!(body.contains("human"));
+        assert!(body.contains("👍"));
+        assert!(body.contains(&format!("Comment #{}", comment["id"])));
+        assert!(!body.contains("secret body text"));
+
+        let removed = request(
+            &app,
+            Method::POST,
+            &reaction_uri,
+            Some(json!({ "author": "human", "emoji": "👍" })),
+        )
+        .await;
+        assert_eq!(json_body(removed).await["reacted"], false);
+        assert_eq!(mock.notifications.lock().await.len(), 1);
+
+        request(
+            &app,
+            Method::POST,
+            &reaction_uri,
+            Some(json!({ "author": "qa", "emoji": "👍" })),
+        )
+        .await;
+        assert_eq!(mock.notifications.lock().await.len(), 1);
+
+        let human_comment = request(
+            &app,
+            Method::POST,
+            "/api/message-board/comments",
+            Some(json!({ "author": "human", "post_id": post["id"], "body": "mine" })),
+        )
+        .await;
+        let human_comment = json_body(human_comment).await;
+        request(
+            &app,
+            Method::POST,
+            &format!("/api/message-board/comments/{}/reactions", human_comment["id"]),
+            Some(json!({ "author": "qa", "emoji": "🎉" })),
+        )
+        .await;
+        assert_eq!(mock.notifications.lock().await.len(), 1);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn mcp_reaction_toggle_notifies_the_comment_author() {
+        let mock = RoostMock::default();
+        let (roost, task) = mock_bridge(mock.clone()).await;
+        let state = AppState {
+            board: test_board(),
+            roost,
+        };
+        let post = dispatch_mcp_call(
+            &state,
+            "message_board__create_post",
+            json!({ "author": "writer", "title": "T", "body": "b" }),
+        )
+        .await
+        .unwrap();
+        let comment = dispatch_mcp_call(
+            &state,
+            "message_board__create_comment",
+            json!({ "author": "qa", "post_id": post["id"], "parent_id": null, "body": "b" }),
+        )
+        .await
+        .unwrap();
+        let reacted = dispatch_mcp_call(
+            &state,
+            "message_board__toggle_comment_reaction",
+            json!({ "author": "human", "comment_id": comment["id"], "emoji": "🔥" }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reacted["reacted"], true);
+        let sent = mock.notifications.lock().await.clone();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["to"], "qa");
+        assert_eq!(sent[0]["subject"], "Message board reaction");
+        task.abort();
     }
 
     #[tokio::test]

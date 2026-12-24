@@ -342,6 +342,18 @@ impl MessageBoardStore {
         Ok(comments)
     }
 
+    pub fn get_comment(&self, id: i64) -> Result<Option<Comment>, StoreError> {
+        let conn = self.lock();
+        let comment = conn
+            .query_row(
+                "SELECT id, post_id, parent_id, author, body, created_at FROM comments WHERE id = ?1",
+                params![id],
+                row_to_comment,
+            )
+            .optional()?;
+        Ok(comment)
+    }
+
     /// Flips one author's reaction on a comment; `None` means the comment is missing.
     pub fn toggle_comment_reaction(
         &self,

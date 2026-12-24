@@ -115,6 +115,10 @@ impl MessageBoardBroker {
         Ok(self.store.get_post(post_id)?)
     }
 
+    pub fn get_comment(&self, comment_id: i64) -> Result<Option<Comment>, BrokerError> {
+        Ok(self.store.get_comment(comment_id)?)
+    }
+
     pub fn archive_post(&self, post_id: i64) -> Result<Post, BrokerError> {
         let post = self
             .store
