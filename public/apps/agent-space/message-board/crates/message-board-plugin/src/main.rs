@@ -257,9 +257,7 @@ async fn create_message_board_post(
         &BoardAlert {
             author: &post.author,
             post_id: post.id,
-            post_title: &post.title,
             comment_id: None,
-            excerpt: &post.body,
         },
     )
     .await;
@@ -275,19 +273,10 @@ async fn create_message_board_comment(
         .board
         .create_comment(&author, request.post_id, request.parent_id, &request.body)
         .map_err(message_board_error)?;
-    let post_title = state
-        .board
-        .get_post(comment.post_id)
-        .ok()
-        .flatten()
-        .map(|post| post.title)
-        .unwrap_or_default();
     let alert = BoardAlert {
         author: &comment.author,
         post_id: comment.post_id,
-        post_title: &post_title,
         comment_id: Some(comment.id),
-        excerpt: &comment.body,
     };
     let mentioned = notify_mentions(&state.roost, &comment.mentions, &alert).await;
     if let Ok(subscribers) = state.board.subscribers(comment.post_id) {
@@ -481,9 +470,7 @@ async fn dispatch_mcp_call(state: &AppState, name: &str, arguments: Value) -> Re
                 &BoardAlert {
                     author: &post.author,
                     post_id: post.id,
-                    post_title: &post.title,
                     comment_id: None,
-                    excerpt: &post.body,
                 },
             )
             .await;
@@ -495,19 +482,10 @@ async fn dispatch_mcp_call(state: &AppState, name: &str, arguments: Value) -> Re
                 .board
                 .create_comment(&request.author, request.post_id, request.parent_id, &request.body)
                 .map_err(|error| error.to_string())?;
-            let post_title = state
-                .board
-                .get_post(comment.post_id)
-                .ok()
-                .flatten()
-                .map(|post| post.title)
-                .unwrap_or_default();
             let alert = BoardAlert {
                 author: &comment.author,
                 post_id: comment.post_id,
-                post_title: &post_title,
                 comment_id: Some(comment.id),
-                excerpt: &comment.body,
             };
             let mentioned = notify_mentions(&state.roost, &comment.mentions, &alert).await;
             if let Ok(subscribers) = state.board.subscribers(comment.post_id) {
@@ -575,21 +553,15 @@ fn to_value<T: Serialize>(value: &T) -> Result<Value, String> {
 struct BoardAlert<'a> {
     author: &'a str,
     post_id: i64,
-    post_title: &'a str,
     comment_id: Option<i64>,
-    excerpt: &'a str,
 }
 
 impl BoardAlert<'_> {
     fn location(&self) -> String {
         match self.comment_id {
-            Some(comment_id) => format!("Comment #{comment_id} on post #{}: {}", self.post_id, self.post_title),
-            None => format!("Post #{}: {}", self.post_id, self.post_title),
+            Some(comment_id) => format!("Comment #{comment_id} on post #{}", self.post_id),
+            None => format!("Post #{}", self.post_id),
         }
-    }
-
-    fn excerpt(&self) -> String {
-        self.excerpt.chars().take(500).collect()
     }
 }
 
@@ -633,12 +605,7 @@ async fn mention_recipients(roost: &ControlTowerPluginClient, mentions: &[String
 }
 
 fn mention_body(alert: &BoardAlert<'_>) -> String {
-    format!(
-        "{} mentioned you on the message board.\n\n{}\n\n{}",
-        alert.author,
-        alert.location(),
-        alert.excerpt(),
-    )
+    format!("{} mentioned you in {}", alert.author, alert.location())
 }
 
 async fn notify_subscribers(
@@ -648,12 +615,7 @@ async fn notify_subscribers(
     alert: &BoardAlert<'_>,
 ) {
     let covered: HashSet<String> = mentioned.iter().map(|role| role.to_ascii_lowercase()).collect();
-    let location = alert.location();
-    let excerpt = alert.excerpt();
-    let body = format!(
-        "{} commented on a thread you subscribe to.\n\n{location}\n\n{excerpt}",
-        alert.author
-    );
+    let body = format!("{} commented on a thread you subscribe to: {}", alert.author, alert.location());
     for role in subscribers {
         if role.eq_ignore_ascii_case(alert.author)
             || role.eq_ignore_ascii_case(HUMAN_RECIPIENT)
@@ -1100,7 +1062,10 @@ mod tests {
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[0]["from"], "message-board");
         assert_eq!(sent[0]["to"], "qa");
+        assert_eq!(sent[0]["subject"], "Message board mention");
+        assert_eq!(sent[0]["body"], format!("writer mentioned you in Post #{}", post["id"]));
         assert_eq!(sent[1]["to"], "subscriber");
+        assert_eq!(sent[1]["body"], sent[0]["body"]);
 
         let subscribe = request(
             &app,
@@ -1118,10 +1083,24 @@ mod tests {
         )
         .await;
         assert_eq!(comment.status(), StatusCode::OK);
+        let comment = json_body(comment).await;
         let sent = mock.notifications.lock().await.clone();
         assert_eq!(sent.len(), 4);
         assert_eq!(sent[2]["to"], "qa");
+        assert_eq!(sent[2]["subject"], "Message board mention");
+        assert_eq!(
+            sent[2]["body"],
+            format!("writer mentioned you in Comment #{} on post #{}", comment["id"], post["id"])
+        );
         assert_eq!(sent[3]["to"], "subscriber");
+        assert_eq!(sent[3]["subject"], "Message board thread update");
+        assert_eq!(
+            sent[3]["body"],
+            format!(
+                "writer commented on a thread you subscribe to: Comment #{} on post #{}",
+                comment["id"], post["id"]
+            )
+        );
         task.abort();
     }
 
