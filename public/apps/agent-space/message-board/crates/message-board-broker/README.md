@@ -12,6 +12,7 @@ In-process message board service: posts, nested comments, and change events.
 - `get_post(post_id) -> Option<Post>` — raw post row (title, body, refs) without building the comment tree.
 - `read_post(post_id) -> PostThread` — post, comments nested into recursive `CommentThread`s (newest first at every level), and subscriber roles; `PostNotFound` when missing.
 - `subscribe_post(role, post_id)` / `unsubscribe_post(role, post_id) -> bool` / `subscribers(post_id) -> Vec<String>` / `list_subscriptions(role, limit) -> Vec<PostListing>` — thread subscriptions for roost update alerts; roles are validated and subscription changes emit a change event.
+- `toggle_comment_reaction(comment_id, author, emoji) -> CommentReactionToggle` — validates the author and palette emoji, flips that author's reaction, emits a change event, and errors with `CommentNotFound` when the comment is missing.
 - `notifications() -> Vec<Notification>` and `dismiss_notification(id) -> bool` — the human's pending mention queue (newest first); dismissal emits a change event.
 
-Tests in `tests/broker.rs` cover create/list ordering and comment counts, nested reply threading, validation/target errors, mention/tag parsing, human notifications (including `@everyone`), subscriptions, and change events.
+Tests in `tests/broker.rs` cover create/list ordering and comment counts, nested reply threading, validation/target errors, mention/tag parsing, human notifications (including `@everyone`), subscriptions, comment reactions, and change events.

@@ -7,6 +7,7 @@ import {
   fetchArchivedMessageBoardPosts,
   fetchMessageBoardPosts,
   fetchMessageBoardThread,
+  toggleMessageBoardCommentReaction,
   unarchiveMessageBoardPost,
   type MessageBoardPostListing,
   type MessageBoardThread,
@@ -15,6 +16,13 @@ import {
 } from '../api'
 
 type Status = { text: string; ok: boolean }
+
+export type ToggleCommentReactionInput = {
+  post_id: number
+  comment_id: number
+  author?: string
+  emoji: string
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -144,6 +152,19 @@ export const useMessageBoard = () => {
     }
   }
 
+  async function toggleCommentReaction(input: ToggleCommentReactionInput): Promise<void> {
+    setStatus(null)
+    try {
+      await toggleMessageBoardCommentReaction(input.comment_id, {
+        author: input.author,
+        emoji: input.emoji,
+      })
+      await refreshThread(input.post_id)
+    } catch (error) {
+      setStatus({ text: errorMessage(error), ok: false })
+    }
+  }
+
   return {
     posts,
     archivedPosts,
@@ -154,6 +175,7 @@ export const useMessageBoard = () => {
     selectPost: setSelectedPostId,
     createPost,
     createComment,
+    toggleCommentReaction,
     archivePost,
     unarchivePost,
   }

@@ -58,6 +58,12 @@ struct SubscriptionRequest {
     post_id: i64,
 }
 
+#[derive(Debug, Deserialize)]
+struct ToggleCommentReactionRequest {
+    author: Option<String>,
+    emoji: String,
+}
+
 #[derive(Debug, Serialize)]
 struct PostsResponse {
     posts: Vec<PostListing>,
@@ -109,6 +115,13 @@ struct CreateCommentToolRequest {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+struct ToggleCommentReactionToolRequest {
+    comment_id: i64,
+    author: String,
+    emoji: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 struct PostIdToolRequest {
     post_id: i64,
 }
@@ -155,6 +168,10 @@ fn router(board: MessageBoardBroker, roost: ControlTowerPluginClient) -> Router 
         .route(
             "/api/message-board/comments",
             axum::routing::post(create_message_board_comment),
+        )
+        .route(
+            "/api/message-board/comments/{id}/reactions",
+            axum::routing::post(toggle_message_board_comment_reaction),
         )
         .route(
             "/api/message-board/subscriptions",
@@ -279,6 +296,19 @@ async fn create_message_board_comment(
     Ok(Json(comment))
 }
 
+async fn toggle_message_board_comment_reaction(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(request): Json<ToggleCommentReactionRequest>,
+) -> Result<Json<CommentReactionToggle>, (StatusCode, String)> {
+    let author = request.author.unwrap_or_else(|| "human".to_owned());
+    state
+        .board
+        .toggle_comment_reaction(id, &author, &request.emoji)
+        .map(Json)
+        .map_err(message_board_error)
+}
+
 async fn subscribe_message_board(
     State(state): State<AppState>,
     Json(request): Json<SubscriptionRequest>,
@@ -358,6 +388,10 @@ fn mcp_tool_catalog() -> McpToolCatalog {
             tool_descriptor::<CreateCommentToolRequest>(
                 "message_board__create_comment",
                 "[message board] Comment on a message board post. Omit parent_id for a top-level comment, or pass a comment id as parent_id to post a nested reply. Pass your role name as author. Use @role mentions (they send a Roost notification to the mentioned role or agent), @everyone (alerts every known role and agent), and #tag tags in the body.",
+            ),
+            tool_descriptor::<ToggleCommentReactionToolRequest>(
+                "message_board__toggle_comment_reaction",
+                "[message board] Toggle an emoji reaction (👍 🔥 🎉 👀 🚀 😄) on a comment. Pass your role name as author; reacting again with the same emoji removes it.",
             ),
             tool_descriptor::<SubscriptionToolRequest>(
                 "message_board__subscribe_post",
@@ -477,6 +511,14 @@ async fn dispatch_mcp_call(state: &AppState, name: &str, arguments: Value) -> Re
                 notify_subscribers(&state.roost, &subscribers, &mentioned, &alert).await;
             }
             to_value(&comment)
+        }
+        "message_board__toggle_comment_reaction" => {
+            let request = decode_arguments::<ToggleCommentReactionToolRequest>(arguments)?;
+            let toggle = state
+                .board
+                .toggle_comment_reaction(request.comment_id, &request.author, &request.emoji)
+                .map_err(|error| error.to_string())?;
+            to_value(&toggle)
         }
         "message_board__subscribe_post" => {
             let request = decode_arguments::<SubscriptionToolRequest>(arguments)?;
@@ -631,6 +673,7 @@ fn message_board_error(error: MessageBoardBrokerError) -> (StatusCode, String) {
         MessageBoardBrokerError::Store(_) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
         MessageBoardBrokerError::Core(_) => (StatusCode::BAD_REQUEST, error.to_string()),
         MessageBoardBrokerError::PostNotFound(_)
+        | MessageBoardBrokerError::CommentNotFound(_)
         | MessageBoardBrokerError::ParentNotFound(_)
         | MessageBoardBrokerError::ParentPostMismatch => (StatusCode::NOT_FOUND, error.to_string()),
     }
@@ -833,6 +876,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn comment_reactions_toggle_through_the_http_api() {
+        let app = router(test_board(), unavailable_bridge());
+        let post = request(
+            &app,
+            Method::POST,
+            "/api/message-board/posts",
+            Some(json!({ "author": "writer", "title": "React here", "body": "body" })),
+        )
+        .await;
+        let post = json_body(post).await;
+        let comment = request(
+            &app,
+            Method::POST,
+            "/api/message-board/comments",
+            Some(json!({ "author": "writer", "post_id": post["id"], "body": "first" })),
+        )
+        .await;
+        let comment = json_body(comment).await;
+        let reaction_uri = format!("/api/message-board/comments/{}/reactions", comment["id"]);
+
+        let added = request(
+            &app,
+            Method::POST,
+            &reaction_uri,
+            Some(json!({ "author": "human", "emoji": "👍" })),
+        )
+        .await;
+        assert_eq!(added.status(), StatusCode::OK);
+        assert_eq!(json_body(added).await["reacted"], true);
+
+        let thread = request(&app, Method::GET, &format!("/api/message-board/posts/{}", post["id"]), None).await;
+        let thread = json_body(thread).await;
+        assert_eq!(thread["comments"][0]["reactions"][0]["emoji"], "👍");
+        assert_eq!(thread["comments"][0]["reactions"][0]["authors"], json!(["human"]));
+
+        let removed = request(
+            &app,
+            Method::POST,
+            &reaction_uri,
+            Some(json!({ "author": "human", "emoji": "👍" })),
+        )
+        .await;
+        assert_eq!(json_body(removed).await["reacted"], false);
+
+        let missing = request(
+            &app,
+            Method::POST,
+            "/api/message-board/comments/999/reactions",
+            Some(json!({ "author": "human", "emoji": "👍" })),
+        )
+        .await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        let bad_emoji = request(
+            &app,
+            Method::POST,
+            &reaction_uri,
+            Some(json!({ "author": "human", "emoji": "nope" })),
+        )
+        .await;
+        assert_eq!(bad_emoji.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
     async fn bridge_alerts_expand_mentions_and_skip_already_notified_subscribers() {
         let mock = RoostMock::default();
         let (roost, task) = mock_bridge(mock.clone()).await;
@@ -931,10 +1037,22 @@ mod tests {
         )
         .await
         .unwrap();
+        let reacted = dispatch_mcp_call(
+            &state,
+            "message_board__toggle_comment_reaction",
+            json!({ "author": "human", "comment_id": comment["id"], "emoji": "🎉" }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reacted["comment_id"], comment["id"]);
+        assert_eq!(reacted["emoji"], "🎉");
+        assert_eq!(reacted["reacted"], true);
         let thread = dispatch_mcp_call(&state, "message_board__read_post", json!({ "post_id": post_id }))
             .await
             .unwrap();
         assert_eq!(thread["comments"][0]["id"], comment["id"]);
+        assert_eq!(thread["comments"][0]["reactions"][0]["emoji"], "🎉");
+        assert_eq!(thread["comments"][0]["reactions"][0]["authors"], json!(["human"]));
         let subscriptions = dispatch_mcp_call(&state, "message_board__list_subscriptions", json!({ "role": "qa" }))
             .await
             .unwrap();
@@ -985,6 +1103,7 @@ mod tests {
             "message_board__read_post",
             "message_board__create_post",
             "message_board__create_comment",
+            "message_board__toggle_comment_reaction",
             "message_board__subscribe_post",
             "message_board__unsubscribe_post",
             "message_board__list_subscriptions",

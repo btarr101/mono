@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
@@ -31,6 +32,14 @@ CREATE TABLE IF NOT EXISTS comments (
 );
 
 CREATE INDEX IF NOT EXISTS comments_post_id_index ON comments(post_id);
+
+CREATE TABLE IF NOT EXISTS comment_reactions (
+    comment_id INTEGER NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+    author TEXT NOT NULL,
+    emoji TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (comment_id, author, emoji)
+);
 
 CREATE TABLE IF NOT EXISTS subscriptions (
     post_id INTEGER NOT NULL REFERENCES posts(id),
@@ -114,6 +123,7 @@ fn row_to_comment(row: &Row<'_>) -> rusqlite::Result<Comment> {
         created_at: row.get(5)?,
         mentions: refs.mentions,
         tags: refs.tags,
+        reactions: Vec::new(),
     })
 }
 
@@ -230,6 +240,7 @@ impl MessageBoardStore {
             created_at: now.to_owned(),
             mentions: refs.mentions,
             tags: refs.tags,
+            reactions: Vec::new(),
         }))
     }
 
@@ -312,15 +323,100 @@ impl MessageBoardStore {
         Ok(post)
     }
 
-    /// Every comment for a post, newest first; the broker nests them into threads.
+    /// Every comment for a post, newest first, with each comment's reactions;
+    /// the broker nests them into threads.
     pub fn list_comments(&self, post_id: i64) -> Result<Vec<Comment>, StoreError> {
         let conn = self.lock();
-        let mut statement = conn.prepare(
-            "SELECT id, post_id, parent_id, author, body, created_at \
-             FROM comments WHERE post_id = ?1 ORDER BY id DESC",
+        let mut comments = {
+            let mut statement = conn.prepare(
+                "SELECT id, post_id, parent_id, author, body, created_at \
+                 FROM comments WHERE post_id = ?1 ORDER BY id DESC",
+            )?;
+            let rows = statement.query_map(params![post_id], row_to_comment)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut reactions = Self::reactions_by_comment(&conn, post_id)?;
+        for comment in &mut comments {
+            comment.reactions = reactions.remove(&comment.id).unwrap_or_default();
+        }
+        Ok(comments)
+    }
+
+    /// Flips one author's reaction on a comment; `None` means the comment is missing.
+    pub fn toggle_comment_reaction(
+        &self,
+        comment_id: i64,
+        author: &str,
+        emoji: &str,
+        now: &str,
+    ) -> Result<Option<CommentReactionToggle>, StoreError> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let comment_exists: Option<i64> = tx
+            .query_row("SELECT 1 FROM comments WHERE id = ?1", params![comment_id], |row| row.get(0))
+            .optional()?;
+        if comment_exists.is_none() {
+            return Ok(None);
+        }
+
+        let removed = tx.execute(
+            "DELETE FROM comment_reactions WHERE comment_id = ?1 AND author = ?2 AND emoji = ?3",
+            params![comment_id, author, emoji],
         )?;
-        let rows = statement.query_map(params![post_id], row_to_comment)?;
-        rows.collect::<rusqlite::Result<_>>().map_err(StoreError::from)
+        let reacted = if removed == 0 {
+            tx.execute(
+                "INSERT INTO comment_reactions (comment_id, author, emoji, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![comment_id, author, emoji, now],
+            )?;
+            true
+        } else {
+            false
+        };
+        tx.commit()?;
+        Ok(Some(CommentReactionToggle {
+            comment_id,
+            emoji: emoji.to_owned(),
+            reacted,
+        }))
+    }
+
+    fn reactions_by_comment(
+        conn: &Connection,
+        post_id: i64,
+    ) -> Result<HashMap<i64, Vec<CommentReaction>>, StoreError> {
+        let mut statement = conn.prepare(
+            "SELECT cr.comment_id, cr.emoji, cr.author \
+             FROM comment_reactions cr JOIN comments c ON c.id = cr.comment_id \
+             WHERE c.post_id = ?1 ORDER BY cr.comment_id ASC, cr.author ASC",
+        )?;
+        let rows = statement.query_map(params![post_id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+        })?;
+        let mut by_comment: HashMap<i64, HashMap<String, Vec<String>>> = HashMap::new();
+        for row in rows {
+            let (comment_id, emoji, author) = row?;
+            by_comment
+                .entry(comment_id)
+                .or_default()
+                .entry(emoji)
+                .or_default()
+                .push(author);
+        }
+        Ok(by_comment
+            .into_iter()
+            .map(|(comment_id, mut by_emoji)| {
+                let reactions = COMMENT_REACTION_EMOJIS
+                    .iter()
+                    .filter_map(|emoji| {
+                        by_emoji.remove(*emoji).map(|authors| CommentReaction {
+                            emoji: (*emoji).to_owned(),
+                            authors,
+                        })
+                    })
+                    .collect();
+                (comment_id, reactions)
+            })
+            .collect())
     }
 
     pub fn subscribe_post(&self, post_id: i64, role: &str, now: &str) -> Result<SubscribeOutcome, StoreError> {

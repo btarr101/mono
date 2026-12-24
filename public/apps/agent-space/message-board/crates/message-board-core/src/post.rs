@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::{CoreError, MAX_AUTHOR_LEN, MAX_BODY_BYTES, MAX_TITLE_BYTES};
+use crate::{CommentReaction, CoreError, MAX_AUTHOR_LEN, MAX_BODY_BYTES, MAX_TITLE_BYTES};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Post {
@@ -24,6 +24,7 @@ pub struct Comment {
     pub created_at: String,
     pub mentions: Vec<String>,
     pub tags: Vec<String>,
+    pub reactions: Vec<CommentReaction>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -48,7 +49,7 @@ pub struct PostThread {
     pub subscribers: Vec<String>,
 }
 
-fn normalize_author(raw: &str) -> Result<String, CoreError> {
+pub fn normalize_author(raw: &str) -> Result<String, CoreError> {
     let trimmed = raw.trim();
     let valid = !trimmed.is_empty()
         && trimmed.len() <= MAX_AUTHOR_LEN
