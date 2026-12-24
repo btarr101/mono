@@ -1,0 +1,25 @@
+[package]
+name = "control-tower"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Unified local control tower MCP server and generic plugin dashboard"
+
+[[bin]]
+name = "control-tower"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+
+control-tower-core = { path = "../control-tower-core" }
+control-tower-mcp = { path = "../control-tower-mcp" }
+control-tower-plugin = { path = "../control-tower-plugin" }
+control-tower-web = { path = "../control-tower-web" }
+rmcp.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["signal"] }
