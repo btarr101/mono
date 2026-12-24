@@ -55,7 +55,7 @@ pub enum DeckValidationError {
     UnknownCards(Vec<String>),
     #[error("unknown or unsupported card: {0}")]
     UnknownCard(String),
-    #[error("{card} is not a supported Commander (legendary creature or \"can be your commander\" required)")]
+    #[error("{card} is not a supported Commander (legendary creature, Vehicle, Spacecraft with power/toughness, or \"can be your commander\" required)")]
     UnsupportedCommander { card: String },
     #[error("{card} is outside the commander's color identity")]
     OutsideColorIdentity { card: String },
