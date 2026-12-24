@@ -146,8 +146,12 @@ fn token_heartbeat_interval(idle_timeout_secs: u64) -> Duration {
 
 impl RoostBroker {
     pub fn new(store: SqliteStore, config: RoostConfig) -> Self {
+        Self::with_shared_store(Arc::new(store), config)
+    }
+
+    pub fn with_shared_store(store: Arc<SqliteStore>, config: RoostConfig) -> Self {
         Self {
-            store: Arc::new(store),
+            store,
             config: Arc::new(config),
             waiters: Arc::new(Mutex::new(HashMap::new())),
             gone_since: Arc::new(Mutex::new(HashMap::new())),

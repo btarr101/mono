@@ -243,6 +243,53 @@ async fn unhealthy_running_plugin_is_marked_unavailable_and_can_recover() {
 }
 
 #[tokio::test]
+async fn discovers_namespaced_mcp_tools_from_available_plugins() {
+    let root = temporary_directory();
+    let executable = copy_fixture(&root);
+    let manifest_path = root.join("plugins.json");
+    write_manifest(
+        &manifest_path,
+        vec![
+            plugin_definition(&executable, "fixture-tool", "/panel", vec![]),
+            plugin_definition(&root.join("missing-plugin"), "missing", "/missing", vec![]),
+        ],
+    );
+
+    let host = ControlTowerPluginHost::load(Some(&manifest_path)).await.unwrap();
+    let tools = host.list_tools().await;
+    assert_eq!(tools.len(), 1);
+    let tool = &tools[0];
+    assert_eq!(tool.plugin_id, "fixture-tool");
+    assert_eq!(tool.name, "fixture_tool__echo");
+    assert_eq!(tool.description.as_deref(), Some("Echo the supplied message."));
+    assert_eq!(tool.input_schema["required"], json!(["message"]));
+
+    host.shutdown().await;
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn rejects_plugin_manifests_with_colliding_tool_namespaces() {
+    let root = temporary_directory();
+    let executable = root.join("unused-plugin");
+    let manifest_path = root.join("plugins.json");
+    write_manifest(
+        &manifest_path,
+        vec![
+            plugin_definition(&executable, "fixture-tool", "/one", vec![]),
+            plugin_definition(&executable, "fixture_tool", "/two", vec![]),
+        ],
+    );
+
+    let error = match ControlTowerPluginHost::load(Some(&manifest_path)).await {
+        Ok(_) => panic!("colliding plugin namespaces should be rejected"),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("colliding MCP tool namespaces"), "{error}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn invalid_plugin_entries_are_reported_unavailable() {
     let root = temporary_directory();
     let manifest_path = root.join("plugins.json");

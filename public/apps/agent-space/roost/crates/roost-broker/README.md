@@ -1,8 +1,10 @@
 # roost-broker
 
-In-process roost broker: roles, tokens, addressed mail delivery, and blocking wake.
+In-process roost broker: roles, tokens, addressed mail delivery, blocking wake, and managed-agent orchestration.
 
-`RoostBroker::new(store: SqliteStore, config: RoostConfig)` is cheap to clone and owns the waiter registry.
+The module also provides `AgentOrchestrator` (managed agents + notification delivery) and `ThreadHost` (generic boundary to a native thread host; `FakeThreadHost` for tests, `UnavailableThreadHost` when no Zed Agent Thread API is configured). `AgentOrchestrator` owns the `agents`, `notifications`, and `delivery_batches` lifecycle: lazy thread creation on first notification, single-flight prompt dispatch, busy-queue coalescing by `coalesce_key`, per-batch body/item caps, idempotent dedupe, turn-completion/failure/close handling, retry requeue, and `resolve_actor(thread_id)`.
+
+`RoostBroker::new(store: SqliteStore, config: RoostConfig)` is cheap to clone and owns the waiter registry; `RoostBroker::with_shared_store(Arc<SqliteStore>, config)` lets a plugin share the same store with an `AgentOrchestrator`.
 
 - `assume_role(role)` — claim/take over a role; returns token, charter (from `roles_dir/<role>.md`, else default), unread count. Takeover revokes the old token, wakes its parked waiter (`revoked`), and requeues its unclaimed mail.
 - `wait_for_messages(token, timeout_ms)` — async. Parks the role (one waiter per role) and returns `WaitOutcome::Messages`, `Timeout`, or `Revoked`. `None`/`Some(0)` waits indefinitely; positive timeouts are clamped to `MAX_WAIT_TIMEOUT_MS` (1h) with `checked_add`. Returned mail is marked claimed. While parked, the token is heartbeated so idle expiry doesn't revoke a live host.
@@ -21,4 +23,4 @@ Token idle expiry: every authenticated call and parked-wait heartbeat touches `l
 
 `needs_human` mail is visible via `read_messages`/`list_agents` and skipped by `wait_for_messages` until a human releases it with `requeue_held`. Run one broker/process per store: waiters are in-memory.
 
-Tests in `tests/broker.rs` (15) cover parked wake + ack, takeover revocation, requeue of unacked mail, release, role-already-parked, hop-limit holding + needs-human read, requeue-held wake, broadcast, redaction/limits/reply validation, limit clamp + huge timeout, system-sender wake, role discovery from charters + store, idle-token revocation with claim requeue, parked-wait heartbeats, and the offline `gone_for_seconds` timer.
+Tests in `tests/broker.rs` (15) cover parked wake + ack, takeover revocation, requeue of unacked mail, release, role-already-parked, hop-limit holding + needs-human read, requeue-held wake, broadcast, redaction/limits/reply validation, limit clamp + huge timeout, system-sender wake, role discovery from charters + store, idle-token revocation with claim requeue, parked-wait heartbeats, and the offline `gone_for_seconds` timer. `tests/orchestrator.rs` covers lazy/autostart thread creation, busy queue coalescing, dedupe, failure requeue/retry, stop, thread close, actor resolution, and unknown agents.

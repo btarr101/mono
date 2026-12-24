@@ -9,6 +9,12 @@ fn main() {
     let unhealthy_marker = std::env::args_os().nth(1);
     let plugin_token = std::env::var("CONTROL_TOWER_PLUGIN_TOKEN").expect("injected plugin token");
     let expected_authorization = format!("Bearer {plugin_token}");
+    let plugin_namespace = format!(
+        "{}__",
+        std::env::var("CONTROL_TOWER_PLUGIN_ID")
+            .expect("injected plugin id")
+            .replace('-', "_")
+    );
     if let Some(path) = std::env::var_os("CT_TEST_BRIDGE_INFO_PATH") {
         let bridge = json!({
             "url": std::env::var("CONTROL_TOWER_PLUGIN_BRIDGE_URL").unwrap(),
@@ -34,6 +40,26 @@ fn main() {
             } else {
                 b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_vec()
             }
+        } else if request.starts_with(b"GET /api/mcp/tools ") {
+            let body = serde_json::to_vec(&json!({
+                "tools": [{
+                    "name": format!("{plugin_namespace}echo"),
+                    "description": "Echo the supplied message.",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": { "message": { "type": "string" } },
+                        "required": ["message"]
+                    }
+                }]
+            }))
+            .unwrap();
+            let mut response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .into_bytes();
+            response.extend_from_slice(&body);
+            response
         } else if request.starts_with(b"POST /api/plugin/invoke ") {
             let header_end = request.windows(4).position(|window| window == b"\r\n\r\n").unwrap();
             let headers = std::str::from_utf8(&request[..header_end]).unwrap();

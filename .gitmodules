@@ -6,3 +6,7 @@
 	path = public/apps/cargo-smart-release
 	url = https://github.com/btarr101/cargo-smart-release.git
 	branch = main
+[submodule "public/apps/zed"]
+	path = public/apps/zed
+	url = https://github.com/btarr101/zed.git
+	branch = main

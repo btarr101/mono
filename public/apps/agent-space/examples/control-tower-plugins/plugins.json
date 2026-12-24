@@ -6,7 +6,7 @@
       "executable": "target/release/roost-plugin",
       "args": [],
       "ui_path": "/plugin/roost",
-      "operations": ["state", "list_roles", "notify"]
+      "operations": ["state", "list_roles", "list_managed_agents", "notify", "resolve_actor"]
     },
     {
       "id": "message-board",

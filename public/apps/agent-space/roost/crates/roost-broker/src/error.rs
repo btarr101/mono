@@ -2,6 +2,8 @@ use roost_core::CoreError;
 use roost_store::StoreError;
 use thiserror::Error;
 
+use crate::thread_host::ThreadHostError;
+
 #[derive(Debug, Error)]
 pub enum BrokerError {
     #[error(transparent)]
@@ -22,4 +24,10 @@ pub enum BrokerError {
     MessageTooLong { field: &'static str, bytes: usize, max: usize },
     #[error("reply_to message {0} not found for this role")]
     ReplyTargetNotFound(i64),
+    #[error("unknown agent {0}")]
+    UnknownAgent(String),
+    #[error("agent {0} already exists")]
+    AgentExists(String),
+    #[error(transparent)]
+    ThreadHost(#[from] ThreadHostError),
 }

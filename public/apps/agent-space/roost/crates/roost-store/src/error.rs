@@ -10,4 +10,8 @@ pub enum StoreError {
     StoreInUse(String),
     #[error("invalid stored delivery state {0:?}")]
     InvalidDeliveryState(String),
+    #[error("invalid stored batch status {0:?}")]
+    InvalidBatchStatus(String),
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
 }

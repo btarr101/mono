@@ -15,6 +15,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
+control-tower-plugin = { path = "../../../control-tower/crates/control-tower-plugin" }
 futures-util.workspace = true
 mime_guess.workspace = true
 rmcp.workspace = true

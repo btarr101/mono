@@ -43,6 +43,42 @@ const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HTTP_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_HTTP_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_HTTP_RESPONSE_HEADER_BYTES: usize = 16 * 1024;
+const MAX_TOOLS_PER_PLUGIN: usize = 64;
+const MAX_TOTAL_TOOLS: usize = 256;
+const MAX_TOOL_NAME_BYTES: usize = 128;
+const MAX_TOOL_DESCRIPTION_BYTES: usize = 4096;
+const MAX_TOOL_SCHEMA_BYTES: usize = 64 * 1024;
+
+/// An MCP tool descriptor served by a plugin at `GET /api/mcp/tools`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct McpToolDescriptor {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub input_schema: Value,
+}
+
+/// The `GET /api/mcp/tools` payload served by a plugin.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct McpToolCatalog {
+    pub tools: Vec<McpToolDescriptor>,
+}
+
+/// An MCP tool discovered from a running plugin by the host.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PluginTool {
+    pub plugin_id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub input_schema: Value,
+}
+
+/// Returns the MCP tool namespace prefix for a plugin id.
+///
+/// Plugin ids use kebab-case; MCP tool names use underscores (`message-board` -> `message_board__`).
+pub fn plugin_tool_namespace(plugin_id: &str) -> String {
+    format!("{}__", plugin_id.replace('-', "_"))
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PluginInfo {
@@ -384,6 +420,35 @@ fn validate_absolute_path(path: &str) -> Result<()> {
     Ok(())
 }
 
+fn validate_tool_descriptor(namespace: &str, descriptor: &McpToolDescriptor) -> Result<()> {
+    if descriptor.name.len() > MAX_TOOL_NAME_BYTES || !descriptor.name.starts_with(namespace) {
+        bail!("tool name must start with {namespace} and be at most {MAX_TOOL_NAME_BYTES} bytes");
+    }
+    let suffix = &descriptor.name[namespace.len()..];
+    if suffix.is_empty()
+        || !suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+    {
+        bail!("tool name suffix must contain only lowercase ASCII letters, digits, or underscores");
+    }
+    if descriptor
+        .description
+        .as_ref()
+        .is_some_and(|description| description.len() > MAX_TOOL_DESCRIPTION_BYTES)
+    {
+        bail!("tool description exceeds {MAX_TOOL_DESCRIPTION_BYTES} bytes");
+    }
+    if !descriptor.input_schema.is_object() {
+        bail!("tool input schema must be a JSON object");
+    }
+    let schema_bytes = serde_json::to_vec(&descriptor.input_schema).context("encode tool input schema")?;
+    if schema_bytes.len() > MAX_TOOL_SCHEMA_BYTES {
+        bail!("tool input schema exceeds {MAX_TOOL_SCHEMA_BYTES} bytes");
+    }
+    Ok(())
+}
+
 /// Owns child processes for explicitly configured runtime plugins.
 #[derive(Clone, Default)]
 pub struct ControlTowerPluginHost {
@@ -418,6 +483,14 @@ impl ControlTowerPluginHost {
         let ids = config.plugins.iter().map(|plugin| plugin.id.as_str()).collect::<HashSet<_>>();
         if ids.len() != config.plugins.len() {
             bail!("plugin manifest contains duplicate plugin ids");
+        }
+        let namespaces = config
+            .plugins
+            .iter()
+            .map(|plugin| plugin_tool_namespace(&plugin.id))
+            .collect::<HashSet<_>>();
+        if namespaces.len() != config.plugins.len() {
+            bail!("plugin manifest contains colliding MCP tool namespaces");
         }
         for plugin in &config.plugins {
             if plugin.invoke.iter().any(|target| !ids.contains(target.as_str())) {
@@ -535,6 +608,84 @@ impl ControlTowerPluginHost {
         }
 
         plugins.iter().map(|plugin| plugin.info.clone()).collect()
+    }
+
+    /// Discovers MCP tools advertised by available plugins through `GET /api/mcp/tools`.
+    ///
+    /// Unavailable plugins and plugins that do not serve a catalog contribute no tools. Descriptors
+    /// with invalid names, schemas, or duplicate names are skipped.
+    pub async fn list_tools(&self) -> Vec<PluginTool> {
+        let _ = self.list().await;
+        let plugins = {
+            let plugins = self.plugins.lock().await;
+            plugins
+                .iter()
+                .filter(|plugin| plugin.info.status == PluginStatus::Available)
+                .filter_map(|plugin| plugin.port.map(|port| (plugin.info.id.clone(), port)))
+                .collect::<Vec<_>>()
+        };
+
+        let catalogs = join_all(plugins.into_iter().map(|(plugin_id, port)| async move {
+            let catalog = match LoopbackJsonClient::from_port(port) {
+                Ok(client) => client.get_json::<McpToolCatalog>("/api/mcp/tools").await,
+                Err(error) => Err(error),
+            };
+            (plugin_id, catalog)
+        }))
+        .await;
+
+        let mut seen = HashSet::new();
+        let mut tools = Vec::new();
+        'plugins: for (plugin_id, catalog) in catalogs {
+            let catalog = match catalog {
+                Ok(catalog) => catalog,
+                Err(error) => {
+                    eprintln!("control-tower plugin {plugin_id} tool discovery failed: {error:#}");
+                    continue;
+                }
+            };
+            if catalog.tools.len() > MAX_TOOLS_PER_PLUGIN {
+                eprintln!("control-tower plugin {plugin_id} advertised more than {MAX_TOOLS_PER_PLUGIN} tools");
+                continue;
+            }
+            let namespace = plugin_tool_namespace(&plugin_id);
+            for descriptor in catalog.tools {
+                if let Err(error) = validate_tool_descriptor(&namespace, &descriptor) {
+                    eprintln!("control-tower plugin {plugin_id} tool {} skipped: {error:#}", descriptor.name);
+                    continue;
+                }
+                if tools.len() >= MAX_TOTAL_TOOLS {
+                    eprintln!("control-tower MCP tool catalog reached the limit of {MAX_TOTAL_TOOLS} tools");
+                    break 'plugins;
+                }
+                if !seen.insert(descriptor.name.clone()) {
+                    eprintln!("control-tower plugin {plugin_id} tool {} skipped: duplicate tool name", descriptor.name);
+                    continue;
+                }
+                tools.push(PluginTool {
+                    plugin_id: plugin_id.clone(),
+                    name: descriptor.name,
+                    description: descriptor.description,
+                    input_schema: descriptor.input_schema,
+                });
+            }
+        }
+        tools.sort_by(|left, right| left.name.cmp(&right.name));
+        tools
+    }
+
+    /// Finds the loaded plugin that owns the namespace prefix of a tool name.
+    pub async fn plugin_for_tool(&self, name: &str) -> Result<String> {
+        let namespace = name
+            .split_once("__")
+            .map(|(namespace, _)| namespace)
+            .with_context(|| format!("unknown tool {name}: expected <plugin>__<tool>"))?;
+        let plugins = self.plugins.lock().await;
+        let plugin = plugins
+            .iter()
+            .find(|plugin| plugin_tool_namespace(&plugin.info.id).strip_suffix("__") == Some(namespace))
+            .with_context(|| format!("no plugin is registered for tool {name}"))?;
+        Ok(plugin.info.id.clone())
     }
 
     /// Calls a named tool exposed by a running plugin using the default request timeout.
@@ -1412,6 +1563,36 @@ mod tests {
             }])),
             bridge: None,
         }
+    }
+
+    #[test]
+    fn validates_tool_descriptors_and_namespaces() {
+        let namespace = plugin_tool_namespace("message-board");
+        assert_eq!(namespace, "message_board__");
+        let valid = McpToolDescriptor {
+            name: "message_board__create_post".to_owned(),
+            description: Some("Create a post".to_owned()),
+            input_schema: serde_json::json!({ "type": "object" }),
+        };
+        assert!(validate_tool_descriptor(&namespace, &valid).is_ok());
+
+        let unprefixed = McpToolDescriptor {
+            name: "create_post".to_owned(),
+            ..valid.clone()
+        };
+        assert!(validate_tool_descriptor(&namespace, &unprefixed).is_err());
+
+        let bad_characters = McpToolDescriptor {
+            name: "message_board__create-post".to_owned(),
+            ..valid.clone()
+        };
+        assert!(validate_tool_descriptor(&namespace, &bad_characters).is_err());
+
+        let non_object_schema = McpToolDescriptor {
+            input_schema: serde_json::json!([]),
+            ..valid
+        };
+        assert!(validate_tool_descriptor(&namespace, &non_object_schema).is_err());
     }
 
     #[test]

@@ -81,6 +81,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "async-trait"
+version = "0.1.92"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -296,11 +307,7 @@ name = "control-tower-mcp"
 version = "0.1.0"
 dependencies = [
  "control-tower-plugin",
- "message-board-core",
  "rmcp",
- "roost-mcp",
- "schemars",
- "serde",
  "serde_json",
  "tokio",
 ]
@@ -908,6 +915,7 @@ dependencies = [
  "message-board-store",
  "mime_guess",
  "rust-embed",
+ "schemars",
  "serde",
  "serde_json",
  "tokio",
@@ -1116,10 +1124,12 @@ dependencies = [
 name = "roost-broker"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "roost-core",
  "roost-store",
  "serde",
+ "serde_json",
  "thiserror",
  "tokio",
 ]
@@ -1129,6 +1139,7 @@ name = "roost-core"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "thiserror",
  "uuid",
@@ -1155,6 +1166,7 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
+ "control-tower-plugin",
  "futures-util",
  "mime_guess",
  "rmcp",
@@ -1176,6 +1188,7 @@ dependencies = [
  "fs2",
  "roost-core",
  "rusqlite",
+ "serde_json",
  "thiserror",
 ]
 

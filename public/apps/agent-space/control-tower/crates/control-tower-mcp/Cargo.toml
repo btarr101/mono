@@ -5,16 +5,11 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Unified MCP server exposing control tower component tools with namespaced names"
+description = "Unified MCP server aggregating tools advertised by control tower runtime plugins"
 
 [dependencies]
 control-tower-plugin = { path = "../control-tower-plugin" }
-message-board-core = { path = "../../../message-board/crates/message-board-core" }
 rmcp.workspace = true
-
-roost-mcp = { path = "../../../roost/crates/roost-mcp" }
-schemars.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
