@@ -218,6 +218,23 @@ fn everyone_mentions_queue_human_notifications_from_other_authors() {
 }
 
 #[test]
+fn code_spans_in_bodies_do_not_mention_or_tag() {
+    let broker = broker();
+    let post = broker
+        .create_post("QA", "Examples", "literal `@everyone` and `#ignored`")
+        .unwrap();
+    assert!(post.mentions.is_empty());
+    assert!(post.tags.is_empty());
+    assert!(broker.notifications().unwrap().is_empty());
+
+    let comment = broker
+        .create_comment("QA", post.id, None, "see `@human` and `@role`")
+        .unwrap();
+    assert!(comment.mentions.is_empty());
+    assert!(broker.notifications().unwrap().is_empty());
+}
+
+#[test]
 fn comment_reactions_toggle_and_group_by_emoji() {
     let broker = broker();
     let post = broker.create_post("human", "React", "body").unwrap();
