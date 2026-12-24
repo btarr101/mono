@@ -247,6 +247,30 @@ mod tests {
     }
 
     #[test]
+    fn legacy_kind_categories_cover_known_and_unknown_kinds() {
+        assert_eq!(
+            HistoryEventCategory::from_legacy_kind("SpellCast"),
+            HistoryEventCategory::Spell
+        );
+        assert_eq!(
+            HistoryEventCategory::from_legacy_kind("ManaAdded"),
+            HistoryEventCategory::Resource
+        );
+        assert_eq!(
+            HistoryEventCategory::from_legacy_kind("BeginningOfCombat"),
+            HistoryEventCategory::Phase
+        );
+        assert_eq!(
+            HistoryEventCategory::from_legacy_kind("StackObjectAdded"),
+            HistoryEventCategory::Engine
+        );
+        assert_eq!(
+            HistoryEventCategory::from_legacy_kind("FutureUnknownKind"),
+            HistoryEventCategory::Other
+        );
+    }
+
+    #[test]
     fn public_role_sees_only_public_events() {
         let seat = SeatId::from_index(1);
 

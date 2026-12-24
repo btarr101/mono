@@ -5,7 +5,7 @@ export type GameHistoryPayload = Extract<HistoryPayload, { type: 'game' }>
 
 type NamedPlayer = Pick<PublicPlayerState, 'seat' | 'player_name'>
 
-export const isPlayHistoryEvent = (category: HistoryEventCategory) => {
+export const isPlayHistoryEvent = (category: HistoryEventCategory): boolean => {
   switch (category) {
     case 'spell':
     case 'land':

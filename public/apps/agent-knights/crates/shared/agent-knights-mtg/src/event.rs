@@ -308,6 +308,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn event_categories_map_representative_kinds() {
+        assert_eq!(event_kind_category(EventKind::SpellCast), HistoryEventCategory::Spell);
+        assert_eq!(event_kind_category(EventKind::Draw), HistoryEventCategory::Card);
+        assert_eq!(event_kind_category(EventKind::ManaAdded), HistoryEventCategory::Resource);
+        assert_eq!(event_kind_category(EventKind::BeginningOfCombat), HistoryEventCategory::Phase);
+        assert_eq!(event_kind_category(EventKind::StackObjectAdded), HistoryEventCategory::Engine);
+    }
+
+    #[test]
     fn life_events_capture_amount_and_resulting_life() {
         let mut game = GameState::new(vec!["Alice".to_owned(), "Bob".to_owned()], 40);
         let alice = PlayerId::from_index(0);
