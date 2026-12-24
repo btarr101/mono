@@ -36,9 +36,13 @@ voice per agent/seat; voice input can reuse the same audio stack later.
 - **B1 browser MVP**: `speechSynthesis` mapping with a deterministic fallback when the
   OS/browser exposes fewer/different voices (stable seat->voice assignment over the
   available list) and an explicit no-voice/no-support path that hides or disables
-  playback controls. Per-message play button, auto-play toggle for new messages,
-  mute/rate; unlock audio on first user gesture; skip old history on load; cancel on
-  route change; no autoplay on initial page load.
+  playback controls. Web Speech gotcha: `speechSynthesis.getVoices()` is async and
+  often returns an empty list until `voiceschanged` fires — listen/re-resolve voices
+  before mapping, and use a stable ordering (e.g. sorted by `voiceURI`/name/lang) for
+  the fallback assignment so the same seat maps to the same voice across loads.
+  Per-message play button, auto-play toggle for new messages, mute/rate; unlock audio
+  on first user gesture; skip old history on load; cancel on route change; no autoplay
+  on initial page load.
 - **B2 server TTS provider**: provider trait; synthesize on demand and cache by
   provider + voice profile (voice id, model, rate/pitch) + normalized text hash in the
   store/artifact layer. Web endpoint
