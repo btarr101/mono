@@ -30,7 +30,7 @@ jobs:
         id: filter
         uses: dorny/paths-filter@v3
         with:
-          base: ${{ github.ref_name }}
+          base: ${{ github.ref_name == 'main' && (github.event.before || 'main~1') || 'main' }}
           filters: |
             terraform_backend:
               - 'public/services/terraform-backend/**'
