@@ -68,6 +68,19 @@ pub enum ThreadEvent {
     ThreadClosed { thread_id: String },
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ThreadEventEnvelope {
+    pub sequence: u64,
+    pub event: ThreadEvent,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ThreadEventPage {
+    pub last_sequence: u64,
+    pub resync_required: bool,
+    pub events: Vec<ThreadEventEnvelope>,
+}
+
 #[derive(Debug, Error)]
 pub enum ThreadHostError {
     #[error("thread host unavailable: {0}")]
@@ -83,32 +96,9 @@ pub trait ThreadHost: Send + Sync {
     async fn create_thread(&self, request: CreateThreadRequest) -> Result<CreatedThread, ThreadHostError>;
     async fn prompt(&self, thread_id: &str, request: PromptRequest) -> Result<PromptOutcome, ThreadHostError>;
     async fn thread_state(&self, thread_id: &str) -> Result<ThreadStateInfo, ThreadHostError>;
+    async fn events(&self, after_sequence: u64) -> Result<ThreadEventPage, ThreadHostError>;
 }
 
-/// Placeholder host used when no agent-thread API is reachable.
-#[derive(Clone, Debug, Default)]
-pub struct UnavailableThreadHost;
-
-#[async_trait]
-impl ThreadHost for UnavailableThreadHost {
-    async fn create_thread(&self, _request: CreateThreadRequest) -> Result<CreatedThread, ThreadHostError> {
-        Err(ThreadHostError::Unavailable(
-            "no Zed Agent Thread API is configured".to_owned(),
-        ))
-    }
-
-    async fn prompt(&self, _thread_id: &str, _request: PromptRequest) -> Result<PromptOutcome, ThreadHostError> {
-        Err(ThreadHostError::Unavailable(
-            "no Zed Agent Thread API is configured".to_owned(),
-        ))
-    }
-
-    async fn thread_state(&self, _thread_id: &str) -> Result<ThreadStateInfo, ThreadHostError> {
-        Err(ThreadHostError::Unavailable(
-            "no Zed Agent Thread API is configured".to_owned(),
-        ))
-    }
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FakePrompt {
@@ -129,6 +119,7 @@ struct FakeThread {
 #[derive(Default)]
 pub struct FakeThreadHost {
     threads: Mutex<HashMap<String, FakeThread>>,
+    event_log: Mutex<Vec<ThreadEventEnvelope>>,
     next_thread: AtomicU64,
     next_turn: AtomicU64,
 }
@@ -178,6 +169,17 @@ impl FakeThreadHost {
         if let Some(thread) = self.lock().get_mut(thread_id) {
             thread.state = state;
         }
+    }
+
+    pub fn forget_thread(&self, thread_id: &str) {
+        self.lock().remove(thread_id);
+    }
+
+    pub fn push_event(&self, event: ThreadEvent) -> u64 {
+        let mut log = self.event_log.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let sequence = log.last().map(|envelope| envelope.sequence).unwrap_or(0) + 1;
+        log.push(ThreadEventEnvelope { sequence, event });
+        sequence
     }
 }
 
@@ -243,6 +245,28 @@ impl ThreadHost for FakeThreadHost {
             state: thread.state,
             turn_id: thread.turn_id.clone(),
             last_error: thread.last_error.clone(),
+        })
+    }
+
+    async fn events(&self, after_sequence: u64) -> Result<ThreadEventPage, ThreadHostError> {
+        let log = self.event_log.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let last_sequence = log.last().map(|envelope| envelope.sequence).unwrap_or(0);
+        if after_sequence > last_sequence {
+            return Ok(ThreadEventPage {
+                last_sequence,
+                resync_required: true,
+                events: Vec::new(),
+            });
+        }
+        let events = log
+            .iter()
+            .filter(|envelope| envelope.sequence > after_sequence)
+            .cloned()
+            .collect();
+        Ok(ThreadEventPage {
+            last_sequence,
+            resync_required: false,
+            events,
         })
     }
 }

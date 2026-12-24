@@ -55,9 +55,9 @@ async fn lists_tools_advertised_by_plugins() {
 async fn unavailable_plugins_and_empty_hosts_expose_no_tools() {
     let empty = ControlTowerMcpServer::new(ControlTowerPluginHost::empty());
     assert!(empty.tools().await.is_empty());
-    let error = empty.call("roost__list_roles", json!({})).await.unwrap_err();
-    assert!(error.contains("no plugin is registered for tool roost__list_roles"), "{error}");
-    let error = empty.call("list_roles", json!({})).await.unwrap_err();
+    let error = empty.call("roost__create_agent", json!({})).await.unwrap_err();
+    assert!(error.contains("no plugin is registered for tool roost__create_agent"), "{error}");
+    let error = empty.call("create_agent", json!({})).await.unwrap_err();
     assert!(error.contains("expected <plugin>__<tool>"), "{error}");
 
     let root = temporary_directory();

@@ -21,7 +21,7 @@ A plugin is trusted local code, not sandboxed by the process manager. Its UI and
 }
 ```
 
-Executable paths are resolved from Control Tower's working directory and must identify regular files; this allows entries to point directly to binaries under `target/`. The manifest is trusted local configuration, and enabling an executable runs it with the user's permissions. Additional manifest fields are rejected. `args` is an argument vector and is never interpreted by a shell. `ui_path` must be a safe absolute URL path (no query, fragment, percent escapes, or parent segments). `operations` lists operation names exposed by that plugin; `invoke` lists the plugin ids it is allowed to call. Omitted lists default to empty. Invocation grants to unknown plugin ids invalidate the manifest.
+Relative executable paths are resolved from the manifest file's directory and must identify regular files; this lets entries point at binaries under `target/` regardless of the working directory Control Tower is launched from. The manifest is trusted local configuration, and enabling an executable runs it with the user's permissions. Additional manifest fields are rejected. `args` is an argument vector and is never interpreted by a shell. `ui_path` must be a safe absolute URL path (no query, fragment, percent escapes, or parent segments). `operations` lists operation names exposed by that plugin; `invoke` lists the plugin ids it is allowed to call. Omitted lists default to empty. Invocation grants to unknown plugin ids invalidate the manifest.
 
 At startup the process binds an available port on `127.0.0.1`, serves both its UI and API from that origin, and writes exactly one readiness line to stdout:
 
@@ -51,6 +51,6 @@ A plugin advertises its MCP tools at `GET /api/mcp/tools`:
 
 `ControlTowerPluginHost::list_tools()` queries available plugins and aggregates their descriptors. Tool names must be prefixed with the plugin's namespace (`id` with `-` replaced by `_`, plus `__`), use lowercase ASCII letters, digits, or underscores after the prefix, have an object input schema, and stay within the host's count and size limits. Invalid or duplicate descriptors are skipped; unavailable plugins contribute no tools. Manifests whose plugin ids collapse to the same namespace are rejected.
 
-`plugin_for_tool(name)` resolves a namespaced tool name to its owning plugin, and `call_tool_with_timeout` forwards `{name, arguments}` to the plugin's `POST /api/mcp/call` with the same 1 MiB body limit. `control-tower-mcp` passes no host-imposed timeout for MCP tool calls, so long-running tools (such as `roost__wait_for_messages`) are governed by the plugin's own behavior.
+`plugin_for_tool(name)` resolves a namespaced tool name to its owning plugin, and `call_tool_with_timeout` forwards `{name, arguments}` to the plugin's `POST /api/mcp/call` with the same 1 MiB body limit. `control-tower-mcp` passes no host-imposed timeout for MCP tool calls; each plugin governs its own behavior.
 
 See the parent Agent Space README for the `CONTROL_TOWER_PLUGIN_MANIFEST` setting and lifecycle limitations.

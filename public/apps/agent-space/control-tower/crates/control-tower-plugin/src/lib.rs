@@ -1017,7 +1017,15 @@ fn read_plugin_config(manifest_path: &Path) -> Result<PluginConfig> {
     if contents.len() as u64 > MAX_MANIFEST_BYTES {
         bail!("plugin manifest exceeds the size limit");
     }
-    serde_json::from_slice(&contents).context("parse plugin manifest JSON")
+    let mut config: PluginConfig = serde_json::from_slice(&contents).context("parse plugin manifest JSON")?;
+    if let Some(manifest_dir) = canonical.parent() {
+        for plugin in &mut config.plugins {
+            if plugin.executable.is_relative() {
+                plugin.executable = manifest_dir.join(&plugin.executable);
+            }
+        }
+    }
+    Ok(config)
 }
 
 fn validate_manifest(manifest: &PluginManifest) -> Result<()> {

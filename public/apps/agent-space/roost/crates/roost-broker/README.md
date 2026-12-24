@@ -1,26 +1,23 @@
 # roost-broker
 
-In-process roost broker: roles, tokens, addressed mail delivery, blocking wake, and managed-agent orchestration.
+In-process Roost orchestration: managed agents, durable notifications, coalesced delivery batches, and native thread binding.
 
-The module also provides `AgentOrchestrator` (managed agents + notification delivery) and `ThreadHost` (generic boundary to a native thread host; `FakeThreadHost` for tests, `UnavailableThreadHost` when no Zed Agent Thread API is configured). `AgentOrchestrator` owns the `agents`, `notifications`, and `delivery_batches` lifecycle: lazy thread creation on first notification, single-flight prompt dispatch, busy-queue coalescing by `coalesce_key`, per-batch body/item caps, idempotent dedupe, turn-completion/failure/close handling, retry requeue, and `resolve_actor(thread_id)`.
+`AgentOrchestrator` (managed agents + notification delivery) owns the `agents`, `notifications`, and `delivery_batches` lifecycle through a generic `ThreadHost` boundary. Roles are one-to-one with agents: `create_agent` rejects a role already assigned to another agent (case-insensitive), and `notify` / `resolve_agent` resolve a recipient by agent id or role.
 
-`RoostBroker::new(store: SqliteStore, config: RoostConfig)` is cheap to clone and owns the waiter registry; `RoostBroker::with_shared_store(Arc<SqliteStore>, config)` lets a plugin share the same store with an `AgentOrchestrator`.
+`AgentOrchestrator` methods:
 
-- `assume_role(role)` — claim/take over a role; returns token, charter (from `roles_dir/<role>.md`, else default), unread count. Takeover revokes the old token, wakes its parked waiter (`revoked`), and requeues its unclaimed mail.
-- `wait_for_messages(token, timeout_ms)` — async. Parks the role (one waiter per role) and returns `WaitOutcome::Messages`, `Timeout`, or `Revoked`. `None`/`Some(0)` waits indefinitely; positive timeouts are clamped to `MAX_WAIT_TIMEOUT_MS` (1h) with `checked_add`. Returned mail is marked claimed. While parked, the token is heartbeated so idle expiry doesn't revoke a live host.
-- `send_message(token, to, subject, body, reply_to)` — enqueues mail (or broadcast `*` over roles known at send time), wakes a parked recipient, increments reply hop; over `max_hops` deliveries are stored `needs_human` and do not wake. Rejects oversized subject/body (256 bytes / 16 KiB; subject may be empty and is trimmed), token-looking subject/body, and `reply_to` targets this role did not author or receive.
-- `send_from_system(from, to, subject, body, reply_to)` — same delivery path for humans/producers (dashboard, scripts); the sender label can't collide with an existing role.
-- `ack(token, ids)` — moves this token's claimed deliveries to `acked` (already-acked/unknown ids are no-ops).
-- `read_messages(token, since_id, limit, query)` — this role's mail log ordered by message id, including `acked` and `needs_human`; does not change delivery state.
-- `recent_entries(limit)` — newest-first mail across all roles for dashboards.
-- `release_role(token)` — revokes the token, requeues its claimed-unacked deliveries, and wakes any parked waiter with `revoked`.
-- `requeue_held(role)` — releases that role's held `needs_human` deliveries back to `unread`, wakes its parked waiter, and emits a state change (used by `POST /api/requeue`).
-- `list_agents()` — per role: online (parked waiter), `gone_for_seconds` (None while parked; seconds since the waiter dropped, falling back to last token activity for a fresh broker), unread, in-flight, needs_human.
-- `list_roles()` — roles available to assume: valid `<role>.md` charters in `roles_dir` unioned with store-known roles, each with `has_charter`, online, unread, in-flight, needs_human. Use before `assume_role` to catch human typos.
-- `subscribe()` — `tokio::sync::broadcast` receiver notified on state changes (used by the dashboard SSE).
+- `create_agent(CreateAgent)` — validate id/role/fields, insert the agent, and create its thread immediately when `autostart` is set.
+- `start_agent(id)` / `stop_agent(id)` — resume or pause dispatch; starting creates the thread if missing.
+- `remove_agent(id)` — delete the agent and drop queued notifications; the Zed thread transcript is left untouched.
+- `notify(NewNotification)` — resolve recipient by id or role, validate, insert idempotently by `dedupe_key`, and dispatch when idle.
+- `resolve_agent(recipient)` — look up by agent id, then by role.
+- `status(id)` / `statuses()` — derived `AgentRuntime` (`Unbound`, `Starting`, `Idle`, `Dispatching`, `Busy`, `Stopped`, `Error`), thread binding, and queue depth.
+- `notifications(agent_id, limit)` / `batches(agent_id, limit)` — read-only views for catch-up.
+- `resolve_actor(thread_id)` — map a Zed thread id to its agent identity (used by the Control Tower plugin bridge).
+- `handle_thread_event(ThreadEvent)`, `reconcile()`, and `run_driver(poll_interval)` — complete batches on turn completion/failure, coalesce while busy, fail and requeue notifications, rebind or recreate missing/closed threads, and recover in-flight state after restart. `run_driver` polls `ThreadHost::events` and reconciles every 5 seconds; it skips the trailing `state_changed(idle)` event that follows `turn_completed` so a follow-up batch dispatched on completion is not completed early.
 
-Token idle expiry: every authenticated call and parked-wait heartbeat touches `last_seen_at`; a token idle longer than `token_idle_timeout_secs` (default 1h, `0` disables) is revoked on the next broker call and its claimed-but-unacked mail requeues. A dead thread therefore stops being a live host without a manual `release_role`; a takeover is still immediate.
+Delivery: lazy thread creation on first notification, single-flight prompt dispatch, busy-queue coalescing by `coalesce_key`, per-batch body/item caps (`MAX_BATCH_ITEMS`, `MAX_BATCH_BODY_BYTES`), idempotent dedupe, retry requeue (`MAX_NOTIFICATION_ATTEMPTS`), and per-agent prompt `client_request_id` set to the batch id.
 
-`needs_human` mail is visible via `read_messages`/`list_agents` and skipped by `wait_for_messages` until a human releases it with `requeue_held`. Run one broker/process per store: waiters are in-memory.
+`ZedThreadHost` reads the discovery file (`<workspace>/.zed/agent-thread-api.json` by default, or an explicit path), speaks the newline-delimited JSON protocol over TCP or a Unix socket, caches the thread-to-discovery mapping, pre-checks thread state before prompting, and forwards `events.subscribe` lifecycle events as `ThreadEvent`s. `FakeThreadHost` is the in-memory test host.
 
-Tests in `tests/broker.rs` (15) cover parked wake + ack, takeover revocation, requeue of unacked mail, release, role-already-parked, hop-limit holding + needs-human read, requeue-held wake, broadcast, redaction/limits/reply validation, limit clamp + huge timeout, system-sender wake, role discovery from charters + store, idle-token revocation with claim requeue, parked-wait heartbeats, and the offline `gone_for_seconds` timer. `tests/orchestrator.rs` covers lazy/autostart thread creation, busy queue coalescing, dedupe, failure requeue/retry, stop, thread close, actor resolution, and unknown agents.
+Tests in `tests/orchestrator.rs` cover lazy/autostart thread creation, busy queue coalescing, dedupe, failure requeue/retry, stop, thread close, actor resolution, role-targeted notifications, role uniqueness, unknown agents, and reconcile (in-flight batch completion, missing-thread rebind, running-thread busy restoration). Unit tests in `zed_thread_host.rs` use a mock TCP Zed listener for create/prompt/state/event mapping.

@@ -1,4 +1,4 @@
-//! SQLite persistence for roost roles, tokens, messages, and deliveries.
+//! SQLite persistence for Roost managed agents, notifications, and delivery batches.
 
 pub mod error;
 pub mod sqlite;

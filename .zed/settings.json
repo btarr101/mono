@@ -56,6 +56,9 @@
                 "-p",
                 "control-tower"
             ],
+            "env": {
+                "CONTROL_TOWER_PLUGIN_MANIFEST": "public/apps/agent-space/examples/control-tower-plugins/plugins.json"
+            },
             "timeout": 86400,
             "remote": true
         }

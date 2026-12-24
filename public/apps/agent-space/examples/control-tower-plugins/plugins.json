@@ -1,20 +1,25 @@
 {
-  "plugins": [
-    {
-      "id": "roost",
-      "title": "Roost",
-      "executable": "target/release/roost-plugin",
-      "args": [],
-      "ui_path": "/plugin/roost",
-      "operations": ["state", "list_roles", "list_managed_agents", "notify", "resolve_actor"]
-    },
-    {
-      "id": "message-board",
-      "title": "Message board",
-      "executable": "target/release/message-board-plugin",
-      "args": [],
-      "ui_path": "/plugin/message-board",
-      "invoke": ["roost"]
-    }
-  ]
+    "plugins": [
+        {
+            "id": "roost",
+            "title": "Roost",
+            "executable": "../../target/release/roost-plugin",
+            "args": [],
+            "ui_path": "/plugin/roost",
+            "operations": [
+                "state",
+                "list_managed_agents",
+                "notify",
+                "resolve_actor"
+            ]
+        },
+        {
+            "id": "message-board",
+            "title": "Message board",
+            "executable": "../../target/release/message-board-plugin",
+            "args": [],
+            "ui_path": "/plugin/message-board",
+            "invoke": ["roost"]
+        }
+    ]
 }

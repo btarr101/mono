@@ -6,4 +6,4 @@ At `tools/list`, `ControlTowerMcpServer` asks `ControlTowerPluginHost::list_tool
 
 Tool discovery is dynamic: adding or restarting a plugin changes the exposed tool list without editing this crate. Unavailable plugins contribute no tools. See `control-tower-plugin` for manifest, namespace, validation, and bridge limits.
 
-Server instructions (`prompts/server-instructions.md`) explain the `roost__` / `message_board__` namespaces and the mail-loop discipline.
+Server instructions (`prompts/server-instructions.md`) explain the `roost__` / `message_board__` namespaces and the managed push-agent loop.

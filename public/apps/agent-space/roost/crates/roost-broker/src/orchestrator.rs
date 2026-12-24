@@ -1,14 +1,18 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
 };
 
 use chrono::Utc;
 use roost_core::prelude::*;
 use roost_store::prelude::*;
 use serde::Serialize;
-use tokio::sync::broadcast;
+use tokio::{
+    sync::broadcast,
+    time::{Instant, sleep},
+};
 
 use crate::{BrokerError, thread_host::*};
 
@@ -35,6 +39,20 @@ pub enum AgentRuntime {
     Busy { batch_id: Option<i64>, turn_id: Option<String> },
     Stopped,
     Error { message: String },
+}
+
+impl AgentRuntime {
+    fn is_stopped(&self) -> bool {
+        match self {
+            Self::Stopped => true,
+            Self::Unbound
+            | Self::Starting
+            | Self::Idle
+            | Self::Dispatching { .. }
+            | Self::Busy { .. }
+            | Self::Error { .. } => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -104,21 +122,20 @@ fn default_agent_charter(id: &str) -> String {
     format!(
         "You are the agent `{id}` in a multi-agent workspace.\n\n\
          Roost wakes you by sending a new prompt into this thread when something needs attention.\n\
-         Handle the notification with your tools, then finish your turn. Do not poll, sleep, or \
-         call wait_for_messages; idle is normal and Roost will wake you again."
+         Handle the notification with your tools, then finish your turn. Do not poll or sleep; \
+         idle is normal and Roost will wake you again."
     )
 }
 
-fn compose_initial_prompt(agent: &Agent, charter: &str) -> String {
+fn compose_initial_prompt(agent: &Agent) -> String {
     let role = agent.role.as_deref().unwrap_or("agent");
     format!(
-        "You are the agent `{}` (role: {role}) in this workspace.\n\n{}\n\n\
+        "You are the agent `{}` (role: {role}) in this workspace.\n\n\
          Roost wakes you by sending a new prompt into this thread when something needs attention. \
-         Handle the notification with your tools, then finish your turn. Do not poll, sleep, or \
-         call wait_for_messages; idle is normal and Roost will wake you again. Tools attribute \
-         your actions using this thread's agent identity.",
-        agent.id,
-        charter.trim()
+         Handle the notification with your tools, then finish your turn. Do not poll or sleep; \
+         idle is normal and Roost will wake you again. Tools attribute your actions using this \
+         thread's agent identity.",
+        agent.id
     )
 }
 
@@ -236,19 +253,25 @@ impl AgentOrchestrator {
         validate_optional("profile", request.profile.as_deref(), MAX_AGENT_FIELD_BYTES)?;
         validate_optional("model", request.model.as_deref(), MAX_AGENT_FIELD_BYTES)?;
 
-        let agent = self.store.insert_agent(
-            &NewAgent {
-                id: id.as_str().to_owned(),
-                display_name,
-                role,
-                instructions: request.instructions,
-                workspace,
-                profile: request.profile,
-                model: request.model,
-                autostart: request.autostart,
-            },
-            &now(),
-        )?;
+        let agent = self
+            .store
+            .insert_agent(
+                &NewAgent {
+                    id: id.as_str().to_owned(),
+                    display_name,
+                    role,
+                    instructions: request.instructions,
+                    workspace,
+                    profile: request.profile,
+                    model: request.model,
+                    autostart: request.autostart,
+                },
+                &now(),
+            )
+            .map_err(|error| match error {
+                roost_store::StoreError::RoleInUse(message) => BrokerError::RoleInUse(message),
+                other => BrokerError::Store(other),
+            })?;
         self.lock_runtime().insert(agent.id.clone(), AgentRuntime::Unbound);
         self.emit();
         if request.autostart {
@@ -303,8 +326,9 @@ impl AgentOrchestrator {
         Ok(removed)
     }
 
-    pub async fn notify(&self, notification: NewNotification) -> Result<NotifyResult, BrokerError> {
-        let agent = self.require_agent(&notification.agent_id)?;
+    pub async fn notify(&self, mut notification: NewNotification) -> Result<NotifyResult, BrokerError> {
+        let agent = self.resolve_agent(&notification.agent_id)?;
+        notification.agent_id = agent.id.clone();
         validate_agent_notification(&notification, &agent)?;
         let (note, duplicate) = self.store.insert_notification(&notification, &now())?;
         self.emit();
@@ -317,6 +341,17 @@ impl AgentOrchestrator {
             duplicate,
             queue_depth: self.store.queue_depth(&agent.id)?,
         })
+    }
+
+    /// Resolves a notification recipient by agent id or by its one-to-one role.
+    pub fn resolve_agent(&self, recipient: &str) -> Result<Agent, BrokerError> {
+        if let Some(agent) = self.store.find_agent(recipient)? {
+            return Ok(agent);
+        }
+        if let Some(agent) = self.store.find_agent_by_role(recipient)? {
+            return Ok(agent);
+        }
+        Err(BrokerError::UnknownAgent(recipient.to_owned()))
     }
 
     pub async fn dispatch_agent(&self, id: &str) -> Result<(), BrokerError> {
@@ -421,11 +456,11 @@ impl AgentOrchestrator {
             Some((batch, notifications)) => {
                 format!(
                     "{}\n\n{}",
-                    compose_initial_prompt(agent, &instructions),
+                    compose_initial_prompt(agent),
                     compose_batch_prompt(batch, notifications)
                 )
             }
-            None => compose_initial_prompt(agent, &instructions),
+            None => compose_initial_prompt(agent),
         };
         self.lock_runtime().insert(agent.id.clone(), AgentRuntime::Starting);
         self.emit();
@@ -534,6 +569,207 @@ impl AgentOrchestrator {
         let batch = self.store.create_batch(agent_id, &rendered_ids, &consumed_ids, &now())?;
         let notifications = self.store.batch_notifications(batch.id)?;
         Ok(Some((batch, notifications)))
+    }
+
+    pub async fn reconcile(&self) -> Result<(), BrokerError> {
+        for agent in self.store.list_agents()? {
+            self.reconcile_agent(agent).await?;
+        }
+        Ok(())
+    }
+
+    async fn reconcile_agent(&self, agent: Agent) -> Result<(), BrokerError> {
+        let stopped = self.runtime_of(&agent).is_stopped();
+        let Some(thread_id) = agent.zed_thread_id.clone() else {
+            if !stopped {
+                let has_queue = self.store.queue_depth(&agent.id)? > 0;
+                if has_queue {
+                    self.set_runtime(&agent.id, AgentRuntime::Idle);
+                    let _ = self.dispatch_agent(&agent.id).await;
+                } else if agent.autostart {
+                    let _ = self.start_agent(&agent.id).await;
+                }
+            }
+            return Ok(());
+        };
+
+        match self.host.thread_state(&thread_id).await {
+            Ok(info) => match info.state {
+                ThreadState::Idle => {
+                    {
+                        let _guard = self.dispatch.lock().await;
+                        if let Some(batch) = self.store.in_flight_batch(&agent.id)? {
+                            self.store.complete_batch(batch.id, &now())?;
+                        }
+                        if !stopped {
+                            self.set_runtime(&agent.id, AgentRuntime::Idle);
+                        }
+                    }
+                    if !stopped {
+                        let _ = self.dispatch_agent(&agent.id).await;
+                    }
+                }
+                ThreadState::Running | ThreadState::AwaitingConfirmation => {
+                    if !stopped {
+                        let batch_id = self.store.in_flight_batch(&agent.id)?.map(|batch| batch.id);
+                        self.set_runtime(
+                            &agent.id,
+                            AgentRuntime::Busy {
+                                batch_id,
+                                turn_id: info.turn_id,
+                            },
+                        );
+                    }
+                }
+                ThreadState::Failed => {
+                    if !stopped {
+                        self.fail_thread_turn(&thread_id, "thread failed")?;
+                    }
+                }
+                ThreadState::Closed => {
+                    if stopped {
+                        self.store.set_agent_thread(&agent.id, None, &now())?;
+                        return Ok(());
+                    }
+                    self.close_thread(&thread_id)?;
+                    if agent.autostart {
+                        let _ = self.start_agent(&agent.id).await;
+                    } else if self.store.queue_depth(&agent.id)? > 0 {
+                        let _ = self.dispatch_agent(&agent.id).await;
+                    }
+                }
+            },
+            Err(ThreadHostError::NotFound(_)) => {
+                self.store.set_agent_thread(&agent.id, None, &now())?;
+                if stopped {
+                    return Ok(());
+                }
+                self.set_runtime(&agent.id, AgentRuntime::Unbound);
+                if agent.autostart {
+                    let _ = self.start_agent(&agent.id).await;
+                } else if self.store.queue_depth(&agent.id)? > 0 {
+                    let _ = self.dispatch_agent(&agent.id).await;
+                }
+            }
+            Err(error) => {
+                if !stopped {
+                    self.set_runtime(
+                        &agent.id,
+                        AgentRuntime::Error {
+                            message: error.to_string(),
+                        },
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn set_runtime(&self, agent_id: &str, state: AgentRuntime) {
+        let changed = {
+            let mut runtime = self.lock_runtime();
+            if runtime.get(agent_id) == Some(&state) {
+                false
+            } else {
+                runtime.insert(agent_id.to_owned(), state);
+                true
+            }
+        };
+        if changed {
+            self.emit();
+        }
+    }
+
+    /// Polls Zed thread lifecycle events and reconciles derived state. Runs for
+    /// the lifetime of the plugin so turns completing in Zed wake queued batches.
+    pub async fn run_driver(self: Arc<Self>, poll_interval: Duration) {
+        let host = self.host.clone();
+        let mut cursor: Option<u64> = None;
+        let mut last_reconcile: Option<Instant> = None;
+        let mut logged_offline = false;
+        let mut skip_idle = HashSet::new();
+
+        loop {
+            if cursor.is_none() {
+                match host.events(u64::MAX).await {
+                    Ok(page) => {
+                        cursor = Some(page.last_sequence);
+                        last_reconcile = None;
+                        if logged_offline {
+                            eprintln!("roost: Zed Agent Thread API available");
+                            logged_offline = false;
+                        }
+                    }
+                    Err(error) => {
+                        if !logged_offline {
+                            eprintln!("roost: Zed Agent Thread API unavailable: {error}");
+                            logged_offline = true;
+                        }
+                        sleep(poll_interval).await;
+                        continue;
+                    }
+                }
+            }
+
+            if last_reconcile.is_none_or(|at| at.elapsed() >= Duration::from_secs(5)) {
+                if let Err(error) = self.reconcile().await {
+                    eprintln!("roost: thread driver reconcile failed: {error}");
+                }
+                last_reconcile = Some(Instant::now());
+            }
+
+            match host.events(cursor.unwrap_or_default()).await {
+                Ok(page) => {
+                    if logged_offline {
+                        eprintln!("roost: Zed Agent Thread API available");
+                        logged_offline = false;
+                    }
+                    if page.resync_required {
+                        cursor = Some(page.last_sequence);
+                        if let Err(error) = self.reconcile().await {
+                            eprintln!("roost: thread driver resync failed: {error}");
+                        }
+                    } else {
+                        let handled = page.events.len();
+                        for envelope in page.events {
+                            let current = cursor.unwrap_or_default().max(envelope.sequence);
+                            cursor = Some(current);
+                            match &envelope.event {
+                                ThreadEvent::TurnCompleted { thread_id, .. }
+                                | ThreadEvent::TurnFailed { thread_id, .. } => {
+                                    skip_idle.insert(thread_id.clone());
+                                }
+                                // Zed emits turn.completed and then a trailing
+                                // state_changed(idle) for the same turn. Handling
+                                // that idle event would complete a follow-up batch
+                                // that turn.completed just dispatched.
+                                ThreadEvent::StateChanged {
+                                    thread_id,
+                                    state: ThreadState::Idle,
+                                } if skip_idle.remove(thread_id) => continue,
+                                ThreadEvent::StateChanged { thread_id, .. }
+                                | ThreadEvent::ThreadClosed { thread_id } => {
+                                    skip_idle.remove(thread_id);
+                                }
+                            }
+                            if let Err(error) = self.handle_thread_event(envelope.event).await {
+                                eprintln!("roost: handling thread event failed: {error}");
+                            }
+                        }
+                        if handled == 0 {
+                            cursor = Some(cursor.unwrap_or_default().max(page.last_sequence));
+                        }
+                    }
+                }
+                Err(error) => {
+                    if !logged_offline {
+                        eprintln!("roost: Zed Agent Thread API unavailable: {error}");
+                        logged_offline = true;
+                    }
+                }
+            }
+            sleep(poll_interval).await;
+        }
     }
 
     pub async fn handle_thread_event(&self, event: ThreadEvent) -> Result<(), BrokerError> {

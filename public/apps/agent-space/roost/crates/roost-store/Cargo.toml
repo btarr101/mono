@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "SQLite persistence for roost roles, tokens, messages, and deliveries"
+description = "SQLite persistence for roost managed agents, notifications, and delivery batches"
 
 [dependencies]
 fs2.workspace = true

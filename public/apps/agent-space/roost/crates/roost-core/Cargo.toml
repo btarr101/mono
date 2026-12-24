@@ -5,11 +5,9 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Domain types, limits, and token helpers for the roost mail broker"
+description = "Domain types and limits for roost managed agents and notifications"
 
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 thiserror.workspace = true
-uuid.workspace = true

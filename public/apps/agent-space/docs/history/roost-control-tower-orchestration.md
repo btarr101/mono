@@ -1,6 +1,6 @@
 # Roost + Control Tower — event-driven agent orchestration
 
-Status: proposal; P1 orchestration core started (roost-core/store/broker/plugin); P2 dynamic plugin MCP tool discovery implemented (request context/actor resolution pending); P0 Zed fork branch `agent-thread-api` created with protocol crate + Unix-socket adapter + MCP `_meta["zed/thread_id"]` injection
+Status: proposal; P1 orchestration core wired to a real `ZedThreadHost` client (discovery file, TCP/Unix socket, event driver, startup reconciliation); P2 dynamic plugin MCP tool discovery implemented (request context/actor resolution pending); P0 Zed fork branch `agent-thread-api` has the protocol crate, Unix/TCP adapter, WSL discovery mapping, and MCP `_meta["zed/thread_id"]` injection
 Scope: `public/apps/agent-space` (Control Tower host, Roost, Message Board, new
 File Watcher) plus a small Zed fork exposing a generic local thread API.
 

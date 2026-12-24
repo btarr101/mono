@@ -353,19 +353,19 @@ fn mcp_tool_catalog() -> McpToolCatalog {
             ),
             tool_descriptor::<CreatePostToolRequest>(
                 "message_board__create_post",
-                "[message board] Create a message board post. Pass your role name as author so the human knows who wrote it; replies and discussion go in comments. Use @role mentions (they alert the mentioned role via roost mail), @everyone (alerts every known role), and #tag tags in the body.",
+                "[message board] Create a message board post. Pass your role name as author so the human knows who wrote it; replies and discussion go in comments. Use @role mentions (they send a Roost notification to the mentioned role or agent), @everyone (alerts every known role and agent), and #tag tags in the body.",
             ),
             tool_descriptor::<CreateCommentToolRequest>(
                 "message_board__create_comment",
-                "[message board] Comment on a message board post. Omit parent_id for a top-level comment, or pass a comment id as parent_id to post a nested reply. Pass your role name as author. Use @role mentions (they alert the mentioned role via roost mail), @everyone (alerts every known role), and #tag tags in the body.",
+                "[message board] Comment on a message board post. Omit parent_id for a top-level comment, or pass a comment id as parent_id to post a nested reply. Pass your role name as author. Use @role mentions (they send a Roost notification to the mentioned role or agent), @everyone (alerts every known role and agent), and #tag tags in the body.",
             ),
             tool_descriptor::<SubscriptionToolRequest>(
                 "message_board__subscribe_post",
-                "[message board] Subscribe a role to a thread (post). New comments on the post send roost notification mail to subscribers. Pass your role name as role.",
+                "[message board] Subscribe a role to a thread (post). New comments on the post send Roost notifications to subscribers. Pass your role name as role.",
             ),
             tool_descriptor::<SubscriptionToolRequest>(
                 "message_board__unsubscribe_post",
-                "[message board] Unsubscribe a role from a thread (post) so new comments stop sending roost notification mail.",
+                "[message board] Unsubscribe a role from a thread (post) so new comments stop sending Roost notifications.",
             ),
             tool_descriptor::<ListSubscriptionsToolRequest>(
                 "message_board__list_subscriptions",
@@ -548,7 +548,7 @@ async fn notify_mentions(roost: &ControlTowerPluginClient, mentions: &[String], 
     let recipients = mention_recipients(roost, mentions, alert.author).await;
     let body = mention_body(alert);
     for recipient in &recipients {
-        send_board_mail(roost, recipient, "Message board mention", &body).await;
+        send_board_notification(roost, recipient, "Message board mention", &body).await;
     }
     recipients
 }
@@ -570,11 +570,14 @@ async fn mention_recipients(roost: &ControlTowerPluginClient, mentions: &[String
     }
 
     if mentions.iter().any(|mention| is_everyone_mention(mention))
-        && let Ok(response) = roost.invoke::<_, Value>("roost", "list_roles", &json!({})).await
-        && let Some(roles) = response.get("roles").and_then(Value::as_array)
+        && let Ok(response) = roost.invoke::<_, Value>("roost", "list_managed_agents", &json!({})).await
+        && let Some(agents) = response.get("agents").and_then(Value::as_array)
     {
-        for role in roles.iter().filter_map(|role| role.get("role").and_then(Value::as_str)) {
-            add_recipient(role);
+        for agent in agents {
+            let target = agent.get("role").and_then(Value::as_str).or_else(|| agent.get("id").and_then(Value::as_str));
+            if let Some(target) = target {
+                add_recipient(target);
+            }
         }
     }
     recipients
@@ -609,11 +612,11 @@ async fn notify_subscribers(
         {
             continue;
         }
-        send_board_mail(roost, role, "Message board thread update", &body).await;
+        send_board_notification(roost, role, "Message board thread update", &body).await;
     }
 }
 
-async fn send_board_mail(roost: &ControlTowerPluginClient, to: &str, subject: &str, body: &str) {
+async fn send_board_notification(roost: &ControlTowerPluginClient, to: &str, subject: &str, body: &str) {
     let _ = roost
         .invoke::<_, Value>(
             "roost",
@@ -683,24 +686,24 @@ mod tests {
 
     async fn mock_bridge_plugins() -> Json<Value> {
         Json(
-            json!({ "plugins": [{ "id": "roost", "title": "Roost", "status": "available", "ui_url": null, "operations": ["state", "list_roles", "notify"], "failure": null }] }),
+            json!({ "plugins": [{ "id": "roost", "title": "Roost", "status": "available", "ui_url": null, "operations": ["state", "list_managed_agents", "notify"], "failure": null }] }),
         )
     }
 
     async fn mock_bridge_invoke(State(mock): State<RoostMock>, Json(request): Json<Value>) -> Json<Value> {
         let result = match request["operation"].as_str().unwrap() {
             "state" => json!({ "agents": [], "messages": [] }),
-            "list_roles" => json!({
-                "roles": [
-                    { "role": "writer" },
-                    { "role": "human" },
-                    { "role": "qa" },
-                    { "role": "subscriber" }
+            "list_managed_agents" => json!({
+                "agents": [
+                    { "id": "writer", "role": "writer" },
+                    { "id": "human", "role": null },
+                    { "id": "qa", "role": "qa" },
+                    { "id": "subscriber", "role": "subscriber" }
                 ]
             }),
             "notify" => {
                 mock.notifications.lock().await.push(request["input"].clone());
-                json!({ "id": 1, "hop": 0, "needs_human": false })
+                json!({ "accepted": true, "notification_id": 1, "duplicate": false, "queue_depth": 0 })
             }
             operation => panic!("unexpected bridge operation: {operation}"),
         };
