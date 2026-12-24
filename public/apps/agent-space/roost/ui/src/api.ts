@@ -27,6 +27,15 @@ export type NotifyInput = {
     body: string;
 };
 
+export type CreateAgentInput = {
+    id: string;
+    role?: string;
+    display_name?: string;
+    workspace?: string;
+    instructions?: string;
+    autostart?: boolean;
+};
+
 export async function fetchState(): Promise<TowerState> {
     const response = await fetch("/api/state");
     if (!response.ok) {
@@ -44,6 +53,20 @@ export async function notify(input: NotifyInput): Promise<void> {
     if (!response.ok) {
         throw new Error(await response.text());
     }
+}
+
+export async function createAgent(
+    input: CreateAgentInput,
+): Promise<ManagedAgentStatus> {
+    const response = await fetch("/api/agents", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+    });
+    if (!response.ok) {
+        throw new Error(await response.text());
+    }
+    return response.json();
 }
 
 export async function startAgent(id: string): Promise<void> {

@@ -1,6 +1,6 @@
 # Roost UI
 
-Standalone React/Mantine frontend for the Roost runtime plugin. It owns its API client and types and calls the plugin's same-origin `/api` routes.
+Standalone React/Mantine frontend for the Roost runtime plugin. It owns its API client and types and calls the plugin's same-origin `/api` routes: create and manage roles/agents, inspect runtime and queue state, and send notifications.
 
 From `public/apps/agent-space`:
 
