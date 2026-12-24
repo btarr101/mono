@@ -184,12 +184,12 @@ pub fn validate_parsed_deck(
     let mut mainboard_definitions = Vec::new();
 
     for entry in parsed.commander {
-        let Some(definition) = catalog.with_card(&entry.name, |definition, copy_limit| ValidatedCard {
+        let Some(definition) = catalog.with_card(&entry.name, |definition, rules| ValidatedCard {
             canonical: definition.card.name.to_string(),
             color_identity: definition.card.color_identity(),
-            legendary_creature: is_legendary_creature(definition),
+            commander_legal: is_legendary_creature(definition) || rules.can_be_commander,
             basic_land: is_basic_land(definition),
-            copy_limit,
+            copy_limit: rules.copy_limit,
         }) else {
             errors.push(DeckValidationError::UnknownCard(entry.name));
             continue;
@@ -201,12 +201,12 @@ pub fn validate_parsed_deck(
         commander_definitions.push((entry.count, definition));
     }
     for entry in parsed.mainboard {
-        let Some(definition) = catalog.with_card(&entry.name, |definition, copy_limit| ValidatedCard {
+        let Some(definition) = catalog.with_card(&entry.name, |definition, rules| ValidatedCard {
             canonical: definition.card.name.to_string(),
             color_identity: definition.card.color_identity(),
-            legendary_creature: is_legendary_creature(definition),
+            commander_legal: is_legendary_creature(definition) || rules.can_be_commander,
             basic_land: is_basic_land(definition),
-            copy_limit,
+            copy_limit: rules.copy_limit,
         }) else {
             errors.push(DeckValidationError::UnknownCard(entry.name));
             continue;
@@ -220,8 +220,8 @@ pub fn validate_parsed_deck(
 
     let mut commander_identity = ColorSet::COLORLESS;
     for (_, definition) in &commander_definitions {
-        if !definition.legendary_creature {
-            errors.push(DeckValidationError::NotLegendaryCommander {
+        if !definition.commander_legal {
+            errors.push(DeckValidationError::UnsupportedCommander {
                 card: definition.canonical.clone(),
             });
         }
@@ -285,7 +285,7 @@ pub fn validate_parsed_deck(
 struct ValidatedCard {
     canonical: String,
     color_identity: ColorSet,
-    legendary_creature: bool,
+    commander_legal: bool,
     basic_land: bool,
     copy_limit: CopyLimit,
 }
@@ -643,6 +643,18 @@ mod tests {
                 "legalities": legal
             },
             {
+                "name": "Planeswalker Commander", "layout": "normal", "mana_cost": "{2}{W}",
+                "type_line": "Legendary Planeswalker — Test", "loyalty": "4",
+                "oracle_text": "+1: Draw a card.\nPlaneswalker Commander can be your commander.",
+                "legalities": legal
+            },
+            {
+                "name": "Ordinary Planeswalker", "layout": "normal", "mana_cost": "{2}{W}",
+                "type_line": "Legendary Planeswalker — Test", "loyalty": "4",
+                "oracle_text": "+1: Draw a card.",
+                "legalities": legal
+            },
+            {
                 "name": "Nazgûl", "layout": "normal", "mana_cost": "{2}{B}",
                 "type_line": "Creature — Wraith Knight", "power": "2", "toughness": "3",
                 "oracle_text": "A deck can have up to nine cards named Nazgûl.",
@@ -766,6 +778,45 @@ mod tests {
             );
             match &two_rings {
                 Err(MtgError::InvalidDeck(_)) => {}
+                other => panic!("expected invalid deck, got {other:?}"),
+            }
+            std::fs::remove_file(path).ok();
+        });
+    }
+
+    #[test]
+    fn planeswalker_commanders_need_the_can_be_your_commander_line() {
+        run_with_large_stack(|| {
+            let (path, catalog) = copy_limit_fixture();
+            catalog
+                .ensure_cards(["Planeswalker Commander", "Ordinary Planeswalker"])
+                .unwrap();
+
+            let legal = validate_parsed_deck(
+                &catalog,
+                commander_deck("Planeswalker Commander", &[]),
+                "planeswalker".to_owned(),
+                None,
+            );
+            assert!(legal.is_ok(), "planeswalker commander should validate: {legal:?}");
+
+            let unsupported = validate_parsed_deck(
+                &catalog,
+                commander_deck("Ordinary Planeswalker", &[]),
+                "unsupported".to_owned(),
+                None,
+            );
+            match &unsupported {
+                Err(MtgError::InvalidDeck(errors)) => assert!(
+                    errors.iter().any(|error| {
+                        if let DeckValidationError::UnsupportedCommander { card } = error {
+                            card == "Ordinary Planeswalker"
+                        } else {
+                            false
+                        }
+                    }),
+                    "expected UnsupportedCommander, got {errors:?}"
+                ),
                 other => panic!("expected invalid deck, got {other:?}"),
             }
             std::fs::remove_file(path).ok();

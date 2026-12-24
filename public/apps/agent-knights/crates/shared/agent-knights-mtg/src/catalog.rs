@@ -30,10 +30,23 @@ pub enum CopyLimit {
     Unlimited,
 }
 
+/// Deck-construction facts derived from the raw card record before compilation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CardDeckRules {
+    pub copy_limit: CopyLimit,
+    /// True when the printed rules text says the card can be your commander (CR 903.3).
+    pub can_be_commander: bool,
+}
+
+const DEFAULT_DECK_RULES: CardDeckRules = CardDeckRules {
+    copy_limit: CopyLimit::Singleton,
+    can_be_commander: false,
+};
+
 struct CatalogState {
     registry: CardRegistry,
     aliases: HashMap<String, String>,
-    copy_limits: HashMap<String, CopyLimit>,
+    deck_rules: HashMap<String, CardDeckRules>,
 }
 
 pub struct CardCatalog {
@@ -49,7 +62,7 @@ impl CardCatalog {
             state: RwLock::new(CatalogState {
                 registry: CardRegistry::new(),
                 aliases: HashMap::new(),
-                copy_limits: HashMap::new(),
+                deck_rules: HashMap::new(),
             }),
             load_lock: Mutex::new(()),
         }
@@ -141,14 +154,14 @@ impl CardCatalog {
 
     pub fn definition(&self, name: &str) -> Option<CardDefinition> { self.with_card(name, |definition, _| definition.clone()) }
 
-    /// Borrow a loaded card definition and its copy limit without cloning the
+    /// Borrow a loaded card definition and its deck-construction rules without cloning the
     /// whole compiled definition.
-    pub fn with_card<R>(&self, name: &str, f: impl FnOnce(&CardDefinition, CopyLimit) -> R) -> Option<R> {
+    pub fn with_card<R>(&self, name: &str, f: impl FnOnce(&CardDefinition, CardDeckRules) -> R) -> Option<R> {
         let state = self.state.read().ok()?;
         let canonical = state.aliases.get(&lookup_key(name))?;
         let definition = state.registry.get(canonical)?;
-        let copy_limit = state.copy_limits.get(canonical).copied().unwrap_or(CopyLimit::Singleton);
-        Some(f(definition, copy_limit))
+        let deck_rules = state.deck_rules.get(canonical).copied().unwrap_or(DEFAULT_DECK_RULES);
+        Some(f(definition, deck_rules))
     }
 
     /// Maximum legal copies for `name`; unknown names default to singleton.
@@ -159,7 +172,7 @@ impl CardCatalog {
         let Some(canonical) = state.aliases.get(&lookup_key(name)) else {
             return CopyLimit::Singleton;
         };
-        state.copy_limits.get(canonical).copied().unwrap_or(CopyLimit::Singleton)
+        state.deck_rules.get(canonical).map(|rules| rules.copy_limit).unwrap_or(CopyLimit::Singleton)
     }
 
     pub fn with_registry<R>(&self, f: impl FnOnce(&CardRegistry) -> MtgResult<R>) -> MtgResult<R> {
@@ -186,7 +199,7 @@ impl CardCatalog {
 struct LoadedCard {
     definitions: Vec<CardDefinition>,
     aliases: Vec<(String, String)>,
-    copy_limit: CopyLimit,
+    deck_rules: CardDeckRules,
 }
 
 fn register_loaded(state: &mut CatalogState, loaded: LoadedCard) {
@@ -194,7 +207,7 @@ fn register_loaded(state: &mut CatalogState, loaded: LoadedCard) {
         let canonical = definition.card.name.to_string();
         state.registry.register(definition);
         state.aliases.insert(lookup_key(&canonical), canonical.clone());
-        state.copy_limits.insert(canonical, loaded.copy_limit);
+        state.deck_rules.insert(canonical, loaded.deck_rules);
     }
     for (alias, canonical) in loaded.aliases {
         let key = lookup_key(&alias);
@@ -273,7 +286,10 @@ fn load_card_record(card: &Value, requested: &BTreeSet<String>) -> MtgResult<Opt
         .filter(|faces| !faces.is_empty());
     let names = card_lookup_names(card);
 
-    let copy_limit = copy_limit_for_card(card);
+    let deck_rules = CardDeckRules {
+        copy_limit: copy_limit_for_card(card),
+        can_be_commander: can_be_commander_for_card(card),
+    };
     if let Some(faces) = faces {
         let layout = linked_face_layout(card);
         let transforming_dfc = is_transforming_dfc(card);
@@ -331,7 +347,7 @@ fn load_card_record(card: &Value, requested: &BTreeSet<String>) -> MtgResult<Opt
         Ok(Some(LoadedCard {
             definitions,
             aliases,
-            copy_limit,
+            deck_rules,
         }))
     } else {
         let definition = compile_definition(&input.record.name, &input.record.parse_input, &input.record.raw_oracle_text)?;
@@ -344,7 +360,7 @@ fn load_card_record(card: &Value, requested: &BTreeSet<String>) -> MtgResult<Opt
         Ok(Some(LoadedCard {
             definitions: vec![definition],
             aliases,
-            copy_limit,
+            deck_rules,
         }))
     }
 }
@@ -427,7 +443,7 @@ fn linked_face_layout(card: &Value) -> LinkedFaceLayout {
 
 fn is_transforming_dfc(card: &Value) -> bool { card.get("layout").and_then(Value::as_str).map(str::trim) == Some("transform") }
 
-fn copy_limit_for_card(card: &Value) -> CopyLimit {
+fn card_oracle_text(card: &Value) -> String {
     let mut texts = Vec::new();
     if let Some(text) = card.get("oracle_text").and_then(Value::as_str) {
         texts.push(text);
@@ -439,7 +455,13 @@ fn copy_limit_for_card(card: &Value) -> CopyLimit {
             }
         }
     }
-    let text = texts.join("\n").to_lowercase();
+    texts.join("\n")
+}
+
+fn can_be_commander_for_card(card: &Value) -> bool { card_oracle_text(card).to_lowercase().contains("can be your commander") }
+
+fn copy_limit_for_card(card: &Value) -> CopyLimit {
+    let text = card_oracle_text(card).to_lowercase();
     let card_names = card_lookup_names(card);
     let mut search = 0usize;
     while let Some(offset) = text[search..].find("cards named ") {
