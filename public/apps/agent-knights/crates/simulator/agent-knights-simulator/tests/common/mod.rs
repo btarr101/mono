@@ -105,6 +105,7 @@ pub fn raw_event(kind: &str, actor: SeatId, summary: &str) -> RawGameEvent {
     RawGameEvent {
         turn: 1,
         kind: kind.to_owned(),
+        category: agent_knights_core::HistoryEventCategory::from_legacy_kind(kind),
         actor: Some(actor),
         object: Some(summary.to_owned()),
         source: None,

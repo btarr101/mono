@@ -1,4 +1,4 @@
-use agent_knights_core::{EventVisibility, SeatId};
+use agent_knights_core::{EventVisibility, HistoryEventCategory, SeatId};
 use ironsmith::{
     events::{EventKind, LifeGainEvent, LifeLossEvent, LifePaidEvent},
     game_state::GameState,
@@ -8,6 +8,7 @@ use ironsmith::{
 pub struct RawGameEvent {
     pub turn: u32,
     pub kind: String,
+    pub category: HistoryEventCategory,
     pub actor: Option<SeatId>,
     pub object: Option<String>,
     pub source: Option<String>,
@@ -113,6 +114,80 @@ pub fn event_kind_label(kind: EventKind) -> &'static str {
     }
 }
 
+/// Broad display category for an engine event, kept exhaustive over
+/// `EventKind` so new engine events must choose a bucket at compile time.
+pub fn event_kind_category(kind: EventKind) -> HistoryEventCategory {
+    use HistoryEventCategory::*;
+    match kind {
+        EventKind::SpellCast | EventKind::SpellResolved | EventKind::SpellCountered | EventKind::SpellCopied => Spell,
+        EventKind::AbilityActivated | EventKind::AbilityTriggered => Ability,
+        EventKind::LandPlayed => Land,
+        EventKind::CreatureAttacked
+        | EventKind::CreatureAttackedAndUnblocked
+        | EventKind::CreatureBlocked
+        | EventKind::CreatureBecameBlocked
+        | EventKind::PlayerAttackDeclaration => Combat,
+        EventKind::Damage | EventKind::DamagePrevented => Damage,
+        EventKind::LifeGain | EventKind::LifeLoss | EventKind::LifePaid | EventKind::PlayerLosesGame => Life,
+        EventKind::EnterBattlefield
+        | EventKind::ObjectLeavesGame
+        | EventKind::Destroy
+        | EventKind::Sacrifice
+        | EventKind::ControlChanged
+        | EventKind::TurnedFaceUp
+        | EventKind::Transformed
+        | EventKind::Converted
+        | EventKind::BecameMonstrous
+        | EventKind::Mutated
+        | EventKind::CreateTokens => Permanent,
+        EventKind::Draw
+        | EventKind::CardsDrawn
+        | EventKind::Discard
+        | EventKind::CardDiscarded
+        | EventKind::CardMilled
+        | EventKind::CardRevealed
+        | EventKind::SearchLibrary => Card,
+        EventKind::PutCounters | EventKind::RemoveCounters | EventKind::MoveCounters | EventKind::CounterPlaced => Counter,
+        EventKind::BecomesTargeted => Target,
+        EventKind::BecomeTapped
+        | EventKind::BecomeUntapped
+        | EventKind::PermanentsUntapStep
+        | EventKind::PermanentTapped
+        | EventKind::PermanentUntapped
+        | EventKind::ManaAdded
+        | EventKind::ManaSpent
+        | EventKind::ManaLost => Resource,
+        EventKind::BeginningOfUpkeep
+        | EventKind::BeginningOfDrawStep
+        | EventKind::BeginningOfEndStep
+        | EventKind::BeginningOfCleanupStep
+        | EventKind::BeginningOfCombat
+        | EventKind::EndOfCombat
+        | EventKind::BeginningOfPrecombatMainPhase
+        | EventKind::BeginningOfPostcombatMainPhase
+        | EventKind::BeginningOfDeclareAttackersStep => Phase,
+        EventKind::ZoneChange
+        | EventKind::ShuffleLibrary
+        | EventKind::MarkersChanged
+        | EventKind::KeywordAction
+        | EventKind::StateTrigger
+        | EventKind::CharacteristicGained
+        | EventKind::ObjectBecameAttached
+        | EventKind::ObjectBecameUnattached
+        | EventKind::PermanentPhasedOut
+        | EventKind::PermanentPhasedIn
+        | EventKind::StackObjectAdded => Engine,
+        EventKind::GiftGiven
+        | EventKind::DieRolled
+        | EventKind::CoinFlipped
+        | EventKind::DayNightChanged
+        | EventKind::PlayersFinishedVoting
+        | EventKind::ChapterAbilityResolved
+        | EventKind::MonarchChanged
+        | EventKind::DungeonRoomEntered => Other,
+    }
+}
+
 struct ExtractedEvent {
     event: RawGameEvent,
     life_seat: Option<usize>,
@@ -146,6 +221,7 @@ pub fn extract_new_events(game: &GameState, cursor: &mut usize, turn: u32) -> Ve
                 .or_else(|| record.source_snapshot.as_ref().map(|snapshot| snapshot.controller))
                 .map(|player| SeatId::from_index(player.index()));
             let kind = event_kind_label(event.kind()).to_owned();
+            let category = event_kind_category(event.kind());
             let mut summary = kind.clone();
             if let Some(object) = &object {
                 summary.push_str(": ");
@@ -185,6 +261,7 @@ pub fn extract_new_events(game: &GameState, cursor: &mut usize, turn: u32) -> Ve
                 event: RawGameEvent {
                     turn,
                     kind,
+                    category,
                     actor,
                     object,
                     source,
@@ -231,6 +308,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn event_categories_map_representative_kinds() {
+        assert_eq!(event_kind_category(EventKind::SpellCast), HistoryEventCategory::Spell);
+        assert_eq!(event_kind_category(EventKind::Draw), HistoryEventCategory::Card);
+        assert_eq!(event_kind_category(EventKind::ManaAdded), HistoryEventCategory::Resource);
+        assert_eq!(event_kind_category(EventKind::BeginningOfCombat), HistoryEventCategory::Phase);
+        assert_eq!(event_kind_category(EventKind::StackObjectAdded), HistoryEventCategory::Engine);
+    }
+
+    #[test]
     fn life_events_capture_amount_and_resulting_life() {
         let mut game = GameState::new(vec!["Alice".to_owned(), "Bob".to_owned()], 40);
         let alice = PlayerId::from_index(0);
@@ -260,6 +346,7 @@ mod tests {
         let draw = RawGameEvent {
             turn: 1,
             kind: event_kind_label(EventKind::Draw).to_owned(),
+            category: event_kind_category(EventKind::Draw),
             actor: Some(SeatId::from_index(1)),
             object: None,
             source: None,
