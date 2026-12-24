@@ -2,9 +2,9 @@ use std::str::FromStr;
 
 use agent_knights_core::{
     AttackTargetInput, AttackerInput, BlockerInput, CoreError, CounterAllocationInput, DistributionInput, GameActionPayload,
-    GameHistoryEvent, GameId, GameMetadata, GameObjectId, GameOutcome, GameSetup, GameStatus, GameTerminal, HistoryPayload,
-    ManaPaymentAction, ManaPaymentInput, PassUntil, PriorityPromptPolicy, ProliferateInput, SeatId, SeatMetadata, SeatSetup,
-    SimulatorRevision, SimulatorRevisionSegment, TableTalkMode, TargetInput, ThoughtId, ThoughtRecorded,
+    GameHistoryEvent, GameId, GameMetadata, GameObjectId, GameOutcome, GameSetup, GameStatus, GameTerminal, HistoryEventCategory,
+    HistoryPayload, ManaPaymentAction, ManaPaymentInput, PassUntil, PriorityPromptPolicy, ProliferateInput, SeatId, SeatMetadata,
+    SeatSetup, SimulatorRevision, SimulatorRevisionSegment, TableTalkMode, TargetInput, ThoughtId, ThoughtRecorded,
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -804,6 +804,8 @@ pub struct GameHistoryEventDto {
     pub turn: u32,
     pub phase: Option<String>,
     pub kind: String,
+    #[serde(default)]
+    pub category: Option<HistoryEventCategory>,
     pub actor: Option<usize>,
     pub object: Option<String>,
     pub source: Option<String>,
@@ -821,6 +823,7 @@ impl From<&GameHistoryEvent> for GameHistoryEventDto {
             turn: event.turn,
             phase: event.phase.clone(),
             kind: event.kind.clone(),
+            category: Some(event.category),
             actor: event.actor.map(SeatId::index),
             object: event.object.clone(),
             source: event.source.clone(),
@@ -833,11 +836,15 @@ impl From<&GameHistoryEvent> for GameHistoryEventDto {
 
 impl From<GameHistoryEventDto> for GameHistoryEvent {
     fn from(event: GameHistoryEventDto) -> Self {
+        let category = event
+            .category
+            .unwrap_or_else(|| HistoryEventCategory::from_legacy_kind(&event.kind));
         Self {
             round: event.round,
             turn: event.turn,
             phase: event.phase,
             kind: event.kind,
+            category,
             actor: event.actor.map(SeatId::from_index),
             object: event.object,
             source: event.source,
@@ -1063,6 +1070,7 @@ mod tests {
                 turn: 2,
                 phase: Some("main_1".to_owned()),
                 kind: "cast".to_owned(),
+                category: HistoryEventCategory::Other,
                 actor: Some(seat),
                 object: Some("Sol Ring".to_owned()),
                 source: Some("hand".to_owned()),

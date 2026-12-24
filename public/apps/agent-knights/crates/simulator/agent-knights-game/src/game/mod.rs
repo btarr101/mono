@@ -1133,6 +1133,7 @@ impl Game {
                     turn: position.turn,
                     phase: phase.clone(),
                     kind: event.kind,
+                    category: event.category,
                     actor: event.actor,
                     object: event.object,
                     source: event.source,

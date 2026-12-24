@@ -761,6 +761,7 @@ impl ironsmith::decision::DecisionMaker for IronsmithDecisionBridge {
                     self.push_event(RawGameEvent {
                         turn: game.turn.turn_number,
                         kind: "DeclareBlockersAutoResolved".to_owned(),
+                        category: agent_knights_core::HistoryEventCategory::Other,
                         actor: Some(seat),
                         object: None,
                         source: None,
