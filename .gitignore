@@ -7,3 +7,4 @@ node_modules
 public/apps/mtg-mcp
 .roost/
 .control-tower/
+/.zed/agent-thread-api.json

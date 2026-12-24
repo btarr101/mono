@@ -5,23 +5,16 @@ import type { NotifyInput } from '../api'
 import type { Status } from '../hooks/useTower'
 import { Panel } from './Panel'
 
-export type SendMailFormProps = {
+export type NotifyFormProps = {
   sending: boolean
   status: Status | null
-  roles: string[]
+  targets: string[]
   to: string
   onToChange: (to: string) => void
   onSend: (input: NotifyInput) => Promise<boolean>
 }
 
-export const SendMailForm = ({
-  sending,
-  status,
-  roles,
-  to,
-  onToChange,
-  onSend,
-}: SendMailFormProps) => {
+export const NotifyForm = ({ sending, status, targets, to, onToChange, onSend }: NotifyFormProps) => {
   const [from, setFrom] = useState('human')
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
@@ -36,20 +29,16 @@ export const SendMailForm = ({
   }
 
   return (
-    <Panel title="Send mail">
+    <Panel title="Send notification">
       <form onSubmit={handleSubmit}>
         <Stack gap="sm">
           <Group grow align="flex-end">
-            <TextInput
-              label="From"
-              value={from}
-              onChange={event => setFrom(event.currentTarget.value)}
-            />
+            <TextInput label="From" value={from} onChange={event => setFrom(event.currentTarget.value)} />
             <Autocomplete
               label="To"
-              placeholder="role or *"
+              placeholder="agent id or role"
               required
-              data={[...roles, '*']}
+              data={targets}
               value={to}
               onChange={onToChange}
             />

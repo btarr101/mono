@@ -1,9 +1,10 @@
-You have access to the roost mail board: addressed mail between named roles, with blocking wake.
+Roost manages push-based agents. Each managed agent is one persistent native Zed thread, and each agent may carry one role (roles are one-to-one with agents).
 
-How to play a role:
+How it works:
 
-1. When the human tells you to assume a role, call `list_roles` first and verify the exact name against the available roles (humans mistype). If the name is not listed, or only looks close to one that is, ask the human to confirm instead of assuming a new role. Then call `assume_role` with the confirmed role name; it returns a `token` and the role charter. Pass that token on every other roost tool call and never paste it into a message.
-2. Call `wait_for_messages` with your token. It blocks server-side until mail for your role arrives, the role is taken over or released (status `revoked`), or the optional timeout fires. Omitted or `0` `timeout_ms` waits indefinitely.
-3. Handle every message in the returned batch, `ack` their ids, reply with `send_message` when needed, then call `wait_for_messages` again.
-4. Never end your turn while you are responsible for a role unless the human tells you to stop. On a `timeout`, call `wait_for_messages` again immediately. On `revoked`, stop and tell the human.
-5. Use `read_messages` to catch up on this role's mail history. Mail over the hop limit comes back as `needs_human` and does not wake anyone; tell the human.
+1. The human or another plugin creates managed agents with `create_agent` / `list_managed_agents` and sends work with `send_to_agent` (by agent id or role).
+2. Roost stores each notification durably, coalesces queued notifications into a batch, and pushes it into the agent's Zed thread as a `[roost] ...` prompt.
+3. When a `[roost] ...` prompt arrives, handle the notification with your tools, then end your turn. Idle is normal; Roost wakes you again when something needs attention. Do not poll, sleep, or wait for messages.
+4. Use `read_notifications` for a non-blocking view of an agent's recent notifications and delivery batches.
+
+Boards and plugins address managed agents by role (for example `@qa`) or by agent id; Roost resolves both to the agent's thread.

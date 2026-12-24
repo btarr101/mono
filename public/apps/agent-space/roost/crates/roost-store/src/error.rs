@@ -8,6 +8,10 @@ pub enum StoreError {
     Io(#[from] std::io::Error),
     #[error("store {0} is already in use by another process")]
     StoreInUse(String),
-    #[error("invalid stored delivery state {0:?}")]
-    InvalidDeliveryState(String),
+    #[error("invalid stored batch status {0:?}")]
+    InvalidBatchStatus(String),
+    #[error("role {0}")]
+    RoleInUse(String),
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
 }

@@ -1,8 +1,6 @@
 use std::path::PathBuf;
 
-use rmcp::handler::server::wrapper::Parameters;
-use roost_broker::{RoostBroker, WaitOutcome};
-use roost_core::prelude::*;
+use roost_broker::prelude::*;
 use roost_mcp::prelude::*;
 use roost_store::SqliteStore;
 use schemars::schema_for;
@@ -17,85 +15,82 @@ fn required_fields<T: schemars::JsonSchema>() -> Vec<String> {
 
 #[test]
 fn schemas_mark_optional_fields_optional() {
-    assert_eq!(required_fields::<AssumeRoleRequest>(), vec!["role"]);
-
-    assert_eq!(required_fields::<WaitForMessagesRequest>(), vec!["token"]);
-
-    let send = required_fields::<SendMessageRequest>();
-    for field in ["token", "to", "body"] {
-        assert!(send.contains(&field.to_owned()), "send_message should require {field}");
+    assert_eq!(required_fields::<CreateAgentRequest>(), vec!["id"]);
+    assert_eq!(required_fields::<AgentIdRequest>(), vec!["id"]);
+    let send = required_fields::<SendToAgentRequest>();
+    for field in ["to", "body"] {
+        assert!(send.contains(&field.to_owned()), "send_to_agent should require {field}");
     }
-    for field in ["subject", "reply_to"] {
-        assert!(!send.contains(&field.to_owned()), "send_message should not require {field}");
+    for field in ["subject", "source", "kind", "payload", "coalesce_key", "dedupe_key"] {
+        assert!(!send.contains(&field.to_owned()), "send_to_agent should not require {field}");
     }
-
-    let read = required_fields::<ReadMessagesRequest>();
-    assert_eq!(read, vec!["token"]);
-
-    assert!(required_fields::<ListRolesRequest>().is_empty());
-}
-
-#[test]
-fn wait_responses_serialize_the_pinned_shape() {
-    let timeout = serde_json::to_value(WaitForMessagesResponse::from(WaitOutcome::Timeout)).unwrap();
-    assert_eq!(timeout["status"], "timeout");
-    assert_eq!(timeout["messages"], serde_json::json!([]));
-    assert!(timeout["next_step"].as_str().unwrap().contains("again"));
-
-    let revoked = serde_json::to_value(WaitForMessagesResponse::from(WaitOutcome::Revoked)).unwrap();
-    assert_eq!(revoked["status"], "revoked");
-
-    let messages = serde_json::to_value(WaitForMessagesResponse::from(WaitOutcome::Messages(Vec::new()))).unwrap();
-    assert_eq!(messages["status"], "messages");
+    assert_eq!(required_fields::<ReadNotificationsRequest>(), vec!["agent"]);
+    assert!(required_fields::<ListManagedAgentsRequest>().is_empty());
 }
 
 fn server() -> RoostMcpServer {
-    let broker = RoostBroker::new(
-        SqliteStore::open_in_memory().unwrap(),
-        RoostConfig {
-            roles_dir: PathBuf::from("/nonexistent"),
-            max_hops: DEFAULT_MAX_HOPS,
-            token_idle_timeout_secs: DEFAULT_TOKEN_IDLE_TIMEOUT_SECS,
-        },
-    );
-    RoostMcpServer::new(broker)
+    let store = std::sync::Arc::new(SqliteStore::open_in_memory().unwrap());
+    let host = std::sync::Arc::new(FakeThreadHost::new());
+    let orchestrator = std::sync::Arc::new(AgentOrchestrator::new(store, PathBuf::from("/nonexistent"), host));
+    RoostMcpServer::new(orchestrator)
 }
 
+
 #[tokio::test]
-async fn handlers_map_broker_errors_without_leaking_tokens() {
+async fn handlers_create_agents_and_resolve_roles_or_ids() {
     let server = server();
-    let assumed = server
-        .assume_role(Parameters(AssumeRoleRequest {
-            role: "dev-agent".to_owned(),
+    let created = server
+        .create_agent(rmcp::handler::server::wrapper::Parameters(CreateAgentRequest {
+            id: "kiwi".to_owned(),
+            display_name: None,
+            role: Some("qa".to_owned()),
+            instructions: None,
+            workspace: Some(".".to_owned()),
+            profile: None,
+            model: None,
+            autostart: Some(false),
         }))
         .await
         .unwrap();
-    let value: serde_json::Value = serde_json::from_str(&assumed).unwrap();
-    let token = value["token"].as_str().unwrap().to_owned();
+    let created: serde_json::Value = serde_json::from_str(&created).unwrap();
+    assert_eq!(created["id"], "kiwi");
+    assert_eq!(created["role"], "qa");
 
-    let bogus = "rk1.deadbeefdeadbeefdeadbeef";
+    let sent = server
+        .send_to_agent(rmcp::handler::server::wrapper::Parameters(SendToAgentRequest {
+            to: "qa".to_owned(),
+            subject: Some("ping".to_owned()),
+            body: "hello".to_owned(),
+            source: None,
+            kind: None,
+            payload: None,
+            coalesce_key: None,
+            dedupe_key: None,
+        }))
+        .await
+        .unwrap();
+    let sent: serde_json::Value = serde_json::from_str(&sent).unwrap();
+    assert_eq!(sent["accepted"], true);
+
+    let read = server
+        .read_notifications(rmcp::handler::server::wrapper::Parameters(ReadNotificationsRequest {
+            agent: "qa".to_owned(),
+            limit: Some(5),
+        }))
+        .await
+        .unwrap();
+    let read: serde_json::Value = serde_json::from_str(&read).unwrap();
+    assert_eq!(read["notifications"][0]["agent_id"], "kiwi");
+}
+
+#[tokio::test]
+async fn handlers_map_broker_errors() {
+    let server = server();
     let error = server
-        .send_message(Parameters(SendMessageRequest {
-            token: bogus.to_owned(),
-            to: "dev-agent".to_owned(),
-            subject: Some("s".to_owned()),
-            body: "b".to_owned(),
-            reply_to: None,
+        .start_agent(rmcp::handler::server::wrapper::Parameters(AgentIdRequest {
+            id: "missing".to_owned(),
         }))
         .await
         .unwrap_err();
-    assert!(!error.contains(bogus));
-
-    let error = server
-        .send_message(Parameters(SendMessageRequest {
-            token: token.clone(),
-            to: "dev-agent".to_owned(),
-            subject: Some(format!("leak {token}")),
-            body: "b".to_owned(),
-            reply_to: None,
-        }))
-        .await
-        .unwrap_err();
-    assert!(error.contains("tokens may not appear"));
-    assert!(!error.contains(&token));
+    assert!(error.contains("unknown agent"));
 }

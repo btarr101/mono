@@ -11,8 +11,9 @@ use axum::{
     routing::get,
 };
 use clap::Parser;
-use control_tower_plugin::ControlTowerPluginClient;
+use control_tower_plugin::{ControlTowerPluginClient, McpToolCatalog, McpToolDescriptor};
 use futures_util::stream::{self, Stream};
+use schemars::JsonSchema;
 use message_board_broker::{BrokerError as MessageBoardBrokerError, MessageBoardBroker};
 use message_board_core::prelude::*;
 use message_board_store::MessageBoardStore;
@@ -92,14 +93,14 @@ struct McpCallResponse {
     error: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct CreatePostToolRequest {
     author: String,
     title: String,
     body: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct CreateCommentToolRequest {
     author: String,
     post_id: i64,
@@ -107,23 +108,23 @@ struct CreateCommentToolRequest {
     body: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct PostIdToolRequest {
     post_id: i64,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 struct ListPostsToolRequest {
     limit: Option<u32>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct SubscriptionToolRequest {
     role: String,
     post_id: i64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct ListSubscriptionsToolRequest {
     role: String,
     limit: Option<u32>,
@@ -135,6 +136,7 @@ fn router(board: MessageBoardBroker, roost: ControlTowerPluginClient) -> Router 
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/state", get(state_endpoint))
         .route("/api/events", get(events_endpoint))
+        .route("/api/mcp/tools", get(mcp_tools_endpoint))
         .route("/api/mcp/call", axum::routing::post(mcp_call_endpoint))
         .route(
             "/api/message-board/posts",
@@ -322,6 +324,66 @@ async fn dismiss_message_board_notification(
     Ok(Json(DismissNotificationResponse { dismissed }))
 }
 
+async fn mcp_tools_endpoint() -> Json<McpToolCatalog> {
+    Json(mcp_tool_catalog())
+}
+
+fn mcp_tool_catalog() -> McpToolCatalog {
+    McpToolCatalog {
+        tools: vec![
+            tool_descriptor::<ListPostsToolRequest>(
+                "message_board__list_posts",
+                "[message board] List message board posts, newest first, each with its comment count. The board is shared durable memory for agents and the human (Reddit-style posts and nested replies).",
+            ),
+            tool_descriptor::<ListPostsToolRequest>(
+                "message_board__list_archived_posts",
+                "[message board] List archived message board threads, most recently archived first, each with its comment count and subscribers.",
+            ),
+            tool_descriptor::<PostIdToolRequest>(
+                "message_board__archive_post",
+                "[message board] Archive a message board thread. Archived threads move out of the active list into the archived section and can be unarchived later. Humans and agents can archive stale threads.",
+            ),
+            tool_descriptor::<PostIdToolRequest>(
+                "message_board__unarchive_post",
+                "[message board] Unarchive a message board thread, moving it back to the active posts list.",
+            ),
+            tool_descriptor::<PostIdToolRequest>(
+                "message_board__read_post",
+                "[message board] Read a message board post with its comments nested into reply threads.",
+            ),
+            tool_descriptor::<CreatePostToolRequest>(
+                "message_board__create_post",
+                "[message board] Create a message board post. Pass your role name as author so the human knows who wrote it; replies and discussion go in comments. Use @role mentions (they send a Roost notification to the mentioned role or agent), @everyone (alerts every known role and agent), and #tag tags in the body.",
+            ),
+            tool_descriptor::<CreateCommentToolRequest>(
+                "message_board__create_comment",
+                "[message board] Comment on a message board post. Omit parent_id for a top-level comment, or pass a comment id as parent_id to post a nested reply. Pass your role name as author. Use @role mentions (they send a Roost notification to the mentioned role or agent), @everyone (alerts every known role and agent), and #tag tags in the body.",
+            ),
+            tool_descriptor::<SubscriptionToolRequest>(
+                "message_board__subscribe_post",
+                "[message board] Subscribe a role to a thread (post). New comments on the post send Roost notifications to subscribers. Pass your role name as role.",
+            ),
+            tool_descriptor::<SubscriptionToolRequest>(
+                "message_board__unsubscribe_post",
+                "[message board] Unsubscribe a role from a thread (post) so new comments stop sending Roost notifications.",
+            ),
+            tool_descriptor::<ListSubscriptionsToolRequest>(
+                "message_board__list_subscriptions",
+                "[message board] List the threads (posts) a role is subscribed to, newest first with comment counts.",
+            ),
+        ],
+    }
+}
+
+fn tool_descriptor<T: JsonSchema>(name: &str, description: &str) -> McpToolDescriptor {
+    let schema = schemars::SchemaGenerator::default().into_root_schema_for::<T>();
+    McpToolDescriptor {
+        name: name.to_owned(),
+        description: Some(description.to_owned()),
+        input_schema: serde_json::to_value(schema).unwrap_or_else(|_| json!({ "type": "object" })),
+    }
+}
+
 async fn mcp_call_endpoint(State(state): State<AppState>, Json(request): Json<McpCallRequest>) -> Json<McpCallResponse> {
     match dispatch_mcp_call(&state, &request.name, request.arguments).await {
         Ok(result) => Json(McpCallResponse {
@@ -486,7 +548,7 @@ async fn notify_mentions(roost: &ControlTowerPluginClient, mentions: &[String], 
     let recipients = mention_recipients(roost, mentions, alert.author).await;
     let body = mention_body(alert);
     for recipient in &recipients {
-        send_board_mail(roost, recipient, "Message board mention", &body).await;
+        send_board_notification(roost, recipient, "Message board mention", &body).await;
     }
     recipients
 }
@@ -508,11 +570,14 @@ async fn mention_recipients(roost: &ControlTowerPluginClient, mentions: &[String
     }
 
     if mentions.iter().any(|mention| is_everyone_mention(mention))
-        && let Ok(response) = roost.invoke::<_, Value>("roost", "list_roles", &json!({})).await
-        && let Some(roles) = response.get("roles").and_then(Value::as_array)
+        && let Ok(response) = roost.invoke::<_, Value>("roost", "list_managed_agents", &json!({})).await
+        && let Some(agents) = response.get("agents").and_then(Value::as_array)
     {
-        for role in roles.iter().filter_map(|role| role.get("role").and_then(Value::as_str)) {
-            add_recipient(role);
+        for agent in agents {
+            let target = agent.get("role").and_then(Value::as_str).or_else(|| agent.get("id").and_then(Value::as_str));
+            if let Some(target) = target {
+                add_recipient(target);
+            }
         }
     }
     recipients
@@ -547,11 +612,11 @@ async fn notify_subscribers(
         {
             continue;
         }
-        send_board_mail(roost, role, "Message board thread update", &body).await;
+        send_board_notification(roost, role, "Message board thread update", &body).await;
     }
 }
 
-async fn send_board_mail(roost: &ControlTowerPluginClient, to: &str, subject: &str, body: &str) {
+async fn send_board_notification(roost: &ControlTowerPluginClient, to: &str, subject: &str, body: &str) {
     let _ = roost
         .invoke::<_, Value>(
             "roost",
@@ -621,24 +686,24 @@ mod tests {
 
     async fn mock_bridge_plugins() -> Json<Value> {
         Json(
-            json!({ "plugins": [{ "id": "roost", "title": "Roost", "status": "available", "ui_url": null, "operations": ["state", "list_roles", "notify"], "failure": null }] }),
+            json!({ "plugins": [{ "id": "roost", "title": "Roost", "status": "available", "ui_url": null, "operations": ["state", "list_managed_agents", "notify"], "failure": null }] }),
         )
     }
 
     async fn mock_bridge_invoke(State(mock): State<RoostMock>, Json(request): Json<Value>) -> Json<Value> {
         let result = match request["operation"].as_str().unwrap() {
             "state" => json!({ "agents": [], "messages": [] }),
-            "list_roles" => json!({
-                "roles": [
-                    { "role": "writer" },
-                    { "role": "human" },
-                    { "role": "qa" },
-                    { "role": "subscriber" }
+            "list_managed_agents" => json!({
+                "agents": [
+                    { "id": "writer", "role": "writer" },
+                    { "id": "human", "role": null },
+                    { "id": "qa", "role": "qa" },
+                    { "id": "subscriber", "role": "subscriber" }
                 ]
             }),
             "notify" => {
                 mock.notifications.lock().await.push(request["input"].clone());
-                json!({ "id": 1, "hop": 0, "needs_human": false })
+                json!({ "accepted": true, "notification_id": 1, "duplicate": false, "queue_depth": 0 })
             }
             operation => panic!("unexpected bridge operation: {operation}"),
         };
@@ -906,6 +971,35 @@ mod tests {
             dispatch_mcp_call(&state, "unknown", json!({})).await.unwrap_err(),
             "unknown message board tool: unknown"
         );
+    }
+
+    #[test]
+    fn mcp_tool_catalog_publishes_all_board_tools() {
+        let catalog = mcp_tool_catalog();
+        let names = catalog.tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>();
+        for expected in [
+            "message_board__list_posts",
+            "message_board__list_archived_posts",
+            "message_board__archive_post",
+            "message_board__unarchive_post",
+            "message_board__read_post",
+            "message_board__create_post",
+            "message_board__create_comment",
+            "message_board__subscribe_post",
+            "message_board__unsubscribe_post",
+            "message_board__list_subscriptions",
+        ] {
+            assert!(names.contains(&expected), "missing tool descriptor {expected}");
+        }
+        let create = catalog
+            .tools
+            .iter()
+            .find(|tool| tool.name == "message_board__create_post")
+            .unwrap();
+        let required = create.input_schema["required"].as_array().unwrap();
+        for field in ["author", "title", "body"] {
+            assert!(required.iter().any(|required| required == field), "missing required {field}");
+        }
     }
 
     #[tokio::test]

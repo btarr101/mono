@@ -1,13 +1,13 @@
-//! Domain types, limits, and token helpers for the roost mail broker.
+//! Domain types and limits for Roost managed agents and notifications.
 
+pub mod agent;
 pub mod config;
 pub mod error;
-pub mod message;
+pub mod notification;
 pub mod role;
-pub mod token;
 
 pub mod prelude {
-    pub use crate::{config::*, error::*, message::*, role::*, token::*};
+    pub use crate::{agent::*, config::*, error::*, notification::*, role::*};
 }
 
 pub use prelude::*;

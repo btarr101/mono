@@ -39,6 +39,11 @@ fn main() {
 
         let response = if request_line.starts_with("GET /healthz ") {
             (200, b"ok".as_slice())
+        } else if request_line.starts_with("GET /api/mcp/tools ") {
+            (
+                200,
+                br#"{"tools":[{"name":"message_board__create_post","description":"Create a post","input_schema":{"type":"object","properties":{"author":{"type":"string"},"title":{"type":"string"},"body":{"type":"string"}},"required":["author","title","body"]}}]}"#.as_slice(),
+            )
         } else if request_line.starts_with("POST /api/mcp/call ") {
             (200, br#"{"result":{"ok":true},"error":null}"#.as_slice())
         } else {

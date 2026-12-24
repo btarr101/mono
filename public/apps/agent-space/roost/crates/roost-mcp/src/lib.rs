@@ -1,4 +1,4 @@
-//! MCP adapter exposing the roost mail broker as tools over stdio.
+//! MCP adapter exposing Roost managed agents as tools over stdio.
 
 pub mod dto;
 pub mod server;

@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
-use control_tower_core::{DEFAULT_ROOST_MAX_HOPS, DEFAULT_ROOST_TOKEN_IDLE_TIMEOUT_SECS};
+
 use control_tower_mcp::ControlTowerMcpServer;
 use control_tower_plugin::ControlTowerPluginHost;
 use control_tower_web::ControlTowerWeb;
@@ -37,14 +37,7 @@ struct Args {
         default_value = ".roost/message-board.sqlite3"
     )]
     message_board_state_path: PathBuf,
-    #[arg(long, env = "CONTROL_TOWER_MAX_HOPS", default_value_t = DEFAULT_ROOST_MAX_HOPS)]
-    max_hops: u32,
-    #[arg(
-        long,
-        env = "CONTROL_TOWER_TOKEN_IDLE_TIMEOUT_SECS",
-        default_value_t = DEFAULT_ROOST_TOKEN_IDLE_TIMEOUT_SECS
-    )]
-    token_idle_timeout_secs: u64,
+
     #[arg(long, env = "CONTROL_TOWER_WEB_ADDR", default_value = "127.0.0.1:8787")]
     web_addr: String,
     #[arg(
@@ -91,11 +84,6 @@ fn plugin_environments(args: &Args) -> HashMap<String, Vec<(OsString, OsString)>
     let roost = vec![
         ("ROOST_STATE_PATH", args.roost_state_path.as_os_str().to_owned()),
         ("ROOST_ROLES_DIR", args.roost_roles_dir.as_os_str().to_owned()),
-        ("ROOST_MAX_HOPS", OsString::from(args.max_hops.to_string())),
-        (
-            "ROOST_TOKEN_IDLE_TIMEOUT_SECS",
-            OsString::from(args.token_idle_timeout_secs.to_string()),
-        ),
     ];
     let message_board = vec![(
         "MESSAGE_BOARD_STATE_PATH",

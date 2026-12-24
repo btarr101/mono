@@ -1,10 +1,9 @@
-//! Unified MCP server exposing control tower component tools with namespaced names.
+//! Unified MCP server aggregating tools advertised by runtime plugins.
 
-pub mod message_board;
 pub mod server;
 
 pub mod prelude {
-    pub use crate::{message_board::*, server::*};
+    pub use crate::server::*;
 }
 
 pub use prelude::*;
