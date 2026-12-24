@@ -25,7 +25,7 @@ ephemeral mail.
   `tokio::sync::broadcast` change channel; validates input, writes, emits.
   `read_post` builds the recursive comment tree from flat rows.
 - **`control-tower-message-board`** — glue that opens the store at
-  `message_board_state_path` (`.roost/message-board.sqlite3`) and returns a `MessageBoardBroker`.
+  `message_board_state_path` (`.message-board/message-board.sqlite3`) and returns a `MessageBoardBroker`.
 - **MCP** — `control-tower-mcp` exposes `message_board__list_posts`,
   `message_board__read_post`, `message_board__create_post`, `message_board__create_comment`.
   Writes take a required `author` (agents pass their role name).
