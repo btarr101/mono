@@ -138,15 +138,7 @@ impl CreateJob {
     pub fn snapshot(&self) -> CreateStatus {
         let game_id = self.job.game_id();
         self.job.with_state(|state, updated_at| match state {
-            JobState::InProgress(progress) => CreateStatus {
-                game_id,
-                state: CreateState::Creating,
-                phase: progress.phase(),
-                progress_percent: progress.percent(),
-                message: None,
-                updated_at,
-                created: None,
-            },
+            JobState::InProgress(progress) => Self::in_progress_status(game_id, *progress, updated_at),
             JobState::Ready(created) => CreateStatus {
                 game_id,
                 state: CreateState::Ready,
@@ -167,6 +159,29 @@ impl CreateJob {
             },
         })
     }
+
+    /// Snapshot only while the job is still running. State and payload come
+    /// from one job lock so a concurrent flip to ready/failed cannot slip
+    /// through as a creating status.
+    pub fn in_progress_snapshot(&self) -> Option<CreateStatus> {
+        let game_id = self.job.game_id();
+        self.job.with_state(|state, updated_at| match state {
+            JobState::InProgress(progress) => Some(Self::in_progress_status(game_id, *progress, updated_at)),
+            JobState::Ready(_) | JobState::Failed { .. } => None,
+        })
+    }
+
+    fn in_progress_status(game_id: GameId, progress: CreateProgress, updated_at: DateTime<Utc>) -> CreateStatus {
+        CreateStatus {
+            game_id,
+            state: CreateState::Creating,
+            phase: progress.phase(),
+            progress_percent: progress.percent(),
+            message: None,
+            updated_at,
+            created: None,
+        }
+    }
 }
 
 fn staged_percent(completed: usize, total: usize, start: u8, span: u8) -> u8 {
@@ -182,6 +197,17 @@ fn staged_percent(completed: usize, total: usize, start: u8, span: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_progress_snapshot_stops_after_job_finishes() {
+        let job = CreateJob::new(GameId::new());
+        let running = job.in_progress_snapshot().expect("in-progress snapshot");
+        assert_eq!(running.state, CreateState::Creating);
+        assert!(running.created.is_none());
+
+        assert!(job.mark_failed("boom".to_owned()));
+        assert!(job.in_progress_snapshot().is_none());
+    }
 
     #[test]
     fn progress_percent_is_monotonic_across_setup_stages() {

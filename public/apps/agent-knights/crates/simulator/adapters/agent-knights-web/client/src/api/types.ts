@@ -60,6 +60,7 @@ export interface GameListEntry extends GameMetadata {
 
 export interface GameListPage {
   games: GameListEntry[]
+  creating: CreateGameStatus[]
   total: number
   next_offset: number | null
 }

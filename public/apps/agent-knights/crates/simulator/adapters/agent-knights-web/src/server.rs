@@ -630,8 +630,9 @@ fn live_seat_lives(game: Option<&GameHandle>) -> Result<Option<Vec<SeatLifeDto>>
 async fn list_games(
     State(state): State<WebState>,
     Query(query): Query<PageQuery>,
-) -> Result<Json<GameListPageDto<GameListEntryDto>>, ApiError> {
-    let request = CoreListGamesRequest::new(query.offset.unwrap_or(0), resolve_page_limit(query.limit)?)?;
+) -> Result<Json<GameListPageResponse>, ApiError> {
+    let offset = query.offset.unwrap_or(0);
+    let request = CoreListGamesRequest::new(offset, resolve_page_limit(query.limit)?)?;
     let page = state.games.games(request).await?;
     let mut games = Vec::with_capacity(page.games.len());
     for metadata in &page.games {
@@ -644,8 +645,19 @@ async fn list_games(
             seat_lives,
         });
     }
-    Ok(Json(GameListPageDto {
+    let creating = if offset == 0 {
+        state
+            .games
+            .creating_games()
+            .iter()
+            .map(CreateStatusResponse::browser)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(Json(GameListPageResponse {
         games,
+        creating,
         total: page.total,
         next_offset: page.next_offset,
     }))

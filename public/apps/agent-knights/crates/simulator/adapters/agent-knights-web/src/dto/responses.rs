@@ -1,4 +1,4 @@
-use agent_knights_wire::{GameMetadataDto, GameSetupSummaryDto};
+use agent_knights_wire::{CreateStatusResponse, GameMetadataDto, GameSetupSummaryDto};
 use serde::Serialize;
 
 /// Web-only response shapes. Everything transport-neutral lives in
@@ -39,4 +39,14 @@ pub struct GameListEntryDto {
     /// games that are not live can be resumed by an admin.
     pub live: bool,
     pub seat_lives: Option<Vec<SeatLifeDto>>,
+}
+
+#[derive(Serialize)]
+pub struct GameListPageResponse {
+    pub games: Vec<GameListEntryDto>,
+    /// In-progress creation jobs, populated on the first page only so the UI
+    /// can list them with loading percent before the game has metadata to show.
+    pub creating: Vec<CreateStatusResponse>,
+    pub total: usize,
+    pub next_offset: Option<usize>,
 }
