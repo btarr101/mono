@@ -81,6 +81,24 @@ and resume all work normally.
   lazy-skip hook checks for pregame actions (or that pregame runs outside the turn
   loop and bypasses the hook), and that auto-resolve/single-answer logic never
   auto-keeps or auto-mulligans.
+- **Timeouts / disconnected seats**: pending game actions auto-resolve on `expires_at`
+  today, so "never auto-keeps" needs an explicit rule or a disconnected seat could
+  stall pregame forever. Pick and document one: no pregame deadline (rely on admin end
+  or seat recovery), or a deterministic pregame default on expiry (recommended:
+  auto-keep, then deterministic bottoming if needed — bottom highest-cost / excess
+  lands by a fixed rule, or bottom the trailing cards in hand order). Apply the same
+  rule in replay/tests.
+- **Hidden-information leakage during bottoming**: a bottoming `Objects` payload
+  commits real card object IDs into the action log/replay. Those IDs belong to the
+  seat's hidden hand, so public/other-seat history, views, and any event payloads
+  must not reveal which cards were bottomed (public state/history shows only the
+  mulligan count; full/admin views may keep the commit for replay). Keep chooser
+  prompts sized for a 7-card hand (short object list) and verify replays use the same
+  IDs without exposing them to other seats/spectators.
+- **Ordering with greetings**: `create_game_inner` currently calls `seed_greetings`
+  right after `new_game` and before/around engine attach. Decide whether greetings are
+  seeded before or after the pregame mulligan phase (greetings must not assume an
+  opening hand shape) and pin the order in tests.
 
 ### Agent, MCP, and UI integration
 
