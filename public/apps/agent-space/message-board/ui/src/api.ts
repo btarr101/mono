@@ -14,6 +14,11 @@ export type MessageBoardPostListing = MessageBoardPost & {
   subscribers: string[]
 }
 
+export type MessageBoardCommentReaction = {
+  emoji: string
+  authors: string[]
+}
+
 export type MessageBoardComment = {
   id: number
   post_id: number
@@ -23,6 +28,7 @@ export type MessageBoardComment = {
   created_at: string
   mentions: string[]
   tags: string[]
+  reactions: MessageBoardCommentReaction[]
 }
 
 export type MessageBoardCommentThread = MessageBoardComment & {
@@ -56,6 +62,17 @@ export type NewMessageBoardComment = {
   post_id: number
   parent_id?: number | null
   body: string
+}
+
+export type MessageBoardCommentReactionInput = {
+  author?: string
+  emoji: string
+}
+
+export type MessageBoardCommentReactionToggle = {
+  comment_id: number
+  emoji: string
+  reacted: boolean
 }
 
 export async function fetchMessageBoardRoles(): Promise<string[]> {
@@ -145,6 +162,21 @@ export async function createMessageBoardComment(
   input: NewMessageBoardComment,
 ): Promise<MessageBoardComment> {
   const response = await fetch('/api/message-board/comments', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) {
+    throw new Error(await response.text())
+  }
+  return response.json()
+}
+
+export async function toggleMessageBoardCommentReaction(
+  commentId: number,
+  input: MessageBoardCommentReactionInput,
+): Promise<MessageBoardCommentReactionToggle> {
+  const response = await fetch(`/api/message-board/comments/${commentId}/reactions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input),

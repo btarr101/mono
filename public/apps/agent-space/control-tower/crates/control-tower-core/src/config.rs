@@ -14,7 +14,7 @@ impl Default for ControlTowerConfig {
         Self {
             roost_state_path: PathBuf::from(".roost/roost.sqlite3"),
             roost_roles_dir: PathBuf::from(".roost/roles"),
-            message_board_state_path: PathBuf::from(".roost/message-board.sqlite3"),
+            message_board_state_path: PathBuf::from(".message-board/message-board.sqlite3"),
             web_addr: "127.0.0.1:8787".to_owned(),
             server_info_path: PathBuf::from(".control-tower/server.json"),
         }
