@@ -4,11 +4,11 @@ use agent_knights_core::{GameSetup, PriorityPromptPolicy, SeatId};
 use ironsmith::{
     cards::CardDefinition,
     color::ColorSet,
-    types::{CardType, Supertype},
+    types::{CardType, Subtype, Supertype},
 };
 
 use crate::{
-    catalog::{CardCatalog, CopyLimit},
+    catalog::{CardCatalog, CardDeckRules, CopyLimit},
     error::{DeckLineParseError, DeckParseError, DeckValidationError, EngineError, InvalidSetupReason, MtgError, MtgResult},
     import::DeckImporter,
 };
@@ -187,7 +187,7 @@ pub fn validate_parsed_deck(
         let Some(definition) = catalog.with_card(&entry.name, |definition, rules| ValidatedCard {
             canonical: definition.card.name.to_string(),
             color_identity: definition.card.color_identity(),
-            commander_legal: is_legendary_creature(definition) || rules.can_be_commander,
+            commander_legal: is_commander_legal(definition, rules),
             basic_land: is_basic_land(definition),
             copy_limit: rules.copy_limit,
         }) else {
@@ -204,7 +204,7 @@ pub fn validate_parsed_deck(
         let Some(definition) = catalog.with_card(&entry.name, |definition, rules| ValidatedCard {
             canonical: definition.card.name.to_string(),
             color_identity: definition.card.color_identity(),
-            commander_legal: is_legendary_creature(definition) || rules.can_be_commander,
+            commander_legal: is_commander_legal(definition, rules),
             basic_land: is_basic_land(definition),
             copy_limit: rules.copy_limit,
         }) else {
@@ -418,8 +418,17 @@ fn is_basic_land(definition: &CardDefinition) -> bool {
     definition.card.supertypes.contains(&Supertype::Basic) && definition.card.card_types.contains(&CardType::Land)
 }
 
-fn is_legendary_creature(definition: &CardDefinition) -> bool {
-    definition.card.supertypes.contains(&Supertype::Legendary) && definition.card.card_types.contains(&CardType::Creature)
+fn is_commander_legal(definition: &CardDefinition, rules: CardDeckRules) -> bool {
+    if rules.can_be_commander {
+        return true;
+    }
+    let card = &definition.card;
+    if !card.supertypes.contains(&Supertype::Legendary) {
+        return false;
+    }
+    card.card_types.contains(&CardType::Creature)
+        || card.subtypes.contains(&Subtype::Vehicle)
+        || (card.subtypes.contains(&Subtype::Spacecraft) && card.power_toughness.is_some())
 }
 
 fn count_cards(entries: &[DeckEntry]) -> usize { entries.iter().map(|entry| entry.count as usize).sum() }
@@ -655,6 +664,23 @@ mod tests {
                 "legalities": legal
             },
             {
+                "name": "Vehicle Commander", "layout": "normal", "mana_cost": "{1}{U}{R}",
+                "type_line": "Legendary Artifact — Vehicle", "power": "4", "toughness": "4",
+                "oracle_text": "Crew 3",
+                "legalities": legal
+            },
+            {
+                "name": "Spacecraft Commander", "layout": "normal", "mana_cost": "{2}",
+                "type_line": "Legendary Artifact — Spacecraft", "power": "3", "toughness": "3",
+                "oracle_text": "",
+                "legalities": legal
+            },
+            {
+                "name": "Legendary Relic", "layout": "normal", "mana_cost": "{2}",
+                "type_line": "Legendary Artifact — Equipment", "oracle_text": "",
+                "legalities": legal
+            },
+            {
                 "name": "Nazgûl", "layout": "normal", "mana_cost": "{2}{B}",
                 "type_line": "Creature — Wraith Knight", "power": "2", "toughness": "3",
                 "oracle_text": "A deck can have up to nine cards named Nazgûl.",
@@ -811,6 +837,47 @@ mod tests {
                     errors.iter().any(|error| {
                         if let DeckValidationError::UnsupportedCommander { card } = error {
                             card == "Ordinary Planeswalker"
+                        } else {
+                            false
+                        }
+                    }),
+                    "expected UnsupportedCommander, got {errors:?}"
+                ),
+                other => panic!("expected invalid deck, got {other:?}"),
+            }
+            std::fs::remove_file(path).ok();
+        });
+    }
+
+    #[test]
+    fn vehicles_and_spacecraft_can_be_commanders_but_other_artifacts_cannot() {
+        run_with_large_stack(|| {
+            let (path, catalog) = copy_limit_fixture();
+            catalog
+                .ensure_cards(["Vehicle Commander", "Spacecraft Commander", "Legendary Relic"])
+                .unwrap();
+
+            for commander in ["Vehicle Commander", "Spacecraft Commander"] {
+                let deck = validate_parsed_deck(
+                    &catalog,
+                    commander_deck(commander, &[]),
+                    format!("commander-{commander}"),
+                    None,
+                );
+                assert!(deck.is_ok(), "{commander} should validate: {deck:?}");
+            }
+
+            let relic = validate_parsed_deck(
+                &catalog,
+                commander_deck("Legendary Relic", &[]),
+                "relic".to_owned(),
+                None,
+            );
+            match &relic {
+                Err(MtgError::InvalidDeck(errors)) => assert!(
+                    errors.iter().any(|error| {
+                        if let DeckValidationError::UnsupportedCommander { card } = error {
+                            card == "Legendary Relic"
                         } else {
                             false
                         }
