@@ -631,14 +631,26 @@ async fn notify_comment_reaction(state: &AppState, toggle: &CommentReactionToggl
     let Ok(Some(comment)) = state.board.get_comment(toggle.comment_id) else {
         return;
     };
-    if comment.author.eq_ignore_ascii_case(actor) || comment.author.eq_ignore_ascii_case(HUMAN_RECIPIENT) {
-        return;
-    }
     let body = format!(
         "{actor} reacted {} to Comment #{} on post #{}",
         toggle.emoji, toggle.comment_id, comment.post_id
     );
-    send_board_notification(&state.roost, &comment.author, "Message board reaction", &body).await;
+    let mut recipients = Vec::new();
+    if !comment.author.eq_ignore_ascii_case(actor) && !comment.author.eq_ignore_ascii_case(HUMAN_RECIPIENT) {
+        recipients.push(comment.author.clone());
+    }
+    for role in state.board.subscribers(comment.post_id).unwrap_or_default() {
+        if role.eq_ignore_ascii_case(actor)
+            || role.eq_ignore_ascii_case(HUMAN_RECIPIENT)
+            || recipients.iter().any(|existing| existing.eq_ignore_ascii_case(&role))
+        {
+            continue;
+        }
+        recipients.push(role);
+    }
+    for recipient in &recipients {
+        send_board_notification(&state.roost, recipient, "Message board reaction", &body).await;
+    }
 }
 
 async fn send_board_notification(roost: &ControlTowerPluginClient, to: &str, subject: &str, body: &str) {
@@ -922,7 +934,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn comment_reactions_notify_the_comment_author_on_add() {
+    async fn comment_reactions_notify_author_and_subscribers_on_add() {
         let mock = RoostMock::default();
         let (roost, task) = mock_bridge(mock.clone()).await;
         let app = router(test_board(), roost);
@@ -989,14 +1001,31 @@ mod tests {
         )
         .await;
         let human_comment = json_body(human_comment).await;
-        request(
+        let subscribe = request(
+            &app,
+            Method::POST,
+            "/api/message-board/subscriptions",
+            Some(json!({ "role": "subscriber", "post_id": post["id"] })),
+        )
+        .await;
+        assert_eq!(json_body(subscribe).await["subscribed"], true);
+        let added_on_human = request(
             &app,
             Method::POST,
             &format!("/api/message-board/comments/{}/reactions", human_comment["id"]),
-            Some(json!({ "author": "qa", "emoji": "🎉" })),
+            Some(json!({ "author": "human", "emoji": "🔥" })),
         )
         .await;
-        assert_eq!(mock.notifications.lock().await.len(), 1);
+        assert_eq!(json_body(added_on_human).await["reacted"], true);
+        let sent = mock.notifications.lock().await.clone();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1]["to"], "subscriber");
+        assert_eq!(sent[1]["subject"], "Message board reaction");
+        assert_eq!(
+            sent[1]["body"],
+            format!("human reacted 🔥 to Comment #{} on post #{}", human_comment["id"], post["id"])
+        );
+        assert!(sent.iter().all(|notification| notification["to"] != "human"));
         task.abort();
     }
 
