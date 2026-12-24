@@ -282,6 +282,12 @@ mod tests {
         assert_eq!(refs.mentions, vec!["dev-agent"]);
         assert!(refs.tags.is_empty());
 
+        let refs = parse_refs("```\n@everyone\n````\n@dev-agent");
+        assert_eq!(refs.mentions, vec!["dev-agent"]);
+
+        let refs = parse_refs("````\n@everyone\n````\n@dev-agent");
+        assert_eq!(refs.mentions, vec!["dev-agent"]);
+
         let refs = parse_refs("```\n@everyone #ignored never closes");
         assert!(refs.mentions.is_empty());
         assert!(refs.tags.is_empty());
