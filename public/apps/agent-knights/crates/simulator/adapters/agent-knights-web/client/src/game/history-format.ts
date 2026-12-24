@@ -156,7 +156,7 @@ export const describeHistoryEvent = (
       case 'CardRevealed':
         return withSubject(actor, `reveals ${object ?? 'a card'}`)
       case 'CardMilled':
-        return withSubject(actor, `mills ${object ?? countLabel('card', 'cards') ?? 'cards'}`)
+        return withSubject(actor, `mills ${object ?? countLabel('card', 'cards') ?? 'a card'}`)
       case 'Draw':
       case 'CardsDrawn':
         return withSubject(actor, `draws ${object ?? countLabel('card', 'cards') ?? 'a card'}`)
@@ -217,7 +217,7 @@ export const describeHistoryEvent = (
       default: {
         const label = historyKindLabel(payload.kind)
         const cleaned = cleanSummary(payload)
-        return cleaned === label ? label : `${label}: ${cleaned}`
+        return cleaned === label || cleaned === payload.kind ? label : `${label}: ${cleaned}`
       }
     }
   })()

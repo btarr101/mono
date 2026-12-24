@@ -179,7 +179,7 @@ export const HistoryList = ({
       {rows.map(({ event, groupHeader }) => {
         const visibility = visibilityLabel(event)
         const row = (content: ReactNode) => (
-          <Box key={event.seq}>
+          <Box key={event.seq} title={formatClock(event.occurred_at)}>
             {groupHeader && (
               <Text
                 c="var(--mantine-color-dark-3)"
@@ -191,22 +191,10 @@ export const HistoryList = ({
                 pt={4}
                 tt="uppercase"
               >
-                {groupHeader}
+                {groupHeader} · {formatClock(event.occurred_at)}
               </Text>
             )}
             <Group align="flex-start" gap={6} py={3} wrap="nowrap">
-              <Text
-                c="var(--mantine-color-dark-4)"
-                ff="monospace"
-                fz={10}
-                style={{
-                  flex: 'none',
-                  paddingTop: 1,
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-              >
-                {formatClock(event.occurred_at)}
-              </Text>
               {content}
               {visibility && (
                 <Text
