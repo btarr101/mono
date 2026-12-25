@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { availableVoices, PITCH_LADDER, voiceProfileForAuthor } from './voices'
+import { availableVoices, PITCH_LADDER, voiceProfileForSeat } from './voices'
 
 const voice = (
   voiceURI: string,
@@ -9,15 +9,15 @@ const voice = (
   name = voiceURI,
 ): SpeechSynthesisVoice => ({ voiceURI, lang, localService, name }) as SpeechSynthesisVoice
 
-describe('voiceProfileForAuthor', () => {
+describe('voiceProfileForSeat', () => {
   it('returns null when no voices are available', () => {
-    expect(voiceProfileForAuthor({ seat: 0 }, [])).toBeNull()
+    expect(voiceProfileForSeat(0, [])).toBeNull()
   })
 
   it('assigns a distinct stable voice and pitch per seat when voices are plenty', () => {
     const voices = ['v0', 'v1', 'v2', 'v3', 'v4'].map(uri => voice(uri))
     for (let seat = 0; seat < 4; seat += 1) {
-      const profile = voiceProfileForAuthor({ seat }, voices)
+      const profile = voiceProfileForSeat(seat, voices)
       expect(profile).toEqual({
         voiceURI: `v${seat}`,
         lang: 'en-US',
@@ -31,21 +31,16 @@ describe('voiceProfileForAuthor', () => {
     const voices = [voice('v0'), voice('v1')]
     const seen = new Set<string>()
     for (let seat = 0; seat < 4; seat += 1) {
-      const profile = voiceProfileForAuthor({ seat }, voices)
+      const profile = voiceProfileForSeat(seat, voices)
       expect(profile).not.toBeNull()
       seen.add(`${profile?.voiceURI}:${profile?.pitch}`)
     }
     expect(seen.size).toBe(4)
   })
 
-  it('uses the admin slot for admin posts', () => {
-    const voices = ['v0', 'v1', 'v2', 'v3', 'v4'].map(uri => voice(uri))
-    expect(voiceProfileForAuthor({ seat: 0, kind: 'admin' }, voices)?.voiceURI).toBe('v4')
-  })
-
   it('clamps negative seats to seat zero', () => {
     const voices = [voice('v0'), voice('v1')]
-    expect(voiceProfileForAuthor({ seat: -3 }, voices)?.voiceURI).toBe('v0')
+    expect(voiceProfileForSeat(-3, voices)?.voiceURI).toBe('v0')
   })
 })
 

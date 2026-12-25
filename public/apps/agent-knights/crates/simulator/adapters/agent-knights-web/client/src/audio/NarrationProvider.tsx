@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { GameMessage } from '../api/types'
 import { type NarrationApi, NarrationContext } from './narration-context'
 import { type NarrationItem, NarrationQueue, normalizeSpeechText } from './queue'
-import { availableVoices, voiceProfileForAuthor } from './voices'
+import { availableVoices, voiceProfileForSeat } from './voices'
 
 const STORAGE_KEYS = {
   enabled: 'ak.voice.enabled',
@@ -200,7 +200,7 @@ export const NarrationProvider = ({ messages, children }: NarrationProviderProps
   }, [speakNext])
 
   const narrationItemFor = useCallback((message: GameMessage): NarrationItem | null => {
-    const profile = voiceProfileForAuthor({ seat: message.seat }, voicesRef.current)
+    const profile = voiceProfileForSeat(message.seat, voicesRef.current)
     if (!profile) return null
     const text = normalizeSpeechText(message.text)
     if (!text) return null

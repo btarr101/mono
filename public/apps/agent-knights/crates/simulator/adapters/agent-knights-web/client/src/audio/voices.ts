@@ -6,21 +6,8 @@ export interface SeatVoiceProfile {
   rate: number
 }
 
-export type MessageAuthor = {
-  seat: number
-  kind?: 'seat' | 'admin'
-}
-
 /** Pitch ladder keeps seats distinguishable even when they share a voice. */
 export const PITCH_LADDER = [0.85, 1.0, 1.15, 1.3] as const
-/** Admin posts (when author kind exists) use a slot after the four seats. */
-export const ADMIN_SLOT = 4
-
-export const authorSlot = (author: MessageAuthor) => {
-  if (author.kind === 'admin') return ADMIN_SLOT
-  const seat = Math.trunc(author.seat)
-  return seat >= 0 ? seat : 0
-}
 
 /** English voices first when any exist, then deterministic sort: local, lang, name, URI. */
 export const availableVoices = (): SpeechSynthesisVoice[] => {
@@ -39,12 +26,13 @@ export const availableVoices = (): SpeechSynthesisVoice[] => {
   })
 }
 
-export const voiceProfileForAuthor = (
-  author: MessageAuthor,
+export const voiceProfileForSeat = (
+  seat: number,
   voices: SpeechSynthesisVoice[],
 ): SeatVoiceProfile | null => {
   if (voices.length === 0) return null
-  const slot = authorSlot(author)
+  const normalized = Math.trunc(seat)
+  const slot = normalized >= 0 ? normalized : 0
   const voice = voices[slot % voices.length]
   if (!voice) return null
   return {
