@@ -884,6 +884,34 @@ async fn postgres_store_migrations_are_idempotent_and_data_persists_across_recon
 }
 
 #[tokio::test]
+async fn message_audio_cache_round_trips_in_memory_and_sqlite() {
+    use agent_knights_core::{CachedMessageAudio, MessageAudioStore};
+
+    let audio = CachedMessageAudio {
+        cache_key: "audio-key-1".to_owned(),
+        content_type: "audio/mpeg".to_owned(),
+        bytes: vec![1, 2, 3, 4],
+    };
+    let memory = MemoryStore::new();
+    assert_eq!(memory.message_audio("audio-key-1").await.unwrap(), None);
+    memory.store_message_audio(&audio).await.unwrap();
+    assert_eq!(memory.message_audio("audio-key-1").await.unwrap(), Some(audio.clone()));
+
+    let store = SqliteStore::open_in_memory().unwrap();
+    assert_eq!(store.message_audio("audio-key-1").await.unwrap(), None);
+    store.store_message_audio(&audio).await.unwrap();
+    assert_eq!(store.message_audio("audio-key-1").await.unwrap(), Some(audio.clone()));
+    let mut replacement = audio.clone();
+    replacement.bytes = vec![9];
+    store.store_message_audio(&replacement).await.unwrap();
+    assert_eq!(
+        store.message_audio("audio-key-1").await.unwrap(),
+        Some(audio),
+        "storing the same key again keeps the cached clip"
+    );
+}
+
+#[tokio::test]
 async fn postgres_concurrent_timeline_appends_assign_unique_monotonic_sequences() {
     let Some(url) = postgres_test_url() else {
         eprintln!("skipping Postgres concurrency test; set AGENT_KNIGHTS_TEST_DATABASE_URL to run it");

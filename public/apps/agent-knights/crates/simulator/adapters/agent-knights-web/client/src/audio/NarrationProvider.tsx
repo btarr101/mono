@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { apiUrl } from '../api/client'
 import type { GameMessage } from '../api/types'
 import { type NarrationApi, NarrationContext } from './narration-context'
 import { advanceWatermark, type NarrationItem, NarrationQueue, normalizeSpeechText } from './queue'
@@ -78,6 +79,8 @@ const writeSetting = (key: string, value: boolean | number) => {
 }
 
 interface NarrationProviderProps {
+  gameId: string
+  ttsEnabled: boolean
   messages: GameMessage[]
   children: ReactNode
 }
@@ -85,8 +88,17 @@ interface NarrationProviderProps {
 /**
  * Per-game narration host. Mount keyed by game id so a game switch resets the
  * watermark, queue and settings-driven state through a normal unmount.
+ *
+ * Playback is strictly single-channel: one clip (server audio or browser
+ * utterance) at a time, FIFO from the queue, so seats never talk over each
+ * other even when a whole round of messages lands at once.
  */
-export const NarrationProvider = ({ messages, children }: NarrationProviderProps) => {
+export const NarrationProvider = ({
+  gameId,
+  ttsEnabled,
+  messages,
+  children,
+}: NarrationProviderProps) => {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
   const [enabled, setEnabledState] = useState(() => readFlag(STORAGE_KEYS.enabled, false))
   const [autoplay, setAutoplayState] = useState(() => readFlag(STORAGE_KEYS.autoplay, true))
@@ -103,10 +115,12 @@ export const NarrationProvider = ({ messages, children }: NarrationProviderProps
     typeof window !== 'undefined' &&
     'speechSynthesis' in window &&
     typeof SpeechSynthesisUtterance !== 'undefined'
-  const supported = speechApiAvailable && (voices.length > 0 || !voicesSettled)
+  const serverTts = ttsEnabled && gameId.length > 0
+  const supported = serverTts || (speechApiAvailable && (voices.length > 0 || !voicesSettled))
 
   const voicesRef = useRef(voices)
   const queueRef = useRef<NarrationQueue>(new NarrationQueue())
+  const audioRef = useRef<HTMLAudioElement | null>(null)
   const generationRef = useRef(0)
   const speakingRef = useRef(false)
   const gestureUnlockedRef = useRef(pageGestureSeen)
@@ -116,6 +130,7 @@ export const NarrationProvider = ({ messages, children }: NarrationProviderProps
   const enabledRef = useRef(enabled)
   const autoplayRef = useRef(autoplay)
   const supportedRef = useRef(supported)
+  const serverTtsRef = useRef(serverTts)
   const speakNextRef = useRef<() => void>(() => {})
 
   useEffect(() => {
@@ -141,6 +156,10 @@ export const NarrationProvider = ({ messages, children }: NarrationProviderProps
   useEffect(() => {
     supportedRef.current = supported
   }, [supported])
+
+  useEffect(() => {
+    serverTtsRef.current = serverTts
+  }, [serverTts])
 
   // Chrome populates the voice list asynchronously; wait for voiceschanged or time out.
   useEffect(() => {
@@ -183,6 +202,13 @@ export const NarrationProvider = ({ messages, children }: NarrationProviderProps
     queueRef.current.clear()
     speakingRef.current = false
     setSpeakingMessageId(null)
+    const audio = audioRef.current
+    if (audio) {
+      audio.onended = null
+      audio.onerror = null
+      audio.pause()
+      audioRef.current = null
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel()
     }
@@ -191,72 +217,120 @@ export const NarrationProvider = ({ messages, children }: NarrationProviderProps
   // Leaving the game (unmount) always silences speech.
   useEffect(() => stop, [stop])
 
+  const speakWithBrowserVoice = useCallback(
+    (item: NarrationItem, generation: number, finish: () => void) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        finish()
+        return
+      }
+      const profile = item.profile
+      if (!profile) {
+        finish()
+        return
+      }
+      const synth = window.speechSynthesis
+      const utterance = new SpeechSynthesisUtterance(item.text)
+      const voice = synth.getVoices().find(candidate => candidate.voiceURI === profile.voiceURI)
+      if (voice) utterance.voice = voice
+      utterance.lang = profile.lang
+      utterance.pitch = profile.pitch
+      utterance.rate = clamp(profile.rate * rateRef.current, MIN_RATE, MAX_RATE)
+      utterance.volume = clamp(volumeRef.current, 0, 1)
+      utterance.onend = () => {
+        if (generation === generationRef.current) finish()
+      }
+      utterance.onerror = () => {
+        if (generation === generationRef.current) finish()
+      }
+      speakingRef.current = true
+      setSpeakingMessageId(item.messageId)
+      // Some browsers leave the queue paused after a cancel or a background pause.
+      synth.resume()
+      synth.speak(utterance)
+    },
+    [],
+  )
+
   const speakNext = useCallback(() => {
     if (speakingRef.current) return
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
-    const synth = window.speechSynthesis
     const item = queueRef.current.next()
     if (!item) {
       setSpeakingMessageId(null)
       return
     }
     const generation = generationRef.current
-    const utterance = new SpeechSynthesisUtterance(item.text)
-    const voice = synth.getVoices().find(candidate => candidate.voiceURI === item.profile.voiceURI)
-    if (voice) utterance.voice = voice
-    utterance.lang = item.profile.lang
-    utterance.pitch = item.profile.pitch
-    utterance.rate = clamp(item.profile.rate * rateRef.current, MIN_RATE, MAX_RATE)
-    utterance.volume = clamp(volumeRef.current, 0, 1)
     const finish = () => {
       if (generation !== generationRef.current) return
       speakingRef.current = false
       setSpeakingMessageId(null)
       speakNextRef.current()
     }
-    utterance.onend = finish
-    utterance.onerror = finish
-    speakingRef.current = true
-    setSpeakingMessageId(item.messageId)
-    // Some browsers leave the queue paused after a cancel or a background pause.
-    synth.resume()
-    synth.speak(utterance)
-  }, [])
+    if (item.clipUrl) {
+      if (typeof Audio === 'undefined') {
+        speakWithBrowserVoice(item, generation, finish)
+        return
+      }
+      const audio = new Audio(item.clipUrl)
+      audio.playbackRate = clamp(rateRef.current, MIN_RATE, MAX_RATE)
+      audio.volume = clamp(volumeRef.current, 0, 1)
+      audioRef.current = audio
+      const fallback = () => {
+        if (generation !== generationRef.current) return
+        audioRef.current = null
+        // Server clip failed (provider down, offline): fall back to the browser voice if we can.
+        if (item.profile && speechApiAvailable) speakWithBrowserVoice(item, generation, finish)
+        else finish()
+      }
+      audio.onended = () => {
+        if (generation !== generationRef.current) return
+        audioRef.current = null
+        finish()
+      }
+      audio.onerror = fallback
+      speakingRef.current = true
+      setSpeakingMessageId(item.messageId)
+      void audio.play().catch(fallback)
+      return
+    }
+    speakWithBrowserVoice(item, generation, finish)
+  }, [speakWithBrowserVoice, speechApiAvailable])
 
   useEffect(() => {
     speakNextRef.current = speakNext
   }, [speakNext])
 
-  const narrationItemFor = useCallback((message: GameMessage): NarrationItem | null => {
-    const profile = voiceProfileForSeat(message.seat, voicesRef.current)
-    if (!profile) return null
-    const text = normalizeSpeechText(message.text)
-    if (!text) return null
-    return {
-      messageId: message.message_id,
-      seat: message.seat,
-      playerName: message.player_name,
-      text,
-      profile,
-    }
-  }, [])
+  const narrationItemFor = useCallback(
+    (message: GameMessage): NarrationItem | null => {
+      const text = normalizeSpeechText(message.text)
+      if (!text) return null
+      const profile = voiceProfileForSeat(message.seat, voicesRef.current)
+      const base = {
+        messageId: message.message_id,
+        seat: message.seat,
+        playerName: message.player_name,
+        text,
+        profile,
+      }
+      if (serverTtsRef.current) {
+        return { ...base, clipUrl: apiUrl(`games/${gameId}/messages/${message.message_id}/audio`) }
+      }
+      if (!profile) return null
+      return { ...base, clipUrl: null }
+    },
+    [gameId],
+  )
 
   const play = useCallback(
     (message: GameMessage) => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
       const item = narrationItemFor(message)
       if (!item) return
       gestureUnlockedRef.current = true
-      generationRef.current += 1
-      window.speechSynthesis.cancel()
-      queueRef.current.clear()
-      speakingRef.current = false
-      setSpeakingMessageId(null)
+      stop()
       queueRef.current.enqueue(item)
-      // Chrome can drop a speak() issued in the same tick as cancel().
+      // Chrome can drop a play/speak issued in the same tick as a cancel.
       window.setTimeout(() => speakNextRef.current(), 0)
     },
-    [narrationItemFor],
+    [narrationItemFor, stop],
   )
 
   // New messages only: the first snapshot sets the watermark (even when it is

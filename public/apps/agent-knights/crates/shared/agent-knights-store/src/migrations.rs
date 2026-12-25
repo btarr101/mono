@@ -1,4 +1,4 @@
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 
 pub struct Migration {
     pub version: u32,
@@ -26,5 +26,10 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 4,
         sqlite: include_str!("../migrations/0004_timeline_sequences.sql"),
         postgres: include_str!("../migrations/postgres/0004_timeline_sequences.sql"),
+    },
+    Migration {
+        version: 5,
+        sqlite: include_str!("../migrations/0005_message_audio.sql"),
+        postgres: include_str!("../migrations/postgres/0005_message_audio.sql"),
     },
 ];

@@ -385,7 +385,12 @@ export const GamePage = () => {
   const bottomTab = gameTabForSheet(sheet)
 
   return (
-    <NarrationProvider key={gameId ?? ''} messages={messages}>
+    <NarrationProvider
+      gameId={gameId ?? ''}
+      key={gameId ?? ''}
+      messages={messages}
+      ttsEnabled={live.snapshot?.messages.tts_enabled ?? false}
+    >
       <GamePageShell
         status={gameStatus}
         thoughtsVisible={thoughtsVisible}

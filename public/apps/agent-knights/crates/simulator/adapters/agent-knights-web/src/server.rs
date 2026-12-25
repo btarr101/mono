@@ -1,6 +1,7 @@
 use std::{
     net::{IpAddr, SocketAddr},
     str::FromStr,
+    sync::Arc,
     time::Duration,
 };
 
@@ -14,6 +15,7 @@ use agent_knights_thoughts::ThoughtService;
 use agent_knights_wire::{CreateGameRequest, resolve_page_limit};
 use axum::{
     Json, Router,
+    body::{Body, Bytes},
     extract::{ConnectInfo, Extension, Path, Query, State},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
     response::{
@@ -33,6 +35,7 @@ use crate::{
     cards::CardIndex,
     cookies::{ADMIN_SESSION_COOKIE, CookieConfig, VIEWER_TOKEN_COOKIE, cookie_value},
     dto::*,
+    tts::{TtsError, TtsService},
 };
 
 const SSE_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -163,6 +166,7 @@ struct WebState {
     auth: AdminAuth,
     cards: CardIndex,
     config: WebConfig,
+    tts: Option<Arc<TtsService>>,
 }
 
 #[derive(Clone)]
@@ -188,8 +192,16 @@ impl AgentKnightsWeb {
                 auth,
                 cards,
                 config,
+                tts: None,
             },
         }
+    }
+
+    /// Attach a server-side TTS service; `None` keeps narration on the browser
+    /// voice fallback.
+    pub fn with_tts(mut self, tts: Option<Arc<TtsService>>) -> Self {
+        self.state.tts = tts;
+        self
     }
 
     pub fn router(&self) -> Router {
@@ -206,6 +218,7 @@ impl AgentKnightsWeb {
             .route("/api/games/{game_id}/state", get(get_state))
             .route("/api/games/{game_id}/history", get(get_history))
             .route("/api/games/{game_id}/messages", get(get_messages))
+            .route("/api/games/{game_id}/messages/{message_id}/audio", get(get_message_audio))
             .route("/api/games/{game_id}/actions", get(get_actions))
             .route("/api/games/{game_id}/events", get(get_events))
             .route("/api/games/{game_id}/resume", get(get_resume).post(post_resume))
@@ -811,7 +824,62 @@ async fn get_messages(
         (after, _) => MessagePageRequest::new(after.map(MessageId::from_raw), limit)?,
     };
     let messages = viewer.messages(page)?;
-    Ok(Json(MessagePageDto::from(&messages)))
+    let mut dto = MessagePageDto::from(&messages);
+    dto.tts_enabled = state.tts.is_some();
+    Ok(Json(dto))
+}
+
+async fn get_message_audio(
+    State(state): State<WebState>,
+    Path((game_id, message_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+) -> Result<Response, ApiError> {
+    let game_id = parse_game_id(&game_id)?;
+    let message_id = MessageId::from_raw(
+        message_id
+            .parse::<u64>()
+            .map_err(|_| ApiError::bad_request("invalid message id"))?,
+    );
+    let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref()).await?;
+    let game = state.games.game(game_id)?;
+    let viewer = game.viewer(token.as_ref())?;
+    let message = viewer
+        .message(message_id)?
+        .ok_or_else(|| ApiError::not_found("message not found"))?;
+    let Some(tts) = state.tts.as_ref() else {
+        return Err(ApiError::unavailable("tts is not configured"));
+    };
+    let audio = tts.clip_for(message.seat.index(), &message.text).await.map_err(|error| match error {
+        TtsError::EmptyText => ApiError::not_found("message has no speakable text"),
+        TtsError::RateLimited => ApiError::new(StatusCode::TOO_MANY_REQUESTS, "tts_rate_limited", "text-to-speech is rate limited"),
+        TtsError::Failed => ApiError::unavailable("text-to-speech is unavailable"),
+    })?;
+    let etag = format!("\"{}\"", audio.cache_key);
+    let not_modified = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.split(',').any(|candidate| candidate.trim() == etag.as_str()));
+    let mut response = Response::new(if not_modified {
+        Body::empty()
+    } else {
+        Body::from(Bytes::from(audio.bytes))
+    });
+    *response.status_mut() = if not_modified {
+        StatusCode::NOT_MODIFIED
+    } else {
+        StatusCode::OK
+    };
+    let response_headers = response.headers_mut();
+    response_headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&audio.content_type)
+            .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+    );
+    response_headers.insert(header::ETAG, HeaderValue::from_str(&etag).map_err(|_| ApiError::internal())?);
+    response_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=86400"));
+    response_headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    Ok(response)
 }
 
 async fn get_actions(
@@ -892,6 +960,7 @@ struct SseState {
     token: Option<Token>,
     last: Option<SseFingerprint>,
     interval: tokio::time::Interval,
+    tts_enabled: bool,
 }
 
 async fn sse_tick(mut state: SseState) -> Option<(Result<Event, std::io::Error>, SseState)> {
@@ -909,10 +978,12 @@ async fn sse_tick(mut state: SseState) -> Option<(Result<Event, std::io::Error>,
         return Some((Ok(Event::default().comment("keepalive")), state));
     }
     let state_view = viewer.state();
+    let mut message_page = MessagePageDto::from(&messages);
+    message_page.tts_enabled = state.tts_enabled;
     let payload = json!({
         "metadata": GameMetadataDto::from(&metadata),
         "state": GameStateViewDto::from(&state_view),
-        "messages": MessagePageDto::from(&messages),
+        "messages": message_page,
     });
     match serde_json::to_string(&payload) {
         Ok(text) => {
@@ -941,6 +1012,7 @@ async fn get_events(
         token,
         last: None,
         interval,
+        tts_enabled: state.tts.is_some(),
     };
     let stream = stream::unfold(initial, sse_tick);
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))

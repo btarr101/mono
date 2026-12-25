@@ -1,0 +1,438 @@
+//! Adapter-based table-talk text-to-speech.
+//!
+//! One adapter turns text into audio; the service caches clips by content +
+//! voice and coalesces concurrent misses per key, so identical speech is only
+//! synthesized (and billed) once across messages, games, replays and renders.
+
+mod elevenlabs;
+
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
+use agent_knights_core::{CachedMessageAudio, MessageAudioStore};
+use async_trait::async_trait;
+use parking_lot::Mutex;
+use sha2::{Digest, Sha256};
+
+pub use elevenlabs::ElevenLabsAdapter;
+
+pub const MAX_TEXT_CHARS: usize = 600;
+const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+/// Admin posts use the slot after the four seats, matching the client pitch ladder.
+const ADMIN_SLOT: usize = 4;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoiceProfile {
+    pub adapter: &'static str,
+    pub voice_id: String,
+    pub model: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TtsAudio {
+    pub cache_key: String,
+    pub content_type: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TtsError {
+    EmptyText,
+    RateLimited,
+    Failed,
+}
+
+impl std::fmt::Display for TtsError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TtsError::EmptyText => formatter.write_str("message has no speakable text"),
+            TtsError::RateLimited => formatter.write_str("tts provider is rate limited"),
+            TtsError::Failed => formatter.write_str("tts synthesis failed"),
+        }
+    }
+}
+
+impl std::error::Error for TtsError {}
+
+/// One speech backend. Adding a provider means implementing this and adding a
+/// [`TtsAdapterKind`] variant; the service, cache and route stay untouched.
+#[async_trait]
+pub trait TtsAdapter: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn content_type(&self) -> &'static str;
+    fn profile_for_slot(&self, slot: usize) -> VoiceProfile;
+    async fn synthesize(&self, profile: &VoiceProfile, text: &str) -> Result<Vec<u8>, TtsError>;
+}
+
+/// Closed set of configured adapters (`AK_TTS_ADAPTER`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TtsAdapterKind {
+    ElevenLabs,
+}
+
+impl TtsAdapterKind {
+    fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "elevenlabs" => Some(Self::ElevenLabs),
+            _ => None,
+        }
+    }
+
+    const fn default_model(self) -> &'static str {
+        match self {
+            TtsAdapterKind::ElevenLabs => elevenlabs::DEFAULT_MODEL,
+        }
+    }
+
+    fn build(self, settings: TtsSettings) -> Arc<dyn TtsAdapter> {
+        match self {
+            TtsAdapterKind::ElevenLabs => Arc::new(ElevenLabsAdapter::new(settings)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TtsSettings {
+    pub kind: TtsAdapterKind,
+    pub api_key: String,
+    pub model: String,
+    pub voices: Vec<String>,
+    pub admin_voice: Option<String>,
+    pub timeout: Duration,
+}
+
+impl TtsSettings {
+    /// `None` keeps narration on the browser voice fallback (TTS disabled).
+    pub fn from_env() -> Option<Self> {
+        Self::from_lookup(|key| std::env::var(key).ok())
+    }
+
+    pub fn from_lookup(mut lookup: impl FnMut(&str) -> Option<String>) -> Option<Self> {
+        let raw = lookup("AK_TTS_ADAPTER")?;
+        let raw = raw.trim().to_ascii_lowercase();
+        if raw.is_empty() || raw == "off" {
+            return None;
+        }
+        let Some(kind) = TtsAdapterKind::parse(&raw) else {
+            eprintln!("warning: ignoring unknown AK_TTS_ADAPTER={raw:?}");
+            return None;
+        };
+        let Some(api_key) = lookup("AK_TTS_API_KEY")
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+        else {
+            eprintln!("warning: AK_TTS_ADAPTER={raw:?} needs AK_TTS_API_KEY; TTS disabled");
+            return None;
+        };
+        let voices = lookup("AK_TTS_VOICES")
+            .map(|raw| {
+                raw.split(',')
+                    .map(str::trim)
+                    .filter(|voice| !voice.is_empty())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if voices.is_empty() {
+            eprintln!("warning: AK_TTS_ADAPTER={raw:?} needs AK_TTS_VOICES (comma-separated voice ids); TTS disabled");
+            return None;
+        }
+        let model = lookup("AK_TTS_MODEL")
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| kind.default_model().to_owned());
+        let admin_voice = lookup("AK_TTS_ADMIN_VOICE")
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let timeout = lookup("AK_TTS_TIMEOUT_MS")
+            .and_then(|raw| raw.trim().parse::<u64>().ok())
+            .filter(|milliseconds| *milliseconds > 0)
+            .map(Duration::from_millis)
+            .unwrap_or(Duration::from_millis(DEFAULT_TIMEOUT_MS));
+        Some(Self {
+            kind,
+            api_key,
+            model,
+            voices,
+            admin_voice,
+            timeout,
+        })
+    }
+
+    pub fn build(self) -> Arc<dyn TtsAdapter> {
+        let kind = self.kind;
+        kind.build(self)
+    }
+}
+
+fn voice_for_slot(voices: &[String], admin_voice: Option<&str>, slot: usize) -> String {
+    if slot == ADMIN_SLOT {
+        if let Some(admin) = admin_voice {
+            return admin.to_owned();
+        }
+    }
+    voices[slot % voices.len()].clone()
+}
+
+/// Collapse whitespace and cut long messages at a word boundary, mirroring the
+/// client's speech-text normalization.
+pub fn normalize_narration_text(text: &str, max_chars: usize) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max_chars {
+        return collapsed;
+    }
+    let chars: Vec<char> = collapsed.chars().collect();
+    let slice: String = chars[..max_chars].iter().collect();
+    match slice.rfind(' ') {
+        Some(position) if position * 100 > max_chars * 60 => slice[..position].trim_end().to_owned(),
+        _ => slice.trim_end().to_owned(),
+    }
+}
+
+/// The cache key covers everything that changes the audio: adapter, voice id,
+/// model and normalized text.
+pub fn cache_key(profile: &VoiceProfile, normalized_text: &str) -> String {
+    let mut hasher = Sha256::new();
+    for part in [
+        profile.adapter.as_bytes(),
+        profile.voice_id.as_bytes(),
+        profile.model.as_deref().unwrap_or_default().as_bytes(),
+    ] {
+        hasher.update(part);
+        hasher.update([0]);
+    }
+    hasher.update(normalized_text.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+pub struct TtsService {
+    adapter: Arc<dyn TtsAdapter>,
+    store: Option<Arc<dyn MessageAudioStore>>,
+    in_flight: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl TtsService {
+    pub fn new(adapter: Arc<dyn TtsAdapter>, store: Option<Arc<dyn MessageAudioStore>>) -> Self {
+        Self {
+            adapter,
+            store,
+            in_flight: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn from_env(store: Option<Arc<dyn MessageAudioStore>>) -> Option<Arc<Self>> {
+        TtsSettings::from_env().map(|settings| Arc::new(Self::new(settings.build(), store)))
+    }
+
+    /// Return the clip for `text` spoken by the voice assigned to `slot`,
+    /// serving from the content-addressed cache when possible.
+    pub async fn clip_for(&self, slot: usize, text: &str) -> Result<TtsAudio, TtsError> {
+        let normalized = normalize_narration_text(text, MAX_TEXT_CHARS);
+        if normalized.is_empty() {
+            return Err(TtsError::EmptyText);
+        }
+        let profile = self.adapter.profile_for_slot(slot);
+        let key = cache_key(&profile, &normalized);
+        if let Some(cached) = self.cached(&key).await {
+            return Ok(cached);
+        }
+        let key_lock = self.key_lock(&key);
+        let audio = {
+            let _guard = key_lock.lock().await;
+            // Another request for the same text+voice may have filled it while we waited.
+            if let Some(cached) = self.cached(&key).await {
+                return Ok(cached);
+            }
+            let bytes = self.adapter.synthesize(&profile, &normalized).await?;
+            let audio = CachedMessageAudio {
+                cache_key: key.clone(),
+                content_type: self.adapter.content_type().to_owned(),
+                bytes,
+            };
+            if let Some(store) = &self.store {
+                if let Err(error) = store.store_message_audio(&audio).await {
+                    eprintln!("warning: failed to cache message audio: {error}");
+                }
+            }
+            TtsAudio {
+                cache_key: audio.cache_key,
+                content_type: audio.content_type,
+                bytes: audio.bytes,
+            }
+        };
+        self.in_flight.lock().remove(&key);
+        Ok(audio)
+    }
+
+    async fn cached(&self, cache_key: &str) -> Option<TtsAudio> {
+        let store = self.store.as_ref()?;
+        match store.message_audio(cache_key).await {
+            Ok(Some(audio)) => Some(TtsAudio {
+                cache_key: audio.cache_key,
+                content_type: audio.content_type,
+                bytes: audio.bytes,
+            }),
+            Ok(None) => None,
+            Err(error) => {
+                eprintln!("warning: failed to read cached message audio: {error}");
+                None
+            }
+        }
+    }
+
+    fn key_lock(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut in_flight = self.in_flight.lock();
+        in_flight
+            .entry(key.to_owned())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings_from(pairs: &[(&str, &str)]) -> Option<TtsSettings> {
+        TtsSettings::from_lookup(|key| {
+            pairs
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| (*value).to_owned())
+        })
+    }
+
+    #[test]
+    fn settings_need_adapter_key_and_voices() {
+        assert!(settings_from(&[]).is_none());
+        assert!(settings_from(&[("AK_TTS_ADAPTER", "off")]).is_none());
+        assert!(settings_from(&[("AK_TTS_ADAPTER", "nope")]).is_none());
+        assert!(settings_from(&[("AK_TTS_ADAPTER", "elevenlabs")]).is_none());
+        assert!(settings_from(&[("AK_TTS_ADAPTER", "elevenlabs"), ("AK_TTS_API_KEY", "k")]).is_none());
+        let settings = settings_from(&[
+            ("AK_TTS_ADAPTER", "ElevenLabs"),
+            ("AK_TTS_API_KEY", "k"),
+            ("AK_TTS_VOICES", "v0, v1 ,"),
+        ])
+        .expect("valid settings");
+        assert_eq!(settings.kind, TtsAdapterKind::ElevenLabs);
+        assert_eq!(settings.model, "eleven_v4");
+        assert_eq!(settings.voices, vec!["v0".to_owned(), "v1".to_owned()]);
+        assert_eq!(settings.timeout, Duration::from_millis(DEFAULT_TIMEOUT_MS));
+    }
+
+    #[test]
+    fn slots_cycle_voices_and_admin_uses_its_own() {
+        let voices = vec!["v0".to_owned(), "v1".to_owned(), "v2".to_owned()];
+        assert_eq!(voice_for_slot(&voices, None, 0), "v0");
+        assert_eq!(voice_for_slot(&voices, None, 2), "v2");
+        assert_eq!(voice_for_slot(&voices, None, 3), "v0");
+        assert_eq!(voice_for_slot(&voices, Some("admin"), ADMIN_SLOT), "admin");
+        assert_eq!(voice_for_slot(&voices, None, ADMIN_SLOT), "v1");
+    }
+
+    #[test]
+    fn narration_text_collapses_whitespace_and_cuts_at_word_boundary() {
+        assert_eq!(normalize_narration_text("  hi\n\n there  ", 600), "hi there");
+        let long = "word ".repeat(300);
+        let normalized = normalize_narration_text(&long, MAX_TEXT_CHARS);
+        assert!(normalized.chars().count() <= MAX_TEXT_CHARS);
+        assert!(normalized.ends_with("word"));
+        assert!(long.trim_end().starts_with(&normalized));
+    }
+
+    #[test]
+    fn cache_key_covers_every_audio_input() {
+        let base = VoiceProfile {
+            adapter: "elevenlabs",
+            voice_id: "v0".to_owned(),
+            model: Some("eleven_v4".to_owned()),
+        };
+        let key = cache_key(&base, "hello");
+        assert_eq!(key, cache_key(&base, "hello"));
+        assert_ne!(key, cache_key(&base, "hello there"));
+        assert_ne!(
+            key,
+            cache_key(
+                &VoiceProfile {
+                    voice_id: "v1".to_owned(),
+                    ..base.clone()
+                },
+                "hello"
+            )
+        );
+        assert_ne!(
+            key,
+            cache_key(
+                &VoiceProfile {
+                    model: Some("eleven_v3".to_owned()),
+                    ..base.clone()
+                },
+                "hello"
+            )
+        );
+    }
+
+    struct FakeAdapter {
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl TtsAdapter for FakeAdapter {
+        fn name(&self) -> &'static str { "fake" }
+
+        fn content_type(&self) -> &'static str { "audio/wav" }
+
+        fn profile_for_slot(&self, slot: usize) -> VoiceProfile {
+            VoiceProfile {
+                adapter: self.name(),
+                voice_id: format!("v{slot}"),
+                model: None,
+            }
+        }
+
+        async fn synthesize(&self, _profile: &VoiceProfile, text: &str) -> Result<Vec<u8>, TtsError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(text.as_bytes().to_vec())
+        }
+    }
+
+    #[derive(Default)]
+    struct MemoryAudioStore {
+        clips: parking_lot::Mutex<HashMap<String, CachedMessageAudio>>,
+    }
+
+    #[async_trait]
+    impl MessageAudioStore for MemoryAudioStore {
+        async fn message_audio(&self, cache_key: &str) -> Result<Option<CachedMessageAudio>, agent_knights_core::CoreError> {
+            Ok(self.clips.lock().get(cache_key).cloned())
+        }
+
+        async fn store_message_audio(&self, audio: &CachedMessageAudio) -> Result<(), agent_knights_core::CoreError> {
+            self.clips.lock().insert(audio.cache_key.clone(), audio.clone());
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn clips_hit_the_cache_and_reuse_bytes() {
+        let adapter = Arc::new(FakeAdapter {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let store = Arc::new(MemoryAudioStore::default());
+        let service = TtsService::new(adapter.clone(), Some(store));
+        let first = service.clip_for(0, "hello table").await.unwrap();
+        assert_eq!(first.bytes, b"hello table");
+        assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let second = service.clip_for(0, "hello   table ").await.unwrap();
+        assert_eq!(second.cache_key, first.cache_key);
+        assert_eq!(second.bytes, first.bytes);
+        assert_eq!(
+            adapter.calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "normalized text must reuse the cached clip"
+        );
+        let other = service.clip_for(1, "hello table").await.unwrap();
+        assert_ne!(other.cache_key, first.cache_key, "another seat voice is a different clip");
+        assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+}

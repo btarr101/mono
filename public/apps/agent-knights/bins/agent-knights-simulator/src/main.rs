@@ -106,7 +106,8 @@ struct WebService {
 async fn bind_web_service(args: &Args, simulator: &Simulator) -> Result<WebService> {
     let games = simulator.game_service().clone();
     let thoughts = simulator.thought_service().clone();
-    let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());
+    let tts = agent_knights_web::tts::TtsService::from_env(Some(simulator.message_audio_store()));
+    let web = AgentKnightsWeb::new(games.clone(), thoughts.clone()).with_tts(tts);
     let api_key = require_mcp_api_key(args)?;
     let mcp = AgentKnightsMcpServer::new(games, thoughts).with_admin_api_key(api_key);
     let router = http_router(&web, &mcp, args);

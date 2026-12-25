@@ -8,7 +8,9 @@ export interface NarrationItem {
   seat: number
   playerName: string
   text: string
-  profile: SeatVoiceProfile
+  profile: SeatVoiceProfile | null
+  /** Server-synthesized clip; when set, playback uses the audio element instead of Web Speech. */
+  clipUrl?: string | null
 }
 
 /**

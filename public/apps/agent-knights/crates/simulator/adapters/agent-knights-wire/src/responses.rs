@@ -1698,6 +1698,9 @@ pub struct MessagePageDto {
     pub messages: Vec<GameMessageDto>,
     pub next: Option<u64>,
     pub round: Option<MessageRoundViewDto>,
+    /// Whether the web adapter has a server TTS provider configured; the web
+    /// layer sets this, other adapters leave it false.
+    pub tts_enabled: bool,
 }
 
 impl From<&MessagePage> for MessagePageDto {
@@ -1706,6 +1709,7 @@ impl From<&MessagePage> for MessagePageDto {
             messages: page.messages.iter().map(GameMessageDto::from).collect(),
             next: page.next.map(MessageId::raw),
             round: page.round.as_ref().map(MessageRoundViewDto::from),
+            tts_enabled: false,
         }
     }
 }

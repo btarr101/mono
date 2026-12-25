@@ -7,6 +7,7 @@ pub mod cards;
 pub mod cookies;
 pub mod dto;
 pub mod server;
+pub mod tts;
 
 pub mod prelude {
     pub use crate::{

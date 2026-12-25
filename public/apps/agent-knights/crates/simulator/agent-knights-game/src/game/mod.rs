@@ -365,6 +365,11 @@ impl Game {
             .map_err(GameError::Core)
     }
 
+    pub fn message_by_id(&self, message_id: MessageId) -> GameResult<Option<GameMessage>> {
+        let inner = self.state.lock();
+        Ok(inner.messages.iter().find(|message| message.message_id == message_id).cloned())
+    }
+
     pub fn messages_page(&self, page: &MessagePageRequest) -> GameResult<MessagePage> {
         let page = page.validated()?;
         let inner = self.state.lock();

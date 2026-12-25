@@ -1,10 +1,10 @@
 use std::{path::Path, sync::Arc};
 
 use agent_knights_core::{
-    CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameSetup, GameStore,
-    GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest, MessagePage,
-    MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope, SimulatorRevision, Thought,
-    ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecordOutcome, ThoughtStore, TimelineSeq, ViewerRole,
+    CachedMessageAudio, CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameSetup,
+    GameStore, GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest, MessageAudioStore,
+    MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope, SimulatorRevision,
+    Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecordOutcome, ThoughtStore, TimelineSeq, ViewerRole,
     pagination::next_offset,
 };
 use async_trait::async_trait;
@@ -827,5 +827,48 @@ impl ThoughtStore for SqliteStore {
 
     async fn thought_page(&self, scope: SeatScope, page: ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
         self.run(move |inner| inner.thought_page(scope, page)).await
+    }
+}
+
+impl SqliteInner {
+    fn message_audio(&self, cache_key: &str) -> Result<Option<CachedMessageAudio>, CoreError> {
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT cache_key, content_type, bytes FROM message_audio WHERE cache_key = ?1",
+            params![cache_key],
+            |row| {
+                Ok(CachedMessageAudio {
+                    cache_key: row.get(0)?,
+                    content_type: row.get(1)?,
+                    bytes: row.get(2)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|error| storage_error("load message audio", error))
+    }
+
+    fn store_message_audio(&self, audio: &CachedMessageAudio) -> Result<(), CoreError> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO message_audio (cache_key, content_type, bytes, created_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(cache_key) DO NOTHING",
+            params![audio.cache_key, audio.content_type, audio.bytes, format_timestamp(Utc::now())],
+        )
+        .map_err(|error| storage_error("store message audio", error))?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl MessageAudioStore for SqliteStore {
+    async fn message_audio(&self, cache_key: &str) -> Result<Option<CachedMessageAudio>, CoreError> {
+        let cache_key = cache_key.to_owned();
+        self.run(move |inner| inner.message_audio(&cache_key)).await
+    }
+
+    async fn store_message_audio(&self, audio: &CachedMessageAudio) -> Result<(), CoreError> {
+        let audio = audio.clone();
+        self.run(move |inner| inner.store_message_audio(&audio)).await
     }
 }

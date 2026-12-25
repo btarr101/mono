@@ -1,8 +1,8 @@
 use agent_knights_core::{
-    CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameSetup, GameStore,
-    GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest, MessagePage,
-    MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope, SimulatorRevision, Thought,
-    ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecordOutcome, ThoughtStore, TimelineSeq, ViewerRole,
+    CachedMessageAudio, CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameSetup,
+    GameStore, GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest, MessageAudioStore,
+    MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope, SimulatorRevision,
+    Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecordOutcome, ThoughtStore, TimelineSeq, ViewerRole,
     pagination::next_offset,
 };
 use async_trait::async_trait;
@@ -782,5 +782,41 @@ impl ThoughtStore for PostgresStore {
             None
         };
         Ok(ThoughtPage { thoughts, next })
+    }
+}
+
+#[async_trait]
+impl MessageAudioStore for PostgresStore {
+    async fn message_audio(&self, cache_key: &str) -> Result<Option<CachedMessageAudio>, CoreError> {
+        let mut conn = self.connection().await?;
+        let row = sqlx::query("SELECT cache_key, content_type, bytes FROM message_audio WHERE cache_key = $1")
+            .bind(cache_key)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|error| storage_error("load message audio", error))?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        Ok(Some(CachedMessageAudio {
+            cache_key: row.get(0),
+            content_type: row.get(1),
+            bytes: row.get(2),
+        }))
+    }
+
+    async fn store_message_audio(&self, audio: &CachedMessageAudio) -> Result<(), CoreError> {
+        let mut conn = self.connection().await?;
+        sqlx::query(
+            "INSERT INTO message_audio (cache_key, content_type, bytes, created_at) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (cache_key) DO NOTHING",
+        )
+        .bind(&audio.cache_key)
+        .bind(&audio.content_type)
+        .bind(&audio.bytes)
+        .bind(format_timestamp(Utc::now()))
+        .execute(&mut *conn)
+        .await
+        .map_err(|error| storage_error("store message audio", error))?;
+        Ok(())
     }
 }
