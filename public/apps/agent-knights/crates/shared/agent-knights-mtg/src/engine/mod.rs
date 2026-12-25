@@ -13,7 +13,7 @@ use agent_knights_core::{
     SimulatorRevision,
 };
 use ironsmith::{
-    CombatState, ExecutionProgress, GameResult, PlayerId, TriggerQueue, Zone,
+    CombatState, ExecutionProgress, GameResult, ObjectId, PlayerId, TriggerQueue, Zone,
     engine::prelude::{GameState, execute_turn_with},
 };
 use tokio::sync::mpsc;
@@ -30,12 +30,15 @@ mod bridge;
 mod fake;
 mod validation;
 
-use bridge::IronsmithDecisionBridge;
+use bridge::{IronsmithDecisionBridge, PregameDecision};
 pub use fake::{FakeEngineDriver, FakeEngineStep};
 
 /// Bounded-menu proof search units per source. Enough to settle ordinary
 /// unaffordable cards quickly without letting the payment search explode.
 pub const BOUNDED_MENU_PROOF_BUDGET: usize = 128;
+/// Starting hand size (CR 103.5); Agent Knights games are Commander, so the
+/// London mulligan always starts from seven.
+const OPENING_HAND_SIZE: usize = 7;
 /// Proven-offers flag is a bitmask with one bit per player index; all bits are
 /// set for revisions that require proven payment for every seat.
 pub const PROVEN_OFFERS_ALL_PLAYERS: u64 = u64::MAX;
@@ -321,6 +324,17 @@ fn run_ironsmith_engine(
         })));
     }
     configure_priority_analysis(bridge.active_simulator_revision());
+    let pregame_ran = bridge.uses_pregame_mulligan();
+    if pregame_ran {
+        // The initial deal comes from hidden hand cards too; drop its raw
+        // zone-change/draw records before the coordinator publishes the
+        // explicit public Mulligan/OpeningHandKept events.
+        bridge.discard_pending_events(&game);
+        run_pregame_mulligan(&mut game, &mut bridge, &setup);
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+    }
     let mut combat = CombatState::default();
     let mut trigger_queue = TriggerQueue::new();
     let mut turns_played = 0u32;
@@ -357,8 +371,10 @@ fn run_ironsmith_engine(
         turns_played += 1;
         let active_turn = game.turn.turn_number;
         // `next_turn` swaps in a fresh turn_history, so the cursor has to reset
-        // per turn instead of relying on the new record list being shorter.
-        bridge.start_turn(active_turn);
+        // per turn instead of relying on the new record list being shorter. On
+        // the first turn the pregame coordinator already advanced it past the
+        // hidden deal/mulligan records, which haven't been swapped away yet.
+        bridge.start_turn(active_turn, turns_played > 1 || !pregame_ran);
         let result = execute_turn_with(&mut game, &mut combat, &mut trigger_queue, &mut bridge);
         let replaying = bridge.is_replaying();
         let events = if replaying { Vec::new() } else { bridge.drain_events(&game) };
@@ -452,10 +468,127 @@ fn build_game_state(catalog: &CardCatalog, setup: &EngineSetup) -> MtgResult<Gam
             game.shuffle_player_library(player);
         }
         for player in prepared_players.iter().copied() {
-            game.draw_cards(player, 7);
+            game.draw_cards(player, OPENING_HAND_SIZE);
         }
         Ok(game)
     })
+}
+
+/// London mulligan run before the turn loop: each seat in ascending seat order
+/// decides keep/mulligan. A mulligan shuffles the hand into the library, draws a
+/// fresh seven, and immediately bottoms `max(0, n - free)` cards before the next
+/// declaration round (CR 103.5). The first mulligan is free only in a
+/// multiplayer game (more than two players) or Brawl (CR 103.5c / 800.6); Agent
+/// Knights games are Commander, so two-seat games count every mulligan. Every
+/// step is a normal pending action through the bridge, so it is committed,
+/// replayed, timed and seat-scoped like any other decision.
+fn run_pregame_mulligan(game: &mut GameState, bridge: &mut IronsmithDecisionBridge, setup: &EngineSetup) {
+    let free_mulligans: u32 = u32::from(setup.seats.len() > 2);
+    let turn = game.turn.turn_number;
+    let mut seats = setup
+        .seats
+        .iter()
+        .filter_map(|prepared| engine_player(prepared.seat).ok().map(|player| (prepared.seat, player)))
+        .collect::<Vec<_>>();
+    seats.sort_by_key(|(seat, _)| seat.index());
+    for (seat, player) in seats {
+        let mut mulligans: u32 = 0;
+        loop {
+            let can_mulligan = mulligans.saturating_sub(free_mulligans) < OPENING_HAND_SIZE as u32
+                && game.player(player).is_some_and(|seat| !seat.hand.is_empty());
+            let Some(decision) = bridge.decide_mulligan(game, player, can_mulligan) else {
+                return;
+            };
+            let name = game
+                .player(player)
+                .map(|seat| seat.name.clone())
+                .unwrap_or_else(|| format!("Seat {}", seat.index() + 1));
+            match decision {
+                PregameDecision::Keep => {
+                    let summary = if mulligans == 0 {
+                        format!("{name} keeps their opening hand")
+                    } else {
+                        format!(
+                            "{name} keeps their opening hand after {mulligans} mulligan{}",
+                            if mulligans == 1 { "" } else { "s" }
+                        )
+                    };
+                    bridge.push_pregame_event(RawGameEvent {
+                        turn,
+                        kind: "OpeningHandKept".to_owned(),
+                        category: agent_knights_core::HistoryEventCategory::Other,
+                        actor: Some(seat),
+                        object: None,
+                        source: None,
+                        summary,
+                        amount: Some(mulligans),
+                        life: None,
+                    });
+                    break;
+                }
+                PregameDecision::Mulligan => {
+                    mulligan_redraw(game, player);
+                    bridge.discard_pending_events(game);
+                    mulligans += 1;
+                    let hand_size = game.player(player).map(|seat| seat.hand.len()).unwrap_or(0);
+                    let to_bottom = (mulligans.saturating_sub(free_mulligans) as usize).min(hand_size);
+                    let bottomed = if to_bottom > 0 {
+                        let Some(chosen) = bridge.decide_cards_to_bottom(game, player, to_bottom) else {
+                            return;
+                        };
+                        move_cards_to_library_bottom(game, &chosen);
+                        bridge.discard_pending_events(game);
+                        chosen.len()
+                    } else {
+                        0
+                    };
+                    let summary = if bottomed > 0 {
+                        format!(
+                            "{name} takes mulligan {mulligans} and puts {bottomed} card{} on the bottom of their library",
+                            if bottomed == 1 { "" } else { "s" }
+                        )
+                    } else {
+                        format!("{name} takes mulligan {mulligans}")
+                    };
+                    bridge.push_pregame_event(RawGameEvent {
+                        turn,
+                        kind: "Mulligan".to_owned(),
+                        category: agent_knights_core::HistoryEventCategory::Other,
+                        actor: Some(seat),
+                        object: None,
+                        source: None,
+                        summary,
+                        amount: Some(mulligans),
+                        life: None,
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn mulligan_redraw(game: &mut GameState, player: PlayerId) {
+    let hand = game.player(player).map(|seat| seat.hand.clone()).unwrap_or_default();
+    for id in hand {
+        let _ = game.move_object_by_effect(id, Zone::Library);
+    }
+    game.shuffle_player_library(player);
+    game.draw_cards(player, OPENING_HAND_SIZE);
+}
+
+/// Put bottomed cards on the bottom of their owner's library in hand order.
+/// CR 103.5 lets the owner arrange them; v1 uses the deterministic hand order
+/// instead of adding a separate Order prompt.
+fn move_cards_to_library_bottom(game: &mut GameState, cards: &[ObjectId]) {
+    for card_id in cards.iter().copied() {
+        let Some(owner) = game.object(card_id).map(|object| object.owner) else {
+            continue;
+        };
+        let Some(new_id) = game.move_object_by_effect(card_id, Zone::Library) else {
+            continue;
+        };
+        let _ = game.move_library_card_to_bottom(owner, new_id, "mulligan card put on bottom");
+    }
 }
 
 fn map_game_result(result: GameResult) -> EngineOutcome {

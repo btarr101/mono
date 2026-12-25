@@ -269,6 +269,7 @@ pub enum SimulatorRevisionDto {
     BoundedMenuV1,
     QaFixesV1,
     PacingV1,
+    MulliganV1,
 }
 
 impl From<SimulatorRevision> for SimulatorRevisionDto {
@@ -280,6 +281,7 @@ impl From<SimulatorRevision> for SimulatorRevisionDto {
             SimulatorRevision::BoundedMenuV1 => SimulatorRevisionDto::BoundedMenuV1,
             SimulatorRevision::QaFixesV1 => SimulatorRevisionDto::QaFixesV1,
             SimulatorRevision::PacingV1 => SimulatorRevisionDto::PacingV1,
+            SimulatorRevision::MulliganV1 => SimulatorRevisionDto::MulliganV1,
         }
     }
 }
@@ -293,6 +295,7 @@ impl From<SimulatorRevisionDto> for SimulatorRevision {
             SimulatorRevisionDto::BoundedMenuV1 => SimulatorRevision::BoundedMenuV1,
             SimulatorRevisionDto::QaFixesV1 => SimulatorRevision::QaFixesV1,
             SimulatorRevisionDto::PacingV1 => SimulatorRevision::PacingV1,
+            SimulatorRevisionDto::MulliganV1 => SimulatorRevision::MulliganV1,
         }
     }
 }

@@ -3,8 +3,8 @@ use std::{
     collections::HashMap,
     rc::Rc,
     sync::{
-        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
+        Arc, OnceLock,
     },
 };
 
@@ -13,43 +13,43 @@ use agent_knights_core::{
     PrioritySkipRuleSet, SeatId, SimulatorRevision,
 };
 use ironsmith::{
-    ObjectId, PlayerId,
     color::Color as IronsmithColor,
     decision::LegalAction,
     decisions::{
-        ProliferateResponse,
         context::{
             AttackersContext, BlockersContext, BooleanContext, ColorsContext, CountersContext, DistributeContext,
             ManaPaymentContext, NumberContext, OrderContext, PartitionContext, PriorityContext, ProliferateContext,
-            SelectObjectsContext, SelectOptionsContext, TargetsContext, TextInputContext,
+            SelectObjectsContext, SelectOptionsContext, SelectableObject, TargetsContext, TextInputContext,
         },
         spec::{AttackerDeclaration, BlockerDeclaration},
+        ProliferateResponse,
     },
     engine::prelude::GameState,
     game_state::{Phase, Step, Target},
     mana_payment::ManaPaymentResponse,
     object::CounterType,
+    ObjectId, PlayerId,
 };
 use tokio::sync::mpsc;
 
 use super::{
-    DecisionSubmission, DecisionVerdict, EngineDecisionRequest, EngineDecisionResponder, EngineEvent, ReplayAction,
     configure_priority_analysis, recv_decision_submission,
-    validation::{DecisionValidation, validate_reply},
-    wait_for_commit_ack,
+    validation::{validate_reply, DecisionValidation},
+    wait_for_commit_ack, DecisionSubmission, DecisionVerdict, EngineDecisionRequest, EngineDecisionResponder, EngineEvent,
+    ReplayAction,
 };
 use crate::{
     decision::{
-        EngineReply, ReplyContext, auto_attackers_choice, auto_blockers_choice, auto_boolean_choice, auto_color_choice,
-        auto_counters_choice, auto_distribution_choice, auto_mana_payment_response, auto_number_choice, auto_objects_choice,
-        auto_options_choice, auto_order_choice, auto_partition_choice, auto_proliferate_choice, auto_targets_choice,
-        auto_text_choice, choices_attackers, choices_blockers, choices_boolean, choices_colors, choices_counters,
-        choices_distribution, choices_mana_payment, choices_number, choices_objects, choices_options, choices_order,
-        choices_partition, choices_priority, choices_proliferate, choices_targets, choices_text, filter_live_object_candidates,
-        is_pass_priority, is_unambiguous_mana_plan, to_engine_reply_accepted, to_engine_reply_reason,
+        auto_attackers_choice, auto_blockers_choice, auto_boolean_choice, auto_color_choice, auto_counters_choice,
+        auto_distribution_choice, auto_mana_payment_response, auto_number_choice, auto_objects_choice, auto_options_choice,
+        auto_order_choice, auto_partition_choice, auto_proliferate_choice, auto_targets_choice, auto_text_choice,
+        choices_attackers, choices_blockers, choices_boolean, choices_colors, choices_counters, choices_distribution,
+        choices_mana_payment, choices_number, choices_objects, choices_options, choices_order, choices_partition,
+        choices_priority, choices_proliferate, choices_targets, choices_text, filter_live_object_candidates, is_pass_priority,
+        is_unambiguous_mana_plan, to_engine_reply_accepted, to_engine_reply_reason, EngineReply, ReplyContext,
     },
     error::{MtgError, ReplayDivergenceReason},
-    event::{RawGameEvent, extract_new_events},
+    event::{extract_new_events, RawGameEvent},
     state::snapshot,
 };
 
@@ -381,6 +381,12 @@ fn should_skip_trigger_batch_priority(game: &GameState, player: PlayerId, action
             .all(|entry| entry.is_ability && entry.controller == game.turn.active_player)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PregameDecision {
+    Keep,
+    Mulligan,
+}
+
 pub struct IronsmithDecisionBridge {
     pub tx: mpsc::UnboundedSender<EngineEvent>,
     pub stop: Arc<AtomicBool>,
@@ -458,14 +464,120 @@ impl IronsmithDecisionBridge {
 
     pub fn auto_resolves_single_answer(&self) -> bool { self.active_simulator_revision().auto_resolves_single_answer() }
 
+    /// Whether this game uses the pregame mulligan coordinator.
+    pub fn uses_pregame_mulligan(&self) -> bool { self.active_simulator_revision().uses_pregame_mulligan() }
+
+    /// Emit a pregame history event (suppressed while replaying).
+    pub fn push_pregame_event(&mut self, event: RawGameEvent) { self.push_event(event); }
+
+    /// Advance the event cursor without emitting anything. Pregame mulligan
+    /// shuffles, redraws, and bottoms involve hidden hand cards, so their raw
+    /// zone-change/draw records must not reach history; the explicit public
+    /// Mulligan/OpeningHandKept events carry the counts instead.
+    pub fn discard_pending_events(&mut self, game: &GameState) { let _ = self.drain_events(game); }
+
+    /// Ask a seat to keep its opening hand or take a mulligan. The offered
+    /// choices reuse the existing `keep_opening_hand` / `take_mulligan` kinds so
+    /// seat clients and the wire/MCP layers keep working unchanged. Returns
+    /// `None` only when the engine is stopping (cancel, stop flag, or replay
+    /// divergence).
+    pub fn decide_mulligan(&mut self, game: &GameState, player: PlayerId, can_mulligan: bool) -> Option<PregameDecision> {
+        let mut actions = vec![PriorityActionView {
+            index: 0,
+            kind: "keep_opening_hand".to_owned(),
+            label: "Keep hand".to_owned(),
+        }];
+        let mut legal_actions = vec![LegalAction::KeepOpeningHand];
+        if can_mulligan {
+            actions.push(PriorityActionView {
+                index: 1,
+                kind: "take_mulligan".to_owned(),
+                label: "Mulligan".to_owned(),
+            });
+            legal_actions.push(LegalAction::TakeMulligan);
+        }
+        let choices = GameActionChoices::Priority { actions };
+        // The priority context only maps a submitted action index back to a
+        // LegalAction; the offered views above are the mulligan actions.
+        let Ok(priority) = PriorityContext::new(game, player, legal_actions) else {
+            return Some(PregameDecision::Keep);
+        };
+        let context = ReplyContext {
+            priority: Some(&priority),
+            ..ReplyContext::default()
+        };
+        match self.ask_validated(game, player, choices, context, DecisionValidation::None) {
+            Some(EngineReply::Priority(LegalAction::TakeMulligan)) => Some(PregameDecision::Mulligan),
+            Some(_) => Some(PregameDecision::Keep),
+            None => None,
+        }
+    }
+
+    /// Ask a seat for `count` cards from its opening hand to put on the bottom
+    /// of its library (London mulligan). The reply is normalized to hand order
+    /// so the bottoming move is deterministic regardless of submission order.
+    /// Returns `None` only when the engine is stopping.
+    pub fn decide_cards_to_bottom(&mut self, game: &GameState, player: PlayerId, count: usize) -> Option<Vec<ObjectId>> {
+        let hand = game.player(player).map(|seat| seat.hand.clone()).unwrap_or_default();
+        let count = count.min(hand.len());
+        if count == 0 {
+            return Some(Vec::new());
+        }
+        let candidates = hand
+            .iter()
+            .copied()
+            .map(|id| SelectableObject {
+                id,
+                name: game
+                    .object(id)
+                    .map(|object| object.name.to_string())
+                    .unwrap_or_else(|| format!("card {}", id.0)),
+                legal: true,
+                selection_identity: None,
+                reveal_policy: None,
+            })
+            .collect::<Vec<_>>();
+        let description = format!(
+            "Choose {} card{} from your opening hand to put on the bottom of your library",
+            count,
+            if count == 1 { "" } else { "s" }
+        );
+        let context = SelectObjectsContext::new(player, None, description, candidates, count, Some(count));
+        let choices = choices_objects(game, &context);
+        let selected = match self.ask(game, player, choices, ReplyContext::default()) {
+            Some(EngineReply::Objects(ids)) => ids,
+            Some(_) => Vec::new(),
+            None => return None,
+        };
+        let mut chosen = hand
+            .iter()
+            .copied()
+            .filter(|id| selected.contains(id))
+            .take(count)
+            .collect::<Vec<_>>();
+        if chosen.len() < count {
+            for id in &hand {
+                if !chosen.contains(id) {
+                    chosen.push(*id);
+                    if chosen.len() == count {
+                        break;
+                    }
+                }
+            }
+        }
+        Some(chosen)
+    }
+
     fn fail_replay(&mut self, error: MtgError) {
         let _ = self.tx.send(EngineEvent::ReplayFailed { error });
         self.stop.store(true, Ordering::SeqCst);
     }
 
-    pub fn start_turn(&mut self, turn: u32) {
+    pub fn start_turn(&mut self, turn: u32, reset_event_cursor: bool) {
         self.current_turn = turn;
-        self.event_cursor = 0;
+        if reset_event_cursor {
+            self.event_cursor = 0;
+        }
         self.pass_memory.borrow_mut().clear();
         self.optional_trigger_answer = None;
     }
