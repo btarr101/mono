@@ -19,7 +19,7 @@ pub use elevenlabs::ElevenLabsAdapter;
 pub const MAX_TEXT_CHARS: usize = 600;
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 /// Cached clips older than this are re-synthesized on their next request.
-const DEFAULT_CACHE_TTL_HOURS: u64 = 168;
+const DEFAULT_CACHE_TTL_MINUTES: u64 = 10;
 /// Admin posts use the slot after the four seats, matching the client pitch ladder.
 const ADMIN_SLOT: usize = 4;
 
@@ -152,14 +152,14 @@ impl TtsSettings {
             .filter(|milliseconds| *milliseconds > 0)
             .map(Duration::from_millis)
             .unwrap_or(Duration::from_millis(DEFAULT_TIMEOUT_MS));
-        let cache_ttl_hours = match lookup("AK_TTS_CACHE_TTL_HOURS") {
+        let cache_ttl_minutes = match lookup("AK_TTS_CACHE_TTL_MINUTES") {
             Some(raw) => raw.trim().parse::<u64>().unwrap_or_else(|_| {
-                eprintln!("warning: ignoring invalid AK_TTS_CACHE_TTL_HOURS={raw:?}");
-                DEFAULT_CACHE_TTL_HOURS
+                eprintln!("warning: ignoring invalid AK_TTS_CACHE_TTL_MINUTES={raw:?}");
+                DEFAULT_CACHE_TTL_MINUTES
             }),
-            None => DEFAULT_CACHE_TTL_HOURS,
+            None => DEFAULT_CACHE_TTL_MINUTES,
         };
-        let cache_ttl = (cache_ttl_hours > 0).then(|| Duration::from_secs(cache_ttl_hours.saturating_mul(3600)));
+        let cache_ttl = (cache_ttl_minutes > 0).then(|| Duration::from_secs(cache_ttl_minutes.saturating_mul(60)));
         Some(Self {
             kind,
             api_key,
@@ -354,20 +354,20 @@ mod tests {
         assert_eq!(settings.model, "eleven_v4");
         assert_eq!(settings.voices, vec!["v0".to_owned(), "v1".to_owned()]);
         assert_eq!(settings.timeout, Duration::from_millis(DEFAULT_TIMEOUT_MS));
-        assert_eq!(settings.cache_ttl, Some(Duration::from_secs(DEFAULT_CACHE_TTL_HOURS * 3600)));
+        assert_eq!(settings.cache_ttl, Some(Duration::from_secs(DEFAULT_CACHE_TTL_MINUTES * 60)));
         let custom = settings_from(&[
             ("AK_TTS_ADAPTER", "elevenlabs"),
             ("AK_TTS_API_KEY", "k"),
             ("AK_TTS_VOICES", "v0"),
-            ("AK_TTS_CACHE_TTL_HOURS", "24"),
+            ("AK_TTS_CACHE_TTL_MINUTES", "60"),
         ])
         .expect("valid settings");
-        assert_eq!(custom.cache_ttl, Some(Duration::from_secs(24 * 3600)));
+        assert_eq!(custom.cache_ttl, Some(Duration::from_secs(60 * 60)));
         let no_expiry = settings_from(&[
             ("AK_TTS_ADAPTER", "elevenlabs"),
             ("AK_TTS_API_KEY", "k"),
             ("AK_TTS_VOICES", "v0"),
-            ("AK_TTS_CACHE_TTL_HOURS", "0"),
+            ("AK_TTS_CACHE_TTL_MINUTES", "0"),
         ])
         .expect("valid settings");
         assert_eq!(no_expiry.cache_ttl, None);

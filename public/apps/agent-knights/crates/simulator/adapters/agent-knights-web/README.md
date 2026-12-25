@@ -57,7 +57,7 @@ Table-talk voices use a server TTS adapter when configured; otherwise the client
 - `AK_TTS_ADMIN_VOICE` — optional voice id for the admin slot.
 - `AK_TTS_MODEL` — provider model, default `eleven_v4` (ElevenLabs' most expressive model; the adapter uses low stability for emotional variation).
 - `AK_TTS_TIMEOUT_MS` — synthesis request timeout, default `30000`.
-- `AK_TTS_CACHE_TTL_HOURS` — clip cache lifetime, default `168` (7 days); `0` keeps clips forever. Cached audio has no provider-side expiry: the bytes are returned by the API and stored locally.
+- `AK_TTS_CACHE_TTL_MINUTES` — clip cache lifetime, default `10` (10 minutes); `0` keeps clips forever. Cached audio has no provider-side expiry: the bytes are returned by the API and stored locally.
 
 Clips are cached content-addressed by adapter + voice + model + normalized text (600 chars max, cut at a word boundary) in the `message_audio` table (migration 0005), so identical speech is synthesized (and billed) once per cache TTL window across messages, games, replays and renders; concurrent misses for the same key are coalesced, and expired rows are overwritten on their next cold request. Add an adapter by implementing `tts::TtsAdapter` and adding a `TtsAdapterKind` variant. Message pages and SSE payloads carry `tts_enabled` so the client uses server clips when available.
 
