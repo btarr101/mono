@@ -495,7 +495,7 @@ fn run_pregame_mulligan(game: &mut GameState, bridge: &mut IronsmithDecisionBrid
                         let Some(chosen) = bridge.decide_cards_to_bottom(game, player, to_bottom) else {
                             return;
                         };
-                        move_cards_to_library_bottom(game, player, &chosen);
+                        move_cards_to_library_bottom(game, &chosen);
                         bridge.discard_pending_events(game);
                         chosen.len()
                     } else {
@@ -518,6 +518,7 @@ fn run_pregame_mulligan(game: &mut GameState, bridge: &mut IronsmithDecisionBrid
                     bridge.push_pregame_event(RawGameEvent {
                         turn: 0,
                         kind: "OpeningHandKept".to_owned(),
+                        category: agent_knights_core::HistoryEventCategory::Other,
                         actor: Some(seat),
                         object: None,
                         source: None,
@@ -534,6 +535,7 @@ fn run_pregame_mulligan(game: &mut GameState, bridge: &mut IronsmithDecisionBrid
                     bridge.push_pregame_event(RawGameEvent {
                         turn: 0,
                         kind: "Mulligan".to_owned(),
+                        category: agent_knights_core::HistoryEventCategory::Other,
                         actor: Some(seat),
                         object: None,
                         source: None,
@@ -556,7 +558,7 @@ fn mulligan_redraw(game: &mut GameState, player: PlayerId) {
     game.draw_cards(player, 7);
 }
 
-fn move_cards_to_library_bottom(game: &mut GameState, player: PlayerId, cards: &[ObjectId]) {
+fn move_cards_to_library_bottom(game: &mut GameState, cards: &[ObjectId]) {
     for card_id in cards.iter().copied() {
         let Some(owner) = game.object(card_id).map(|object| object.owner) else {
             continue;
@@ -564,7 +566,7 @@ fn move_cards_to_library_bottom(game: &mut GameState, player: PlayerId, cards: &
         let Some(new_id) = game.move_object_by_effect(card_id, Zone::Library) else {
             continue;
         };
-        game.move_library_card_to_bottom(owner, new_id, "mulligan card put on bottom");
+        let _ = game.move_library_card_to_bottom(owner, new_id, "mulligan card put on bottom");
     }
 }
 
