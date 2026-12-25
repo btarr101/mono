@@ -28,6 +28,7 @@ import { seatAvatar, seatNames } from '../brand'
 import { AdminGate } from '../components/AdminGate'
 import { HandoffPanel } from '../components/HandoffPanel'
 import { PhaseProgress, type ProgressPhase } from '../components/PhaseProgress'
+import { createPhaseLabel } from '../game/game-format'
 
 interface SeatDraft {
   playerName: string
@@ -42,13 +43,9 @@ const initialSeats = (): SeatDraft[] =>
     deckName: '',
   }))
 
-const createPhases: ReadonlyArray<ProgressPhase<CreatePhase>> = [
-  { phase: 'resolving_decks', label: 'Resolving decks' },
-  { phase: 'loading_cards', label: 'Loading cards' },
-  { phase: 'validating_decks', label: 'Validating decks' },
-  { phase: 'starting_engine', label: 'Starting engine' },
-  { phase: 'ready', label: 'Ready' },
-]
+const createPhases: ReadonlyArray<ProgressPhase<CreatePhase>> = (
+  ['resolving_decks', 'loading_cards', 'validating_decks', 'starting_engine', 'ready'] as const
+).map(phase => ({ phase, label: createPhaseLabel(phase) }))
 
 const tableTalkModes: ReadonlyArray<{ value: TableTalkModeRequest['table_talk']; label: string }> =
   [

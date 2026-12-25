@@ -542,6 +542,16 @@ impl GameService {
         })
     }
 
+    /// Snapshots of creation jobs still in progress, newest first. Finished
+    /// jobs stay out; ready games are covered by `games`/the store.
+    pub fn creating_games(&self) -> Vec<CreateStatus> {
+        let mut creates = self.inner.creates.write();
+        prune_finished_create_jobs(&mut creates, job_cutoff());
+        let mut statuses: Vec<CreateStatus> = creates.values().filter_map(|job| job.in_progress_snapshot()).collect();
+        statuses.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+        statuses
+    }
+
     pub fn game(&self, game_id: GameId) -> GameResult<GameHandle> {
         self.inner
             .games

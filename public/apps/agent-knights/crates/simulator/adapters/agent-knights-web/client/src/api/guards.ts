@@ -151,6 +151,8 @@ export const isGameListPage = (value: unknown): value is GameListPage =>
   isRecord(value) &&
   Array.isArray(value.games) &&
   value.games.every(isGameListEntry) &&
+  Array.isArray(value.creating) &&
+  value.creating.every(isCreateGameStatus) &&
   isNumber(value.total) &&
   (value.next_offset === null || isNumber(value.next_offset))
 

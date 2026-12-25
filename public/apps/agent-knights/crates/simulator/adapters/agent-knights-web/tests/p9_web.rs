@@ -955,7 +955,7 @@ async fn watch_session_admin_login_creation_and_handoff() {
 }
 
 #[tokio::test]
-async fn health_stays_responsive_while_large_game_setup_runs() {
+async fn large_game_setup_stays_responsive_and_lists_creating_games() {
     let fixture = std::fs::read_to_string(fixture_path()).unwrap();
     let fixture_body = fixture.trim().trim_start_matches('[').trim_end_matches(']').trim();
     let mut cards = String::from("[");
@@ -998,6 +998,25 @@ async fn health_stays_responsive_while_large_game_setup_runs() {
         "health waited on blocking game setup: {elapsed:?}"
     );
 
+    let game_id = started.game_id.to_string();
+    let (status, listed) = get_json(&web, get("/api/games", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let creating_entry = listed["creating"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["game_id"] == game_id)
+        .expect("in-progress creation listed");
+    assert_eq!(creating_entry["state"], "creating");
+    assert!(creating_entry["progress_percent"].is_u64(), "{creating_entry}");
+
+    let (status, later_page) = get_json(&web, get("/api/games?offset=1&limit=1", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        later_page["creating"].as_array().unwrap().is_empty(),
+        "creating is first-page only: {later_page}"
+    );
+
     let deadline = Instant::now() + StdDuration::from_secs(15);
     loop {
         let creation = simulator.game_service().create_status(started.game_id).await.unwrap();
@@ -1009,6 +1028,25 @@ async fn health_stays_responsive_while_large_game_setup_runs() {
         assert!(Instant::now() < deadline, "large create job timed out");
         tokio::time::sleep(StdDuration::from_millis(20)).await;
     }
+
+    let (status, listed) = get_json(&web, get("/api/games", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        listed["creating"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["game_id"] != game_id),
+        "ready creation is no longer listed as creating: {listed}"
+    );
+    assert!(
+        listed["games"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["game_id"] == game_id),
+        "created game is listed once ready: {listed}"
+    );
     let _ = std::fs::remove_file(cards_path);
 }
 
