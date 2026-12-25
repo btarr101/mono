@@ -891,6 +891,7 @@ async fn message_audio_cache_round_trips_in_memory_and_sqlite() {
         cache_key: "audio-key-1".to_owned(),
         content_type: "audio/mpeg".to_owned(),
         bytes: vec![1, 2, 3, 4],
+        created_at: timestamp(1_700_000_000, 0),
     };
     let memory = MemoryStore::new();
     assert_eq!(memory.message_audio("audio-key-1").await.unwrap(), None);
@@ -903,11 +904,12 @@ async fn message_audio_cache_round_trips_in_memory_and_sqlite() {
     assert_eq!(store.message_audio("audio-key-1").await.unwrap(), Some(audio.clone()));
     let mut replacement = audio.clone();
     replacement.bytes = vec![9];
+    replacement.created_at = timestamp(1_700_000_100, 0);
     store.store_message_audio(&replacement).await.unwrap();
     assert_eq!(
         store.message_audio("audio-key-1").await.unwrap(),
-        Some(audio),
-        "storing the same key again keeps the cached clip"
+        Some(replacement),
+        "storing the same key again replaces the expired clip"
     );
 }
 

@@ -10,6 +10,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use agent_knights_core::{CachedMessageAudio, MessageAudioStore};
 use async_trait::async_trait;
+use chrono::Utc;
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 
@@ -17,6 +18,8 @@ pub use elevenlabs::ElevenLabsAdapter;
 
 pub const MAX_TEXT_CHARS: usize = 600;
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+/// Cached clips older than this are re-synthesized on their next request.
+const DEFAULT_CACHE_TTL_HOURS: u64 = 168;
 /// Admin posts use the slot after the four seats, matching the client pitch ladder.
 const ADMIN_SLOT: usize = 4;
 
@@ -98,6 +101,7 @@ pub struct TtsSettings {
     pub voices: Vec<String>,
     pub admin_voice: Option<String>,
     pub timeout: Duration,
+    pub cache_ttl: Option<Duration>,
 }
 
 impl TtsSettings {
@@ -148,6 +152,14 @@ impl TtsSettings {
             .filter(|milliseconds| *milliseconds > 0)
             .map(Duration::from_millis)
             .unwrap_or(Duration::from_millis(DEFAULT_TIMEOUT_MS));
+        let cache_ttl_hours = match lookup("AK_TTS_CACHE_TTL_HOURS") {
+            Some(raw) => raw.trim().parse::<u64>().unwrap_or_else(|_| {
+                eprintln!("warning: ignoring invalid AK_TTS_CACHE_TTL_HOURS={raw:?}");
+                DEFAULT_CACHE_TTL_HOURS
+            }),
+            None => DEFAULT_CACHE_TTL_HOURS,
+        };
+        let cache_ttl = (cache_ttl_hours > 0).then(|| Duration::from_secs(cache_ttl_hours.saturating_mul(3600)));
         Some(Self {
             kind,
             api_key,
@@ -155,6 +167,7 @@ impl TtsSettings {
             voices,
             admin_voice,
             timeout,
+            cache_ttl,
         })
     }
 
@@ -207,24 +220,32 @@ pub fn cache_key(profile: &VoiceProfile, normalized_text: &str) -> String {
 pub struct TtsService {
     adapter: Arc<dyn TtsAdapter>,
     store: Option<Arc<dyn MessageAudioStore>>,
+    cache_ttl: Option<Duration>,
     in_flight: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl TtsService {
-    pub fn new(adapter: Arc<dyn TtsAdapter>, store: Option<Arc<dyn MessageAudioStore>>) -> Self {
+    pub fn new(
+        adapter: Arc<dyn TtsAdapter>,
+        store: Option<Arc<dyn MessageAudioStore>>,
+        cache_ttl: Option<Duration>,
+    ) -> Self {
         Self {
             adapter,
             store,
+            cache_ttl,
             in_flight: Mutex::new(HashMap::new()),
         }
     }
 
     pub fn from_env(store: Option<Arc<dyn MessageAudioStore>>) -> Option<Arc<Self>> {
-        TtsSettings::from_env().map(|settings| Arc::new(Self::new(settings.build(), store)))
+        let settings = TtsSettings::from_env()?;
+        let cache_ttl = settings.cache_ttl;
+        Some(Arc::new(Self::new(settings.build(), store, cache_ttl)))
     }
 
     /// Return the clip for `text` spoken by the voice assigned to `slot`,
-    /// serving from the content-addressed cache when possible.
+    /// serving from the content-addressed cache until the clip's TTL expires.
     pub async fn clip_for(&self, slot: usize, text: &str) -> Result<TtsAudio, TtsError> {
         let normalized = normalize_narration_text(text, MAX_TEXT_CHARS);
         if normalized.is_empty() {
@@ -233,44 +254,59 @@ impl TtsService {
         let profile = self.adapter.profile_for_slot(slot);
         let key = cache_key(&profile, &normalized);
         if let Some(cached) = self.cached(&key).await {
-            return Ok(cached);
+            if !self.is_expired(&cached) {
+                return Ok(Self::playable(cached));
+            }
         }
         let key_lock = self.key_lock(&key);
         let audio = {
             let _guard = key_lock.lock().await;
             // Another request for the same text+voice may have filled it while we waited.
             if let Some(cached) = self.cached(&key).await {
-                return Ok(cached);
+                if !self.is_expired(&cached) {
+                    return Ok(Self::playable(cached));
+                }
             }
             let bytes = self.adapter.synthesize(&profile, &normalized).await?;
             let audio = CachedMessageAudio {
                 cache_key: key.clone(),
                 content_type: self.adapter.content_type().to_owned(),
                 bytes,
+                created_at: Utc::now(),
             };
             if let Some(store) = &self.store {
                 if let Err(error) = store.store_message_audio(&audio).await {
                     eprintln!("warning: failed to cache message audio: {error}");
                 }
             }
-            TtsAudio {
-                cache_key: audio.cache_key,
-                content_type: audio.content_type,
-                bytes: audio.bytes,
-            }
+            Self::playable(audio)
         };
         self.in_flight.lock().remove(&key);
         Ok(audio)
     }
 
-    async fn cached(&self, cache_key: &str) -> Option<TtsAudio> {
+    fn playable(audio: CachedMessageAudio) -> TtsAudio {
+        TtsAudio {
+            cache_key: audio.cache_key,
+            content_type: audio.content_type,
+            bytes: audio.bytes,
+        }
+    }
+
+    fn is_expired(&self, audio: &CachedMessageAudio) -> bool {
+        let Some(ttl) = self.cache_ttl else {
+            return false;
+        };
+        match Utc::now().signed_duration_since(audio.created_at).to_std() {
+            Ok(age) => age >= ttl,
+            Err(_) => false,
+        }
+    }
+
+    async fn cached(&self, cache_key: &str) -> Option<CachedMessageAudio> {
         let store = self.store.as_ref()?;
         match store.message_audio(cache_key).await {
-            Ok(Some(audio)) => Some(TtsAudio {
-                cache_key: audio.cache_key,
-                content_type: audio.content_type,
-                bytes: audio.bytes,
-            }),
+            Ok(Some(audio)) => Some(audio),
             Ok(None) => None,
             Err(error) => {
                 eprintln!("warning: failed to read cached message audio: {error}");
@@ -318,6 +354,23 @@ mod tests {
         assert_eq!(settings.model, "eleven_v4");
         assert_eq!(settings.voices, vec!["v0".to_owned(), "v1".to_owned()]);
         assert_eq!(settings.timeout, Duration::from_millis(DEFAULT_TIMEOUT_MS));
+        assert_eq!(settings.cache_ttl, Some(Duration::from_secs(DEFAULT_CACHE_TTL_HOURS * 3600)));
+        let custom = settings_from(&[
+            ("AK_TTS_ADAPTER", "elevenlabs"),
+            ("AK_TTS_API_KEY", "k"),
+            ("AK_TTS_VOICES", "v0"),
+            ("AK_TTS_CACHE_TTL_HOURS", "24"),
+        ])
+        .expect("valid settings");
+        assert_eq!(custom.cache_ttl, Some(Duration::from_secs(24 * 3600)));
+        let no_expiry = settings_from(&[
+            ("AK_TTS_ADAPTER", "elevenlabs"),
+            ("AK_TTS_API_KEY", "k"),
+            ("AK_TTS_VOICES", "v0"),
+            ("AK_TTS_CACHE_TTL_HOURS", "0"),
+        ])
+        .expect("valid settings");
+        assert_eq!(no_expiry.cache_ttl, None);
     }
 
     #[test]
@@ -419,7 +472,7 @@ mod tests {
             calls: std::sync::atomic::AtomicUsize::new(0),
         });
         let store = Arc::new(MemoryAudioStore::default());
-        let service = TtsService::new(adapter.clone(), Some(store));
+        let service = TtsService::new(adapter.clone(), Some(store), None);
         let first = service.clip_for(0, "hello table").await.unwrap();
         assert_eq!(first.bytes, b"hello table");
         assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -433,6 +486,18 @@ mod tests {
         );
         let other = service.clip_for(1, "hello table").await.unwrap();
         assert_ne!(other.cache_key, first.cache_key, "another seat voice is a different clip");
+        assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn expired_clips_become_cold_requests() {
+        let adapter = Arc::new(FakeAdapter {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let store = Arc::new(MemoryAudioStore::default());
+        let service = TtsService::new(adapter.clone(), Some(store), Some(Duration::ZERO));
+        let _ = service.clip_for(0, "hello table").await.unwrap();
+        let _ = service.clip_for(0, "hello table").await.unwrap();
         assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 }

@@ -95,6 +95,9 @@ pub struct CachedMessageAudio {
     pub cache_key: String,
     pub content_type: String,
     pub bytes: Vec<u8>,
+    /// When this clip was synthesized; the TTS service uses it to expire and
+    /// re-synthesize cold requests once the configured cache TTL elapses.
+    pub created_at: DateTime<Utc>,
 }
 
 #[async_trait]
