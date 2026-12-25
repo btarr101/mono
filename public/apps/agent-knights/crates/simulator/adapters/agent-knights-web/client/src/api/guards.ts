@@ -17,6 +17,7 @@ import type {
   GameStatus,
   HandoffResponse,
   HistoryEvent,
+  HistoryEventCategory,
   HistoryPage,
   MessagePage,
   MessageRoundTrigger,
@@ -150,6 +151,8 @@ export const isGameListPage = (value: unknown): value is GameListPage =>
   isRecord(value) &&
   Array.isArray(value.games) &&
   value.games.every(isGameListEntry) &&
+  Array.isArray(value.creating) &&
+  value.creating.every(isCreateGameStatus) &&
   isNumber(value.total) &&
   (value.next_offset === null || isNumber(value.next_offset))
 
@@ -192,6 +195,22 @@ const isEventVisibility = (value: unknown): value is EventVisibility => {
   return value.kind === 'seat' && isNumber(value.seat)
 }
 
+const isHistoryEventCategory = (value: unknown): value is HistoryEventCategory =>
+  value === 'spell' ||
+  value === 'ability' ||
+  value === 'land' ||
+  value === 'combat' ||
+  value === 'damage' ||
+  value === 'life' ||
+  value === 'permanent' ||
+  value === 'card' ||
+  value === 'counter' ||
+  value === 'target' ||
+  value === 'resource' ||
+  value === 'phase' ||
+  value === 'engine' ||
+  value === 'other'
+
 const isHistoryEvent = (value: unknown): value is HistoryEvent => {
   if (!isRecord(value)) return false
   if (!isNumber(value.seq) || !isString(value.occurred_at)) return false
@@ -211,6 +230,7 @@ const isHistoryEvent = (value: unknown): value is HistoryEvent => {
       isNumber(payload.turn) &&
       (payload.phase === null || isString(payload.phase)) &&
       isString(payload.kind) &&
+      isHistoryEventCategory(payload.category) &&
       isNullableNumber(payload.actor) &&
       isNullableString(payload.object) &&
       isNullableString(payload.source) &&

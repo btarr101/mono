@@ -9,6 +9,7 @@ import {
   Container,
   Group,
   Paper,
+  Progress,
   Stack,
   Text,
   Title,
@@ -18,13 +19,46 @@ import { Link, useNavigate } from 'react-router'
 
 import { apiErrorMessage } from '../api/client'
 import { fetchGames, startResume } from '../api/games'
-import type { GameListEntry } from '../api/types'
+import type { CreateGameStatus, GameListEntry } from '../api/types'
 import { seatAvatar, seatTone } from '../brand'
 import { ProseText } from '../components/ProseText'
-import { formatDateTime, playerDisplayName, statusLabel, turnLabel } from '../game/game-format'
+import {
+  createPhaseLabel,
+  formatDateTime,
+  playerDisplayName,
+  statusLabel,
+  turnLabel,
+} from '../game/game-format'
 import { useAuthStatus } from '../hooks/useAuth'
 
 const pageSize = 20
+
+const CreatingGameRow = ({ game }: { game: CreateGameStatus }) => (
+  <Paper withBorder component="article" p="sm" radius="md">
+    <Stack gap="xs">
+      <Group gap="xs" justify="space-between" wrap="wrap">
+        <Group gap="xs" wrap="nowrap">
+          <Badge color="accent" size="sm" tt="uppercase" variant="dot">
+            Creating
+          </Badge>
+          <Text fw={600} size="sm">
+            {createPhaseLabel(game.phase)}
+          </Text>
+        </Group>
+        <Text c="dimmed" size="xs" style={{ fontVariantNumeric: 'tabular-nums' }}>
+          {game.progress_percent}%
+        </Text>
+      </Group>
+      <Progress
+        aria-label="Creation progress"
+        color="accent"
+        size="sm"
+        transitionDuration={300}
+        value={game.progress_percent}
+      />
+    </Stack>
+  </Paper>
+)
 
 const GameRow = ({
   game,
@@ -161,6 +195,8 @@ export const HomePage = () => {
     queryFn: ({ pageParam }) => fetchGames(pageParam, pageSize),
     initialPageParam: 0,
     getNextPageParam: lastPage => lastPage.next_offset ?? undefined,
+    refetchInterval: result =>
+      (result.state.data?.pages[0]?.creating.length ?? 0) > 0 ? 500 : false,
   })
 
   const resumeMutation = useMutation({
@@ -170,7 +206,13 @@ export const HomePage = () => {
     },
   })
 
-  const games = gamesQuery.data?.pages.flatMap(page => page.games) ?? []
+  const creatingGames = gamesQuery.data?.pages[0]?.creating ?? []
+  // Creation persists the game record just before the job flips to ready, so a
+  // game can briefly appear in both lists; prefer the creating row until done.
+  const creatingIds = new Set(creatingGames.map(game => game.game_id))
+  const games = (gamesQuery.data?.pages.flatMap(page => page.games) ?? []).filter(
+    game => !creatingIds.has(game.game_id),
+  )
   const liveGames = games.filter(game => game.live && game.status === 'running')
   const resumableGames = games.filter(game => !game.live && game.status === 'running')
   const finishedGames = games.filter(game => game.status !== 'running')
@@ -223,7 +265,7 @@ export const HomePage = () => {
         </Alert>
       )}
 
-      {!loading && !gamesQuery.isError && games.length === 0 && (
+      {!loading && !gamesQuery.isError && games.length === 0 && creatingGames.length === 0 && (
         <Paper withBorder maw="60ch" mt="xl" p="lg" radius="md">
           <Text c="dimmed" size="sm">
             No games yet. Games are created by the admin from the browser or by the host CLI / MCP
@@ -235,6 +277,15 @@ export const HomePage = () => {
             ) : null}
           </Text>
         </Paper>
+      )}
+
+      {creatingGames.length > 0 && (
+        <Stack gap="sm">
+          <SectionTitle>Creating</SectionTitle>
+          {creatingGames.map(game => (
+            <CreatingGameRow game={game} key={game.game_id} />
+          ))}
+        </Stack>
       )}
 
       {liveGames.length > 0 && (

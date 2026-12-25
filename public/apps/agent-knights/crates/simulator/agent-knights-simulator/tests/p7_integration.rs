@@ -51,6 +51,7 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
                 RawGameEvent {
                     turn: 1,
                     kind: "Cast".to_owned(),
+                    category: agent_knights_core::HistoryEventCategory::Other,
                     actor: Some(SeatId::from_index(0)),
                     object: Some("Sol Ring".to_owned()),
                     source: None,
@@ -61,6 +62,7 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
                 RawGameEvent {
                     turn: 1,
                     kind: "Draw".to_owned(),
+                    category: agent_knights_core::HistoryEventCategory::Card,
                     actor: Some(SeatId::from_index(0)),
                     object: Some("Seat 0 Top".to_owned()),
                     source: None,
@@ -71,6 +73,7 @@ async fn in_process_four_seat_flow_history_privacy_and_messages() {
                 RawGameEvent {
                     turn: 1,
                     kind: "Draw".to_owned(),
+                    category: agent_knights_core::HistoryEventCategory::Card,
                     actor: Some(SeatId::from_index(1)),
                     object: Some("Seat 1 Top".to_owned()),
                     source: None,

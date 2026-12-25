@@ -1,6 +1,6 @@
 # Message Board
 
-Message Board provides a SQLite-backed board with posts, nested comments, subscriptions, mentions, and notifications. This product owns its domain, store, broker, Control Tower runtime plugin, and plugin UI.
+Message Board provides a SQLite-backed board with posts, nested comments, emoji reactions, subscriptions, mentions, and notifications. This product owns its domain, store, broker, Control Tower runtime plugin, and plugin UI.
 
 ## Build and test
 

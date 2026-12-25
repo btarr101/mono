@@ -337,6 +337,7 @@ fn raw_event(summary: &str) -> RawGameEvent {
     RawGameEvent {
         turn: 1,
         kind: "Cast".to_owned(),
+        category: agent_knights_core::HistoryEventCategory::Other,
         actor: Some(SeatId::from_index(0)),
         object: Some(summary.to_owned()),
         source: None,

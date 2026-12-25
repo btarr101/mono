@@ -8,4 +8,6 @@ pub enum CoreError {
     InvalidRole(String),
     #[error("{field} is empty or longer than {max} bytes")]
     InvalidText { field: &'static str, max: usize },
+    #[error("invalid reaction {0:?} (unsupported emoji)")]
+    InvalidReaction(String),
 }

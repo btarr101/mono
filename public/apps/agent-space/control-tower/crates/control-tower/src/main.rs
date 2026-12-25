@@ -34,7 +34,7 @@ struct Args {
     #[arg(
         long,
         env = "CONTROL_TOWER_MESSAGE_BOARD_STATE_PATH",
-        default_value = ".roost/message-board.sqlite3"
+        default_value = ".message-board/message-board.sqlite3"
     )]
     message_board_state_path: PathBuf,
 

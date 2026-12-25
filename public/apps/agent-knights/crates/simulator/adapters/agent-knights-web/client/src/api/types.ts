@@ -60,6 +60,7 @@ export interface GameListEntry extends GameMetadata {
 
 export interface GameListPage {
   games: GameListEntry[]
+  creating: CreateGameStatus[]
   total: number
   next_offset: number | null
 }
@@ -408,6 +409,22 @@ export interface MessagePage {
   round: MessageRoundView | null
 }
 
+export type HistoryEventCategory =
+  | 'spell'
+  | 'ability'
+  | 'land'
+  | 'combat'
+  | 'damage'
+  | 'life'
+  | 'permanent'
+  | 'card'
+  | 'counter'
+  | 'target'
+  | 'resource'
+  | 'phase'
+  | 'engine'
+  | 'other'
+
 export type EventVisibility =
   | { kind: 'public' }
   | { kind: 'seat'; seat: number }
@@ -420,6 +437,7 @@ export type HistoryPayload =
       turn: number
       phase: string | null
       kind: string
+      category: HistoryEventCategory
       actor: number | null
       object: string | null
       source: string | null

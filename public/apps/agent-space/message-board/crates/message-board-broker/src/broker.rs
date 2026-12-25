@@ -70,6 +70,24 @@ impl MessageBoardBroker {
         }
     }
 
+    /// Flips one author's emoji reaction on a comment and emits a change event.
+    pub fn toggle_comment_reaction(
+        &self,
+        comment_id: i64,
+        author: &str,
+        emoji: &str,
+    ) -> Result<CommentReactionToggle, BrokerError> {
+        let (author, emoji) = normalize_reaction(author, emoji)?;
+        let Some(toggle) = self
+            .store
+            .toggle_comment_reaction(comment_id, &author, &emoji, &now())?
+        else {
+            return Err(BrokerError::CommentNotFound(comment_id));
+        };
+        self.emit();
+        Ok(toggle)
+    }
+
     fn fill_subscribers(&self, listings: &mut [PostListing]) -> Result<(), BrokerError> {
         for listing in listings {
             listing.subscribers = self.store.list_subscribers(listing.post.id)?;
@@ -95,6 +113,10 @@ impl MessageBoardBroker {
 
     pub fn get_post(&self, post_id: i64) -> Result<Option<Post>, BrokerError> {
         Ok(self.store.get_post(post_id)?)
+    }
+
+    pub fn get_comment(&self, comment_id: i64) -> Result<Option<Comment>, BrokerError> {
+        Ok(self.store.get_comment(comment_id)?)
     }
 
     pub fn archive_post(&self, post_id: i64) -> Result<Post, BrokerError> {

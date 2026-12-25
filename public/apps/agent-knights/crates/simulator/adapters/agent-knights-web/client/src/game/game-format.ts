@@ -1,5 +1,6 @@
 import type {
   AttackTargetView,
+  CreatePhase,
   GameObjectView,
   GameStatus,
   HistoryEvent,
@@ -55,6 +56,23 @@ export const statusLabel = (status: GameStatus) => {
       return 'Finished'
     case 'aborted':
       return 'Aborted'
+  }
+}
+
+export const createPhaseLabel = (phase: CreatePhase): string => {
+  switch (phase) {
+    case 'resolving_decks':
+      return 'Resolving decks'
+    case 'loading_cards':
+      return 'Loading cards'
+    case 'validating_decks':
+      return 'Validating decks'
+    case 'starting_engine':
+      return 'Starting engine'
+    case 'ready':
+      return 'Ready'
+    case 'failed':
+      return 'Failed'
   }
 }
 
