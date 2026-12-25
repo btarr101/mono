@@ -13,6 +13,30 @@ const STORAGE_KEYS = {
   volume: 'ak.voice.volume',
 } as const
 
+// Track any page gesture from module load so a game opened by a click (or a
+// page that already has sticky activation) satisfies the autoplay gate even
+// when the provider mounts after that click.
+let pageGestureSeen = false
+
+const markPageGesture = () => {
+  pageGestureSeen = true
+  window.removeEventListener('pointerdown', markPageGesture)
+  window.removeEventListener('keydown', markPageGesture)
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerdown', markPageGesture, { passive: true })
+  window.addEventListener('keydown', markPageGesture)
+}
+
+const hasUserGesture = (unlocked: boolean) => {
+  if (unlocked || pageGestureSeen) return true
+  if (typeof navigator === 'undefined') return false
+  const userActivation = (navigator as unknown as { userActivation?: { hasBeenActive?: boolean } })
+    .userActivation
+  return userActivation?.hasBeenActive === true
+}
+
 const DEFAULT_RATE = 1
 const MIN_RATE = 0.5
 const MAX_RATE = 2
@@ -65,7 +89,7 @@ interface NarrationProviderProps {
 export const NarrationProvider = ({ messages, children }: NarrationProviderProps) => {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
   const [enabled, setEnabledState] = useState(() => readFlag(STORAGE_KEYS.enabled, false))
-  const [autoplay, setAutoplayState] = useState(() => readFlag(STORAGE_KEYS.autoplay, false))
+  const [autoplay, setAutoplayState] = useState(() => readFlag(STORAGE_KEYS.autoplay, true))
   const [rate, setRateState] = useState(() =>
     readNumber(STORAGE_KEYS.rate, DEFAULT_RATE, MIN_RATE, MAX_RATE),
   )
@@ -85,7 +109,7 @@ export const NarrationProvider = ({ messages, children }: NarrationProviderProps
   const queueRef = useRef<NarrationQueue>(new NarrationQueue())
   const generationRef = useRef(0)
   const speakingRef = useRef(false)
-  const gestureUnlockedRef = useRef(false)
+  const gestureUnlockedRef = useRef(pageGestureSeen)
   const watermarkRef = useRef<number | null>(null)
   const rateRef = useRef(rate)
   const volumeRef = useRef(volume)
@@ -194,6 +218,8 @@ export const NarrationProvider = ({ messages, children }: NarrationProviderProps
     utterance.onerror = finish
     speakingRef.current = true
     setSpeakingMessageId(item.messageId)
+    // Some browsers leave the queue paused after a cancel or a background pause.
+    synth.resume()
     synth.speak(utterance)
   }, [])
 
@@ -245,7 +271,7 @@ export const NarrationProvider = ({ messages, children }: NarrationProviderProps
     if (
       !enabledRef.current ||
       !autoplayRef.current ||
-      !gestureUnlockedRef.current ||
+      !hasUserGesture(gestureUnlockedRef.current) ||
       !supportedRef.current
     ) {
       return
@@ -260,6 +286,7 @@ export const NarrationProvider = ({ messages, children }: NarrationProviderProps
 
   const setEnabled = useCallback(
     (value: boolean) => {
+      if (value) gestureUnlockedRef.current = true
       setEnabledState(value)
       writeSetting(STORAGE_KEYS.enabled, value)
       if (!value) stop()
@@ -268,6 +295,7 @@ export const NarrationProvider = ({ messages, children }: NarrationProviderProps
   )
 
   const setAutoplay = useCallback((value: boolean) => {
+    if (value) gestureUnlockedRef.current = true
     setAutoplayState(value)
     writeSetting(STORAGE_KEYS.autoplay, value)
   }, [])
