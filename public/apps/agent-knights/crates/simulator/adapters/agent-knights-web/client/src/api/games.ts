@@ -66,7 +66,7 @@ export const fetchGameMessages = async (
   parseResponse(
     await api
       .get(`games/${gameId}/messages`, {
-        searchParams: after === undefined ? { limit } : { after, limit },
+        searchParams: after === undefined ? { latest: 'true', limit } : { after, limit },
       })
       .json<unknown>(),
     isMessagePage,

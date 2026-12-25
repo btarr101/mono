@@ -265,6 +265,22 @@ async fn wait_for_pending(seat: &SeatHandle) -> PendingGameAction {
     }
 }
 
+async fn next_sse_update(stream: &mut axum::body::BodyDataStream) -> Value {
+    let deadline = Instant::now() + StdDuration::from_secs(3);
+    loop {
+        assert!(Instant::now() < deadline, "sse update timed out");
+        let chunk = tokio::time::timeout(StdDuration::from_secs(2), stream.next())
+            .await
+            .expect("sse chunk timed out")
+            .expect("sse stream ended")
+            .expect("sse chunk error");
+        let text = String::from_utf8_lossy(&chunk);
+        if let Some(data) = text.lines().find_map(|line| line.strip_prefix("data:")) {
+            return serde_json::from_str(data.trim()).expect("sse update JSON");
+        }
+    }
+}
+
 async fn send(web: &AgentKnightsWeb, request: Request<Body>) -> Response {
     web.router().oneshot(request).await.expect("request failed")
 }
@@ -704,6 +720,75 @@ async fn events_stream_update_and_reject_bad_tokens() {
         }
     };
     assert!(update_text.contains("sse change"), "{update_text}");
+}
+
+#[tokio::test]
+async fn messages_endpoint_and_sse_stream_serve_the_newest_page_after_two_hundred_messages() {
+    let env = web_env(vec![FakeEngineStep::Decision {
+        action: boolean_action(SeatId::from_index(0)),
+        snapshot: Some(snapshot_with_hands(2)),
+    }])
+    .await;
+    let mut setup = setup();
+    setup.seats[1].silent = true;
+    let created = env.simulator.game_service().create_game(setup).await.unwrap();
+    let game_id = created.metadata.game_id.to_string();
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    wait_for_pending(&seat0).await;
+
+    for index in 1..=201 {
+        seat0.send_message(format!("message {index}")).await.unwrap();
+    }
+
+    let (status, page) = get_json(
+        &env.web,
+        get(&format!("/api/games/{game_id}/messages?latest=true&limit=200"), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let page_messages = page["messages"].as_array().unwrap();
+    assert_eq!(page_messages.len(), 200);
+    assert_eq!(page_messages[0]["message_id"], 2);
+    assert_eq!(page_messages[199]["message_id"], 201);
+    assert_eq!(page_messages[199]["text"], "message 201");
+
+    let (status, oldest) = get_json(&env.web, get(&format!("/api/games/{game_id}/messages?limit=200"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(oldest["messages"][0]["message_id"], 1);
+    assert_eq!(oldest["messages"].as_array().unwrap().len(), 200);
+
+    let (status, _) = get_json(
+        &env.web,
+        get(&format!("/api/games/{game_id}/messages?after=10&latest=true"), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let response = send(
+        &env.web,
+        get(
+            &format!("/api/games/{game_id}/events"),
+            Some(created.spectator_token.as_str()),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    let first = next_sse_update(&mut stream).await;
+    let first_messages = first["messages"]["messages"].as_array().unwrap();
+    assert_eq!(first_messages.len(), 200);
+    assert_eq!(first_messages[0]["message_id"], 2);
+    assert_eq!(first_messages[199]["message_id"], 201);
+    assert_eq!(first_messages[199]["text"], "message 201");
+    assert_eq!(first["messages"]["round"], Value::Null);
+
+    seat0.send_message("message 202".to_owned()).await.unwrap();
+    let next = next_sse_update(&mut stream).await;
+    let next_messages = next["messages"]["messages"].as_array().unwrap();
+    assert_eq!(next_messages.len(), 200);
+    assert_eq!(next_messages[0]["message_id"], 3);
+    assert_eq!(next_messages[199]["message_id"], 202);
+    assert_eq!(next_messages[199]["text"], "message 202");
 }
 
 #[tokio::test]

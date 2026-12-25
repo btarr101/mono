@@ -142,32 +142,35 @@ impl MessageStore for MemoryStore {
     }
 
     async fn message_page(&self, game_id: GameId, page: MessagePageRequest) -> Result<MessagePage, CoreError> {
-        let page = MessagePageRequest::new(page.after, page.limit)?;
-        let mut messages: Vec<GameMessage> = self
-            .messages
-            .lock()
-            .get(&game_id)
-            .map(|messages| {
-                messages
-                    .iter()
-                    .filter(|message| page.after.map_or(true, |after| message.message_id.raw() > after.raw()))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
+        let page = page.validated()?;
+        let mut messages = self.messages.lock().get(&game_id).cloned().unwrap_or_default();
         messages.sort_by_key(|message| message.message_id);
-        let has_more = messages.len() > page.limit;
-        messages.truncate(page.limit);
-        let next = if has_more {
-            messages.last().map(|message| message.message_id)
-        } else {
-            None
-        };
-        Ok(MessagePage {
-            messages,
-            next,
-            round: None,
-        })
+        match page {
+            MessagePageRequest::After { after, limit } => {
+                messages.retain(|message| after.map_or(true, |after| message.message_id.raw() > after.raw()));
+                let has_more = messages.len() > limit;
+                messages.truncate(limit);
+                let next = if has_more {
+                    messages.last().map(|message| message.message_id)
+                } else {
+                    None
+                };
+                Ok(MessagePage {
+                    messages,
+                    next,
+                    round: None,
+                })
+            }
+            MessagePageRequest::Latest { limit } => {
+                let skip = messages.len().saturating_sub(limit);
+                messages.drain(..skip);
+                Ok(MessagePage {
+                    messages,
+                    next: None,
+                    round: None,
+                })
+            }
+        }
     }
 }
 

@@ -517,6 +517,7 @@ struct HistoryQuery {
 #[derive(Debug, Deserialize)]
 struct MessagesQuery {
     after: Option<u64>,
+    latest: Option<bool>,
     limit: Option<usize>,
     token: Option<String>,
 }
@@ -803,7 +804,12 @@ async fn get_messages(
     let token = resolve_viewer_token(&state, game_id, &headers, query.token.as_deref()).await?;
     let game = state.games.game(game_id)?;
     let viewer = game.viewer(token.as_ref())?;
-    let page = MessagePageRequest::new(query.after.map(MessageId::from_raw), resolve_page_limit(query.limit)?)?;
+    let limit = resolve_page_limit(query.limit)?;
+    let page = match (query.after, query.latest) {
+        (Some(_), Some(true)) => return Err(ApiError::bad_request("after and latest cannot be combined")),
+        (_, Some(true)) => MessagePageRequest::latest(limit)?,
+        (after, _) => MessagePageRequest::new(after.map(MessageId::from_raw), limit)?,
+    };
     let messages = viewer.messages(page)?;
     Ok(Json(MessagePageDto::from(&messages)))
 }
@@ -894,7 +900,7 @@ async fn sse_tick(mut state: SseState) -> Option<(Result<Event, std::io::Error>,
         return None;
     };
     let metadata = state.game.metadata();
-    let messages = match viewer.messages(MessagePageRequest::new(None, MAX_PAGE_LIMIT).ok()?) {
+    let messages = match viewer.messages(MessagePageRequest::latest(MAX_PAGE_LIMIT).ok()?) {
         Ok(messages) => messages,
         Err(_) => return None,
     };

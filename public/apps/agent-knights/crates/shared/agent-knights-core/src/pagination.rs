@@ -68,23 +68,35 @@ impl Default for HistoryPageRequest {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MessagePageRequest {
-    pub after: Option<MessageId>,
-    pub limit: usize,
+pub enum MessagePageRequest {
+    After { after: Option<MessageId>, limit: usize },
+    Latest { limit: usize },
 }
 
 impl MessagePageRequest {
     pub fn new(after: Option<MessageId>, limit: usize) -> Result<Self, CoreError> {
         validate_limit(limit)?;
-        Ok(Self { after, limit })
+        Ok(Self::After { after, limit })
     }
 
     pub fn first(limit: usize) -> Result<Self, CoreError> { Self::new(None, limit) }
+
+    pub fn latest(limit: usize) -> Result<Self, CoreError> {
+        validate_limit(limit)?;
+        Ok(Self::Latest { limit })
+    }
+
+    pub fn validated(self) -> Result<Self, CoreError> {
+        match self {
+            Self::After { after, limit } => Self::new(after, limit),
+            Self::Latest { limit } => Self::latest(limit),
+        }
+    }
 }
 
 impl Default for MessagePageRequest {
     fn default() -> Self {
-        Self {
+        Self::After {
             after: None,
             limit: DEFAULT_PAGE_LIMIT,
         }
@@ -125,6 +137,7 @@ mod tests {
         assert_eq!(error, CoreError::InvalidPagination(PaginationError::ZeroLimit));
         assert!(HistoryPageRequest::new(0, 0).is_err());
         assert!(MessagePageRequest::first(0).is_err());
+        assert!(MessagePageRequest::latest(0).is_err());
         assert!(ThoughtPageRequest::first(0).is_err());
     }
 
@@ -134,6 +147,7 @@ mod tests {
         assert_eq!(ListGamesRequest::new(0, MAX_PAGE_LIMIT + 1).unwrap_err(), expected);
         assert_eq!(HistoryPageRequest::new(0, MAX_PAGE_LIMIT + 1).unwrap_err(), expected);
         assert_eq!(MessagePageRequest::first(MAX_PAGE_LIMIT + 1).unwrap_err(), expected);
+        assert_eq!(MessagePageRequest::latest(MAX_PAGE_LIMIT + 1).unwrap_err(), expected);
         assert_eq!(ThoughtPageRequest::first(MAX_PAGE_LIMIT + 1).unwrap_err(), expected);
         assert!(ListGamesRequest::new(0, MAX_PAGE_LIMIT).is_ok());
     }
