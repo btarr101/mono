@@ -3,8 +3,8 @@ use std::{
     collections::HashMap,
     rc::Rc,
     sync::{
-        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
+        Arc, OnceLock,
     },
 };
 
@@ -13,43 +13,43 @@ use agent_knights_core::{
     PrioritySkipRuleSet, SeatId, SimulatorRevision,
 };
 use ironsmith::{
-    ObjectId, PlayerId,
     color::Color as IronsmithColor,
     decision::LegalAction,
     decisions::{
-        ProliferateResponse,
         context::{
             AttackersContext, BlockersContext, BooleanContext, ColorsContext, CountersContext, DistributeContext,
             ManaPaymentContext, NumberContext, OrderContext, PartitionContext, PriorityContext, ProliferateContext,
             SelectObjectsContext, SelectOptionsContext, SelectableObject, TargetsContext, TextInputContext,
         },
         spec::{AttackerDeclaration, BlockerDeclaration},
+        ProliferateResponse,
     },
     engine::prelude::GameState,
     game_state::{Phase, Step, Target},
     mana_payment::ManaPaymentResponse,
     object::CounterType,
+    ObjectId, PlayerId,
 };
 use tokio::sync::mpsc;
 
 use super::{
-    DecisionSubmission, DecisionVerdict, EngineDecisionRequest, EngineDecisionResponder, EngineEvent, ReplayAction,
     configure_priority_analysis, recv_decision_submission,
-    validation::{DecisionValidation, validate_reply},
-    wait_for_commit_ack,
+    validation::{validate_reply, DecisionValidation},
+    wait_for_commit_ack, DecisionSubmission, DecisionVerdict, EngineDecisionRequest, EngineDecisionResponder, EngineEvent,
+    ReplayAction,
 };
 use crate::{
     decision::{
-        EngineReply, ReplyContext, auto_attackers_choice, auto_blockers_choice, auto_boolean_choice, auto_color_choice,
-        auto_counters_choice, auto_distribution_choice, auto_mana_payment_response, auto_number_choice, auto_objects_choice,
-        auto_options_choice, auto_order_choice, auto_partition_choice, auto_proliferate_choice, auto_targets_choice,
-        auto_text_choice, choices_attackers, choices_blockers, choices_boolean, choices_colors, choices_counters,
-        choices_distribution, choices_mana_payment, choices_number, choices_objects, choices_options, choices_order,
-        choices_partition, choices_priority, choices_proliferate, choices_targets, choices_text, filter_live_object_candidates,
-        is_pass_priority, is_unambiguous_mana_plan, to_engine_reply_accepted, to_engine_reply_reason,
+        auto_attackers_choice, auto_blockers_choice, auto_boolean_choice, auto_color_choice, auto_counters_choice,
+        auto_distribution_choice, auto_mana_payment_response, auto_number_choice, auto_objects_choice, auto_options_choice,
+        auto_order_choice, auto_partition_choice, auto_proliferate_choice, auto_targets_choice, auto_text_choice,
+        choices_attackers, choices_blockers, choices_boolean, choices_colors, choices_counters, choices_distribution,
+        choices_mana_payment, choices_number, choices_objects, choices_options, choices_order, choices_partition,
+        choices_priority, choices_proliferate, choices_targets, choices_text, filter_live_object_candidates, is_pass_priority,
+        is_unambiguous_mana_plan, to_engine_reply_accepted, to_engine_reply_reason, EngineReply, ReplyContext,
     },
     error::{MtgError, ReplayDivergenceReason},
-    event::{RawGameEvent, extract_new_events},
+    event::{extract_new_events, RawGameEvent},
     state::snapshot,
 };
 
@@ -481,8 +481,7 @@ impl IronsmithDecisionBridge {
     /// seat clients and the wire/MCP layers keep working unchanged. Returns
     /// `None` only when the engine is stopping (cancel, stop flag, or replay
     /// divergence).
-    pub fn decide_mulligan(&mut self, game: &GameState, player: PlayerId) -> Option<PregameDecision> {
-        let can_mulligan = game.player(player).is_some_and(|seat| !seat.hand.is_empty());
+    pub fn decide_mulligan(&mut self, game: &GameState, player: PlayerId, can_mulligan: bool) -> Option<PregameDecision> {
         let mut actions = vec![PriorityActionView {
             index: 0,
             kind: "keep_opening_hand".to_owned(),
@@ -574,9 +573,11 @@ impl IronsmithDecisionBridge {
         self.stop.store(true, Ordering::SeqCst);
     }
 
-    pub fn start_turn(&mut self, turn: u32) {
+    pub fn start_turn(&mut self, turn: u32, reset_event_cursor: bool) {
         self.current_turn = turn;
-        self.event_cursor = 0;
+        if reset_event_cursor {
+            self.event_cursor = 0;
+        }
         self.pass_memory.borrow_mut().clear();
         self.optional_trigger_answer = None;
     }

@@ -1040,6 +1040,11 @@ async fn ironsmith_pregame_mulligan_free_first_and_london_bottoming() {
             PreparedSeat {
                 seat: SeatId::from_index(1),
                 player_name: "Bob".to_owned(),
+                deck: deck.clone(),
+            },
+            PreparedSeat {
+                seat: SeatId::from_index(2),
+                player_name: "Carol".to_owned(),
                 deck,
             },
         ],
@@ -1051,13 +1056,15 @@ async fn ironsmith_pregame_mulligan_free_first_and_london_bottoming() {
     let driver = IronsmithEngine::new(catalog);
     let mut session = driver.spawn(setup).unwrap();
 
-    // Seat 0 mulligans once (free) then keeps; seat 1 mulligans twice and must
-    // bottom one card on keep (London with the Commander free first mulligan).
-    let mut mulligans_taken = [0usize; 2];
+    // Three players: the first mulligan is free (CR 103.5c). Seat 0 mulligans
+    // once and keeps at seven; seat 1 mulligans twice, bottoming one card after
+    // the second mulligan, and keeps at six; seat 2 keeps.
+    let mut mulligans_taken = [0usize; 3];
     let mut basis: Vec<(usize, String)> = Vec::new();
     let mut event_kinds: Vec<String> = Vec::new();
     let mut bottomed = 0usize;
     let mut pregame_done = false;
+    let mut turn_snapshot_checked = false;
     let mut turn_decisions = 0usize;
 
     let finished = tokio::time::timeout(Duration::from_secs(30), async {
@@ -1067,10 +1074,16 @@ async fn ironsmith_pregame_mulligan_free_first_and_london_bottoming() {
                     GameActionChoices::Priority { actions } if actions.iter().any(|a| a.kind == "keep_opening_hand") => {
                         assert!(!pregame_done, "pregame decision after the turn loop started");
                         let seat = request.action.seat.index();
-                        assert_eq!(request.snapshot.players[seat].hand.len(), 7, "opening hand is seven cards");
+                        let expected_hand = if seat == 1 && mulligans_taken[seat] >= 2 { 6 } else { 7 };
+                        assert_eq!(
+                            request.snapshot.players[seat].hand.len(),
+                            expected_hand,
+                            "hand size reflects prior bottoming"
+                        );
                         let take = match seat {
                             0 => mulligans_taken[0] < 1,
-                            _ => mulligans_taken[1] < 2,
+                            1 => mulligans_taken[1] < 2,
+                            _ => false,
                         };
                         let kind = if take { "take_mulligan" } else { "keep_opening_hand" };
                         let index = actions
@@ -1081,6 +1094,9 @@ async fn ironsmith_pregame_mulligan_free_first_and_london_bottoming() {
                         if take {
                             mulligans_taken[seat] += 1;
                         }
+                        if kind == "keep_opening_hand" && seat == 2 {
+                            pregame_done = true;
+                        }
                         basis.push((seat, kind.to_owned()));
                         let accepted = request
                             .action
@@ -1088,8 +1104,7 @@ async fn ironsmith_pregame_mulligan_free_first_and_london_bottoming() {
                             .expect("mulligan reply should match");
                         let _ = request.responder.send(accepted);
                     }
-                    GameActionChoices::Objects { candidates, min, max, .. } => {
-                        assert!(!pregame_done, "bottoming decision after the turn loop started");
+                    GameActionChoices::Objects { candidates, min, max, .. } if !pregame_done => {
                         assert_eq!(request.action.seat.index(), 1, "only the twice-mulliganing seat bottoms");
                         assert_eq!((*min, *max), (1, Some(1)), "bottom exactly one card");
                         assert_eq!(candidates.len(), 7, "candidates are the seven-card hand");
@@ -1103,11 +1118,13 @@ async fn ironsmith_pregame_mulligan_free_first_and_london_bottoming() {
                         let _ = request.responder.send(accepted);
                     }
                     _ => {
-                        if !pregame_done {
-                            pregame_done = true;
-                            // Seat 0 kept at seven; seat 1 mulliganed twice and bottomed one.
-                            assert_eq!(request.snapshot.players[0].hand.len(), 7);
+                        if !turn_snapshot_checked {
+                            turn_snapshot_checked = true;
+                            // Seat 0 kept at seven then drew for turn one (no draw skip in
+                            // multiplayer); seat 1 mulliganed twice and bottomed one; seat 2 kept.
+                            assert_eq!(request.snapshot.players[0].hand.len(), 8);
                             assert_eq!(request.snapshot.players[1].hand.len(), 6);
+                            assert_eq!(request.snapshot.players[2].hand.len(), 7);
                         }
                         turn_decisions += 1;
                         let accepted = request
@@ -1125,10 +1142,11 @@ async fn ironsmith_pregame_mulligan_free_first_and_london_bottoming() {
                             assert!(event.object.is_none(), "pregame events must not name hidden cards");
                             assert!(!event.summary.contains("Plains"), "summary must not leak cards");
                         } else if !pregame_done {
-                            // Shuffling the hand into the library and bottoming cards
-                            // must not publish their zone changes.
+                            // The initial deal, shuffles, redraws, and bottoming
+                            // must not publish their hidden zone changes.
                             assert_ne!(event.kind, "ZoneChange", "hidden pregame moves must not reach history");
                         }
+                        assert_ne!(event.kind, "ShuffleLibrary", "pregame shuffles must not leak into turn events");
                     }
                 }
                 Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
@@ -1145,7 +1163,7 @@ async fn ironsmith_pregame_mulligan_free_first_and_london_bottoming() {
     assert!(finished, "engine did not finish before timeout");
     assert!(turn_decisions > 0, "normal turns still run after pregame");
     assert_eq!(bottomed, 1);
-    assert_eq!(mulligans_taken, [1, 2]);
+    assert_eq!(mulligans_taken, [1, 2, 0]);
     assert_eq!(
         basis,
         vec![
@@ -1154,6 +1172,7 @@ async fn ironsmith_pregame_mulligan_free_first_and_london_bottoming() {
             (1, "take_mulligan".to_owned()),
             (1, "take_mulligan".to_owned()),
             (1, "keep_opening_hand".to_owned()),
+            (2, "keep_opening_hand".to_owned()),
         ]
     );
     assert_eq!(
@@ -1163,6 +1182,143 @@ async fn ironsmith_pregame_mulligan_free_first_and_london_bottoming() {
             "OpeningHandKept".to_owned(),
             "Mulligan".to_owned(),
             "Mulligan".to_owned(),
+            "OpeningHandKept".to_owned(),
+            "OpeningHandKept".to_owned(),
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ironsmith_pregame_mulligan_two_player_first_mulligan_is_not_free() {
+    let catalog = Arc::new(CardCatalog::new(fixture_path()));
+    let deck = validate_deck_text(&catalog, DECK, "Plains".to_owned(), None).unwrap();
+    let setup = EngineSetup {
+        seats: vec![
+            PreparedSeat {
+                seat: SeatId::from_index(0),
+                player_name: "Alice".to_owned(),
+                deck: deck.clone(),
+            },
+            PreparedSeat {
+                seat: SeatId::from_index(1),
+                player_name: "Bob".to_owned(),
+                deck,
+            },
+        ],
+        seed: 7,
+        max_turns: 1,
+        priority_prompt_policy: PriorityPromptPolicy::Legacy,
+        lazy_priority_seats: Vec::new(),
+    };
+    let driver = IronsmithEngine::new(catalog);
+    let mut session = driver.spawn(setup).unwrap();
+
+    // Two-player Commander is an ordinary two-player game: the first mulligan
+    // is not free (CR 103.5c / 100.1a), so seat 0 bottoms one and keeps at six.
+    let mut mulligans_taken = [0usize; 2];
+    let mut basis: Vec<(usize, String)> = Vec::new();
+    let mut event_kinds: Vec<String> = Vec::new();
+    let mut bottomed = 0usize;
+    let mut pregame_done = false;
+    let mut turn_snapshot_checked = false;
+    let mut turn_decisions = 0usize;
+
+    let finished = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            match session.next_event().await {
+                Some(EngineEvent::Decision(request)) => match &request.action.choices {
+                    GameActionChoices::Priority { actions } if actions.iter().any(|a| a.kind == "keep_opening_hand") => {
+                        assert!(!pregame_done, "pregame decision after the turn loop started");
+                        let seat = request.action.seat.index();
+                        let expected_hand = if seat == 0 && mulligans_taken[0] >= 1 { 6 } else { 7 };
+                        assert_eq!(request.snapshot.players[seat].hand.len(), expected_hand);
+                        let take = seat == 0 && mulligans_taken[0] < 1;
+                        let kind = if take { "take_mulligan" } else { "keep_opening_hand" };
+                        let index = actions
+                            .iter()
+                            .find(|action| action.kind == kind)
+                            .unwrap_or_else(|| panic!("expected {kind} in {actions:?}"))
+                            .index;
+                        if take {
+                            mulligans_taken[seat] += 1;
+                        }
+                        if kind == "keep_opening_hand" && seat == 1 {
+                            pregame_done = true;
+                        }
+                        basis.push((seat, kind.to_owned()));
+                        let accepted = request
+                            .action
+                            .parse_submission(GameActionPayload::Priority { action_index: index })
+                            .expect("mulligan reply should match");
+                        let _ = request.responder.send(accepted);
+                    }
+                    GameActionChoices::Objects { candidates, min, max, .. } if !pregame_done => {
+                        assert_eq!(request.action.seat.index(), 0);
+                        assert_eq!((*min, *max), (1, Some(1)), "bottom exactly one card");
+                        assert_eq!(candidates.len(), 7);
+                        assert!(candidates.iter().all(|candidate| candidate.legal));
+                        assert_eq!(mulligans_taken[0], 1);
+                        bottomed += 1;
+                        let accepted = request
+                            .action
+                            .parse_submission(GameActionPayload::Objects(vec![candidates[0].object_id]))
+                            .expect("bottoming reply should match");
+                        let _ = request.responder.send(accepted);
+                    }
+                    _ => {
+                        if !turn_snapshot_checked {
+                            turn_snapshot_checked = true;
+                            assert_eq!(request.snapshot.players[0].hand.len(), 6);
+                            assert_eq!(request.snapshot.players[1].hand.len(), 7);
+                        }
+                        turn_decisions += 1;
+                        let accepted = request
+                            .action
+                            .parse_submission(default_reply(&request.action))
+                            .expect("turn reply should match");
+                        let _ = request.responder.send(accepted);
+                    }
+                },
+                Some(EngineEvent::Events { events }) => {
+                    for event in events {
+                        if matches!(event.kind.as_str(), "Mulligan" | "OpeningHandKept") {
+                            event_kinds.push(event.kind.clone());
+                            assert_eq!(event.default_visibility(), EventVisibility::Public);
+                            assert!(event.object.is_none(), "pregame events must not name hidden cards");
+                        } else if !pregame_done {
+                            assert_ne!(event.kind, "ZoneChange", "hidden pregame moves must not reach history");
+                        }
+                        assert_ne!(event.kind, "ShuffleLibrary", "pregame shuffles must not leak into turn events");
+                    }
+                }
+                Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
+                Some(EngineEvent::ReplayProgress { .. } | EngineEvent::TurnCompleted { .. }) => {}
+                Some(EngineEvent::Finished { .. }) => return true,
+                Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
+                None => return false,
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+
+    assert!(finished, "engine did not finish before timeout");
+    assert!(turn_decisions > 0, "normal turns still run after pregame");
+    assert_eq!(bottomed, 1);
+    assert_eq!(mulligans_taken, [1, 0]);
+    assert_eq!(
+        basis,
+        vec![
+            (0, "take_mulligan".to_owned()),
+            (0, "keep_opening_hand".to_owned()),
+            (1, "keep_opening_hand".to_owned()),
+        ]
+    );
+    assert_eq!(
+        event_kinds,
+        vec![
+            "Mulligan".to_owned(),
+            "OpeningHandKept".to_owned(),
             "OpeningHandKept".to_owned(),
         ]
     );
