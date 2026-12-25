@@ -599,36 +599,61 @@ impl SqliteInner {
     }
 
     fn message_page(&self, game_id: GameId, page: MessagePageRequest) -> Result<MessagePage, CoreError> {
-        let page = MessagePageRequest::new(page.after, page.limit)?;
-        let after = page.after.map(|id| to_i64(id.raw(), "message cursor")).transpose()?;
-        let limit = to_usize_i64(page.limit, "message page limit")?
-            .checked_add(1)
-            .ok_or_else(|| storage_error("message page", "limit overflow"))?;
-        let conn = self.conn.lock();
-        let mut stmt = conn
-            .prepare(
-                "SELECT message_id, game_id, seat, player_name, text, round, turn, phase, created_at
-                 FROM messages WHERE game_id = ?1 AND (?2 IS NULL OR message_id > ?2)
-                 ORDER BY message_id ASC LIMIT ?3",
-            )
-            .map_err(|error| storage_error("prepare message page query", error))?;
-        let raw_rows: Vec<RawMessageRow> = stmt
-            .query_map(params![game_id.to_string(), after, limit], map_message_row)
-            .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
-            .map_err(|error| storage_error("query message page", error))?;
-        let mut messages = raw_rows.into_iter().map(raw_to_message).collect::<Result<Vec<_>, _>>()?;
-        let has_more = messages.len() > page.limit;
-        messages.truncate(page.limit);
-        let next = if has_more {
-            messages.last().map(|message| message.message_id)
-        } else {
-            None
-        };
-        Ok(MessagePage {
-            messages,
-            next,
-            round: None,
-        })
+        let page = page.validated()?;
+        match page {
+            MessagePageRequest::After { after, limit } => {
+                let after = after.map(|id| to_i64(id.raw(), "message cursor")).transpose()?;
+                let query_limit = to_usize_i64(limit, "message page limit")?
+                    .checked_add(1)
+                    .ok_or_else(|| storage_error("message page", "limit overflow"))?;
+                let conn = self.conn.lock();
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT message_id, game_id, seat, player_name, text, round, turn, phase, created_at
+                         FROM messages WHERE game_id = ?1 AND (?2 IS NULL OR message_id > ?2)
+                         ORDER BY message_id ASC LIMIT ?3",
+                    )
+                    .map_err(|error| storage_error("prepare message page query", error))?;
+                let raw_rows: Vec<RawMessageRow> = stmt
+                    .query_map(params![game_id.to_string(), after, query_limit], map_message_row)
+                    .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+                    .map_err(|error| storage_error("query message page", error))?;
+                let mut messages = raw_rows.into_iter().map(raw_to_message).collect::<Result<Vec<_>, _>>()?;
+                let has_more = messages.len() > limit;
+                messages.truncate(limit);
+                let next = if has_more {
+                    messages.last().map(|message| message.message_id)
+                } else {
+                    None
+                };
+                Ok(MessagePage {
+                    messages,
+                    next,
+                    round: None,
+                })
+            }
+            MessagePageRequest::Latest { limit } => {
+                let limit = to_usize_i64(limit, "message page limit")?;
+                let conn = self.conn.lock();
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT message_id, game_id, seat, player_name, text, round, turn, phase, created_at
+                         FROM messages WHERE game_id = ?1 ORDER BY message_id DESC LIMIT ?2",
+                    )
+                    .map_err(|error| storage_error("prepare latest message page query", error))?;
+                let raw_rows: Vec<RawMessageRow> = stmt
+                    .query_map(params![game_id.to_string(), limit], map_message_row)
+                    .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+                    .map_err(|error| storage_error("query latest message page", error))?;
+                let mut messages = raw_rows.into_iter().map(raw_to_message).collect::<Result<Vec<_>, _>>()?;
+                messages.reverse();
+                Ok(MessagePage {
+                    messages,
+                    next: None,
+                    round: None,
+                })
+            }
+        }
     }
 }
 

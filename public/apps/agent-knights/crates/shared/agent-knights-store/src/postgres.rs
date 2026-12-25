@@ -653,37 +653,65 @@ impl MessageStore for PostgresStore {
     }
 
     async fn message_page(&self, game_id: GameId, page: MessagePageRequest) -> Result<MessagePage, CoreError> {
-        let page = MessagePageRequest::new(page.after, page.limit)?;
-        let after = page.after.map(|id| to_i64(id.raw(), "message cursor")).transpose()?;
-        let limit = to_usize_i64(page.limit, "message page limit")?
-            .checked_add(1)
-            .ok_or_else(|| storage_error("message page", "limit overflow"))?;
-        let mut conn = self.connection().await?;
-        let rows = sqlx::query(
-            "SELECT message_id, game_id, seat, player_name, text, round, turn, phase, created_at
-             FROM messages WHERE game_id = $1 AND ($2::bigint IS NULL OR message_id > $2)
-             ORDER BY message_id ASC LIMIT $3",
-        )
-        .bind(game_id.to_string())
-        .bind(after)
-        .bind(limit)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(|error| storage_error("query message page", error))?;
-        let mut messages = Vec::with_capacity(rows.len().min(page.limit));
-        for row in rows.iter().take(page.limit) {
-            messages.push(raw_to_message(map_message_row(row)?)?);
+        let page = page.validated()?;
+        match page {
+            MessagePageRequest::After { after, limit } => {
+                let after = after.map(|id| to_i64(id.raw(), "message cursor")).transpose()?;
+                let query_limit = to_usize_i64(limit, "message page limit")?
+                    .checked_add(1)
+                    .ok_or_else(|| storage_error("message page", "limit overflow"))?;
+                let mut conn = self.connection().await?;
+                let rows = sqlx::query(
+                    "SELECT message_id, game_id, seat, player_name, text, round, turn, phase, created_at
+                     FROM messages WHERE game_id = $1 AND ($2::bigint IS NULL OR message_id > $2)
+                     ORDER BY message_id ASC LIMIT $3",
+                )
+                .bind(game_id.to_string())
+                .bind(after)
+                .bind(query_limit)
+                .fetch_all(&mut *conn)
+                .await
+                .map_err(|error| storage_error("query message page", error))?;
+                let mut messages = Vec::with_capacity(rows.len().min(limit));
+                for row in rows.iter().take(limit) {
+                    messages.push(raw_to_message(map_message_row(row)?)?);
+                }
+                let next = if rows.len() > limit {
+                    messages.last().map(|message| message.message_id)
+                } else {
+                    None
+                };
+                Ok(MessagePage {
+                    messages,
+                    next,
+                    round: None,
+                })
+            }
+            MessagePageRequest::Latest { limit } => {
+                let limit = to_usize_i64(limit, "message page limit")?;
+                let mut conn = self.connection().await?;
+                let rows = sqlx::query(
+                    "SELECT message_id, game_id, seat, player_name, text, round, turn, phase, created_at
+                     FROM messages WHERE game_id = $1 ORDER BY message_id DESC LIMIT $2",
+                )
+                .bind(game_id.to_string())
+                .bind(limit)
+                .fetch_all(&mut *conn)
+                .await
+                .map_err(|error| storage_error("query latest message page", error))?;
+                let mut messages = rows
+                    .iter()
+                    .map(map_message_row)
+                    .map(|row| raw_to_message(row?))
+                    .collect::<Result<Vec<_>, _>>()?;
+                messages.reverse();
+                Ok(MessagePage {
+                    messages,
+                    next: None,
+                    round: None,
+                })
+            }
         }
-        let next = if rows.len() > page.limit {
-            messages.last().map(|message| message.message_id)
-        } else {
-            None
-        };
-        Ok(MessagePage {
-            messages,
-            next,
-            round: None,
-        })
     }
 }
 

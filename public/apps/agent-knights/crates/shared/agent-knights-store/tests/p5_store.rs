@@ -480,6 +480,21 @@ async fn run_message_store_contract(store: &dyn MessageStore) {
     assert!(after_last.messages.is_empty());
     assert_eq!(after_last.next, None);
 
+    let latest = store
+        .message_page(game, MessagePageRequest::latest(2).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(latest.messages, messages[2..]);
+    assert_eq!(latest.next, None);
+    assert_eq!(latest.round, None);
+
+    let latest_all = store
+        .message_page(game, MessagePageRequest::latest(10).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(latest_all.messages, messages);
+    assert_eq!(latest_all.next, None);
+
     let other = store
         .message_page(other_game, MessagePageRequest::first(10).unwrap())
         .await
@@ -488,7 +503,14 @@ async fn run_message_store_contract(store: &dyn MessageStore) {
 
     assert_eq!(
         store
-            .message_page(game, MessagePageRequest { after: None, limit: 0 })
+            .message_page(game, MessagePageRequest::After { after: None, limit: 0 })
+            .await
+            .unwrap_err(),
+        CoreError::InvalidPagination(PaginationError::ZeroLimit)
+    );
+    assert_eq!(
+        store
+            .message_page(game, MessagePageRequest::Latest { limit: 0 })
             .await
             .unwrap_err(),
         CoreError::InvalidPagination(PaginationError::ZeroLimit)

@@ -366,23 +366,38 @@ impl Game {
     }
 
     pub fn messages_page(&self, page: &MessagePageRequest) -> GameResult<MessagePage> {
-        let validated = MessagePageRequest::new(page.after, page.limit)?;
+        let page = page.validated()?;
         let inner = self.state.lock();
-        let mut messages: Vec<GameMessage> = inner
-            .messages
-            .iter()
-            .filter(|message| validated.after.map_or(true, |after| message.message_id.raw() > after.raw()))
-            .cloned()
-            .collect();
-        let has_more = messages.len() > validated.limit;
-        messages.truncate(validated.limit);
-        let next = if has_more {
-            messages.last().map(|message| message.message_id)
-        } else {
-            None
-        };
         let round = inner.round.as_ref().map(ActiveMessageRound::view);
-        Ok(MessagePage { messages, next, round })
+        match page {
+            MessagePageRequest::After { after, limit } => {
+                let mut messages: Vec<GameMessage> = inner
+                    .messages
+                    .iter()
+                    .filter(|message| after.map_or(true, |after| message.message_id.raw() > after.raw()))
+                    .cloned()
+                    .collect();
+                let has_more = messages.len() > limit;
+                messages.truncate(limit);
+                let next = if has_more {
+                    messages.last().map(|message| message.message_id)
+                } else {
+                    None
+                };
+                Ok(MessagePage { messages, next, round })
+            }
+            MessagePageRequest::Latest { limit } => {
+                // `inner.messages` is append-only (and restored sorted), so
+                // slicing the tail yields the newest messages in id order.
+                let start = inner.messages.len().saturating_sub(limit);
+                let messages = inner.messages[start..].to_vec();
+                Ok(MessagePage {
+                    messages,
+                    next: None,
+                    round,
+                })
+            }
+        }
     }
 
     pub fn get_game_actions(&self, seat: SeatId) -> GameActionsView {
