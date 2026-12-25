@@ -1260,6 +1260,21 @@ a {
   border-right: 8px solid var(--mantine-color-dark-7);
 }
 
+.msg-bubble.msg-speaking {
+  border-color: var(--mantine-color-accent-5);
+}
+
+.msg-voice-button {
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--mantine-color-dark-2);
+}
+.msg-voice-button:hover,
+.msg-voice-button:focus-visible,
+.msg-voice-button.speaking {
+  color: var(--mantine-color-accent-3);
+}
+
 .mana-symbol {
   display: inline-block;
   width: 18px;

@@ -6,6 +6,7 @@ import { Link, useParams } from 'react-router'
 import { apiErrorMessage } from '../api/client'
 import { fetchGameMetadata, watchGame } from '../api/games'
 import type { GameObjectView, GameStatus } from '../api/types'
+import { NarrationProvider } from '../audio/NarrationProvider'
 import { AdminLoginModal } from '../components/AdminLoginModal'
 import { AdminSheet } from '../components/AdminSheet'
 import { ResumePanel } from '../components/ResumePanel'
@@ -384,113 +385,115 @@ export const GamePage = () => {
   const bottomTab = gameTabForSheet(sheet)
 
   return (
-    <GamePageShell
-      status={gameStatus}
-      thoughtsVisible={thoughtsVisible}
-      onAdminClick={handleAdminClick}
-      onToggleThoughts={toggleThoughts}
-    >
-      <GameStatusBanner
-        activeName={activeName}
-        connection={live.connection}
-        metadata={metadata}
-        outcomeSeatLife={outcomeSeatLife}
-        outcomeSeatName={outcomeSeatName}
-        priorityName={priorityName}
-        publicState={publicState}
-        terminal={terminal}
-        turnStartedAt={turnStartedAt}
-      />
-
-      <main className="game">
-        <SeatRail
-          activeSeat={publicState.active_seat}
-          hiddenBySeat={hiddenBySeat}
-          pendingSeat={pendingSeat}
-          players={players}
-          turnStartedAt={terminal ? null : turnStartedAt}
-          onOpenThoughts={openThoughts}
+    <NarrationProvider key={gameId ?? ''} messages={messages}>
+      <GamePageShell
+        status={gameStatus}
+        thoughtsVisible={thoughtsVisible}
+        onAdminClick={handleAdminClick}
+        onToggleThoughts={toggleThoughts}
+      >
+        <GameStatusBanner
+          activeName={activeName}
+          connection={live.connection}
+          metadata={metadata}
+          outcomeSeatLife={outcomeSeatLife}
+          outcomeSeatName={outcomeSeatName}
+          priorityName={priorityName}
+          publicState={publicState}
+          terminal={terminal}
+          turnStartedAt={turnStartedAt}
         />
 
-        <section className="center">
-          <SeatStrip
+        <main className="game">
+          <SeatRail
             activeSeat={publicState.active_seat}
             hiddenBySeat={hiddenBySeat}
             pendingSeat={pendingSeat}
             players={players}
+            turnStartedAt={terminal ? null : turnStartedAt}
             onOpenThoughts={openThoughts}
           />
 
-          <GameTable
-            bubbles={bubbles}
+          <section className="center">
+            <SeatStrip
+              activeSeat={publicState.active_seat}
+              hiddenBySeat={hiddenBySeat}
+              pendingSeat={pendingSeat}
+              players={players}
+              onOpenThoughts={openThoughts}
+            />
+
+            <GameTable
+              bubbles={bubbles}
+              events={history.events}
+              hiddenBySeat={hiddenBySeat}
+              metadataPendingSeat={metadata.pending_seat}
+              objectNames={objectNames}
+              pendingAction={pendingAction}
+              publicState={publicState}
+              talkBubbles={talkBubbles}
+              onBubblePause={pause}
+              onOpenCard={openCard}
+              onOpenPending={() => setSheet({ kind: 'pending' })}
+              onOpenStack={() => setSheet({ kind: 'stack' })}
+              onOpenTalk={() => {
+                markTalkSeen()
+                setSheet({ kind: 'talk' })
+              }}
+              onOpenThoughts={openThoughts}
+              onOpenZone={openZone}
+              onTalkBubblePause={pauseTalkBubble}
+            />
+          </section>
+
+          <StoryPanel
             events={history.events}
-            hiddenBySeat={hiddenBySeat}
-            metadataPendingSeat={metadata.pending_seat}
-            objectNames={objectNames}
-            pendingAction={pendingAction}
-            publicState={publicState}
-            talkBubbles={talkBubbles}
-            onBubblePause={pause}
-            onOpenCard={openCard}
-            onOpenPending={() => setSheet({ kind: 'pending' })}
-            onOpenStack={() => setSheet({ kind: 'stack' })}
-            onOpenTalk={() => {
-              markTalkSeen()
-              setSheet({ kind: 'talk' })
-            }}
-            onOpenThoughts={openThoughts}
-            onOpenZone={openZone}
-            onTalkBubblePause={pauseTalkBubble}
+            hasOlder={history.hasOlder}
+            loadingOlder={history.loadingOlder}
+            messages={messages}
+            players={players}
+            round={round}
+            tab={storyTab}
+            onLoadOlder={loadOlder}
+            onTabChange={handleStoryTabChange}
           />
-        </section>
+        </main>
 
-        <StoryPanel
+        <BottomBar active={bottomTab} unreadCount={unreadCount} onSelect={selectTab} />
+
+        <GameSheets
+          connection={live.connection}
+          diagnostics={diagnostics}
           events={history.events}
+          fullState={fullState}
+          gameId={gameId}
           hasOlder={history.hasOlder}
+          isLive={metadataLive}
+          lastError={live.error ?? history.error}
           loadingOlder={history.loadingOlder}
           messages={messages}
+          metadata={metadata}
+          objectNames={objectNames}
+          objectsById={objectsById}
+          pendingAction={pendingAction}
           players={players}
+          publicState={publicState}
           round={round}
-          tab={storyTab}
+          sheet={sheet}
+          thoughts={thoughts}
+          username={adminUsername}
+          onClose={closeSheet}
           onLoadOlder={loadOlder}
-          onTabChange={handleStoryTabChange}
+          onOpenCard={openCard}
+          onResumed={handleResumed}
         />
-      </main>
 
-      <BottomBar active={bottomTab} unreadCount={unreadCount} onSelect={selectTab} />
-
-      <GameSheets
-        connection={live.connection}
-        diagnostics={diagnostics}
-        events={history.events}
-        fullState={fullState}
-        gameId={gameId}
-        hasOlder={history.hasOlder}
-        isLive={metadataLive}
-        lastError={live.error ?? history.error}
-        loadingOlder={history.loadingOlder}
-        messages={messages}
-        metadata={metadata}
-        objectNames={objectNames}
-        objectsById={objectsById}
-        pendingAction={pendingAction}
-        players={players}
-        publicState={publicState}
-        round={round}
-        sheet={sheet}
-        thoughts={thoughts}
-        username={adminUsername}
-        onClose={closeSheet}
-        onLoadOlder={loadOlder}
-        onOpenCard={openCard}
-        onResumed={handleResumed}
-      />
-
-      <AdminLoginModal
-        opened={loginOpen}
-        onClose={() => setLoginOpen(false)}
-        onSuccess={() => setLoginOpen(false)}
-      />
-    </GamePageShell>
+        <AdminLoginModal
+          opened={loginOpen}
+          onClose={() => setLoginOpen(false)}
+          onSuccess={() => setLoginOpen(false)}
+        />
+      </GamePageShell>
+    </NarrationProvider>
   )
 }
