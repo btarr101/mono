@@ -11,6 +11,27 @@ export interface NarrationItem {
   profile: SeatVoiceProfile
 }
 
+/**
+ * Advance the autoplay watermark over a message snapshot. The first snapshot
+ * only establishes the baseline (including an empty one), so history and seeded
+ * greetings are never spoken on load while the first message posted afterwards
+ * is still announced.
+ */
+export const advanceWatermark = <T extends { message_id: number }>(
+  messages: readonly T[],
+  previous: number | null,
+): { watermark: number; fresh: T[] } => {
+  const maxId = messages.reduce((max, message) => Math.max(max, message.message_id), 0)
+  if (previous === null) return { watermark: maxId, fresh: [] }
+  if (maxId <= previous) return { watermark: previous, fresh: [] }
+  return {
+    watermark: maxId,
+    fresh: messages
+      .filter(message => message.message_id > previous)
+      .sort((left, right) => left.message_id - right.message_id),
+  }
+}
+
 /** Plain text for speech: collapse whitespace and cut long messages at a word boundary. */
 export const normalizeSpeechText = (text: string, maxChars = MAX_SPEAK_CHARS): string => {
   const collapsed = text.replace(/\s+/g, ' ').trim()

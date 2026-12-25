@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { GameMessage } from '../api/types'
 import { type NarrationApi, NarrationContext } from './narration-context'
-import { type NarrationItem, NarrationQueue, normalizeSpeechText } from './queue'
+import { advanceWatermark, type NarrationItem, NarrationQueue, normalizeSpeechText } from './queue'
 import { availableVoices, voiceProfileForSeat } from './voices'
 
 const STORAGE_KEYS = {
@@ -73,8 +73,13 @@ export const NarrationProvider = ({ messages, children }: NarrationProviderProps
     readNumber(STORAGE_KEYS.volume, DEFAULT_VOLUME, 0, 1),
   )
   const [speakingMessageId, setSpeakingMessageId] = useState<number | null>(null)
+  const [voicesSettled, setVoicesSettled] = useState(false)
 
-  const supported = voices.length > 0
+  const speechApiAvailable =
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    typeof SpeechSynthesisUtterance !== 'undefined'
+  const supported = speechApiAvailable && (voices.length > 0 || !voicesSettled)
 
   const voicesRef = useRef(voices)
   const queueRef = useRef<NarrationQueue>(new NarrationQueue())
@@ -115,13 +120,7 @@ export const NarrationProvider = ({ messages, children }: NarrationProviderProps
 
   // Chrome populates the voice list asynchronously; wait for voiceschanged or time out.
   useEffect(() => {
-    if (
-      typeof window === 'undefined' ||
-      !('speechSynthesis' in window) ||
-      typeof SpeechSynthesisUtterance === 'undefined'
-    ) {
-      return
-    }
+    if (!speechApiAvailable) return
     let cancelled = false
     const load = () => {
       if (cancelled) return
@@ -129,13 +128,16 @@ export const NarrationProvider = ({ messages, children }: NarrationProviderProps
     }
     load()
     window.speechSynthesis.addEventListener('voiceschanged', load)
-    const timer = window.setTimeout(load, VOICE_LOAD_TIMEOUT_MS)
+    const timer = window.setTimeout(() => {
+      load()
+      if (!cancelled) setVoicesSettled(true)
+    }, VOICE_LOAD_TIMEOUT_MS)
     return () => {
       cancelled = true
       window.speechSynthesis.removeEventListener('voiceschanged', load)
       window.clearTimeout(timer)
     }
-  }, [])
+  }, [speechApiAvailable])
 
   // Autoplay is only allowed after the first user gesture.
   useEffect(() => {
@@ -231,22 +233,15 @@ export const NarrationProvider = ({ messages, children }: NarrationProviderProps
     [narrationItemFor],
   )
 
-  // New messages only: the first snapshot sets the watermark so history and
-  // seeded greetings are never spoken on load. The watermark advances even when
+  // New messages only: the first snapshot sets the watermark (even when it is
+  // empty) so history and seeded greetings are never spoken on load, while the
+  // first message posted afterwards still is. The watermark advances even when
   // narration is off or muted.
   useEffect(() => {
-    if (messages.length === 0) return
-    const maxId = messages.reduce((max, message) => Math.max(max, message.message_id), 0)
-    if (watermarkRef.current === null) {
-      watermarkRef.current = maxId
-      return
-    }
-    if (maxId <= watermarkRef.current) return
     const previous = watermarkRef.current
-    watermarkRef.current = maxId
-    const fresh = messages
-      .filter(message => message.message_id > previous)
-      .sort((left, right) => left.message_id - right.message_id)
+    const { watermark, fresh } = advanceWatermark(messages, previous)
+    watermarkRef.current = watermark
+    if (previous === null || fresh.length === 0) return
     if (
       !enabledRef.current ||
       !autoplayRef.current ||

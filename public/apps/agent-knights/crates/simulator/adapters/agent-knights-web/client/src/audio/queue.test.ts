@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { MAX_PENDING, MAX_SPEAK_CHARS, NarrationQueue, normalizeSpeechText } from './queue'
+import {
+  advanceWatermark,
+  MAX_PENDING,
+  MAX_SPEAK_CHARS,
+  NarrationQueue,
+  normalizeSpeechText,
+} from './queue'
 import type { SeatVoiceProfile } from './voices'
 
 const profile: SeatVoiceProfile = { voiceURI: 'v0', lang: 'en-US', pitch: 0.85, rate: 1 }
@@ -46,6 +52,27 @@ describe('NarrationQueue', () => {
     queue.clear()
     expect(queue.length).toBe(0)
     expect(queue.next()).toBeUndefined()
+  })
+})
+
+describe('advanceWatermark', () => {
+  it('sets the baseline on the first snapshot, including an empty one', () => {
+    expect(advanceWatermark([], null)).toEqual({ watermark: 0, fresh: [] })
+    expect(advanceWatermark([{ message_id: 5 }], null)).toEqual({ watermark: 5, fresh: [] })
+    expect(advanceWatermark([{ message_id: 1 }], 0)).toEqual({
+      watermark: 1,
+      fresh: [{ message_id: 1 }],
+    })
+  })
+
+  it('returns only messages newer than the watermark in ascending order', () => {
+    const result = advanceWatermark([{ message_id: 4 }, { message_id: 2 }, { message_id: 5 }], 2)
+    expect(result.watermark).toBe(5)
+    expect(result.fresh.map(message => message.message_id)).toEqual([4, 5])
+  })
+
+  it('keeps the watermark when nothing is newer', () => {
+    expect(advanceWatermark([{ message_id: 2 }], 2)).toEqual({ watermark: 2, fresh: [] })
   })
 })
 
