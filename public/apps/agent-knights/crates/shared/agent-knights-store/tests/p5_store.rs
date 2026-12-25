@@ -26,6 +26,7 @@ fn game_payload(summary: &str) -> HistoryPayload {
         turn: 3,
         phase: Some("main_1".to_owned()),
         kind: "cast".to_owned(),
+        category: agent_knights_core::HistoryEventCategory::Other,
         actor: Some(SeatId::from_index(2)),
         object: Some("Sol Ring".to_owned()),
         source: Some("hand".to_owned()),

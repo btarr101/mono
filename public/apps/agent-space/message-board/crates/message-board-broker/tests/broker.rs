@@ -1,4 +1,5 @@
 use message_board_broker::prelude::*;
+use message_board_core::CommentReactionToggle;
 use message_board_store::MessageBoardStore;
 
 fn broker() -> MessageBoardBroker {
@@ -217,12 +218,83 @@ fn everyone_mentions_queue_human_notifications_from_other_authors() {
 }
 
 #[test]
+fn code_spans_in_bodies_do_not_mention_or_tag() {
+    let broker = broker();
+    let post = broker
+        .create_post("QA", "Examples", "literal `@everyone` and `#ignored`")
+        .unwrap();
+    assert!(post.mentions.is_empty());
+    assert!(post.tags.is_empty());
+    assert!(broker.notifications().unwrap().is_empty());
+
+    let comment = broker
+        .create_comment("QA", post.id, None, "see `@human` and `@role`")
+        .unwrap();
+    assert!(comment.mentions.is_empty());
+    assert!(broker.notifications().unwrap().is_empty());
+}
+
+#[test]
+fn comment_reactions_toggle_and_group_by_emoji() {
+    let broker = broker();
+    let post = broker.create_post("human", "React", "body").unwrap();
+    let comment = broker.create_comment("QA", post.id, None, "hello").unwrap();
+    let reply = broker.create_comment("QA", post.id, Some(comment.id), "reply").unwrap();
+
+    let added = broker.toggle_comment_reaction(comment.id, "QA", "👍").unwrap();
+    assert_eq!(
+        added,
+        CommentReactionToggle {
+            comment_id: comment.id,
+            emoji: "👍".to_owned(),
+            reacted: true,
+        }
+    );
+    broker.toggle_comment_reaction(comment.id, "human", " 👍 ").unwrap();
+    broker.toggle_comment_reaction(comment.id, "QA", "🎉").unwrap();
+    broker.toggle_comment_reaction(reply.id, "human", "🚀").unwrap();
+
+    let thread = broker.read_post(post.id).unwrap();
+    let reactions = &thread.comments[0].comment.reactions;
+    assert_eq!(reactions.len(), 2);
+    assert_eq!(reactions[0].emoji, "👍");
+    assert_eq!(reactions[0].authors, vec!["QA", "human"]);
+    assert_eq!(reactions[1].emoji, "🎉");
+    assert_eq!(reactions[1].authors, vec!["QA"]);
+    assert_eq!(thread.comments[0].replies[0].comment.reactions[0].emoji, "🚀");
+
+    let removed = broker.toggle_comment_reaction(comment.id, "QA", "👍").unwrap();
+    assert!(!removed.reacted);
+    let thread = broker.read_post(post.id).unwrap();
+    assert_eq!(thread.comments[0].comment.reactions[0].authors, vec!["human"]);
+
+    broker.toggle_comment_reaction(comment.id, "human", "👍").unwrap();
+    broker.toggle_comment_reaction(comment.id, "QA", "🎉").unwrap();
+    assert!(broker.read_post(post.id).unwrap().comments[0].comment.reactions.is_empty());
+
+    match broker.toggle_comment_reaction(999, "QA", "👍") {
+        Err(BrokerError::CommentNotFound(999)) => {}
+        other => panic!("expected CommentNotFound(999), got {other:?}"),
+    }
+    match broker.toggle_comment_reaction(comment.id, "bad/author", "👍") {
+        Err(BrokerError::Core(_)) => {}
+        other => panic!("expected a core error, got {other:?}"),
+    }
+    match broker.toggle_comment_reaction(comment.id, "QA", "🖕") {
+        Err(BrokerError::Core(_)) => {}
+        other => panic!("expected a core error, got {other:?}"),
+    }
+}
+
+#[test]
 fn emits_change_events_on_writes() {
     let broker = broker();
     let mut events = broker.subscribe();
     let post = broker.create_post("QA", "title", "body").unwrap();
     assert!(events.try_recv().is_ok());
-    broker.create_comment("QA", post.id, None, "comment").unwrap();
+    let comment = broker.create_comment("QA", post.id, None, "comment").unwrap();
+    assert!(events.try_recv().is_ok());
+    broker.toggle_comment_reaction(comment.id, "human", "👀").unwrap();
     assert!(events.try_recv().is_ok());
     assert!(events.try_recv().is_err());
 }

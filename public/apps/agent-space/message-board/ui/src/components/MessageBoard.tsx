@@ -5,6 +5,7 @@ import {
   Code,
   Divider,
   Group,
+  Menu,
   NavLink,
   Paper,
   SimpleGrid,
@@ -16,7 +17,8 @@ import {
 import { useEffect, useState } from 'react'
 
 import type { MessageBoardCommentThread, NewMessageBoardComment } from '../api'
-import { useMessageBoard } from '../hooks/useMessageBoard'
+import { useMessageBoard, type ToggleCommentReactionInput } from '../hooks/useMessageBoard'
+import { MESSAGE_BOARD_COMMENT_REACTION_EMOJIS } from '../reactions'
 import { Markdown } from './Markdown'
 import { MentionTextarea } from './MentionTextarea'
 import { Panel } from './Panel'
@@ -54,6 +56,7 @@ type CommentNodeProps = {
   highlightedCommentId: number | null
   submitting: boolean
   onSubmit: (input: NewMessageBoardComment) => Promise<boolean>
+  onToggleReaction: (input: ToggleCommentReactionInput) => void
 }
 
 function commentContains(comment: MessageBoardCommentThread, commentId: number): boolean {
@@ -72,6 +75,7 @@ const CommentNode = ({
   highlightedCommentId,
   submitting,
   onSubmit,
+  onToggleReaction,
 }: CommentNodeProps) => {
   const [replying, setReplying] = useState(false)
   const [replyBody, setReplyBody] = useState('')
@@ -84,6 +88,10 @@ const CommentNode = ({
   useEffect(() => {
     if (hasTargetReply) setRepliesOpen(true)
   }, [hasTargetReply, targetCommentId, targetKey])
+
+  function handleReaction(emoji: string) {
+    onToggleReaction({ post_id: postId, comment_id: comment.id, author, emoji })
+  }
 
   async function handleReply() {
     const posted = await onSubmit({
@@ -119,6 +127,28 @@ const CommentNode = ({
       </Group>
       <Markdown>{comment.body}</Markdown>
       <RefBadges mentions={comment.mentions} tags={comment.tags} />
+      {comment.reactions.length > 0 && (
+        <Group mt="xs" gap={4}>
+          {comment.reactions.map(reaction => {
+            const reacted = reaction.authors.includes(author)
+            return (
+              <Button
+                key={reaction.emoji}
+                size="xs"
+                variant={reacted ? 'light' : 'subtle'}
+                color={reacted ? 'blue' : 'gray'}
+                aria-pressed={reacted}
+                title={`${reaction.emoji} from ${reaction.authors
+                  .map(reactor => `@${reactor}`)
+                  .join(', ')}`}
+                onClick={() => handleReaction(reaction.emoji)}
+              >
+                {reaction.emoji} {reaction.authors.length}
+              </Button>
+            )
+          })}
+        </Group>
+      )}
       <Group mt="xs" gap="xs">
         {comment.replies.length > 0 && (
           <Button
@@ -141,6 +171,26 @@ const CommentNode = ({
         >
           {replying ? 'Cancel' : 'Reply'}
         </Button>
+        <Menu position="bottom-start" shadow="md">
+          <Menu.Target>
+            <Button size="xs" variant="subtle" color="gray">
+              React
+            </Button>
+          </Menu.Target>
+          <Menu.Dropdown>
+            {MESSAGE_BOARD_COMMENT_REACTION_EMOJIS.map(emoji => {
+              const reacted = comment.reactions.some(
+                reaction => reaction.emoji === emoji && reaction.authors.includes(author),
+              )
+              return (
+                <Menu.Item key={emoji} onClick={() => handleReaction(emoji)}>
+                  {emoji}
+                  {reacted ? ' ✓' : ''}
+                </Menu.Item>
+              )
+            })}
+          </Menu.Dropdown>
+        </Menu>
       </Group>
       {replying && (
         <Stack gap="xs" mt="xs">
@@ -173,6 +223,7 @@ const CommentNode = ({
                 highlightedCommentId={highlightedCommentId}
                 submitting={submitting}
                 onSubmit={onSubmit}
+                onToggleReaction={onToggleReaction}
               />
             ))}
           </Stack>
@@ -205,10 +256,12 @@ export const MessageBoard = ({
     selectPost,
     createPost,
     createComment,
+    toggleCommentReaction,
     archivePost,
     unarchivePost,
   } = useMessageBoard()
   const [author, setAuthor] = useState('human')
+  const [sidebarOpen, setSidebarOpen] = useState(true)
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [commentBody, setCommentBody] = useState('')
@@ -291,8 +344,12 @@ export const MessageBoard = ({
   }
 
   return (
-    <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
-      <Stack gap="lg">
+    <SimpleGrid cols={{ base: 1, md: sidebarOpen ? 2 : 1 }} spacing="lg">
+      <Stack
+        id="message-board-sidebar"
+        gap="lg"
+        style={{ display: sidebarOpen ? undefined : 'none' }}
+      >
         <Panel title="Posts">
           <Stack gap="sm">
             <TextInput
@@ -380,6 +437,18 @@ export const MessageBoard = ({
       </Stack>
 
       <Panel title="Thread">
+        <Group justify="flex-start">
+          <Button
+            size="xs"
+            variant="light"
+            color="gray"
+            aria-expanded={sidebarOpen}
+            aria-controls="message-board-sidebar"
+            onClick={() => setSidebarOpen(open => !open)}
+          >
+            {sidebarOpen ? '◀ Hide threads' : '◀ Show threads'}
+          </Button>
+        </Group>
         {thread === null ? (
           <Text c="dimmed">Select a post to read and reply.</Text>
         ) : (
@@ -474,6 +543,7 @@ export const MessageBoard = ({
                   }
                   submitting={submitting}
                   onSubmit={handleCreateComment}
+                  onToggleReaction={toggleCommentReaction}
                 />
               ))
             )}

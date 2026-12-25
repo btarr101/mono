@@ -993,6 +993,7 @@ async fn history_events_are_role_filtered_and_paginated() {
     let draw = RawGameEvent {
         turn: 1,
         kind: "Draw".to_owned(),
+        category: agent_knights_core::HistoryEventCategory::Card,
         actor: Some(SeatId::from_index(0)),
         object: Some("Alice Secret".to_owned()),
         source: None,
@@ -1003,6 +1004,7 @@ async fn history_events_are_role_filtered_and_paginated() {
     let cast = RawGameEvent {
         turn: 1,
         kind: "SpellCast".to_owned(),
+        category: agent_knights_core::HistoryEventCategory::Spell,
         actor: Some(SeatId::from_index(0)),
         object: Some("Isamaru, Hound of Konda".to_owned()),
         source: None,
@@ -1201,6 +1203,7 @@ async fn engine_events_append_public_history_mid_turn() {
     let cast = RawGameEvent {
         turn: 1,
         kind: "SpellCast".to_owned(),
+        category: agent_knights_core::HistoryEventCategory::Spell,
         actor: Some(SeatId::from_index(0)),
         object: Some("Sol Ring".to_owned()),
         source: None,

@@ -3,19 +3,20 @@ import {
   Box,
   Button,
   Center,
-  Divider,
   Group,
+  SegmentedControl,
   Select,
   Stack,
   Switch,
   Text,
 } from '@mantine/core'
 import type { ReactNode } from 'react'
-import { Fragment, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import type { HistoryEvent, PublicPlayerState } from '../api/types'
 import { seatAvatar, seatTone } from '../brand'
 import { formatClock, phaseLabel, playerDisplayName } from '../game/game-format'
+import { describeHistoryEvent, historyKindLabel, isPlayHistoryEvent } from '../game/history-format'
 import { ProseText } from './ProseText'
 
 interface HistoryListProps {
@@ -28,15 +29,26 @@ interface HistoryListProps {
   onLoadOlder?: () => void
 }
 
-const kindLabel = (kind: string) => {
-  const spaced = kind.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ')
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1)
-}
-
 const visibilityLabel = (event: HistoryEvent) => {
   if (event.visibility.kind === 'seat') return `Seat ${event.visibility.seat}`
   if (event.visibility.kind === 'full_only') return 'Full only'
   return null
+}
+
+const groupHistoryRows = (events: HistoryEvent[]) => {
+  const rows: Array<{ event: HistoryEvent; groupHeader: string | null }> = []
+  let group: string | null = null
+  for (const event of events) {
+    if (event.payload.type !== 'game') {
+      rows.push({ event, groupHeader: null })
+      continue
+    }
+    const phase = event.payload.phase ? ` · ${phaseLabel(event.payload.phase)}` : ''
+    const nextGroup = `Round ${event.payload.round} · Turn ${event.payload.turn}${phase}`
+    rows.push({ event, groupHeader: nextGroup === group ? null : nextGroup })
+    group = nextGroup
+  }
+  return rows
 }
 
 export const HistoryList = ({
@@ -51,6 +63,7 @@ export const HistoryList = ({
   const [kindFilter, setKindFilter] = useState<string>('all')
   const [seatFilter, setSeatFilter] = useState<number | null>(null)
   const [includeThoughts, setIncludeThoughts] = useState(showThoughts)
+  const [engineMode, setEngineMode] = useState<'plays' | 'all'>('plays')
 
   const kinds = useMemo(
     () =>
@@ -78,10 +91,19 @@ export const HistoryList = ({
         if (kindFilter === 'thoughts') return false
         if (kindFilter !== 'all' && event.payload.kind !== kindFilter) return false
         if (seatFilter !== null && event.payload.actor !== seatFilter) return false
+        if (
+          kindFilter === 'all' &&
+          engineMode === 'plays' &&
+          !isPlayHistoryEvent(event.payload.category)
+        ) {
+          return false
+        }
         return true
       }),
-    [ordered, includeThoughts, kindFilter, seatFilter],
+    [ordered, includeThoughts, kindFilter, seatFilter, engineMode],
   )
+
+  const rows = useMemo(() => groupHistoryRows(filtered), [filtered])
 
   const seatOptions = useMemo(
     () => [
@@ -95,41 +117,49 @@ export const HistoryList = ({
     () => [
       { value: 'all', label: 'All events' },
       ...(includeThoughts ? [{ value: 'thoughts', label: 'Thoughts' }] : []),
-      ...kinds.map(kind => ({ value: kind, label: kindLabel(kind) })),
+      ...kinds.map(kind => ({ value: kind, label: historyKindLabel(kind) })),
     ],
     [includeThoughts, kinds],
   )
 
   return (
-    <Stack gap="sm">
-      <Group align="flex-end" gap="sm" pb="sm" wrap="wrap">
-        <Box flex="1 1 120px" miw={0}>
-          <Select
-            allowDeselect={false}
-            checkIconPosition="right"
-            data={seatOptions}
-            label="Seat"
-            size="xs"
-            value={seatFilter === null ? 'all' : String(seatFilter)}
-            onChange={value => setSeatFilter(!value || value === 'all' ? null : Number(value))}
-          />
-        </Box>
-        <Box flex="1 1 120px" miw={0}>
-          <Select
-            allowDeselect={false}
-            checkIconPosition="right"
-            data={kindOptions}
-            label="Type"
-            size="xs"
-            value={kindFilter}
-            onChange={value => setKindFilter(value ?? 'all')}
-          />
-        </Box>
+    <Stack gap={4}>
+      <Group align="center" gap={6} pb={4} wrap="wrap">
+        <Select
+          allowDeselect={false}
+          aria-label="Filter by seat"
+          checkIconPosition="right"
+          data={seatOptions}
+          size="xs"
+          value={seatFilter === null ? 'all' : String(seatFilter)}
+          w={118}
+          onChange={value => setSeatFilter(!value || value === 'all' ? null : Number(value))}
+        />
+        <Select
+          allowDeselect={false}
+          aria-label="Filter by event type"
+          checkIconPosition="right"
+          data={kindOptions}
+          size="xs"
+          value={kindFilter}
+          w={140}
+          onChange={value => setKindFilter(value ?? 'all')}
+        />
+        <SegmentedControl
+          aria-label="Event detail level"
+          data={[
+            { value: 'plays', label: 'Plays' },
+            { value: 'all', label: 'All' },
+          ]}
+          disabled={kindFilter !== 'all'}
+          size="xs"
+          value={engineMode}
+          onChange={value => setEngineMode(value === 'all' ? 'all' : 'plays')}
+        />
         {allowThoughtToggle && (
           <Switch
             checked={includeThoughts}
-            label="Show thoughts"
-            mb={6}
+            label="Thoughts"
             size="xs"
             onChange={event => {
               const next = event.currentTarget.checked
@@ -140,41 +170,50 @@ export const HistoryList = ({
         )}
       </Group>
 
-      {filtered.length === 0 && (
+      {rows.length === 0 && (
         <Text c="dimmed" size="xs">
           No events match these filters.
         </Text>
       )}
 
-      {filtered.map((event, index) => {
+      {rows.map(({ event, groupHeader }) => {
         const visibility = visibilityLabel(event)
         const row = (content: ReactNode) => (
-          <Fragment key={event.seq}>
-            {index > 0 && <Divider />}
-            <Group align="flex-start" gap="sm" py="sm" wrap="nowrap">
+          <Box key={event.seq} title={formatClock(event.occurred_at)}>
+            {groupHeader && (
               <Text
                 c="var(--mantine-color-dark-3)"
-                ff="monospace"
-                fz={11}
-                style={{ flex: 'none', paddingTop: 2 }}
+                fw={700}
+                fz={10}
+                lts="0.05em"
+                mb={2}
+                mt={8}
+                pt={4}
+                tt="uppercase"
               >
-                {formatClock(event.occurred_at)}
+                {groupHeader} · {formatClock(event.occurred_at)}
               </Text>
+            )}
+            <Group align="flex-start" gap={6} py={3} wrap="nowrap">
               {content}
               {visibility && (
                 <Text
                   c="var(--mantine-color-dark-3)"
                   fw={700}
-                  fz={10}
+                  fz={9}
                   lts="0.04em"
-                  style={{ flex: 'none', marginLeft: 'auto', whiteSpace: 'nowrap' }}
+                  style={{
+                    flex: 'none',
+                    marginLeft: 'auto',
+                    whiteSpace: 'nowrap',
+                  }}
                   tt="uppercase"
                 >
                   {visibility}
                 </Text>
               )}
             </Group>
-          </Fragment>
+          </Box>
         )
 
         if (event.payload.type === 'thought_recorded') {
@@ -184,16 +223,16 @@ export const HistoryList = ({
               c="var(--mantine-color-dark-3)"
               flex={1}
               fs="italic"
-              fz="sm"
+              fz={12}
               miw={0}
               style={{ overflowWrap: 'anywhere' }}
             >
               <Avatar
                 alt=""
                 mr={4}
-                size={16}
+                size={14}
                 src={seatAvatar(payload.seat)}
-                style={{ display: 'inline-flex', verticalAlign: '-3px' }}
+                style={{ display: 'inline-flex', verticalAlign: '-2px' }}
               />
               <Text className={`pn pn-${seatTone(payload.seat)}`} component="b" fw={600}>
                 {playerDisplayName(players, payload.seat)}
@@ -203,38 +242,17 @@ export const HistoryList = ({
           )
         }
 
-        const payload = event.payload
-        const actorName = payload.actor === null ? null : playerDisplayName(players, payload.actor)
-        const summaryMentionsActor =
-          payload.actor !== null &&
-          (payload.summary.includes(actorName ?? '') || payload.summary.includes('Seat'))
-        const face = payload.phase ? phaseLabel(payload.phase) : null
+        const { text, cards } = describeHistoryEvent(event.payload, players)
         return row(
           <Box
-            c="var(--mantine-color-dark-3)"
+            c="var(--mantine-color-dark-1)"
             flex={1}
-            fz="sm"
+            fz={12}
+            lh={1.35}
             miw={0}
             style={{ overflowWrap: 'anywhere' }}
           >
-            {payload.actor !== null && !summaryMentionsActor && (
-              <>
-                <Text className={`pn pn-${seatTone(payload.actor)}`} component="b" fw={600}>
-                  {actorName}
-                </Text>{' '}
-              </>
-            )}
-            <ProseText
-              cards={[payload.object, payload.source]}
-              players={players}
-              text={payload.summary}
-            />
-            {face && (
-              <Text c="var(--mantine-color-dark-4)" component="span">
-                {' '}
-                · {face}
-              </Text>
-            )}
+            <ProseText cards={cards} players={players} text={text} />
           </Box>,
         )
       })}

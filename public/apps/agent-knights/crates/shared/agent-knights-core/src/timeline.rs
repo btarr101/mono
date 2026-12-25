@@ -245,6 +245,7 @@ mod tests {
             turn: 1,
             phase: None,
             kind: "note".to_owned(),
+            category: crate::history::HistoryEventCategory::Other,
             actor: None,
             object: None,
             source: None,

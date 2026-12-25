@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     ids::{GameId, SeatId, ThoughtId, TimelineSeq},
@@ -77,12 +78,85 @@ impl EventVisibility {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryEventCategory {
+    Spell,
+    Ability,
+    Land,
+    Combat,
+    Damage,
+    Life,
+    Permanent,
+    Card,
+    Counter,
+    Target,
+    Resource,
+    Phase,
+    Engine,
+    Other,
+}
+
+impl HistoryEventCategory {
+    /// Best-effort classification for history rows persisted before categories
+    /// were recorded. Live events always use the exhaustive engine mapping.
+    pub fn from_legacy_kind(kind: &str) -> Self {
+        match kind {
+            "SpellCast" | "SpellResolved" | "SpellCountered" | "SpellCopied" => Self::Spell,
+            "AbilityActivated" | "AbilityTriggered" => Self::Ability,
+            "LandPlayed" => Self::Land,
+            "CreatureAttacked"
+            | "CreatureAttackedAndUnblocked"
+            | "CreatureBlocked"
+            | "CreatureBecameBlocked"
+            | "PlayerAttackDeclaration" => Self::Combat,
+            "Damage" | "DamagePrevented" => Self::Damage,
+            "LifeLoss" | "LifeGain" | "LifePaid" | "PlayerLosesGame" => Self::Life,
+            "EnterBattlefield" | "ObjectLeavesGame" | "Destroy" | "Sacrifice" | "ControlChanged" | "TurnedFaceUp"
+            | "Transformed" | "Converted" | "BecameMonstrous" | "Mutated" | "CreateTokens" => Self::Permanent,
+            "Draw" | "CardsDrawn" | "Discard" | "CardDiscarded" | "CardMilled" | "CardRevealed" | "SearchLibrary" => Self::Card,
+            "PutCounters" | "RemoveCounters" | "MoveCounters" | "CounterPlaced" => Self::Counter,
+            "BecomesTargeted" => Self::Target,
+            "BecomeTapped"
+            | "BecomeUntapped"
+            | "PermanentsUntapStep"
+            | "PermanentTapped"
+            | "PermanentUntapped"
+            | "ManaAdded"
+            | "ManaSpent"
+            | "ManaLost" => Self::Resource,
+            "BeginningOfUpkeep"
+            | "BeginningOfDrawStep"
+            | "BeginningOfEndStep"
+            | "BeginningOfCleanupStep"
+            | "BeginningOfCombat"
+            | "EndOfCombat"
+            | "BeginningOfPrecombatMainPhase"
+            | "BeginningOfPostcombatMainPhase"
+            | "BeginningOfDeclareAttackersStep" => Self::Phase,
+            "ZoneChange"
+            | "ShuffleLibrary"
+            | "MarkersChanged"
+            | "KeywordAction"
+            | "StateTrigger"
+            | "CharacteristicGained"
+            | "ObjectBecameAttached"
+            | "ObjectBecameUnattached"
+            | "PermanentPhasedIn"
+            | "PermanentPhasedOut"
+            | "StackObjectAdded" => Self::Engine,
+            _ => Self::Other,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameHistoryEvent {
     pub round: u32,
     pub turn: u32,
     pub phase: Option<String>,
     pub kind: String,
+    pub category: HistoryEventCategory,
     pub actor: Option<SeatId>,
     pub object: Option<String>,
     pub source: Option<String>,
@@ -153,6 +227,7 @@ mod tests {
             turn: 1,
             phase: None,
             kind: "note".to_owned(),
+            category: HistoryEventCategory::Other,
             actor: None,
             object: None,
             source: None,
@@ -169,6 +244,30 @@ mod tests {
             text: "secret".to_owned(),
             created_at: Utc::now(),
         })
+    }
+
+    #[test]
+    fn legacy_kind_categories_cover_known_and_unknown_kinds() {
+        assert_eq!(
+            HistoryEventCategory::from_legacy_kind("SpellCast"),
+            HistoryEventCategory::Spell
+        );
+        assert_eq!(
+            HistoryEventCategory::from_legacy_kind("ManaAdded"),
+            HistoryEventCategory::Resource
+        );
+        assert_eq!(
+            HistoryEventCategory::from_legacy_kind("BeginningOfCombat"),
+            HistoryEventCategory::Phase
+        );
+        assert_eq!(
+            HistoryEventCategory::from_legacy_kind("StackObjectAdded"),
+            HistoryEventCategory::Engine
+        );
+        assert_eq!(
+            HistoryEventCategory::from_legacy_kind("FutureUnknownKind"),
+            HistoryEventCategory::Other
+        );
     }
 
     #[test]

@@ -6,5 +6,6 @@ node_modules
 .vscode
 public/apps/mtg-mcp
 .roost/
+.message-board/
 .control-tower/
 /.zed/agent-thread-api.json
