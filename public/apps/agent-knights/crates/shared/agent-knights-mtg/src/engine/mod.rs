@@ -13,7 +13,7 @@ use agent_knights_core::{
     SimulatorRevision,
 };
 use ironsmith::{
-    CombatState, ExecutionProgress, GameResult, PlayerId, TriggerQueue, Zone,
+    CombatState, ExecutionProgress, GameResult, ObjectId, PlayerId, TriggerQueue, Zone,
     engine::prelude::{GameState, execute_turn_with},
 };
 use tokio::sync::mpsc;
@@ -30,7 +30,7 @@ mod bridge;
 mod fake;
 mod validation;
 
-use bridge::IronsmithDecisionBridge;
+use bridge::{IronsmithDecisionBridge, PregameDecision};
 pub use fake::{FakeEngineDriver, FakeEngineStep};
 
 /// Bounded-menu proof search units per source. Enough to settle ordinary
@@ -321,6 +321,12 @@ fn run_ironsmith_engine(
         })));
     }
     configure_priority_analysis(bridge.active_simulator_revision());
+    if bridge.uses_pregame_mulligan() {
+        run_pregame_mulligan(&mut game, &mut bridge, &setup);
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+    }
     let mut combat = CombatState::default();
     let mut trigger_queue = TriggerQueue::new();
     let mut turns_played = 0u32;
@@ -456,6 +462,110 @@ fn build_game_state(catalog: &CardCatalog, setup: &EngineSetup) -> MtgResult<Gam
         }
         Ok(game)
     })
+}
+
+/// London mulligan with the Commander free first mulligan, run before the turn
+/// loop: each seat in ascending seat order decides keep/mulligan; a mulligan
+/// shuffles the hand into the library and draws a fresh seven; keeping with `n`
+/// mulligans bottoms `max(0, n - 1)` cards. Every step is a normal pending
+/// action through the bridge, so it is committed, replayed, timed and
+/// seat-scoped like any other decision.
+fn run_pregame_mulligan(game: &mut GameState, bridge: &mut IronsmithDecisionBridge, setup: &EngineSetup) {
+    let mut seats = setup
+        .seats
+        .iter()
+        .filter_map(|prepared| engine_player(prepared.seat).ok().map(|player| (prepared.seat, player)))
+        .collect::<Vec<_>>();
+    seats.sort_by_key(|(seat, _)| seat.index());
+    for (seat, player) in seats {
+        let mut mulligans: u32 = 0;
+        loop {
+            let Some(decision) = bridge.decide_mulligan(game, player) else {
+                return;
+            };
+            let name = game
+                .player(player)
+                .map(|seat| seat.name.clone())
+                .unwrap_or_else(|| format!("Seat {}", seat.index() + 1));
+            match decision {
+                PregameDecision::Keep => {
+                    let hand_size = game.player(player).map(|seat| seat.hand.len()).unwrap_or(0);
+                    let to_bottom = (mulligans.saturating_sub(1) as usize).min(hand_size);
+                    let bottomed = if to_bottom > 0 {
+                        let Some(chosen) = bridge.decide_cards_to_bottom(game, player, to_bottom) else {
+                            return;
+                        };
+                        move_cards_to_library_bottom(game, player, &chosen);
+                        bridge.discard_pending_events(game);
+                        chosen.len()
+                    } else {
+                        0
+                    };
+                    let summary = if mulligans == 0 {
+                        format!("{name} keeps their opening hand")
+                    } else if bottomed > 0 {
+                        format!(
+                            "{name} keeps their opening hand after {mulligans} mulligan{} and puts {bottomed} card{} on the bottom of their library",
+                            if mulligans == 1 { "" } else { "s" },
+                            if bottomed == 1 { "" } else { "s" }
+                        )
+                    } else {
+                        format!(
+                            "{name} keeps their opening hand after {mulligans} mulligan{}",
+                            if mulligans == 1 { "" } else { "s" }
+                        )
+                    };
+                    bridge.push_pregame_event(RawGameEvent {
+                        turn: 0,
+                        kind: "OpeningHandKept".to_owned(),
+                        actor: Some(seat),
+                        object: None,
+                        source: None,
+                        summary,
+                        amount: Some(mulligans),
+                        life: None,
+                    });
+                    break;
+                }
+                PregameDecision::Mulligan => {
+                    mulligan_redraw(game, player);
+                    bridge.discard_pending_events(game);
+                    mulligans += 1;
+                    bridge.push_pregame_event(RawGameEvent {
+                        turn: 0,
+                        kind: "Mulligan".to_owned(),
+                        actor: Some(seat),
+                        object: None,
+                        source: None,
+                        summary: format!("{name} takes mulligan {mulligans}"),
+                        amount: Some(mulligans),
+                        life: None,
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn mulligan_redraw(game: &mut GameState, player: PlayerId) {
+    let hand = game.player(player).map(|seat| seat.hand.clone()).unwrap_or_default();
+    for id in hand {
+        let _ = game.move_object_by_effect(id, Zone::Library);
+    }
+    game.shuffle_player_library(player);
+    game.draw_cards(player, 7);
+}
+
+fn move_cards_to_library_bottom(game: &mut GameState, player: PlayerId, cards: &[ObjectId]) {
+    for card_id in cards.iter().copied() {
+        let Some(owner) = game.object(card_id).map(|object| object.owner) else {
+            continue;
+        };
+        let Some(new_id) = game.move_object_by_effect(card_id, Zone::Library) else {
+            continue;
+        };
+        game.move_library_card_to_bottom(owner, new_id, "mulligan card put on bottom");
+    }
 }
 
 fn map_game_result(result: GameResult) -> EngineOutcome {

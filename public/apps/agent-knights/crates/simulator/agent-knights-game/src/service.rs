@@ -199,6 +199,9 @@ impl GameService {
             priority_prompt_policy,
             None,
         );
+        // Greetings are posted before the engine is attached, so they never
+        // depend on (or wait for) the pregame mulligan phase, which starts with
+        // the first engine decision.
         if setup.seats.iter().any(|seat| seat.greeting.is_some()) {
             let greetings: Vec<String> = setup
                 .seats

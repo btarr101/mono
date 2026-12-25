@@ -82,6 +82,9 @@ pub struct SimulatorRevisionProfile {
     pub auto_passes: bool,
     pub qa_fixes: bool,
     pub skip_rules: PrioritySkipRuleSet,
+    /// Run the pregame mulligan coordinator (opening-hand keep/mulligan and
+    /// London bottoming decisions) before the first turn.
+    pub pregame_mulligan: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -110,17 +113,23 @@ pub enum SimulatorRevision {
     /// `QaFixesV1` plus pacing tuning: only offer priority actions whose payment
     /// was proven, so phantom unaffordable casts/activations stop waking seats.
     PacingV1,
+    /// `PacingV1` plus the pregame mulligan coordinator: every seat gets a
+    /// keep/mulligan decision before turn one and bottoms cards per the London
+    /// mulligan (first mulligan free under Commander rules). Older revisions
+    /// keep the historical auto-keep behavior so persisted games replay cleanly.
+    MulliganV1,
 }
 
 impl SimulatorRevision {
-    pub const CURRENT: Self = Self::PacingV1;
-    pub const ALL: [Self; 6] = [
+    pub const CURRENT: Self = Self::MulliganV1;
+    pub const ALL: [Self; 7] = [
         Self::LegacyV1,
         Self::SkipPolicyV1,
         Self::AutoResolveV1,
         Self::BoundedMenuV1,
         Self::QaFixesV1,
         Self::PacingV1,
+        Self::MulliganV1,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -131,6 +140,7 @@ impl SimulatorRevision {
             SimulatorRevision::BoundedMenuV1 => "bounded_menu_v1",
             SimulatorRevision::QaFixesV1 => "qa_fixes_v1",
             SimulatorRevision::PacingV1 => "pacing_v1",
+            SimulatorRevision::MulliganV1 => "mulligan_v1",
         }
     }
 
@@ -142,6 +152,7 @@ impl SimulatorRevision {
             "bounded_menu_v1" => Some(SimulatorRevision::BoundedMenuV1),
             "qa_fixes_v1" => Some(SimulatorRevision::QaFixesV1),
             "pacing_v1" => Some(SimulatorRevision::PacingV1),
+            "mulligan_v1" => Some(SimulatorRevision::MulliganV1),
             _ => None,
         }
     }
@@ -155,6 +166,7 @@ impl SimulatorRevision {
                 auto_passes: false,
                 qa_fixes: false,
                 skip_rules: PrioritySkipRuleSet::Disabled,
+                pregame_mulligan: false,
             },
             SimulatorRevision::SkipPolicyV1 => SimulatorRevisionProfile {
                 bounded_menu: false,
@@ -163,6 +175,7 @@ impl SimulatorRevision {
                 auto_passes: false,
                 qa_fixes: false,
                 skip_rules: PrioritySkipRuleSet::SkipPolicyV1,
+                pregame_mulligan: false,
             },
             SimulatorRevision::AutoResolveV1 => SimulatorRevisionProfile {
                 bounded_menu: false,
@@ -171,6 +184,7 @@ impl SimulatorRevision {
                 auto_passes: true,
                 qa_fixes: false,
                 skip_rules: PrioritySkipRuleSet::Expanded,
+                pregame_mulligan: false,
             },
             SimulatorRevision::BoundedMenuV1 => SimulatorRevisionProfile {
                 bounded_menu: true,
@@ -179,6 +193,7 @@ impl SimulatorRevision {
                 auto_passes: true,
                 qa_fixes: false,
                 skip_rules: PrioritySkipRuleSet::Expanded,
+                pregame_mulligan: false,
             },
             SimulatorRevision::QaFixesV1 => SimulatorRevisionProfile {
                 bounded_menu: true,
@@ -187,6 +202,7 @@ impl SimulatorRevision {
                 auto_passes: true,
                 qa_fixes: true,
                 skip_rules: PrioritySkipRuleSet::ExpandedWithTriggerBatch,
+                pregame_mulligan: false,
             },
             SimulatorRevision::PacingV1 => SimulatorRevisionProfile {
                 bounded_menu: true,
@@ -195,6 +211,16 @@ impl SimulatorRevision {
                 auto_passes: true,
                 qa_fixes: true,
                 skip_rules: PrioritySkipRuleSet::ExpandedWithTriggerBatch,
+                pregame_mulligan: false,
+            },
+            SimulatorRevision::MulliganV1 => SimulatorRevisionProfile {
+                bounded_menu: true,
+                proven_offers: true,
+                auto_resolves_single_answer: true,
+                auto_passes: true,
+                qa_fixes: true,
+                skip_rules: PrioritySkipRuleSet::ExpandedWithTriggerBatch,
+                pregame_mulligan: true,
             },
         }
     }
@@ -208,6 +234,8 @@ impl SimulatorRevision {
     pub const fn uses_auto_passes(self) -> bool { self.profile().auto_passes }
 
     pub const fn auto_resolves_single_answer(self) -> bool { self.profile().auto_resolves_single_answer }
+
+    pub const fn uses_pregame_mulligan(self) -> bool { self.profile().pregame_mulligan }
 }
 
 impl std::fmt::Display for SimulatorRevision {
@@ -408,7 +436,8 @@ impl GameSetup {
                         SimulatorRevision::AutoResolveV1
                         | SimulatorRevision::BoundedMenuV1
                         | SimulatorRevision::QaFixesV1
-                        | SimulatorRevision::PacingV1 => self.resolved_priority_prompt_policy(),
+                        | SimulatorRevision::PacingV1
+                        | SimulatorRevision::MulliganV1 => self.resolved_priority_prompt_policy(),
                     });
                 return (segment.simulator_revision, policy);
             }
@@ -470,10 +499,18 @@ mod tests {
 
     #[test]
     fn bounded_menu_revision_round_trips_and_keeps_legacy_cutoffs_old() {
-        assert_eq!(SimulatorRevision::CURRENT, SimulatorRevision::PacingV1);
+        assert_eq!(SimulatorRevision::CURRENT, SimulatorRevision::MulliganV1);
         for revision in SimulatorRevision::ALL {
             assert_eq!(SimulatorRevision::parse(revision.label()), Some(revision));
         }
+        assert!(SimulatorRevision::MulliganV1.uses_pregame_mulligan());
+        assert!(!SimulatorRevision::PacingV1.uses_pregame_mulligan());
+        assert!(SimulatorRevision::MulliganV1.uses_bounded_menu());
+        assert!(SimulatorRevision::MulliganV1.uses_proven_offers());
+        assert_eq!(
+            SimulatorRevision::MulliganV1.profile().skip_rules,
+            SimulatorRevision::PacingV1.profile().skip_rules
+        );
         assert!(SimulatorRevision::BoundedMenuV1.uses_bounded_menu());
         assert!(SimulatorRevision::QaFixesV1.uses_bounded_menu());
         assert!(SimulatorRevision::PacingV1.uses_bounded_menu());
