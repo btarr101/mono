@@ -125,6 +125,9 @@ struct Args {
     /// Per-request timeout in seconds for integrated-agent model calls.
     #[arg(long, env = "AGENT_KNIGHTS_AGENT_TIMEOUT_SECONDS", default_value_t = 90)]
     agent_timeout_seconds: u64,
+    /// Token budget for an integrated seat's trimmed conversation history (system prompt counts separately).
+    #[arg(long, env = "AGENT_KNIGHTS_AGENT_MAX_CONTEXT_TOKENS", default_value_t = 24_000)]
+    agent_max_context_tokens: usize,
 }
 
 fn require_mcp_api_key(args: &Args) -> Result<&str> {
@@ -202,7 +205,11 @@ fn build_harness(args: &Args, simulator: &Simulator) -> Result<Option<HarnessMan
         .with_timeout(StdDuration::from_secs(args.agent_timeout_seconds.max(1)));
     let model = Arc::new(OpenAiCompatibleModel::new(model_config)?);
     let tools = AgentTools::new(simulator.game_service().clone(), simulator.thought_service().clone());
-    let harness = HarnessManager::new(simulator.game_service().clone(), tools, model, AgentSessionConfig::default());
+    let session_config = AgentSessionConfig {
+        max_context_tokens: args.agent_max_context_tokens,
+        ..AgentSessionConfig::default()
+    };
+    let harness = HarnessManager::new(simulator.game_service().clone(), tools, model, session_config);
     let hook_harness = harness.clone();
     simulator
         .game_service()

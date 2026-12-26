@@ -15,6 +15,8 @@ use crate::{
 
 /// Maximum length (in characters) of a user-supplied seat startup prompt.
 pub const MAX_STARTUP_PROMPT_CHARS: usize = SEAT_STARTUP_PROMPT_MAX_CHARS;
+/// Default token budget for trimmed conversation history (system prompt counts separately).
+pub const DEFAULT_MAX_CONTEXT_TOKENS: usize = 24_000;
 
 const INTEGRATED_SEAT_PROMPT: &str = include_str!("../prompts/integrated-seat-agent.md");
 
@@ -26,8 +28,9 @@ pub struct AgentSessionConfig {
     pub max_tool_iterations: usize,
     /// Maximum failed/empty model turns before leaving the action to the server deadline.
     pub max_reminders: usize,
-    /// Conversation history trim limit (system prompt counts separately).
-    pub max_context_messages: usize,
+    /// Token budget for trimmed conversation history (system prompt counts separately).
+    /// Messages are dropped oldest-first at a user-turn boundary until the history fits.
+    pub max_context_tokens: usize,
     /// Optional per-seat persona/strategy prompt appended to the base prompt.
     pub startup_prompt: Option<String>,
 }
@@ -38,7 +41,7 @@ impl Default for AgentSessionConfig {
             update_timeout_ms: 15_000,
             max_tool_iterations: 8,
             max_reminders: 2,
-            max_context_messages: 40,
+            max_context_tokens: DEFAULT_MAX_CONTEXT_TOKENS,
             startup_prompt: None,
         }
     }
@@ -160,7 +163,7 @@ pub async fn run_seat_agent(
                     history.push(ChatMessage::tool(call.id, content));
                 }
             }
-            trim_history(&mut history, config.max_context_messages);
+            trim_history(&mut history, config.max_context_tokens);
 
             let actions = toolbox
                 .tools
@@ -197,7 +200,7 @@ pub async fn run_seat_agent(
                 break;
             }
         }
-        trim_history(&mut history, config.max_context_messages);
+        trim_history(&mut history, config.max_context_tokens);
         status.set(AgentRunStateKind::Waiting, None);
     }
 }
@@ -210,15 +213,35 @@ async fn wait_cancelled(cancel: &mut watch::Receiver<bool>) {
     let _ = cancel.changed().await;
 }
 
-/// Keep the system prompt and the newest messages, cutting at a user-message
-/// boundary so assistant tool-call/tool-result pairs are never split.
-fn trim_history(history: &mut Vec<ChatMessage>, max_messages: usize) {
-    let max_messages = max_messages.max(4);
-    if history.len() <= max_messages {
+/// Rough token estimate for one message: ~4 chars per token plus per-message
+/// role framing overhead, counting tool-call names/arguments as well as content.
+fn estimate_message_tokens(message: &ChatMessage) -> usize {
+    let mut chars = message.content.as_deref().map_or(0, |text| text.chars().count());
+    for call in message.tool_calls.iter().flatten() {
+        chars += call.function.name.chars().count() + call.function.arguments.chars().count() + 16;
+    }
+    chars.div_ceil(4) + 8
+}
+
+fn estimate_history_tokens(history: &[ChatMessage]) -> usize { history.iter().map(estimate_message_tokens).sum() }
+
+/// Keep the system prompt and the newest history that fits the token budget,
+/// cutting at a user-message boundary so assistant tool-call/tool-result pairs
+/// are never split. Dropped turns are not summarized.
+fn trim_history(history: &mut Vec<ChatMessage>, max_tokens: usize) {
+    if history.len() <= 1 {
         return;
     }
-    let excess = history.len() - max_messages;
-    let mut cut = 1 + excess;
+    let max_tokens = max_tokens.max(1);
+    if estimate_history_tokens(&history[1..]) <= max_tokens {
+        return;
+    }
+    let mut cut = 1;
+    let mut suffix: usize = history[1..].iter().map(estimate_message_tokens).sum();
+    while cut < history.len() && suffix > max_tokens {
+        suffix -= estimate_message_tokens(&history[cut]);
+        cut += 1;
+    }
     while cut < history.len() && !matches!(history[cut].role, ChatRole::User) {
         cut += 1;
     }
@@ -232,4 +255,60 @@ fn trim_history(history: &mut Vec<ChatMessage>, max_messages: usize) {
 
 fn encode_toon<T: serde::Serialize>(value: &T) -> Result<String, AgentError> {
     toon_format::encode_default(value).map_err(|error| AgentError::Provider(format!("encode update: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::{FunctionCall, ToolCall};
+
+    #[test]
+    fn trim_history_keeps_everything_under_the_token_budget() {
+        let mut history = vec![ChatMessage::system("sys"), ChatMessage::user("one"), ChatMessage::user("two")];
+        let before = history.clone();
+        trim_history(&mut history, 10_000);
+        assert_eq!(history, before);
+    }
+
+    #[test]
+    fn trim_history_drops_oldest_turns_by_tokens_not_message_count() {
+        let mut history = vec![ChatMessage::system("sys")];
+        for index in 0..60 {
+            history.push(ChatMessage::user(format!("turn {index} {}", "x".repeat(200))));
+            history.push(ChatMessage::assistant(Some("ok".to_owned()), Vec::new()));
+        }
+        let budget = 2_400;
+        trim_history(&mut history, budget);
+        assert!(history.len() > 50, "token budget keeps more short turns than the old 40-message cap");
+        assert!(history.len() < 121);
+        assert_eq!(history[0].role, ChatRole::System);
+        assert!(matches!(history[1].role, ChatRole::User), "trim must cut at a user boundary");
+        assert!(estimate_history_tokens(&history[1..]) <= budget);
+    }
+
+    #[test]
+    fn trim_history_never_splits_tool_call_pairs() {
+        let call = ToolCall {
+            id: "c1".to_owned(),
+            kind: "function".to_owned(),
+            function: FunctionCall {
+                name: "get_game_state".to_owned(),
+                arguments: "{}".to_owned(),
+            },
+        };
+        let mut history = vec![
+            ChatMessage::system("sys"),
+            ChatMessage::user(format!("old {}", "y".repeat(400))),
+            ChatMessage::assistant(Some(format!("old answer {}", "z".repeat(400))), Vec::new()),
+            ChatMessage::user("current turn".to_owned()),
+            ChatMessage::assistant(None, vec![call]),
+            ChatMessage::tool("c1", "result".to_owned()),
+        ];
+        trim_history(&mut history, 200);
+        assert_eq!(history[0].role, ChatRole::System);
+        assert_eq!(history[1].role, ChatRole::User);
+        assert_eq!(history[1].content.as_deref(), Some("current turn"));
+        assert_eq!(history[2].role, ChatRole::Assistant);
+        assert_eq!(history[3].role, ChatRole::Tool);
+    }
 }

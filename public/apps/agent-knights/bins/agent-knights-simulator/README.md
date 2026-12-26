@@ -57,6 +57,7 @@ Flags override environment variables (`.env` is also loaded when present):
 | `--agent-base-url`        | `AGENT_KNIGHTS_AGENT_BASE_URL`        | `https://api.deepseek.com` (OpenAI-compatible `/chat/completions`)                                             |
 | `--agent-model`           | `AGENT_KNIGHTS_AGENT_MODEL`           | `deepseek-chat`                                                                                                |
 | `--agent-timeout-seconds` | `AGENT_KNIGHTS_AGENT_TIMEOUT_SECONDS` | `90` (per model request)                                                                                       |
+| `--agent-max-context-tokens` | `AGENT_KNIGHTS_AGENT_MAX_CONTEXT_TOKENS` | `24000` token budget for trimmed per-seat conversation history (system prompt separate)                    |
 
 ### Integrated agents
 
