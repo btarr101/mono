@@ -432,6 +432,32 @@ a {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+.speech-bubble.speaking {
+  border: 1px solid var(--mantine-color-accent-3);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mantine-color-accent-3) 30%, transparent);
+  animation: bubble-speaking-pulse 1.1s ease-in-out infinite;
+}
+.speech-bubble .speaking-flag {
+  margin-right: 6px;
+  color: var(--mantine-color-accent-3);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+@keyframes bubble-speaking-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--mantine-color-accent-3) 20%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--mantine-color-accent-3) 40%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .speech-bubble.speaking {
+    animation: none;
+  }
+}
 .speech-bubble .bubble-stamp {
   display: block;
   margin-top: 4px;

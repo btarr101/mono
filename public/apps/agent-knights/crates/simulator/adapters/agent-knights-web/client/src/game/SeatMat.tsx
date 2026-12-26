@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react'
 import { useMemo } from 'react'
 
 import type { FullPlayerHiddenState, GameObjectView, PublicPlayerState } from '../api/types'
+import { useNarration } from '../audio/narration-context'
 import { seatAvatar, seatColorVar } from '../brand'
 import { CardArt } from '../components/CardArt'
 import { CardTile } from '../components/CardTile'
@@ -58,6 +59,7 @@ export const SeatMat = ({
   onBubblePause,
   onTalkBubblePause,
 }: SeatMatProps) => {
+  const narration = useNarration()
   const grouped = useMemo(() => groupBoard(cards), [cards])
   const hand = hidden?.hand ?? []
   const handSpread = hand.length > 1 ? Math.min(42, (hand.length - 1) * 6) : 0
@@ -68,6 +70,7 @@ export const SeatMat = ({
   const thinking = pendingSeat === seat
   const thoughtVisible = bubble?.visible === true
   const talkVisible = !thoughtVisible && talkBubble?.visible === true
+  const talkSpeaking = narration.speakingMessageId === talkBubble?.message.message_id
   const handState: 'cards' | 'hidden' | 'empty' =
     hand.length > 0 ? 'cards' : hidden === undefined && player.hand_size > 0 ? 'hidden' : 'empty'
   const openCommandZone = () => onOpenZone(seat, 'command')
@@ -189,7 +192,9 @@ export const SeatMat = ({
             {talkBubble && (
               <button
                 aria-hidden={!talkVisible}
-                className={`speech-bubble${talkVisible ? ' visible' : ''}`}
+                className={`speech-bubble${talkVisible ? ' visible' : ''}${
+                  talkSpeaking ? ' speaking' : ''
+                }`}
                 inert={!talkVisible}
                 tabIndex={talkVisible ? 0 : -1}
                 type="button"
@@ -203,6 +208,7 @@ export const SeatMat = ({
                   <ProseText players={players} text={talkBubble.message.text} />
                 </span>
                 <span className="bubble-stamp">
+                  {talkSpeaking && <span className="speaking-flag">Speaking now</span>}
                   {roundTurnLabel(talkBubble.message)} · {phaseLabel(talkBubble.message.phase)} ·{' '}
                   {formatClock(talkBubble.message.created_at)}
                 </span>
