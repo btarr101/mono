@@ -227,19 +227,6 @@ export const NarrationProvider = ({
     [gameId],
   )
 
-  const play = useCallback(
-    (message: GameMessage) => {
-      const item = narrationItemFor(message)
-      if (!item) return
-      gestureUnlockedRef.current = true
-      stop()
-      queueRef.current.enqueue(item)
-      // Chrome can drop a play issued in the same tick as a pause.
-      window.setTimeout(() => speakNextRef.current(), 0)
-    },
-    [narrationItemFor, stop],
-  )
-
   // New messages only: the first snapshot sets the watermark (even when it is
   // empty) so history and seeded greetings are never spoken on load, while the
   // first message posted afterwards still is. The watermark advances even when
@@ -305,8 +292,6 @@ export const NarrationProvider = ({
       setAutoplay,
       setRate,
       setVolume,
-      play,
-      stop,
     }),
     [
       supported,
@@ -319,8 +304,6 @@ export const NarrationProvider = ({
       setAutoplay,
       setRate,
       setVolume,
-      play,
-      stop,
     ],
   )
 

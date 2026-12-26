@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 
 import type {
   FullPlayerHiddenState,
+  GameMessage,
   GameObjectView,
   HistoryEvent,
   PendingGameAction,
@@ -11,7 +12,7 @@ import { ActionTimer } from '../components/ActionTimer'
 import { CardArt } from '../components/CardArt'
 import { ProseText } from '../components/ProseText'
 import type { PileKind } from '../components/ZonePile'
-import type { TalkBubble } from '../hooks/useTalkBubbles'
+import { useTalkBubbles } from '../hooks/useTalkBubbles'
 import type { ThoughtBubble } from '../hooks/useThoughts'
 import {
   buildThoughtStampIndex,
@@ -31,7 +32,9 @@ interface GameTableProps {
   objectNames: ReadonlyMap<number, string>
   events: HistoryEvent[]
   bubbles: Record<number, ThoughtBubble>
-  talkBubbles: Record<number, TalkBubble>
+  messages: GameMessage[]
+  talkEnabled: boolean
+  talkResetKey?: string | number
   metadataPendingSeat: number | null
   onOpenThoughts: (seat?: number | null) => void
   onOpenCard: (card: GameObjectView, count?: number) => void
@@ -40,7 +43,6 @@ interface GameTableProps {
   onOpenStack: () => void
   onOpenPending: () => void
   onBubblePause: (seat: number, paused: boolean) => void
-  onTalkBubblePause: (seat: number, paused: boolean) => void
 }
 
 const EMPTY_CARDS: GameObjectView[] = []
@@ -52,7 +54,9 @@ export const GameTable = ({
   objectNames,
   events,
   bubbles,
-  talkBubbles,
+  messages,
+  talkEnabled,
+  talkResetKey,
   metadataPendingSeat,
   onOpenThoughts,
   onOpenCard,
@@ -61,8 +65,12 @@ export const GameTable = ({
   onOpenStack,
   onOpenPending,
   onBubblePause,
-  onTalkBubblePause,
 }: GameTableProps) => {
+  const { bubbles: talkBubbles, pause: pauseTalkBubble } = useTalkBubbles(
+    messages,
+    talkEnabled,
+    talkResetKey,
+  )
   const players = publicState.players
   const seatCount = players.length
 
@@ -224,7 +232,7 @@ export const GameTable = ({
             onOpenTalk={onOpenTalk}
             onOpenThoughts={onOpenThoughts}
             onOpenZone={onOpenZone}
-            onTalkBubblePause={onTalkBubblePause}
+            onTalkBubblePause={pauseTalkBubble}
           />
         )
       })}

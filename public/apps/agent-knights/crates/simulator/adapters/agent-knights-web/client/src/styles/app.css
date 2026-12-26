@@ -1271,34 +1271,12 @@ a {
   margin: 0;
   background: var(--mantine-color-dark-7);
   border: 1px solid var(--mantine-color-dark-5);
-  border-radius: 12px 12px 12px 3px;
+  border-radius: 12px;
   padding: 9px 11px;
-}
-.msg-bubble::before {
-  content: '';
-  position: absolute;
-  left: -7px;
-  top: 11px;
-  width: 0;
-  height: 0;
-  border-top: 6px solid transparent;
-  border-bottom: 6px solid transparent;
-  border-right: 8px solid var(--mantine-color-dark-7);
 }
 
 .msg-bubble.msg-speaking {
   border-color: var(--mantine-color-accent-5);
-}
-
-.msg-voice-button {
-  min-width: 44px;
-  min-height: 44px;
-  color: var(--mantine-color-dark-2);
-}
-.msg-voice-button:hover,
-.msg-voice-button:focus-visible,
-.msg-voice-button.speaking {
-  color: var(--mantine-color-accent-3);
 }
 
 .mana-symbol {

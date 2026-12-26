@@ -1,7 +1,5 @@
 import { createContext, useContext } from 'react'
 
-import type { GameMessage } from '../api/types'
-
 export interface NarrationApi {
   supported: boolean
   enabled: boolean
@@ -13,8 +11,6 @@ export interface NarrationApi {
   setAutoplay: (value: boolean) => void
   setRate: (value: number) => void
   setVolume: (value: number) => void
-  play: (message: GameMessage) => void
-  stop: () => void
 }
 
 const noop = () => {}
@@ -31,8 +27,6 @@ export const UNSUPPORTED: NarrationApi = {
   setAutoplay: noop,
   setRate: noop,
   setVolume: noop,
-  play: noop,
-  stop: noop,
 }
 
 export const NarrationContext = createContext<NarrationApi | null>(null)

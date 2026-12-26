@@ -81,6 +81,7 @@ dependencies = [
  "agent-knights-store",
  "agent-knights-thoughts",
  "agent-knights-wire",
+ "async-trait",
  "chrono",
  "http",
  "rmcp",

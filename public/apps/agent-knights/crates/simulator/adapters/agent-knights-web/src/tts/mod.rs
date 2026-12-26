@@ -9,7 +9,7 @@ mod openai;
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use agent_knights_core::{CachedMessageAudio, MessageAudioStore};
+use agent_knights_core::{CachedMessageAudio, MessageAudioStore, MessageNarrator, SeatId};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 pub use elevenlabs::ElevenLabsAdapter;
@@ -407,6 +407,15 @@ impl TtsService {
     }
 }
 
+#[async_trait]
+impl MessageNarrator for TtsService {
+    async fn prefetch(&self, seat: SeatId, text: &str) {
+        if let Err(error) = self.clip_for(seat.index(), text).await {
+            eprintln!("warning: failed to pre-generate message audio: {error}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -634,6 +643,22 @@ mod tests {
         let other = service.clip_for(1, "hello table").await.unwrap();
         assert_ne!(other.cache_key, first.cache_key, "another seat voice is a different clip");
         assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn prefetch_warms_the_cache_for_the_messages_seat() {
+        let adapter = Arc::new(FakeAdapter {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            fail: false,
+        });
+        let store = Arc::new(MemoryAudioStore::default());
+        let service = TtsService::new(adapter.clone(), Some(store.clone()), None, None, 1.0);
+        service.prefetch(SeatId::from_index(1), "hello table").await;
+        assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(store.clips.lock().len(), 1);
+        let cached = service.clip_for(1, "hello table").await.unwrap();
+        assert_eq!(cached.bytes, b"hello table");
+        assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

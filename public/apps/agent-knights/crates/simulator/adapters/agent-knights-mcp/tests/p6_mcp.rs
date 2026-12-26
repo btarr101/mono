@@ -2,8 +2,8 @@ use std::{path::PathBuf, sync::Arc, time::Duration as StdDuration};
 
 use agent_knights_core::{
     ActionRejection, GameActionChoices, GameActionId, GameActionPayload, GameOutcome, GameStore, InMemoryGameTimeline,
-    InvalidAttackersReason, OptionView, PassUntil, PendingGameAction, PriorityActionView, PublicPlayerState, SeatId, TokenConfig,
-    TokenSigner,
+    InvalidAttackersReason, MessageNarrator, OptionView, PassUntil, PendingGameAction, PriorityActionView, PublicPlayerState,
+    SeatId, TokenConfig, TokenSigner,
 };
 use agent_knights_game::{GameService, GameServiceConfig};
 use agent_knights_mcp::{AdminAuthContext, AgentKnightsMcpServer, ToolError, dto::*};
@@ -1357,4 +1357,41 @@ async fn create_failure_reports_failed_without_tokens() {
     assert!(failed["seat_tokens"].is_null(), "{failed}");
     assert!(failed["spectator_token"].is_null(), "{failed}");
     assert!(failed["admin_token"].is_null(), "{failed}");
+}
+
+struct RecordingNarrator {
+    calls: std::sync::Mutex<Vec<(usize, String)>>,
+}
+
+impl RecordingNarrator {
+    fn new() -> Self {
+        Self {
+            calls: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl MessageNarrator for RecordingNarrator {
+    async fn prefetch(&self, seat: SeatId, text: &str) { self.calls.lock().unwrap().push((seat.index(), text.to_owned())); }
+}
+
+#[tokio::test]
+async fn send_game_message_prefetches_narration_when_configured() {
+    let narrator = Arc::new(RecordingNarrator::new());
+    let (server, _driver) = test_server();
+    let server = server.with_message_narrator(Some(narrator.clone()));
+    let created = create_game_ready(&server, create_request(None, Some(7), Some(2), None)).await;
+    let game_id = created["game_id"].as_str().unwrap().to_owned();
+    let seat_token = created["seat_tokens"][0].as_str().unwrap().to_owned();
+    parse(
+        server
+            .send_game_message(Parameters(SendGameMessageRequest {
+                game_id: Some(game_id),
+                seat_token,
+                text: "hello table".to_owned(),
+            }))
+            .await,
+    );
+    assert_eq!(*narrator.calls.lock().unwrap(), vec![(0, "hello table".to_owned())]);
 }
