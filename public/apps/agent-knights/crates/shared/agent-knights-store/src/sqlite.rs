@@ -833,7 +833,7 @@ impl ThoughtStore for SqliteStore {
 impl SqliteInner {
     fn message_audio(&self, cache_key: &str) -> Result<Option<CachedMessageAudio>, CoreError> {
         let conn = self.conn.lock();
-        let raw = conn
+        let raw: Option<(String, String, Vec<u8>, String)> = conn
             .query_row(
                 "SELECT cache_key, content_type, bytes, created_at FROM message_audio WHERE cache_key = ?1",
                 params![cache_key],
