@@ -24,7 +24,7 @@ Composes the game service, thought service, shared timeline, engine driver, and 
 - `Simulator::game_service()` / `Simulator::thought_service()` return the services shared with adapters.
 - `Simulator::shutdown()` aborts live games and signals engine threads to stop.
 
-Both services share the same token signer and the same `GameTimeline` instance. Memory, SQLite, and Postgres modes all wire a store as timeline, `GameStore`, `MessageStore`, and `ThoughtStore`. Games are asynchronous controller-driven service state; there is no batch `run_game`.
+Both services share the same token signer and the same `GameTimeline` instance. Memory, SQLite, and Postgres modes all wire a store as timeline, `GameStore`, `MessageStore`, `MessageAudioStore`, and `ThoughtStore`; `Simulator::message_audio_store()` exposes the TTS clip cache so the web adapter can serve cached narration audio. Games are asynchronous controller-driven service state; there is no batch `run_game`.
 
 Resume is exposed through `GameService::resume_game(game_id)` (wired to the MCP `resume_game` tool): with SQLite or Postgres persistence and an explicit signing secret, a restarted simulator restores a `Running` game from its persisted resolved setup and committed action log. Replay uses each action's recorded `SimulatorRevision`/policy profile (or the legacy cutoff schedule for unversioned logs). Pre-fix `Aborted` games whose error is an engine `ResponseError` and whose trailing action is unversioned are recovered by dropping that rejected action and trimming post-abort journal entries before replay.
 
