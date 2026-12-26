@@ -3,7 +3,6 @@
 
 mod assets;
 pub mod auth;
-pub mod cards;
 pub mod cookies;
 pub mod dto;
 pub mod server;

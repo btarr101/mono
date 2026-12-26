@@ -122,6 +122,32 @@ pub struct GetGameUpdatesRequest {
     pub timeout_ms: Option<u64>,
 }
 
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct SearchCardsRequest {
+    /// Free-text case-insensitive substring search across card name, oracle text, and type line.
+    pub query: Option<String>,
+    /// Case-insensitive substring match on the card name (exact name matches rank first when this is the only filter).
+    pub name: Option<String>,
+    /// Case-insensitive substring match on oracle text (including card faces).
+    pub oracle_text: Option<String>,
+    /// Case-insensitive substring match on the type line.
+    pub type_line: Option<String>,
+    /// Only cards whose colors are within these letters (e.g. ["W","U"]; W/U/B/R/G). Colorless counts as within any list.
+    pub colors: Option<Vec<String>>,
+    /// Only cards whose color identity is within these letters (e.g. ["W","U"]; W/U/B/R/G). Colorless counts as within any list.
+    pub color_identity: Option<Vec<String>>,
+    /// Minimum mana value, inclusive.
+    pub mana_value_min: Option<f64>,
+    /// Maximum mana value, inclusive.
+    pub mana_value_max: Option<f64>,
+    /// Only cards playable in this format (Scryfall legality key, e.g. `commander`, `modern`, `pauper`).
+    pub format: Option<String>,
+    /// Maximum cards per page (default 20, max 50).
+    pub limit: Option<usize>,
+    /// Result offset. Defaults to 0.
+    pub offset: Option<usize>,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubmitGameActionRequest {
     pub game_id: Option<String>,

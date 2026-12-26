@@ -10,6 +10,7 @@ description = "HTTP/SSE browser adapter over simulator services"
 [dependencies]
 agent-knights-core = { path = "../../../shared/agent-knights-core" }
 agent-knights-game = { path = "../../agent-knights-game" }
+agent-knights-mtg = { path = "../../../shared/agent-knights-mtg" }
 agent-knights-thoughts = { path = "../../agent-knights-thoughts" }
 agent-knights-wire = { path = "../agent-knights-wire" }
 argon2.workspace = true
@@ -31,6 +32,5 @@ tower-http.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-agent-knights-mtg = { path = "../../../shared/agent-knights-mtg" }
 agent-knights-simulator = { path = "../../agent-knights-simulator" }
 tower = { version = "0.5", features = ["util"] }

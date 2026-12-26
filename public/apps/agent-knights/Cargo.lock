@@ -102,6 +102,7 @@ dependencies = [
  "ironsmith-card-source",
  "ironsmith-registry",
  "ironsmith-runtime",
+ "parking_lot",
  "reqwest",
  "serde",
  "serde_json",

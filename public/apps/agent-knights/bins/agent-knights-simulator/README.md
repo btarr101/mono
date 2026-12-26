@@ -66,57 +66,57 @@ Persistent storage selection is `--database-url` (Postgres) or `--store-path` (S
 
 1. Build the binary:
 
-    ```bash
-    cargo build -p agent-knights-simulator-cli --release
-    ```
+   ```bash
+   cargo build -p agent-knights-simulator-cli --release
+   ```
 
 2. Register it as a context server in project `.zed/settings.json`. Zed spawns local stdio context servers with the project root as the working directory, so repo-root-relative paths work without absolute paths. Zed launches one shared stdio server process for the project; all threads and subagents share it, and identity is never bound to the process.
 
-    ```json
-    {
-        "context_servers": {
-            "agent-knights": {
-                "command": "cargo",
-                "args": [
-                    "run",
-                    "--release",
-                    "--quiet",
-                    "--manifest-path",
-                    "public/apps/agent-knights/Cargo.toml",
-                    "-p",
-                    "agent-knights-simulator-cli",
-                    "--",
-                    "all"
-                ],
-                "remote": true,
-                "env": {
-                    "AGENT_KNIGHTS_CARDS_PATH": "public/apps/agent-knights/data/cards.json",
-                    "AGENT_KNIGHTS_STORE_PATH": "public/apps/agent-knights/data/manual-smoke.sqlite3",
-                    "AGENT_KNIGHTS_SIGNING_SECRET": "agent-knights-local-dev"
-                }
-            }
-        }
-    }
-    ```
+   ```json
+   {
+     "context_servers": {
+       "agent-knights": {
+         "command": "cargo",
+         "args": [
+           "run",
+           "--release",
+           "--quiet",
+           "--manifest-path",
+           "public/apps/agent-knights/Cargo.toml",
+           "-p",
+           "agent-knights-simulator-cli",
+           "--",
+           "all"
+         ],
+         "remote": true,
+         "env": {
+           "AGENT_KNIGHTS_CARDS_PATH": "public/apps/agent-knights/data/cards.json",
+           "AGENT_KNIGHTS_STORE_PATH": "public/apps/agent-knights/data/manual-smoke.sqlite3",
+           "AGENT_KNIGHTS_SIGNING_SECRET": "agent-knights-local-dev"
+         }
+       }
+     }
+   }
+   ```
 
-    The `public/apps/agent-knights/data/` directory is gitignored; put your `cards.json` there (or symlink an existing catalog). A store path requires `AGENT_KNIGHTS_SIGNING_SECRET`; the checked-in local-dev value above is fine for local play (replace it with a real secret for any shared deployment). Use `all` (above) so the browser UI and the MCP agents share the same live games; switch back to `server` if you want MCP-only with no HTTP port.
+   The `public/apps/agent-knights/data/` directory is gitignored; put your `cards.json` there (or symlink an existing catalog). A store path requires `AGENT_KNIGHTS_SIGNING_SECRET`; the checked-in local-dev value above is fine for local play (replace it with a real secret for any shared deployment). Use `all` (above) so the browser UI and the MCP agents share the same live games; switch back to `server` if you want MCP-only with no HTTP port.
 
-3. Allow-list the 17 `agent-knights` MCP tools in Zed's tool permissions so autonomous subagents can call `get_game_updates` / `submit_game_action` without per-call approval.
+3. Allow-list the 18 `agent-knights` MCP tools in Zed's tool permissions so autonomous subagents can call `get_game_updates` / `submit_game_action` without per-call approval.
 
 4. In a parent agent thread:
-    - Call `create_game` with 2–4 decks; it returns immediately with `game_id` and creation progress. Poll `get_create_status` with that `game_id` until `state` is `ready` for the metadata, `seat_tokens`, `seat_handles`, `spectator_token`, and `admin_token` (`creating` responses keep progress in `phase`/`progress_percent`; `failed` puts the error in `message`). Keep the `admin_token` and `spectator_token` in the parent; never put them in shared instructions or subagent prompts. `create_game` also accepts optional `greetings` (one opening message per seat), `silent_seats` (seat indices that auto-pass message priority and are never woken for it), and `table_talk` (`off | turn_start | round_boundary | significant_event`; defaults to `round_boundary`).
-    - Spawn one subagent per seat. Each seat should get the `seat-agent` MCP prompt (listed in `prompts/list`) and its own `(game_id, seat_token)`. Because all agents share one stdio server, every seat-tool call passes `seat_token` explicitly and viewer tools pass `token` for seat-filtered state/history/messages.
-    - The parent keeps the admin/spectator token for observer views; both see full state/history, while public calls and seat tokens stay filtered.
-    - `message_timeout_ms` defaults to 60s per responder so agents have time to think through table talk; lower it for fast test games so a quiet table does not stall conversation windows. Each pending action also carries an `expires_at` deadline (`action_timeout_ms`, default 120s; `0` disables) and auto-resolves with a safe default if the seat misses it: priority passes, optional triggers decline, and other choices take the minimal legal option.
+   - Call `create_game` with 2–4 decks; it returns immediately with `game_id` and creation progress. Poll `get_create_status` with that `game_id` until `state` is `ready` for the metadata, `seat_tokens`, `seat_handles`, `spectator_token`, and `admin_token` (`creating` responses keep progress in `phase`/`progress_percent`; `failed` puts the error in `message`). Keep the `admin_token` and `spectator_token` in the parent; never put them in shared instructions or subagent prompts. `create_game` also accepts optional `greetings` (one opening message per seat), `silent_seats` (seat indices that auto-pass message priority and are never woken for it), and `table_talk` (`off | turn_start | round_boundary | significant_event`; defaults to `round_boundary`).
+   - Spawn one subagent per seat. Each seat should get the `seat-agent` MCP prompt (listed in `prompts/list`) and its own `(game_id, seat_token)`. Because all agents share one stdio server, every seat-tool call passes `seat_token` explicitly and viewer tools pass `token` for seat-filtered state/history/messages.
+   - The parent keeps the admin/spectator token for observer views; both see full state/history, while public calls and seat tokens stay filtered.
+   - `message_timeout_ms` defaults to 60s per responder so agents have time to think through table talk; lower it for fast test games so a quiet table does not stall conversation windows. Each pending action also carries an `expires_at` deadline (`action_timeout_ms`, default 120s; `0` disables) and auto-resolves with a safe default if the seat misses it: priority passes, optional triggers decline, and other choices take the minimal legal option.
 
 5. Manual smoke checklist (run in Zed before a recorded session):
-    - `tools/list` exposes exactly the 17 v1 tools (including `get_create_status`, `resume_game`, `get_resume_status`, and admin-only `export_game`); `prompts/list` includes `seat-agent`.
-    - `initialize` returns server instructions covering the update loop, round/turn, thoughts, mana auto-pay, and bound tokens.
-    - `create_game` returns a `game_id` immediately; polling `get_create_status` until `ready` returns 4 seat tokens, 4 short `seat_handles`, one spectator token, and one admin token.
-    - Each subagent can only read its own seat state and submit its own pending actions; cross-seat/cross-game tokens fail.
-    - A message round advances in seat order (skipping silent seats) and a non-responding seat auto-passes at its deadline; server-opened table-talk windows appear as `message_priority` updates and `message_pending` in `get_game_actions`.
-    - Public history advances during a turn (live engine events), not only after turn completion.
-    - A recorded thought appears in that seat's history and in spectator/admin history, not public history.
+   - `tools/list` exposes exactly the 18 v1 tools (including `get_create_status`, `resume_game`, `get_resume_status`, admin-only `export_game`, and public read-only `search_cards`); `prompts/list` includes `seat-agent`.
+   - `initialize` returns server instructions covering the update loop, round/turn, thoughts, mana auto-pay, and bound tokens.
+   - `create_game` returns a `game_id` immediately; polling `get_create_status` until `ready` returns 4 seat tokens, 4 short `seat_handles`, one spectator token, and one admin token.
+   - Each subagent can only read its own seat state and submit its own pending actions; cross-seat/cross-game tokens fail.
+   - A message round advances in seat order (skipping silent seats) and a non-responding seat auto-passes at its deadline; server-opened table-talk windows appear as `message_priority` updates and `message_pending` in `get_game_actions`.
+   - Public history advances during a turn (live engine events), not only after turn completion.
+   - A recorded thought appears in that seat's history and in spectator/admin history, not public history.
 
 ### Subagent prompt
 
