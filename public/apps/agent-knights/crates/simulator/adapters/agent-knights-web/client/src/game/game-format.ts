@@ -5,6 +5,7 @@ import type {
   GameStatus,
   HistoryEvent,
   PublicGameState,
+  TableTalkModeRequest,
   TargetView,
   ThoughtRecord,
 } from '../api/types'
@@ -58,6 +59,19 @@ export const statusLabel = (status: GameStatus) => {
       return 'Aborted'
   }
 }
+
+export const tableTalkModes: ReadonlyArray<{
+  value: TableTalkModeRequest['table_talk']
+  label: string
+}> = [
+  { value: 'off', label: 'Off' },
+  { value: 'turn_start', label: 'Turn start' },
+  { value: 'round_boundary', label: 'Round boundary' },
+  { value: 'significant_event', label: 'Significant event' },
+]
+
+export const parseTableTalkMode = (value: string | null): TableTalkModeRequest['table_talk'] =>
+  tableTalkModes.find(option => option.value === value)?.value ?? 'round_boundary'
 
 export const createPhaseLabel = (phase: CreatePhase): string => {
   switch (phase) {

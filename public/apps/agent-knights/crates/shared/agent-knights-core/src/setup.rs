@@ -317,7 +317,7 @@ impl SeatSetup {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GameSetup {
     pub seats: Vec<SeatSetup>,
     pub base_seed: Option<u64>,
@@ -328,6 +328,13 @@ pub struct GameSetup {
     pub action_timeout: Option<Duration>,
     /// When the server opens message priority windows on its own.
     pub table_talk: Option<TableTalkMode>,
+    /// Whether server text-to-speech narration is enabled for this game;
+    /// `None` uses the server default (enabled).
+    pub tts_enabled: Option<bool>,
+    /// Per-game text-to-speech speed multiplier; `None` uses the server default.
+    pub tts_speed: Option<f32>,
+    /// Per-game text-to-speech delivery instructions; `None` uses the server default.
+    pub tts_instructions: Option<String>,
     /// Priority prompt policy for this game; `None` on old persisted setups
     /// means `Legacy`.
     pub priority_prompt_policy: Option<PriorityPromptPolicy>,
@@ -465,6 +472,9 @@ mod tests {
             message_timeout: None,
             action_timeout: None,
             table_talk: None,
+            tts_enabled: None,
+            tts_speed: None,
+            tts_instructions: None,
             priority_prompt_policy: policy,
             simulator_revision: None,
             simulator_revision_segments: None,

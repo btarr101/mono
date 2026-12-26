@@ -1,5 +1,6 @@
 import { api, parseResponse } from './client'
 import {
+  isAdminGameSettings,
   isClearMessageRoundResponse,
   isCreateGameStatus,
   isGameDetail,
@@ -12,6 +13,7 @@ import {
   isResumeStatus,
 } from './guards'
 import type {
+  AdminGameSettings,
   CreateGameRequest,
   CreateGameStatus,
   GameDetail,
@@ -21,6 +23,7 @@ import type {
   HistoryPage,
   MessagePage,
   ResumeStatus,
+  UpdateGameSettingsRequest,
 } from './types'
 
 export const fetchGames = async (offset = 0, limit = 20): Promise<GameListPage> =>
@@ -120,4 +123,21 @@ export const fetchHandoff = async (gameId: string): Promise<HandoffResponse> =>
     await api.get(`games/${gameId}/admin/handoff`).json<unknown>(),
     isHandoffResponse,
     'handoff response',
+  )
+
+export const fetchAdminGameSettings = async (gameId: string): Promise<AdminGameSettings> =>
+  parseResponse(
+    await api.get(`games/${gameId}/admin/settings`).json<unknown>(),
+    isAdminGameSettings,
+    'game settings',
+  )
+
+export const updateAdminGameSettings = async (
+  gameId: string,
+  body: UpdateGameSettingsRequest,
+): Promise<AdminGameSettings> =>
+  parseResponse(
+    await api.post(`games/${gameId}/admin/settings`, { json: body }).json<unknown>(),
+    isAdminGameSettings,
+    'game settings update',
   )

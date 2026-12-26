@@ -196,6 +196,12 @@ pub struct GameSetupDto {
     #[serde(default)]
     pub table_talk: Option<TableTalkModeDto>,
     #[serde(default)]
+    pub tts_enabled: Option<bool>,
+    #[serde(default)]
+    pub tts_speed: Option<f32>,
+    #[serde(default)]
+    pub tts_instructions: Option<String>,
+    #[serde(default)]
     pub priority_prompt_policy: Option<PriorityPromptPolicyDto>,
     #[serde(default)]
     pub simulator_revision: Option<SimulatorRevisionDto>,
@@ -355,6 +361,9 @@ impl From<&GameSetup> for GameSetupDto {
             greetings: uniform(|seat| seat.greeting.clone()),
             silent_seats: (!silent_seats.is_empty()).then_some(silent_seats),
             table_talk: setup.table_talk.map(TableTalkModeDto::from),
+            tts_enabled: setup.tts_enabled,
+            tts_speed: setup.tts_speed,
+            tts_instructions: setup.tts_instructions.clone(),
             priority_prompt_policy: setup.priority_prompt_policy.map(PriorityPromptPolicyDto::from),
             simulator_revision: setup.simulator_revision.map(SimulatorRevisionDto::from),
             deck_sources: Some(seats.iter().map(|seat| seat.deck_source.clone()).collect()),
@@ -416,6 +425,9 @@ impl TryFrom<GameSetupDto> for GameSetup {
             message_timeout: setup.message_timeout_ms.map(Duration::milliseconds),
             action_timeout: setup.action_timeout_ms.map(Duration::milliseconds),
             table_talk: setup.table_talk.map(TableTalkMode::from),
+            tts_enabled: setup.tts_enabled,
+            tts_speed: setup.tts_speed,
+            tts_instructions: setup.tts_instructions,
             priority_prompt_policy: setup.priority_prompt_policy.map(PriorityPromptPolicy::from),
             simulator_revision: setup.simulator_revision.map(SimulatorRevision::from),
             simulator_revision_segments: setup
@@ -1045,6 +1057,9 @@ mod tests {
             message_timeout: Some(Duration::milliseconds(1500)),
             action_timeout: Some(Duration::seconds(120)),
             table_talk: Some(TableTalkMode::RoundBoundary),
+            tts_enabled: Some(true),
+            tts_speed: Some(1.25),
+            tts_instructions: Some("measured".to_owned()),
             priority_prompt_policy: Some(PriorityPromptPolicy::SkipEmptyStackPasses),
             simulator_revision: Some(SimulatorRevision::BoundedMenuV1),
             simulator_revision_segments: None,

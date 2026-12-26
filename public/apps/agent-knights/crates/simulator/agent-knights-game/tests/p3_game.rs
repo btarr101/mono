@@ -7,7 +7,8 @@ use std::{
 
 use agent_knights_core::prelude::*;
 use agent_knights_game::{
-    CreatePhase, CreateState, CreatedGame, GameError, GameHandle, GameService, GameServiceConfig, SeatHandle, UpdateStream,
+    CreatePhase, CreateState, CreatedGame, GameError, GameHandle, GameService, GameServiceConfig, GameSettingsPatch, SeatHandle,
+    UpdateStream, Viewer,
 };
 use agent_knights_mtg::{
     CardCatalog, DeckImporter, EngineDriver, EngineOutcome, EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep,
@@ -68,6 +69,9 @@ async fn create_game(service: &GameService, message_timeout: Option<Duration>) -
             message_timeout,
             action_timeout: None,
             table_talk: None,
+            tts_enabled: None,
+            tts_speed: None,
+            tts_instructions: None,
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
@@ -1152,6 +1156,9 @@ async fn greetings_seed_the_board_and_silent_seats_are_skipped_in_message_rounds
             message_timeout: None,
             action_timeout: None,
             table_talk: None,
+            tts_enabled: None,
+            tts_speed: None,
+            tts_instructions: None,
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
@@ -1265,6 +1272,9 @@ async fn table_talk_round_boundary_opens_a_message_window_with_message_pending_s
             message_timeout: None,
             action_timeout: None,
             table_talk: Some(TableTalkMode::RoundBoundary),
+            tts_enabled: None,
+            tts_speed: None,
+            tts_instructions: None,
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
@@ -1325,6 +1335,9 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
             message_timeout: None,
             action_timeout: None,
             table_talk: Some(TableTalkMode::SignificantEvent),
+            tts_enabled: None,
+            tts_speed: None,
+            tts_instructions: None,
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
@@ -1533,6 +1546,9 @@ fn setup_two_seats() -> GameSetup {
         message_timeout: None,
         action_timeout: None,
         table_talk: None,
+        tts_enabled: None,
+        tts_speed: None,
+        tts_instructions: None,
         priority_prompt_policy: None,
         simulator_revision: None,
         simulator_revision_segments: None,
@@ -1749,4 +1765,65 @@ async fn message_persistence_failure_aborts_the_game() {
         error.contains("failed to persist message"),
         "expected persistence failure error, got {error:?}"
     );
+}
+
+#[tokio::test]
+async fn admin_settings_update_changes_runtime_and_rejects_terminal_games() {
+    let env = test_env(
+        vec![FakeEngineStep::Decision {
+            action: priority_action(GameActionId::new(), SeatId::from_index(0)),
+            snapshot: Some(secret_snapshot()),
+        }],
+        Duration::seconds(30),
+    );
+    let service = service(env);
+    let created = create_game(&service, Some(Duration::seconds(30))).await;
+    let admin = match created.game.viewer(Some(created.admin_token.as_token())).unwrap() {
+        Viewer::Admin(admin) => admin,
+        Viewer::Public(_) | Viewer::Seat(_) | Viewer::Spectator(_) => panic!("expected admin handle"),
+    };
+
+    let updated = admin
+        .update_settings(GameSettingsPatch {
+            table_talk: Some(TableTalkMode::TurnStart),
+            message_timeout: Some(Duration::seconds(7)),
+            action_timeout: Some(Duration::zero()),
+            tts_enabled: Some(false),
+            tts_speed: Some(1.25),
+            tts_instructions: Some(Some("calm".to_owned())),
+        })
+        .await
+        .unwrap();
+    assert_eq!(updated.table_talk, TableTalkMode::TurnStart);
+    assert_eq!(updated.message_timeout, Duration::seconds(7));
+    assert_eq!(updated.action_timeout, Duration::zero());
+    assert!(!updated.tts_enabled);
+    assert_eq!(updated.tts_speed, Some(1.25));
+    assert_eq!(updated.tts_instructions.as_deref(), Some("calm"));
+    assert_eq!(created.game.runtime_settings(), updated);
+
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    let message = seat0.send_message("hello table".to_owned()).await.unwrap();
+    let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
+    let round = page.round.expect("message should open a round");
+    assert_eq!(round.expires_at, message.created_at + Duration::seconds(7));
+
+    let bad_speed = admin
+        .update_settings(GameSettingsPatch {
+            tts_speed: Some(9.0),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(bad_speed, GameError::Core(CoreError::InvalidGameSetup { .. })));
+
+    admin.end_game().await.unwrap();
+    let finished = admin
+        .update_settings(GameSettingsPatch {
+            tts_enabled: Some(true),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(finished, GameError::Core(CoreError::GameFinished)));
 }

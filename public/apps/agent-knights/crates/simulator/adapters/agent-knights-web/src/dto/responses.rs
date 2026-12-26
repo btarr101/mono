@@ -1,4 +1,4 @@
-use agent_knights_wire::{CreateStatusResponse, GameMetadataDto, GameSetupSummaryDto};
+use agent_knights_wire::{CreateStatusResponse, GameMetadataDto, GameSetupSummaryDto, TableTalkModeDto};
 use serde::Serialize;
 
 /// Web-only response shapes. Everything transport-neutral lives in
@@ -20,6 +20,17 @@ pub struct HandoffResponse {
 pub struct AuthMeResponse {
     pub admin: bool,
     pub username: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct AdminGameSettingsDto {
+    pub table_talk: TableTalkModeDto,
+    pub message_timeout_ms: i64,
+    pub action_timeout_ms: i64,
+    pub tts_enabled: bool,
+    pub tts_available: bool,
+    pub tts_speed: f32,
+    pub tts_instructions: String,
 }
 
 #[derive(Serialize)]

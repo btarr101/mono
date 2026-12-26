@@ -9,7 +9,9 @@ mod openai;
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use agent_knights_core::{CachedMessageAudio, MessageAudioStore, MessageNarrator, SeatId};
+use agent_knights_core::{
+    CachedMessageAudio, MessageAudioStore, MessageNarrator, NarrationOptions, SeatId, TTS_SPEED_MAX, TTS_SPEED_MIN,
+};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 pub use elevenlabs::ElevenLabsAdapter;
@@ -20,9 +22,9 @@ use sha2::{Digest, Sha256};
 pub const MAX_TEXT_CHARS: usize = 600;
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 /// Default delivery direction for expressive adapters; `AGENT_KNIGHTS_TTS_INSTRUCTIONS=off` clears it.
-const DEFAULT_INSTRUCTIONS: &str = "Deliver every line as a wildly animated, scenery-chewing cartoon-villain performance: huge pitch, speed and volume swings, playful menace, never monotone.";
+pub(crate) const DEFAULT_INSTRUCTIONS: &str = "Deliver every line as a wildly animated, scenery-chewing cartoon-villain performance: huge pitch, speed and volume swings, playful menace, never monotone.";
 /// Speech speed multiplier (`AGENT_KNIGHTS_TTS_SPEED`, 0.25..=4.0).
-const DEFAULT_SPEED: f32 = 1.6;
+pub(crate) const DEFAULT_SPEED: f32 = 1.6;
 /// Cached clips older than this are re-synthesized on their next request.
 const DEFAULT_CACHE_TTL_MINUTES: u64 = 10;
 /// Fallback `Cache-Control` max-age when the cache never expires.
@@ -206,7 +208,7 @@ impl TtsSettings {
             None => Some(DEFAULT_INSTRUCTIONS.to_owned()),
         };
         let speed = match config.speed {
-            Some(value) if (0.25..=4.0).contains(&value) => value,
+            Some(value) if (TTS_SPEED_MIN..=TTS_SPEED_MAX).contains(&value) => value,
             Some(value) => {
                 eprintln!("warning: ignoring invalid AGENT_KNIGHTS_TTS_SPEED={value} (expected 0.25..4.0)");
                 DEFAULT_SPEED
@@ -283,6 +285,13 @@ pub struct TtsService {
     in_flight: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
+/// Per-request generation overrides; missing values fall back to the service defaults.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TtsOverrides<'a> {
+    pub speed: Option<f32>,
+    pub instructions: Option<&'a str>,
+}
+
 impl TtsService {
     pub fn new(
         adapter: Arc<dyn TtsAdapter>,
@@ -316,15 +325,26 @@ impl TtsService {
             .unwrap_or(DEFAULT_CACHE_MAX_AGE_SECONDS)
     }
 
+    pub fn default_speed(&self) -> f32 { self.speed }
+
+    pub fn default_instructions(&self) -> Option<&str> { self.instructions.as_deref() }
+
     /// Return the clip for `text` spoken by the voice assigned to `slot`,
     /// serving from the content-addressed cache until the clip's TTL expires.
     pub async fn clip_for(&self, slot: usize, text: &str) -> Result<TtsAudio, TtsError> {
+        self.clip_for_with(slot, text, TtsOverrides::default()).await
+    }
+
+    /// Like [`TtsService::clip_for`], with per-game speed/instruction overrides.
+    pub async fn clip_for_with(&self, slot: usize, text: &str, overrides: TtsOverrides<'_>) -> Result<TtsAudio, TtsError> {
         let normalized = normalize_narration_text(text, MAX_TEXT_CHARS);
         if normalized.is_empty() {
             return Err(TtsError::EmptyText);
         }
+        let instructions = overrides.instructions.or(self.instructions.as_deref());
+        let speed = overrides.speed.unwrap_or(self.speed);
         let profile = self.adapter.profile_for_slot(slot);
-        let key = cache_key(&profile, &normalized, self.instructions.as_deref(), self.speed);
+        let key = cache_key(&profile, &normalized, instructions, speed);
         if let Some(cached) = self.cached(&key).await {
             if !self.is_expired(&cached) {
                 return Ok(Self::playable(cached));
@@ -342,8 +362,8 @@ impl TtsService {
             let request = TtsRequest {
                 profile: &profile,
                 text: &normalized,
-                instructions: self.instructions.as_deref(),
-                speed: self.speed,
+                instructions,
+                speed,
             };
             self.synthesize_and_cache(&request, &key).await
         };
@@ -409,8 +429,15 @@ impl TtsService {
 
 #[async_trait]
 impl MessageNarrator for TtsService {
-    async fn prefetch(&self, seat: SeatId, text: &str) {
-        if let Err(error) = self.clip_for(seat.index(), text).await {
+    async fn prefetch(&self, seat: SeatId, text: &str, options: &NarrationOptions) {
+        if !options.enabled {
+            return;
+        }
+        let overrides = TtsOverrides {
+            speed: options.speed,
+            instructions: options.instructions.as_deref(),
+        };
+        if let Err(error) = self.clip_for_with(seat.index(), text, overrides).await {
             eprintln!("warning: failed to pre-generate message audio: {error}");
         }
     }
@@ -653,12 +680,51 @@ mod tests {
         });
         let store = Arc::new(MemoryAudioStore::default());
         let service = TtsService::new(adapter.clone(), Some(store.clone()), None, None, 1.0);
-        service.prefetch(SeatId::from_index(1), "hello table").await;
+        let options = NarrationOptions {
+            enabled: true,
+            speed: None,
+            instructions: None,
+        };
+        service.prefetch(SeatId::from_index(1), "hello table", &options).await;
         assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(store.clips.lock().len(), 1);
         let cached = service.clip_for(1, "hello table").await.unwrap();
         assert_eq!(cached.bytes, b"hello table");
         assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn prefetch_respects_disabled_and_generation_overrides() {
+        let adapter = Arc::new(FakeAdapter {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            fail: false,
+        });
+        let store = Arc::new(MemoryAudioStore::default());
+        let service = TtsService::new(adapter.clone(), Some(store.clone()), None, None, 1.0);
+        let disabled = NarrationOptions {
+            enabled: false,
+            speed: None,
+            instructions: None,
+        };
+        service.prefetch(SeatId::from_index(0), "hello table", &disabled).await;
+        assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(store.clips.lock().is_empty());
+
+        let tuned = NarrationOptions {
+            enabled: true,
+            speed: Some(1.25),
+            instructions: Some("calm".to_owned()),
+        };
+        service.prefetch(SeatId::from_index(0), "hello table", &tuned).await;
+        assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let overrides = TtsOverrides {
+            speed: tuned.speed,
+            instructions: tuned.instructions.as_deref(),
+        };
+        service.clip_for_with(0, "hello table", overrides).await.unwrap();
+        assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        service.clip_for(0, "hello table").await.unwrap();
+        assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

@@ -27,7 +27,7 @@ pub struct CommittedGameAction {
     pub priority_prompt_policy: Option<PriorityPromptPolicy>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GameRecord {
     pub metadata: GameMetadata,
     pub setup: GameSetup,

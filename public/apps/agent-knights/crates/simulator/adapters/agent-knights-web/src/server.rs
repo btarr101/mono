@@ -8,11 +8,11 @@ use std::{
 use agent_knights_core::{
     CoreError, GameId, GameMetadata, GameOutcome, GameStateView, GameStatus, HistoryPageRequest,
     ListGamesRequest as CoreListGamesRequest, MessageId, MessagePage, MessagePageRequest, MessageRoundTrigger, SeatId, SeatToken,
-    ThoughtId, ThoughtPageRequest, Token, TokenRole, pagination::MAX_PAGE_LIMIT,
+    TableTalkMode, ThoughtId, ThoughtPageRequest, Token, TokenRole, pagination::MAX_PAGE_LIMIT,
 };
-use agent_knights_game::{AdminHandle, GameError, GameHandle, GameService, Viewer};
+use agent_knights_game::{AdminHandle, GameError, GameHandle, GameRuntimeSettings, GameService, GameSettingsPatch, Viewer};
 use agent_knights_thoughts::ThoughtService;
-use agent_knights_wire::{CreateGameRequest, resolve_page_limit};
+use agent_knights_wire::{CreateGameRequest, TableTalkModeRequest, resolve_page_limit};
 use axum::{
     Json, Router,
     body::{Body, Bytes},
@@ -35,7 +35,7 @@ use crate::{
     cards::CardIndex,
     cookies::{ADMIN_SESSION_COOKIE, CookieConfig, VIEWER_TOKEN_COOKIE, cookie_value},
     dto::*,
-    tts::{TtsError, TtsService},
+    tts::{TtsError, TtsOverrides, TtsService},
 };
 
 const SSE_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -224,6 +224,10 @@ impl AgentKnightsWeb {
             .route("/api/games/{game_id}/resume", get(get_resume).post(post_resume))
             .route("/api/games/{game_id}/admin/end", post(admin_end))
             .route("/api/games/{game_id}/admin/clear-message-round", post(admin_clear_round))
+            .route(
+                "/api/games/{game_id}/admin/settings",
+                get(admin_get_settings).post(admin_update_settings),
+            )
             .route("/api/games/{game_id}/admin/handoff", get(admin_handoff))
             .route("/api/games/{game_id}/admin/export", get(admin_export))
             .route("/api/cards/{name}", get(get_card))
@@ -477,8 +481,9 @@ async fn require_admin_handle(
     game_id: GameId,
     headers: &HeaderMap,
     query_token: Option<&str>,
+    require_csrf: bool,
 ) -> Result<AdminHandle, ApiError> {
-    let token = require_admin_token(state, game_id, headers, query_token, true).await?;
+    let token = require_admin_token(state, game_id, headers, query_token, require_csrf).await?;
     let game = state.games.game(game_id)?;
     match game.viewer(Some(&token))? {
         Viewer::Admin(admin) => Ok(admin),
@@ -825,7 +830,7 @@ async fn get_messages(
     };
     let messages = viewer.messages(page)?;
     let mut dto = MessagePageDto::from(&messages);
-    dto.tts_enabled = state.tts.is_some();
+    dto.tts_enabled = state.tts.is_some() && game.tts_enabled();
     Ok(Json(dto))
 }
 
@@ -850,8 +855,16 @@ async fn get_message_audio(
     let Some(tts) = state.tts.as_ref() else {
         return Err(ApiError::unavailable("tts is not configured"));
     };
+    if !game.tts_enabled() {
+        return Err(ApiError::not_found("text-to-speech is disabled for this game"));
+    }
+    let settings = game.runtime_settings();
+    let overrides = TtsOverrides {
+        speed: settings.tts_speed,
+        instructions: settings.tts_instructions.as_deref(),
+    };
     let audio = tts
-        .clip_for(message.seat.index(), &message.text)
+        .clip_for_with(message.seat.index(), &message.text, overrides)
         .await
         .map_err(|error| match error {
             TtsError::EmptyText => ApiError::not_found("message has no speakable text"),
@@ -928,10 +941,11 @@ struct SseFingerprint {
     message_count: usize,
     last_message_id: Option<u64>,
     round_view: Option<(String, usize, u64, chrono::DateTime<chrono::Utc>, MessageRoundTrigger)>,
+    tts_enabled: bool,
 }
 
 impl SseFingerprint {
-    fn new(metadata: &GameMetadata, messages: &MessagePage) -> Self {
+    fn new(metadata: &GameMetadata, messages: &MessagePage, tts_enabled: bool) -> Self {
         let last_message_id = messages.messages.last().map(|message| message.message_id.raw());
         let round_view = messages.round.as_ref().map(|round| {
             (
@@ -961,6 +975,7 @@ impl SseFingerprint {
             message_count: messages.messages.len(),
             last_message_id,
             round_view,
+            tts_enabled,
         }
     }
 }
@@ -970,7 +985,7 @@ struct SseState {
     token: Option<Token>,
     last: Option<SseFingerprint>,
     interval: tokio::time::Interval,
-    tts_enabled: bool,
+    tts_available: bool,
 }
 
 async fn sse_tick(mut state: SseState) -> Option<(Result<Event, std::io::Error>, SseState)> {
@@ -983,13 +998,14 @@ async fn sse_tick(mut state: SseState) -> Option<(Result<Event, std::io::Error>,
         Ok(messages) => messages,
         Err(_) => return None,
     };
-    let fingerprint = SseFingerprint::new(&metadata, &messages);
+    let tts_enabled = state.tts_available && state.game.tts_enabled();
+    let fingerprint = SseFingerprint::new(&metadata, &messages, tts_enabled);
     if state.last.as_ref() == Some(&fingerprint) {
         return Some((Ok(Event::default().comment("keepalive")), state));
     }
     let state_view = viewer.state();
     let mut message_page = MessagePageDto::from(&messages);
-    message_page.tts_enabled = state.tts_enabled;
+    message_page.tts_enabled = tts_enabled;
     let payload = json!({
         "metadata": GameMetadataDto::from(&metadata),
         "state": GameStateViewDto::from(&state_view),
@@ -1022,7 +1038,7 @@ async fn get_events(
         token,
         last: None,
         interval,
-        tts_enabled: state.tts.is_some(),
+        tts_available: state.tts.is_some(),
     };
     let stream = stream::unfold(initial, sse_tick);
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
@@ -1059,7 +1075,7 @@ async fn admin_end(
     Query(query): Query<TokenQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let game_id = parse_game_id(&game_id)?;
-    let admin = require_admin_handle(&state, game_id, &headers, query.token.as_deref()).await?;
+    let admin = require_admin_handle(&state, game_id, &headers, query.token.as_deref(), true).await?;
     admin.end_game().await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -1071,12 +1087,94 @@ async fn admin_clear_round(
     Query(query): Query<TokenQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let game_id = parse_game_id(&game_id)?;
-    let admin = require_admin_handle(&state, game_id, &headers, query.token.as_deref()).await?;
+    let admin = require_admin_handle(&state, game_id, &headers, query.token.as_deref(), true).await?;
     let cleared = admin.clear_message_priority_round().await?;
     Ok(Json(json!({
         "ok": true,
         "cleared_round_id": cleared.map(|id| id.to_string()),
     })))
+}
+
+fn admin_settings_dto(state: &WebState, settings: GameRuntimeSettings) -> AdminGameSettingsDto {
+    let (default_speed, default_instructions) = match state.tts.as_deref() {
+        Some(tts) => (tts.default_speed(), tts.default_instructions()),
+        None => (crate::tts::DEFAULT_SPEED, Some(crate::tts::DEFAULT_INSTRUCTIONS)),
+    };
+    AdminGameSettingsDto {
+        table_talk: TableTalkModeDto::from(settings.table_talk),
+        message_timeout_ms: settings.message_timeout.num_milliseconds(),
+        action_timeout_ms: settings.action_timeout.num_milliseconds(),
+        tts_enabled: settings.tts_enabled,
+        tts_available: state.tts.is_some(),
+        tts_speed: settings.tts_speed.unwrap_or(default_speed),
+        tts_instructions: settings
+            .tts_instructions
+            .unwrap_or_else(|| default_instructions.unwrap_or_default().to_owned()),
+    }
+}
+
+async fn admin_get_settings(
+    State(state): State<WebState>,
+    Path(game_id): Path<String>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+) -> Result<Json<AdminGameSettingsDto>, ApiError> {
+    let game_id = parse_game_id(&game_id)?;
+    let admin = require_admin_handle(&state, game_id, &headers, query.token.as_deref(), false).await?;
+    Ok(Json(admin_settings_dto(&state, admin.settings())))
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateGameSettingsRequest {
+    table_talk: Option<TableTalkModeRequest>,
+    message_timeout_ms: Option<u64>,
+    action_timeout_ms: Option<u64>,
+    tts_enabled: Option<bool>,
+    tts_speed: Option<f32>,
+    tts_instructions: Option<String>,
+}
+
+impl UpdateGameSettingsRequest {
+    fn into_patch(self) -> Result<GameSettingsPatch, ApiError> {
+        let message_timeout = match self.message_timeout_ms {
+            None => None,
+            Some(0) => return Err(ApiError::bad_request("message_timeout_ms must be positive")),
+            Some(milliseconds) => Some(
+                i64::try_from(milliseconds)
+                    .map(chrono::Duration::milliseconds)
+                    .map_err(|_| ApiError::bad_request("message_timeout_ms is too large"))?,
+            ),
+        };
+        let action_timeout = self
+            .action_timeout_ms
+            .map(|milliseconds| {
+                i64::try_from(milliseconds)
+                    .map(chrono::Duration::milliseconds)
+                    .map_err(|_| ApiError::bad_request("action_timeout_ms is too large"))
+            })
+            .transpose()?;
+        Ok(GameSettingsPatch {
+            table_talk: self.table_talk.map(TableTalkMode::from),
+            message_timeout,
+            action_timeout,
+            tts_enabled: self.tts_enabled,
+            tts_speed: self.tts_speed,
+            tts_instructions: self.tts_instructions.map(Some),
+        })
+    }
+}
+
+async fn admin_update_settings(
+    State(state): State<WebState>,
+    Path(game_id): Path<String>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    Json(request): Json<UpdateGameSettingsRequest>,
+) -> Result<Json<AdminGameSettingsDto>, ApiError> {
+    let game_id = parse_game_id(&game_id)?;
+    let admin = require_admin_handle(&state, game_id, &headers, query.token.as_deref(), true).await?;
+    let settings = admin.update_settings(request.into_patch()?).await?;
+    Ok(Json(admin_settings_dto(&state, settings)))
 }
 
 async fn admin_handoff(

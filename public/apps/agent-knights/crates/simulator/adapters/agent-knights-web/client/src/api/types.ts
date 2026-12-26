@@ -35,6 +35,9 @@ export interface SeatLife {
 
 export interface GameSetupSummary {
   table_talk: string | null
+  tts_enabled: boolean | null
+  tts_speed: number | null
+  tts_instructions: string | null
   message_timeout_ms: number | null
   action_timeout_ms: number | null
   silent_seats: number[]
@@ -533,6 +536,25 @@ export interface TableTalkModeRequest {
   table_talk: 'off' | 'turn_start' | 'round_boundary' | 'significant_event'
 }
 
+export interface AdminGameSettings {
+  table_talk: TableTalkModeRequest['table_talk']
+  message_timeout_ms: number
+  action_timeout_ms: number
+  tts_enabled: boolean
+  tts_available: boolean
+  tts_speed: number
+  tts_instructions: string
+}
+
+export interface UpdateGameSettingsRequest {
+  table_talk?: TableTalkModeRequest['table_talk']
+  message_timeout_ms?: number
+  action_timeout_ms?: number
+  tts_enabled?: boolean
+  tts_speed?: number
+  tts_instructions?: string
+}
+
 export interface CreateGameRequest {
   decks: string[]
   deck_names?: string[]
@@ -540,9 +562,13 @@ export interface CreateGameRequest {
   base_seed?: number
   max_turns?: number
   message_timeout_ms?: number
+  action_timeout_ms?: number
   greetings?: string[]
   silent_seats?: number[]
   table_talk?: TableTalkModeRequest['table_talk']
+  tts_enabled?: boolean
+  tts_speed?: number
+  tts_instructions?: string
 }
 
 export interface CardFace {

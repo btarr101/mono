@@ -2,8 +2,8 @@ use std::{str::FromStr, sync::Arc};
 
 use agent_knights_core::{
     CoreError, GameActionId, GameActionsView, GameId, GameMessage, GameStateView, HistoryPageRequest,
-    ListGamesRequest as CoreListGamesRequest, MessageId, MessageNarrator, MessagePageRequest, MessageRoundView, SeatToken,
-    ThoughtId, ThoughtPageRequest, Token, UpdateBatch, UpdateCursor, UpdateEvent,
+    ListGamesRequest as CoreListGamesRequest, MessageId, MessageNarrator, MessagePageRequest, MessageRoundView, NarrationOptions,
+    SeatToken, ThoughtId, ThoughtPageRequest, Token, UpdateBatch, UpdateCursor, UpdateEvent,
 };
 use agent_knights_game::{GameError, GameHandle, GameService, SeatHandle};
 use agent_knights_thoughts::ThoughtService;
@@ -406,11 +406,17 @@ impl AgentKnightsMcpServer {
 
     #[tool(description = "Post a message to the game's public message board when this seat may post; tokens are rejected")]
     pub async fn send_game_message(&self, Parameters(request): Parameters<SendGameMessageRequest>) -> Result<String, ToolError> {
-        let (token, _, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
+        let (token, game, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
         self.ensure_no_token_leak(&request.text, &[token.as_str()])?;
         let message = seat.send_message(request.text).await?;
         if let Some(narrator) = &self.narrator {
-            narrator.prefetch(message.seat, &message.text).await;
+            let settings = game.runtime_settings();
+            let options = NarrationOptions {
+                enabled: settings.tts_enabled,
+                speed: settings.tts_speed,
+                instructions: settings.tts_instructions,
+            };
+            narrator.prefetch(message.seat, &message.text, &options).await;
         }
         to_toon(&GameMessageDto::from(&message))
     }

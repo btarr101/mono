@@ -1,4 +1,5 @@
 import type {
+  AdminGameSettings,
   AuthMe,
   CardDetails,
   CardFace,
@@ -304,6 +305,22 @@ export const isAuthMe = (value: unknown): value is AuthMe =>
 
 export const isOkResponse = (value: unknown): value is { ok: boolean } =>
   isRecord(value) && typeof value.ok === 'boolean'
+
+export const isAdminGameSettings = (value: unknown): value is AdminGameSettings => {
+  if (!isRecord(value)) return false
+  return (
+    (value.table_talk === 'off' ||
+      value.table_talk === 'turn_start' ||
+      value.table_talk === 'round_boundary' ||
+      value.table_talk === 'significant_event') &&
+    isNumber(value.message_timeout_ms) &&
+    isNumber(value.action_timeout_ms) &&
+    typeof value.tts_enabled === 'boolean' &&
+    typeof value.tts_available === 'boolean' &&
+    isNumber(value.tts_speed) &&
+    isString(value.tts_instructions)
+  )
+}
 
 export const isClearMessageRoundResponse = (
   value: unknown,
