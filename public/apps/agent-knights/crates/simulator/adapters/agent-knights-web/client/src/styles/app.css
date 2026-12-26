@@ -359,6 +359,7 @@ a {
   height: 12px;
   border-radius: 50%;
   background: var(--mantine-color-dark-0);
+  box-shadow: 0 0 0 1px var(--thought-outline);
 }
 .thought::after {
   content: '';
@@ -369,6 +370,7 @@ a {
   height: 8px;
   border-radius: 50%;
   background: var(--mantine-color-dark-0);
+  box-shadow: 0 0 0 1px var(--thought-outline);
 }
 .thought .trail-dot {
   position: absolute;
@@ -378,6 +380,7 @@ a {
   height: 4px;
   border-radius: 50%;
   background: var(--mantine-color-dark-0);
+  box-shadow: 0 0 0 1px var(--thought-outline);
 }
 .bubble-open {
   display: block;
