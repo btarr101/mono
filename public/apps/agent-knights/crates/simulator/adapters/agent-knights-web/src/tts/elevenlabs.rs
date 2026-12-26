@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use serde_json::json;
 
-use super::{TtsAdapter, TtsError, TtsSettings, VoiceProfile, voice_for_slot};
+use super::{TtsAdapter, TtsError, TtsRequest, TtsSettings, VoiceProfile, voice_for_slot};
 
 pub(super) const DEFAULT_MODEL: &str = "eleven_v4";
 const API_BASE: &str = "https://api.elevenlabs.io/v1/text-to-speech";
@@ -52,11 +52,11 @@ impl TtsAdapter for ElevenLabsAdapter {
         }
     }
 
-    async fn synthesize(&self, profile: &VoiceProfile, text: &str) -> Result<Vec<u8>, TtsError> {
-        let url = format!("{API_BASE}/{}?output_format={OUTPUT_FORMAT}", profile.voice_id);
+    async fn synthesize(&self, request: &TtsRequest<'_>) -> Result<Vec<u8>, TtsError> {
+        let url = format!("{API_BASE}/{}?output_format={OUTPUT_FORMAT}", request.profile.voice_id);
         let body = json!({
-            "text": text,
-            "model_id": profile.model.as_deref().unwrap_or(DEFAULT_MODEL),
+            "text": request.text,
+            "model_id": request.profile.model.as_deref().unwrap_or(DEFAULT_MODEL),
             "voice_settings": {
                 "stability": STABILITY,
                 "similarity_boost": SIMILARITY_BOOST,

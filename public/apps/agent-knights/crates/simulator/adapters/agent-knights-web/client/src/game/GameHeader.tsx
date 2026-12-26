@@ -127,7 +127,7 @@ export const GameHeader = ({
             {thoughtsVisible ? 'Thoughts on' : 'Thoughts off'}
           </Box>
         </Button>
-        {narration.supported ? (
+        {narration.supported && (
           <Group gap={2} wrap="nowrap">
             <Button
               aria-pressed={narration.enabled}
@@ -179,17 +179,6 @@ export const GameHeader = ({
               </Popover.Dropdown>
             </Popover>
           </Group>
-        ) : (
-          <Button
-            disabled
-            size="compact-sm"
-            title="Voice narration isn't available in this browser"
-            variant="subtle"
-          >
-            <Box component="span" display={{ base: 'none', xs: 'inline' }}>
-              No voice
-            </Box>
-          </Button>
         )}
         <Group gap={6} wrap="nowrap">
           <Box

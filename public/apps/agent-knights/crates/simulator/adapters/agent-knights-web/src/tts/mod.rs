@@ -5,6 +5,7 @@
 //! synthesized (and billed) once across messages, games, replays and renders.
 
 mod elevenlabs;
+mod openai;
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -15,9 +16,14 @@ use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 
 pub use elevenlabs::ElevenLabsAdapter;
+pub use openai::OpenAiAdapter;
 
 pub const MAX_TEXT_CHARS: usize = 600;
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+/// Default delivery direction for expressive adapters; `AK_TTS_INSTRUCTIONS=off` clears it.
+const DEFAULT_INSTRUCTIONS: &str = "Deliver every line as a wildly animated, scenery-chewing cartoon-villain performance: huge pitch, speed and volume swings, playful menace, never monotone.";
+/// Speech speed multiplier (`AK_TTS_SPEED`, 0.25..=4.0).
+const DEFAULT_SPEED: f32 = 1.6;
 /// Cached clips older than this are re-synthesized on their next request.
 const DEFAULT_CACHE_TTL_MINUTES: u64 = 10;
 /// Admin posts use the slot after the four seats, matching the client pitch ladder.
@@ -28,6 +34,15 @@ pub struct VoiceProfile {
     pub adapter: &'static str,
     pub voice_id: String,
     pub model: Option<String>,
+}
+
+/// One synthesis call: the chosen voice plus the delivery controls that only
+/// change performance, never the message text itself.
+pub struct TtsRequest<'a> {
+    pub profile: &'a VoiceProfile,
+    pub text: &'a str,
+    pub instructions: Option<&'a str>,
+    pub speed: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -63,19 +78,21 @@ pub trait TtsAdapter: Send + Sync {
     fn name(&self) -> &'static str;
     fn content_type(&self) -> &'static str;
     fn profile_for_slot(&self, slot: usize) -> VoiceProfile;
-    async fn synthesize(&self, profile: &VoiceProfile, text: &str) -> Result<Vec<u8>, TtsError>;
+    async fn synthesize(&self, request: &TtsRequest<'_>) -> Result<Vec<u8>, TtsError>;
 }
 
 /// Closed set of configured adapters (`AK_TTS_ADAPTER`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TtsAdapterKind {
     ElevenLabs,
+    OpenAi,
 }
 
 impl TtsAdapterKind {
     fn parse(raw: &str) -> Option<Self> {
         match raw {
             "elevenlabs" => Some(Self::ElevenLabs),
+            "openai" => Some(Self::OpenAi),
             _ => None,
         }
     }
@@ -83,12 +100,14 @@ impl TtsAdapterKind {
     const fn default_model(self) -> &'static str {
         match self {
             TtsAdapterKind::ElevenLabs => elevenlabs::DEFAULT_MODEL,
+            TtsAdapterKind::OpenAi => openai::DEFAULT_MODEL,
         }
     }
 
     fn build(self, settings: TtsSettings) -> Arc<dyn TtsAdapter> {
         match self {
             TtsAdapterKind::ElevenLabs => Arc::new(ElevenLabsAdapter::new(settings)),
+            TtsAdapterKind::OpenAi => Arc::new(OpenAiAdapter::new(settings)),
         }
     }
 }
@@ -102,6 +121,8 @@ pub struct TtsSettings {
     pub admin_voice: Option<String>,
     pub timeout: Duration,
     pub cache_ttl: Option<Duration>,
+    pub instructions: Option<String>,
+    pub speed: f32,
 }
 
 impl TtsSettings {
@@ -160,6 +181,29 @@ impl TtsSettings {
             None => DEFAULT_CACHE_TTL_MINUTES,
         };
         let cache_ttl = (cache_ttl_minutes > 0).then(|| Duration::from_secs(cache_ttl_minutes.saturating_mul(60)));
+        let instructions = match lookup("AK_TTS_INSTRUCTIONS") {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("off") || trimmed.eq_ignore_ascii_case("none") {
+                    None
+                } else {
+                    Some(trimmed.to_owned())
+                }
+            }
+            None => Some(DEFAULT_INSTRUCTIONS.to_owned()),
+        };
+        let speed = match lookup("AK_TTS_SPEED") {
+            Some(raw) => raw
+                .trim()
+                .parse::<f32>()
+                .ok()
+                .filter(|value| (0.25..=4.0).contains(value))
+                .unwrap_or_else(|| {
+                    eprintln!("warning: ignoring invalid AK_TTS_SPEED={raw:?} (expected 0.25..4.0)");
+                    DEFAULT_SPEED
+                }),
+            None => DEFAULT_SPEED,
+        };
         Some(Self {
             kind,
             api_key,
@@ -168,6 +212,8 @@ impl TtsSettings {
             admin_voice,
             timeout,
             cache_ttl,
+            instructions,
+            speed,
         })
     }
 
@@ -202,13 +248,15 @@ pub fn normalize_narration_text(text: &str, max_chars: usize) -> String {
 }
 
 /// The cache key covers everything that changes the audio: adapter, voice id,
-/// model and normalized text.
-pub fn cache_key(profile: &VoiceProfile, normalized_text: &str) -> String {
+/// model, normalized text, delivery instructions and speed.
+pub fn cache_key(profile: &VoiceProfile, normalized_text: &str, instructions: Option<&str>, speed: f32) -> String {
     let mut hasher = Sha256::new();
     for part in [
         profile.adapter.as_bytes(),
         profile.voice_id.as_bytes(),
         profile.model.as_deref().unwrap_or_default().as_bytes(),
+        instructions.unwrap_or_default().as_bytes(),
+        format!("{speed:.3}").as_bytes(),
     ] {
         hasher.update(part);
         hasher.update([0]);
@@ -221,6 +269,8 @@ pub struct TtsService {
     adapter: Arc<dyn TtsAdapter>,
     store: Option<Arc<dyn MessageAudioStore>>,
     cache_ttl: Option<Duration>,
+    instructions: Option<String>,
+    speed: f32,
     in_flight: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
@@ -229,11 +279,15 @@ impl TtsService {
         adapter: Arc<dyn TtsAdapter>,
         store: Option<Arc<dyn MessageAudioStore>>,
         cache_ttl: Option<Duration>,
+        instructions: Option<String>,
+        speed: f32,
     ) -> Self {
         Self {
             adapter,
             store,
             cache_ttl,
+            instructions,
+            speed,
             in_flight: Mutex::new(HashMap::new()),
         }
     }
@@ -241,7 +295,9 @@ impl TtsService {
     pub fn from_env(store: Option<Arc<dyn MessageAudioStore>>) -> Option<Arc<Self>> {
         let settings = TtsSettings::from_env()?;
         let cache_ttl = settings.cache_ttl;
-        Some(Arc::new(Self::new(settings.build(), store, cache_ttl)))
+        let instructions = settings.instructions.clone();
+        let speed = settings.speed;
+        Some(Arc::new(Self::new(settings.build(), store, cache_ttl, instructions, speed)))
     }
 
     /// Return the clip for `text` spoken by the voice assigned to `slot`,
@@ -252,7 +308,7 @@ impl TtsService {
             return Err(TtsError::EmptyText);
         }
         let profile = self.adapter.profile_for_slot(slot);
-        let key = cache_key(&profile, &normalized);
+        let key = cache_key(&profile, &normalized, self.instructions.as_deref(), self.speed);
         if let Some(cached) = self.cached(&key).await {
             if !self.is_expired(&cached) {
                 return Ok(Self::playable(cached));
@@ -267,7 +323,13 @@ impl TtsService {
                     return Ok(Self::playable(cached));
                 }
             }
-            let bytes = self.adapter.synthesize(&profile, &normalized).await?;
+            let request = TtsRequest {
+                profile: &profile,
+                text: &normalized,
+                instructions: self.instructions.as_deref(),
+                speed: self.speed,
+            };
+            let bytes = self.adapter.synthesize(&request).await?;
             let audio = CachedMessageAudio {
                 cache_key: key.clone(),
                 content_type: self.adapter.content_type().to_owned(),
@@ -371,6 +433,29 @@ mod tests {
         ])
         .expect("valid settings");
         assert_eq!(no_expiry.cache_ttl, None);
+        assert_eq!(settings.speed, DEFAULT_SPEED);
+        assert_eq!(settings.instructions.as_deref(), Some(DEFAULT_INSTRUCTIONS));
+
+        let openai = settings_from(&[
+            ("AK_TTS_ADAPTER", "OpenAI"),
+            ("AK_TTS_API_KEY", "k"),
+            ("AK_TTS_VOICES", "onyx,nova"),
+            ("AK_TTS_SPEED", "1.25"),
+            ("AK_TTS_INSTRUCTIONS", "off"),
+        ])
+        .expect("valid openai settings");
+        assert_eq!(openai.kind, TtsAdapterKind::OpenAi);
+        assert_eq!(openai.model, "gpt-4o-mini-tts");
+        assert_eq!(openai.speed, 1.25);
+        assert_eq!(openai.instructions, None);
+        let bad_speed = settings_from(&[
+            ("AK_TTS_ADAPTER", "openai"),
+            ("AK_TTS_API_KEY", "k"),
+            ("AK_TTS_VOICES", "onyx"),
+            ("AK_TTS_SPEED", "9"),
+        ])
+        .expect("valid openai settings");
+        assert_eq!(bad_speed.speed, DEFAULT_SPEED);
     }
 
     #[test]
@@ -400,9 +485,11 @@ mod tests {
             voice_id: "v0".to_owned(),
             model: Some("eleven_v4".to_owned()),
         };
-        let key = cache_key(&base, "hello");
-        assert_eq!(key, cache_key(&base, "hello"));
-        assert_ne!(key, cache_key(&base, "hello there"));
+        let key = cache_key(&base, "hello", None, 1.0);
+        assert_eq!(key, cache_key(&base, "hello", None, 1.0));
+        assert_ne!(key, cache_key(&base, "hello there", None, 1.0));
+        assert_ne!(key, cache_key(&base, "hello", Some("loud"), 1.0));
+        assert_ne!(key, cache_key(&base, "hello", None, 1.6));
         assert_ne!(
             key,
             cache_key(
@@ -410,7 +497,9 @@ mod tests {
                     voice_id: "v1".to_owned(),
                     ..base.clone()
                 },
-                "hello"
+                "hello",
+                None,
+                1.0
             )
         );
         assert_ne!(
@@ -420,7 +509,9 @@ mod tests {
                     model: Some("eleven_v3".to_owned()),
                     ..base.clone()
                 },
-                "hello"
+                "hello",
+                None,
+                1.0
             )
         );
     }
@@ -443,9 +534,9 @@ mod tests {
             }
         }
 
-        async fn synthesize(&self, _profile: &VoiceProfile, text: &str) -> Result<Vec<u8>, TtsError> {
+        async fn synthesize(&self, request: &TtsRequest<'_>) -> Result<Vec<u8>, TtsError> {
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(text.as_bytes().to_vec())
+            Ok(request.text.as_bytes().to_vec())
         }
     }
 
@@ -472,7 +563,7 @@ mod tests {
             calls: std::sync::atomic::AtomicUsize::new(0),
         });
         let store = Arc::new(MemoryAudioStore::default());
-        let service = TtsService::new(adapter.clone(), Some(store), None);
+        let service = TtsService::new(adapter.clone(), Some(store), None, None, 1.0);
         let first = service.clip_for(0, "hello table").await.unwrap();
         assert_eq!(first.bytes, b"hello table");
         assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -495,7 +586,7 @@ mod tests {
             calls: std::sync::atomic::AtomicUsize::new(0),
         });
         let store = Arc::new(MemoryAudioStore::default());
-        let service = TtsService::new(adapter.clone(), Some(store), Some(Duration::ZERO));
+        let service = TtsService::new(adapter.clone(), Some(store), Some(Duration::ZERO), None, 1.0);
         let _ = service.clip_for(0, "hello table").await.unwrap();
         let _ = service.clip_for(0, "hello table").await.unwrap();
         assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 2);

@@ -1,5 +1,3 @@
-import type { SeatVoiceProfile } from './voices'
-
 export const MAX_PENDING = 6
 export const MAX_SPEAK_CHARS = 600
 
@@ -8,9 +6,8 @@ export interface NarrationItem {
   seat: number
   playerName: string
   text: string
-  profile: SeatVoiceProfile | null
-  /** Server-synthesized clip; when set, playback uses the audio element instead of Web Speech. */
-  clipUrl?: string | null
+  /** Server-synthesized clip played by the single audio channel. */
+  clipUrl: string
 }
 
 /**
@@ -34,7 +31,7 @@ export const advanceWatermark = <T extends { message_id: number }>(
   }
 }
 
-/** Plain text for speech: collapse whitespace and cut long messages at a word boundary. */
+/** Plain text sent for the cache key/request: collapse whitespace, cut at a word boundary. */
 export const normalizeSpeechText = (text: string, maxChars = MAX_SPEAK_CHARS): string => {
   const collapsed = text.replace(/\s+/g, ' ').trim()
   if (collapsed.length <= maxChars) return collapsed

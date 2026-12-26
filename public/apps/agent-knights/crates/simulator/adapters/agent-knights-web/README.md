@@ -49,17 +49,19 @@ Web adapter configuration (all optional):
 - `AK_WEB_ALLOWED_ORIGINS` — `*` for any origin, or a comma-separated origin list; default unset means same-origin only (no CORS headers).
 - `AK_WEB_PUBLIC_WATCH` — `true` (default) keeps anonymous `POST /watch` as the documented public-spectator behavior; `false` requires an admin session plus `X-AK-Admin: 1` for watch.
 
-Table-talk voices use a server TTS adapter when configured; otherwise the client falls back to browser Web Speech:
+Table-talk voices use a server TTS adapter; without one, narration controls are hidden (browser Web Speech is no longer used):
 
-- `AK_TTS_ADAPTER` — adapter id; currently `elevenlabs` (unset or `off` disables server TTS).
-- `AK_TTS_API_KEY` — provider API key (sent as ElevenLabs `xi-api-key`).
+- `AK_TTS_ADAPTER` — adapter id: `openai` or `elevenlabs` (unset or `off` disables server TTS).
+- `AK_TTS_API_KEY` — provider API key (sent as OpenAI `Authorization: Bearer` or ElevenLabs `xi-api-key`).
 - `AK_TTS_VOICES` — comma-separated voice ids assigned to seats in order (`slot % voices.length`); required.
 - `AK_TTS_ADMIN_VOICE` — optional voice id for the admin slot.
-- `AK_TTS_MODEL` — provider model, default `eleven_v4` (ElevenLabs' most expressive model; the adapter uses low stability for emotional variation).
+- `AK_TTS_MODEL` — provider model, default `gpt-4o-mini-tts` (OpenAI, supports delivery instructions) or `eleven_v4` (ElevenLabs).
+- `AK_TTS_SPEED` — speech speed multiplier, `0.25..=4.0`, default `1.6`.
+- `AK_TTS_INSTRUCTIONS` — delivery prompt passed through to expressive adapters (OpenAI `instructions`); defaults to a theatrical, wildly animated performer direction; `off`/empty clears it. Message text itself is never altered.
 - `AK_TTS_TIMEOUT_MS` — synthesis request timeout, default `30000`.
 - `AK_TTS_CACHE_TTL_MINUTES` — clip cache lifetime, default `10` (10 minutes); `0` keeps clips forever. Cached audio has no provider-side expiry: the bytes are returned by the API and stored locally.
 
-Clips are cached content-addressed by adapter + voice + model + normalized text (600 chars max, cut at a word boundary) in the `message_audio` table (migration 0005), so identical speech is synthesized (and billed) once per cache TTL window across messages, games, replays and renders; concurrent misses for the same key are coalesced, and expired rows are overwritten on their next cold request. Add an adapter by implementing `tts::TtsAdapter` and adding a `TtsAdapterKind` variant. Message pages and SSE payloads carry `tts_enabled` so the client uses server clips when available.
+Clips are cached content-addressed by adapter + voice + model + normalized text (600 chars max, cut at a word boundary) + instructions + speed in the `message_audio` table (migration 0005), so identical speech is synthesized (and billed) once per cache TTL window across messages, games, replays and renders; concurrent misses for the same key are coalesced, and expired rows are overwritten on their next cold request. Add an adapter by implementing `tts::TtsAdapter` and adding a `TtsAdapterKind` variant. Message pages and SSE payloads carry `tts_enabled` so the client uses server clips when available.
 
 Peer-aware login rate limiting needs the socket peer address. `AgentKnightsWeb::serve` wires `axum` connect info; if the router is mounted directly, serve it via `into_make_service_with_connect_info::<SocketAddr>()`, otherwise all peers share the `unknown-peer` key.
 
