@@ -531,12 +531,13 @@ impl Game {
             return GameActionsView::Terminal(terminal.clone());
         }
         let eliminated = eliminated_seats(inner.snapshot.as_ref());
+        if eliminated.contains(&seat) {
+            return GameActionsView::Eliminated;
+        }
         match inner.pending.as_ref() {
-            Some(pending) if pending.seat() == seat && !eliminated.contains(&seat) => GameActionsView::Pending(pending.view()),
+            Some(pending) if pending.seat() == seat => GameActionsView::Pending(pending.view()),
             Some(_) | None => match inner.round.as_ref() {
-                Some(round) if round.current_responder() == seat && !eliminated.contains(&seat) => {
-                    GameActionsView::MessagePending(round.view())
-                }
+                Some(round) if round.current_responder() == seat => GameActionsView::MessagePending(round.view()),
                 Some(_) | None => GameActionsView::Waiting,
             },
         }

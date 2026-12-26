@@ -1355,6 +1355,7 @@ pub enum GameActionsViewDto {
         submission_template: serde_json::Value,
     },
     Waiting,
+    Eliminated,
     Terminal {
         outcome: Option<GameOutcomeDto>,
         error: Option<String>,
@@ -1374,6 +1375,7 @@ impl GameActionsViewDto {
                 submission_template: message_priority_template(),
             },
             GameActionsView::Waiting => GameActionsViewDto::Waiting,
+            GameActionsView::Eliminated => GameActionsViewDto::Eliminated,
             GameActionsView::Terminal(terminal) => GameActionsViewDto::Terminal {
                 outcome: terminal.outcome().map(GameOutcomeDto::from),
                 error: terminal.error().map(str::to_owned),

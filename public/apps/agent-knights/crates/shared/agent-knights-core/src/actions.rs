@@ -1222,6 +1222,8 @@ pub enum GameActionsView {
     Pending(PendingGameAction),
     MessagePending(MessageRoundView),
     Waiting,
+    /// The seat has been eliminated but the game is still running.
+    Eliminated,
     Terminal(GameTerminal),
 }
 

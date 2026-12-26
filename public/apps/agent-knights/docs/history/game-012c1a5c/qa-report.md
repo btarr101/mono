@@ -9,8 +9,10 @@ event stream, and the Ironsmith / agent-knights source. Several agent-reported
 "bugs" turned out to be rules-correct behavior or agent misreads; those are
 listed under **Not bugs / retracted**.
 
-Status: **WIP** — draft PR for triage and fixes. Only three items are confirmed
-code/engine bugs.
+Status: **fixed in this PR** — A1 (Order submission template), B1 (resumed cursor
+JS-safe epoch), and B2 (eliminated-seat state). A5 is an upstream Ironsmith
+generated-card engine bug (not in agent-knights code) and is left as a known
+upstream issue.
 
 ## Setup
 
@@ -30,19 +32,19 @@ code/engine bugs.
 
 | ID  | Claim                                                                        | Verdict                                                                        |
 | --- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| A1  | `submission_template` advertises `kind: "order"`, which the tool rejects     | **Confirmed** (template/payload mismatch)                                      |
+| A1  | `submission_template` advertises `kind: "order"`, which the tool rejects     | **Confirmed** — fixed: template now emits `objects`                          |
 | A1b | Order item ids `9007199254740990/1` look like an overflow                    | **Not a bug** — intentional placeholders                                       |
 | A1c | Trigger order resolved reversed from the submitted list                      | **Not substantiated** — resolution matched the submitted order                 |
 | A2  | Calix constellation trigger stuck on stack / missing prompt (stall)          | **Not a bug** — waiting on seat 2's priority response (+ a message round)      |
 | A3  | Duplicate Lotho, Corrupt Shirriff trigger + wrong oracle text                | **Not a bug** — one cast, doubled by Roaming Throne; text matches Scryfall     |
 | A4  | Mirari's Wake +1/+1 applied inconsistently                                   | **Not a bug** — agents used wrong base P/T; damage matches Wake applied to all |
-| A5  | Calix combat-damage "copy nonlegendary enchantment" trigger no-ops           | **Confirmed** (engine bug)                                                     |
+| A5  | Calix combat-damage "copy nonlegendary enchantment" trigger no-ops           | **Confirmed** — upstream Ironsmith bug (generated card impl); not fixed here  |
 | A6  | Spurious Calix constellation trigger on player loss                          | **Not a bug** — it was Calix's combat-damage trigger                           |
 | A7  | `General's Enforcer` offered as `activate_ability` with no activated ability | **Not a bug** — it has an activated ability                                    |
 | A8  | Life loss paired with Lotho Treasures                                        | **Not a bug** — part of Lotho's text                                           |
 | A9  | Calix combat trigger on stack with `targets: []`                             | **Not a bug** — that trigger has no targets                                    |
-| B1  | `get_game_updates` cursor unchanged / replays stale events                   | **Confirmed** — resumed-game cursor exceeds 2^53 and loses precision           |
-| B2  | Eliminated seat gets `state: waiting` forever                                | **Confirmed as design gap** (low priority)                                     |
+| B1  | `get_game_updates` cursor unchanged / replays stale events                   | **Confirmed** — fixed: fresh epoch capped to 21 bits (cursor ≤ 2^53-1)        |
+| B2  | Eliminated seat gets `state: waiting` forever                                | **Confirmed as design gap** — fixed: new `Eliminated` actions state            |
 | B3  | Priority prompts sometimes `prompt: null`                                    | **By design** — `Priority.prompt()` is `None`                                  |
 | B4  | Long-poll returns immediately for eliminated seat                            | **Not a separate bug** — bootstrap path + B1 cursor instability                |
 
@@ -217,6 +219,20 @@ it was a creature card, create a 1/1 white Human Soldier creature token.` The
   Combined with the B1 cursor instability (a rounded/stale cursor is not
   resumable), an eliminated seat repeatedly gets immediate empty bootstrap
   batches.
+
+## Fix status
+
+- **A1** — `submission_template` for `GameActionChoices::Order` now emits
+  `{"kind":"objects","object_ids":[...]}`; added a unit test.
+- **B1** — `fresh_update_epoch()` masks the epoch to 21 bits so every packed
+  cursor stays ≤ 2^53 − 1 (the old 32-bit epoch could exceed JavaScript's safe
+  integer range after resume and get rounded by LLM/browser clients). Added a
+  test covering the bound.
+- **B2** — `GameActionsView::Eliminated` (and `GameActionsViewDto::Eliminated`)
+  is returned for an eliminated seat while the game is still running instead of
+  `Waiting`; MCP maps it like the other non-acting states.
+- **A5** — remains open upstream: the Calix trigger implementation is generated
+  inside the pinned `Chiplis/ironsmith` engine dependency, not agent-knights.
 
 ## Suggested triage order
 
