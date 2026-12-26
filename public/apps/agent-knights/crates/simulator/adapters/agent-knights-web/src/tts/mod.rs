@@ -112,7 +112,7 @@ impl TtsAdapterKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TtsSettings {
     pub kind: TtsAdapterKind,
     pub api_key: String,
