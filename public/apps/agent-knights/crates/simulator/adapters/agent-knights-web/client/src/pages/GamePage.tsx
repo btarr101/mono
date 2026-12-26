@@ -96,7 +96,7 @@ export const GamePage = () => {
     bubbles,
     pause,
     dismiss: dismissThoughtBubble,
-  } = useThoughtBubbles(thoughts, thoughtsVisible && enabledLive, gameId)
+  } = useThoughtBubbles(thoughts, thoughtsVisible && enabledLive && history.loaded, gameId)
 
   const hiddenBySeat = useMemo(() => buildHiddenBySeat(fullState), [fullState])
   const objectsById = useMemo(

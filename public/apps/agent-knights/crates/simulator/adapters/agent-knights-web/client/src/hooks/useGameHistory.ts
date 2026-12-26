@@ -11,6 +11,7 @@ interface HistoryState {
   events: HistoryEvent[]
   loadingOlder: boolean
   hasOlder: boolean
+  loadedGameId: string | null
   error: string | null
 }
 
@@ -27,6 +28,7 @@ export const useGameHistory = (gameId: string, enabled: boolean) => {
     events: [],
     loadingOlder: false,
     hasOlder: false,
+    loadedGameId: null,
     error: null,
   })
 
@@ -69,7 +71,7 @@ export const useGameHistory = (gameId: string, enabled: boolean) => {
         eventsRef.current = page.events
         knownTotalRef.current = page.total
         loadedOffsetRef.current = Math.max(0, page.total - page.events.length)
-        apply({ error: null })
+        apply({ error: null, loadedGameId: gameId })
       } catch (error) {
         apply({ error: apiErrorMessage(error) })
       }
@@ -91,13 +93,15 @@ export const useGameHistory = (gameId: string, enabled: boolean) => {
           if (page.events.length === 0) {
             if (page.total !== offset) {
               await loadLatestWindow()
+            } else {
+              apply({ error: null, loadedGameId: gameId })
             }
             break
           }
           eventsRef.current = mergeEvents(eventsRef.current, page.events)
           offset += page.events.length
           knownTotalRef.current = offset
-          apply({ error: null })
+          apply({ error: null, loadedGameId: gameId })
           if (page.events.length < PAGE_SIZE) break
         }
       } catch (error) {
@@ -151,5 +155,5 @@ export const useGameHistory = (gameId: string, enabled: boolean) => {
     }
   }, [gameId, enabled])
 
-  return { ...state, loadOlder }
+  return { ...state, loaded: state.loadedGameId === gameId, loadOlder }
 }
