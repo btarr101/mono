@@ -1089,8 +1089,34 @@ a {
 
 /* ---------- seat rail ---------- */
 
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+}
+.panel-toggle {
+  flex: none;
+}
+.panel-rail-label {
+  writing-mode: vertical-rl;
+  letter-spacing: 0.12em;
+  user-select: none;
+}
 .seat-rail {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.seat-rail-list {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
+}
+.seat-rail.collapsed .panel-head,
+.story.collapsed .panel-head {
+  justify-content: center;
 }
 .seat-rail-card {
   text-align: left;
@@ -1121,11 +1147,13 @@ a {
   flex: none;
   display: flex;
   gap: 18px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--mantine-color-dark-5);
   font-size: 13px;
   font-weight: 600;
   color: var(--mantine-color-dark-3);
+}
+.story-head {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--mantine-color-dark-5);
 }
 .story-tab {
   display: flex;
@@ -1419,11 +1447,22 @@ a {
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 220px minmax(0, 1fr) 340px;
+    --seat-rail-width: 220px;
+    --story-width: 340px;
+    grid-template-columns: var(--seat-rail-width) minmax(0, 1fr) var(--story-width);
     grid-template-rows: minmax(0, 1fr);
     gap: 18px;
     align-items: stretch;
     padding: 0 18px 14px;
+  }
+  .seat-rail.collapsed,
+  .story.collapsed {
+    align-items: center;
+  }
+  .seat-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
   .center {
     display: flex;
@@ -1609,9 +1648,17 @@ a {
 
 @media (min-width: 1360px) {
   .game {
-    grid-template-columns: 240px minmax(0, 1fr) 380px;
+    --seat-rail-width: 240px;
+    --story-width: 380px;
     gap: 20px;
   }
+}
+
+.game.left-collapsed {
+  --seat-rail-width: 44px;
+}
+.game.right-collapsed {
+  --story-width: 44px;
 }
 
 @media (prefers-reduced-motion: reduce) {
