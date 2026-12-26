@@ -46,6 +46,8 @@ export const GamePage = () => {
   const [sheet, setSheet] = useState<GameSheetState>(null)
   const [talkSeenThrough, setTalkSeenThrough] = useState(0)
   const [storyTab, setStoryTab] = useState<StoryTab>('talk')
+  const [seatRailCollapsed, setSeatRailCollapsed] = useState(false)
+  const [storyCollapsed, setStoryCollapsed] = useState(false)
 
   const watchQuery = useQuery({
     queryKey: ['game', gameId, 'watch'],
@@ -90,7 +92,11 @@ export const GamePage = () => {
   }, [history.events, publicState])
 
   const thoughts = useMemo(() => thoughtsFromHistory(history.events), [history.events])
-  const { bubbles, pause } = useThoughtBubbles(thoughts, thoughtsVisible && enabledLive, gameId)
+  const {
+    bubbles,
+    pause,
+    dismiss: dismissThoughtBubble,
+  } = useThoughtBubbles(thoughts, thoughtsVisible && enabledLive && history.loaded, gameId)
 
   const hiddenBySeat = useMemo(() => buildHiddenBySeat(fullState), [fullState])
   const objectsById = useMemo(
@@ -105,7 +111,7 @@ export const GamePage = () => {
 
   const maxMessageId = messages.reduce((max, message) => Math.max(max, message.message_id), 0)
   const talkSheetOpen = sheet?.kind === 'talk'
-  const storyTalkVisible = isWide && storyTab === 'talk'
+  const storyTalkVisible = isWide && !storyCollapsed && storyTab === 'talk'
   const talkCurrentlyVisible = talkSheetOpen || storyTalkVisible
   const effectiveSeenThrough = talkCurrentlyVisible
     ? Math.max(talkSeenThrough, maxMessageId)
@@ -137,6 +143,10 @@ export const GamePage = () => {
   const handleStoryTabChange = (next: StoryTab) => {
     if (next === 'talk' || storyTab === 'talk') markTalkSeen()
     setStoryTab(next)
+  }
+  const toggleStoryPanel = () => {
+    if (!storyCollapsed && storyTab === 'talk') markTalkSeen()
+    setStoryCollapsed(value => !value)
   }
   const handleAdminClick = () => {
     if (isAdmin) {
@@ -403,14 +413,20 @@ export const GamePage = () => {
           turnStartedAt={turnStartedAt}
         />
 
-        <main className="game">
+        <main
+          className={`game${seatRailCollapsed ? ' left-collapsed' : ''}${
+            storyCollapsed ? ' right-collapsed' : ''
+          }`}
+        >
           <SeatRail
             activeSeat={publicState.active_seat}
+            collapsed={seatRailCollapsed}
             hiddenBySeat={hiddenBySeat}
             pendingSeat={pendingSeat}
             players={players}
             turnStartedAt={terminal ? null : turnStartedAt}
             onOpenThoughts={openThoughts}
+            onToggleCollapsed={() => setSeatRailCollapsed(value => !value)}
           />
 
           <section className="center">
@@ -434,6 +450,7 @@ export const GamePage = () => {
               talkEnabled={enabledLive}
               talkResetKey={gameId}
               onBubblePause={pause}
+              onDismissThought={dismissThoughtBubble}
               onOpenCard={openCard}
               onOpenPending={() => setSheet({ kind: 'pending' })}
               onOpenStack={() => setSheet({ kind: 'stack' })}
@@ -447,6 +464,7 @@ export const GamePage = () => {
           </section>
 
           <StoryPanel
+            collapsed={storyCollapsed}
             events={history.events}
             hasOlder={history.hasOlder}
             loadingOlder={history.loadingOlder}
@@ -456,6 +474,7 @@ export const GamePage = () => {
             tab={storyTab}
             onLoadOlder={loadOlder}
             onTabChange={handleStoryTabChange}
+            onToggleCollapsed={toggleStoryPanel}
           />
         </main>
 

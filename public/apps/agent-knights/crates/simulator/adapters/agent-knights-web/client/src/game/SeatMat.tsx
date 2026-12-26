@@ -5,6 +5,7 @@ import { useMemo } from 'react'
 import type { FullPlayerHiddenState, GameObjectView, PublicPlayerState } from '../api/types'
 import { useNarration } from '../audio/narration-context'
 import { seatAvatar, seatColorVar } from '../brand'
+import { BubbleCloseButton } from '../components/BubbleCloseButton'
 import { CardArt } from '../components/CardArt'
 import { CardTile } from '../components/CardTile'
 import { ProseText } from '../components/ProseText'
@@ -19,6 +20,7 @@ import {
   playerDisplayName,
   roundTurnLabel,
 } from './game-format'
+import { ScrollFade } from './ScrollFade'
 
 interface SeatMatProps {
   seat: number
@@ -38,6 +40,8 @@ interface SeatMatProps {
   onOpenTalk: () => void
   onBubblePause: (seat: number, paused: boolean) => void
   onTalkBubblePause: (seat: number, paused: boolean) => void
+  onDismissThought: (seat: number) => void
+  onDismissTalk: (seat: number) => void
 }
 
 export const SeatMat = ({
@@ -58,6 +62,8 @@ export const SeatMat = ({
   onOpenTalk,
   onBubblePause,
   onTalkBubblePause,
+  onDismissThought,
+  onDismissTalk,
 }: SeatMatProps) => {
   const narration = useNarration()
   const grouped = useMemo(() => groupBoard(cards), [cards])
@@ -68,8 +74,8 @@ export const SeatMat = ({
   const library = hidden?.library ?? []
   const libraryCount = hidden ? library.length : player.library_size
   const thinking = pendingSeat === seat
+  const talkVisible = talkBubble?.visible === true
   const thoughtVisible = bubble?.visible === true
-  const talkVisible = !thoughtVisible && talkBubble?.visible === true
   const talkSpeaking = narration.speakingMessageId === talkBubble?.message.message_id
   const handState: 'cards' | 'hidden' | 'empty' =
     hand.length > 0 ? 'cards' : hidden === undefined && player.hand_size > 0 ? 'hidden' : 'empty'
@@ -167,57 +173,75 @@ export const SeatMat = ({
 
         {(bubble || talkBubble) && (
           <div className="mat-bubble-layer">
-            {bubble && (
-              <button
-                aria-hidden={!thoughtVisible}
-                className={`thought${thoughtVisible ? ' visible' : ''}`}
-                inert={!thoughtVisible}
-                tabIndex={thoughtVisible ? 0 : -1}
-                type="button"
-                onBlur={() => onBubblePause(seat, false)}
-                onClick={() => onOpenThoughts(seat)}
-                onFocus={() => onBubblePause(seat, true)}
-                onMouseEnter={() => onBubblePause(seat, true)}
-                onMouseLeave={() => onBubblePause(seat, false)}
-              >
-                <span className="trail-dot" />
-                <span className="text">
-                  {bubble.count > 1 && <span className="new-count">{bubble.count} new</span>}
-                  <ProseText players={players} text={bubble.thought.text} />
-                </span>
-                <span className="bubble-stamp">{bubbleStamp}</span>
-              </button>
-            )}
-
             {talkBubble && (
-              <button
+              <div
                 aria-hidden={!talkVisible}
                 className={`speech-bubble${talkVisible ? ' visible' : ''}${
                   talkSpeaking ? ' speaking' : ''
                 }`}
                 inert={!talkVisible}
-                tabIndex={talkVisible ? 0 : -1}
-                type="button"
-                onBlur={() => onTalkBubblePause(seat, false)}
-                onClick={onOpenTalk}
-                onFocus={() => onTalkBubblePause(seat, true)}
                 onMouseEnter={() => onTalkBubblePause(seat, true)}
                 onMouseLeave={() => onTalkBubblePause(seat, false)}
               >
-                <span className="text">
-                  <ProseText players={players} text={talkBubble.message.text} />
-                </span>
-                <span className="bubble-stamp">
-                  {talkSpeaking && <span className="speaking-flag">Speaking now</span>}
-                  {roundTurnLabel(talkBubble.message)} · {phaseLabel(talkBubble.message.phase)} ·{' '}
-                  {formatClock(talkBubble.message.created_at)}
-                </span>
-              </button>
+                <button
+                  aria-label={`View ${talkBubble.message.player_name}'s table talk`}
+                  className="bubble-open"
+                  tabIndex={talkVisible ? 0 : -1}
+                  type="button"
+                  onBlur={() => onTalkBubblePause(seat, false)}
+                  onClick={onOpenTalk}
+                  onFocus={() => onTalkBubblePause(seat, true)}
+                >
+                  <span className="text">
+                    <ProseText players={players} text={talkBubble.message.text} />
+                  </span>
+                  <span className="bubble-stamp">
+                    {talkSpeaking && <span className="speaking-flag">Speaking now</span>}
+                    {roundTurnLabel(talkBubble.message)} · {phaseLabel(talkBubble.message.phase)} ·{' '}
+                    {formatClock(talkBubble.message.created_at)}
+                  </span>
+                </button>
+                <BubbleCloseButton
+                  label={`Dismiss ${talkBubble.message.player_name}'s message`}
+                  onClick={() => onDismissTalk(seat)}
+                />
+              </div>
+            )}
+
+            {bubble && (
+              <div
+                aria-hidden={!thoughtVisible}
+                className={`thought${thoughtVisible ? ' visible' : ''}`}
+                inert={!thoughtVisible}
+                onMouseEnter={() => onBubblePause(seat, true)}
+                onMouseLeave={() => onBubblePause(seat, false)}
+              >
+                <span className="trail-dot" />
+                <button
+                  aria-label={`View ${player.player_name}'s thoughts`}
+                  className="bubble-open"
+                  tabIndex={thoughtVisible ? 0 : -1}
+                  type="button"
+                  onBlur={() => onBubblePause(seat, false)}
+                  onClick={() => onOpenThoughts(seat)}
+                  onFocus={() => onBubblePause(seat, true)}
+                >
+                  <span className="text">
+                    {bubble.count > 1 && <span className="new-count">{bubble.count} new</span>}
+                    <ProseText players={players} text={bubble.thought.text} />
+                  </span>
+                  <span className="bubble-stamp">{bubbleStamp}</span>
+                </button>
+                <BubbleCloseButton
+                  label={`Dismiss ${player.player_name}'s thought`}
+                  onClick={() => onDismissThought(seat)}
+                />
+              </div>
             )}
           </div>
         )}
 
-        <div className="board">
+        <ScrollFade className="board" label="permanents">
           {grouped.nonLands.length === 0 ? (
             <div className="empty-slot">
               {player.eliminated ? 'Defeated — board cleared' : 'No permanents'}
@@ -242,11 +266,11 @@ export const SeatMat = ({
               )
             })
           )}
-        </div>
+        </ScrollFade>
 
         <div className="mat-foot">
           {grouped.lands.length > 0 && (
-            <div className="board lands">
+            <ScrollFade className="board lands" label="lands">
               {grouped.lands.map((group, index) => {
                 const attachments = attachmentsByHost.get(group.card.object_id) ?? []
                 return group.count === 1 && attachments.length > 0 ? (
@@ -265,11 +289,13 @@ export const SeatMat = ({
                   />
                 )
               })}
-            </div>
+            </ScrollFade>
           )}
           {handState === 'cards' && (
-            <div
+            <ScrollFade
               className="hand"
+              frameClassName="scroll-frame-hand"
+              label="hand"
               style={{ '--hand-fan': hand.length > 1 ? handSpread / 42 : 0 } as CSSProperties}
             >
               <span className="label">Hand</span>
@@ -291,7 +317,7 @@ export const SeatMat = ({
                   <CardArt faceDown={card.face_down} name={card.name} />
                 </button>
               ))}
-            </div>
+            </ScrollFade>
           )}
           {handState === 'hidden' && (
             <div className="hand">

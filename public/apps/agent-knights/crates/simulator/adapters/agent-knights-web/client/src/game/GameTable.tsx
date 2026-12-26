@@ -43,6 +43,7 @@ interface GameTableProps {
   onOpenStack: () => void
   onOpenPending: () => void
   onBubblePause: (seat: number, paused: boolean) => void
+  onDismissThought: (seat: number) => void
 }
 
 const EMPTY_CARDS: GameObjectView[] = []
@@ -65,12 +66,13 @@ export const GameTable = ({
   onOpenStack,
   onOpenPending,
   onBubblePause,
+  onDismissThought,
 }: GameTableProps) => {
-  const { bubbles: talkBubbles, pause: pauseTalkBubble } = useTalkBubbles(
-    messages,
-    talkEnabled,
-    talkResetKey,
-  )
+  const {
+    bubbles: talkBubbles,
+    pause: pauseTalkBubble,
+    dismiss: dismissTalkBubble,
+  } = useTalkBubbles(messages, talkEnabled, talkResetKey)
   const players = publicState.players
   const seatCount = players.length
 
@@ -228,6 +230,8 @@ export const GameTable = ({
             seat={seat}
             talkBubble={talkBubbles[seat]}
             onBubblePause={onBubblePause}
+            onDismissTalk={dismissTalkBubble}
+            onDismissThought={onDismissThought}
             onOpenCard={onOpenCard}
             onOpenTalk={onOpenTalk}
             onOpenThoughts={onOpenThoughts}

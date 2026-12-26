@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useSyncExternalStore } from 'react'
 
 import type { GameMessage } from '../api/types'
 import { useNarration } from '../audio/narration-context'
@@ -7,9 +7,11 @@ export interface TalkBubble {
   message: GameMessage
   visible: boolean
   paused: boolean
+  speaking: boolean
 }
 
-const LINGER_MS = 2500
+const LINGER_MS = 1500
+const FADE_MS = 400
 
 interface TalkBubbleSync {
   messages: GameMessage[]
@@ -18,10 +20,10 @@ interface TalkBubbleSync {
   resetKey?: string | number
 }
 
-class TalkBubbleStore {
+export class TalkBubbleStore {
   private snapshot: Record<number, TalkBubble> = {}
   private listeners = new Set<() => void>()
-  private timer: number | null = null
+  private timers = new Map<number, number>()
   private speakingId: number | null = null
   private resetKey: string | number | undefined
 
@@ -39,38 +41,68 @@ class TalkBubbleStore {
     for (const listener of this.listeners) listener()
   }
 
-  private clearTimer() {
-    if (this.timer !== null) {
-      window.clearTimeout(this.timer)
-      this.timer = null
-    }
+  private clearTimer(seat: number) {
+    const timer = this.timers.get(seat)
+    if (timer === undefined) return
+    window.clearTimeout(timer)
+    this.timers.delete(seat)
   }
 
-  private scheduleHide(messageId: number) {
-    this.clearTimer()
-    this.timer = window.setTimeout(() => {
-      this.timer = null
-      const bubble = Object.values(this.snapshot).find(
-        candidate => candidate.message.message_id === messageId,
-      )
-      if (!bubble || bubble.paused || this.speakingId === messageId) return
+  private clearTimers() {
+    for (const timer of this.timers.values()) window.clearTimeout(timer)
+    this.timers.clear()
+  }
+
+  private scheduleHide(seat: number, messageId: number) {
+    this.clearTimer(seat)
+    const timer = window.setTimeout(() => {
+      this.timers.delete(seat)
+      const bubble = this.snapshot[seat]
+      if (!bubble || bubble.message.message_id !== messageId || bubble.paused) return
+      if (this.speakingId === messageId) return
       this.publish({
         ...this.snapshot,
-        [bubble.message.seat]: { ...bubble, visible: false },
+        [seat]: { ...bubble, visible: false, speaking: false },
       })
+      const remove = window.setTimeout(() => {
+        this.timers.delete(seat)
+        const current = this.snapshot[seat]
+        if (!current || current.message.message_id !== messageId || current.visible) return
+        const next = { ...this.snapshot }
+        delete next[seat]
+        this.publish(next)
+      }, FADE_MS)
+      this.timers.set(seat, remove)
     }, LINGER_MS)
+    this.timers.set(seat, timer)
+  }
+
+  private bubbleForMessage(messageId: number): TalkBubble | undefined {
+    return Object.values(this.snapshot).find(bubble => bubble.message.message_id === messageId)
+  }
+
+  private markStopped(messageId: number) {
+    const bubble = this.bubbleForMessage(messageId)
+    if (!bubble) return
+    if (bubble.speaking) {
+      this.publish({
+        ...this.snapshot,
+        [bubble.message.seat]: { ...bubble, speaking: false },
+      })
+    }
+    if (!bubble.paused) this.scheduleHide(bubble.message.seat, messageId)
   }
 
   sync({ messages, enabled, speakingMessageId, resetKey }: TalkBubbleSync) {
     if (resetKey !== this.resetKey) {
       this.resetKey = resetKey
-      this.clearTimer()
+      this.clearTimers()
       this.speakingId = null
       if (Object.keys(this.snapshot).length > 0) this.publish({})
     }
 
     if (!enabled) {
-      this.clearTimer()
+      this.clearTimers()
       this.speakingId = null
       if (Object.keys(this.snapshot).length === 0) return
       this.publish({})
@@ -82,28 +114,39 @@ class TalkBubbleStore {
     if (speakingMessageId !== null) {
       const message = messages.find(candidate => candidate.message_id === speakingMessageId)
       if (!message) {
-        this.clearTimer()
-        this.speakingId = null
-        if (Object.keys(this.snapshot).length > 0) this.publish({})
+        if (this.speakingId !== null) {
+          const previousId = this.speakingId
+          this.speakingId = null
+          this.markStopped(previousId)
+        }
         return
       }
       if (this.speakingId === speakingMessageId) return
-      this.clearTimer()
+      const previousId = this.speakingId
       this.speakingId = speakingMessageId
-      this.publish({
-        [message.seat]: { message, visible: true, paused: false },
-      })
+      const next = { ...this.snapshot }
+      if (previousId !== null) {
+        const previous = this.bubbleForMessage(previousId)
+        if (previous && previous.message.seat !== message.seat) {
+          next[previous.message.seat] = { ...previous, speaking: false }
+        }
+      }
+      next[message.seat] = { message, visible: true, paused: false, speaking: true }
+      this.clearTimer(message.seat)
+      this.publish(next)
+      if (previousId !== null) {
+        const previous = this.bubbleForMessage(previousId)
+        if (previous && previous.message.seat !== message.seat && !previous.paused) {
+          this.scheduleHide(previous.message.seat, previousId)
+        }
+      }
       return
     }
 
     const previousId = this.speakingId
     this.speakingId = null
     if (previousId === null) return
-    const bubble = Object.values(this.snapshot).find(
-      candidate => candidate.message.message_id === previousId,
-    )
-    if (!bubble || bubble.paused) return
-    this.scheduleHide(previousId)
+    this.markStopped(previousId)
   }
 
   pause(seat: number, paused: boolean) {
@@ -111,16 +154,32 @@ class TalkBubbleStore {
     if (!bubble || bubble.paused === paused) return
     this.publish({ ...this.snapshot, [seat]: { ...bubble, paused } })
     if (paused) {
-      this.clearTimer()
+      this.clearTimer(seat)
     } else if (bubble.visible && this.speakingId !== bubble.message.message_id) {
-      this.scheduleHide(bubble.message.message_id)
+      this.scheduleHide(seat, bubble.message.message_id)
     }
   }
 
+  dismiss(seat: number) {
+    this.clearTimer(seat)
+    if (!this.snapshot[seat]) return
+    const next = { ...this.snapshot }
+    delete next[seat]
+    this.publish(next)
+  }
+
   stop() {
-    this.clearTimer()
+    this.clearTimers()
+  }
+
+  reset() {
+    this.clearTimers()
+    this.speakingId = null
+    if (Object.keys(this.snapshot).length > 0) this.publish({})
   }
 }
+
+const store = new TalkBubbleStore()
 
 export const useTalkBubbles = (
   messages: GameMessage[],
@@ -128,16 +187,16 @@ export const useTalkBubbles = (
   resetKey?: string | number,
 ) => {
   const { speakingMessageId } = useNarration()
-  const [store] = useState(() => new TalkBubbleStore())
   const bubbles = useSyncExternalStore(store.subscribe, store.getSnapshot)
 
   useEffect(() => {
     store.sync({ messages, enabled, speakingMessageId, resetKey })
-  }, [store, messages, enabled, speakingMessageId, resetKey])
+  }, [messages, enabled, speakingMessageId, resetKey])
 
-  useEffect(() => () => store.stop(), [store])
+  useEffect(() => () => store.reset(), [])
 
-  const pause = useCallback((seat: number, paused: boolean) => store.pause(seat, paused), [store])
+  const pause = useCallback((seat: number, paused: boolean) => store.pause(seat, paused), [])
+  const dismiss = useCallback((seat: number) => store.dismiss(seat), [])
 
-  return { bubbles, pause }
+  return { bubbles, pause, dismiss }
 }
