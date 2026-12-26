@@ -5,6 +5,7 @@
 //! This crate must not depend on simulator services, adapters, producer,
 //! renderer, or concrete stores.
 
+pub mod cards;
 pub mod catalog;
 pub mod decision;
 pub mod deck;
@@ -17,7 +18,7 @@ pub mod state;
 pub mod sync;
 
 pub mod prelude {
-    pub use crate::{catalog::*, decision::*, deck::*, engine::*, error::*, event::*, import::*, state::*, sync::*};
+    pub use crate::{cards::*, catalog::*, decision::*, deck::*, engine::*, error::*, event::*, import::*, state::*, sync::*};
 }
 
 pub use prelude::*;

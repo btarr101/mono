@@ -11,6 +11,7 @@ use agent_knights_core::{
     SeatId, SeatToken, TableTalkMode, ThoughtId, ThoughtPageRequest, Token, TokenRole, pagination::MAX_PAGE_LIMIT,
 };
 use agent_knights_game::{AdminHandle, GameError, GameHandle, GameRuntimeSettings, GameService, GameSettingsPatch, Viewer};
+use agent_knights_mtg::CardIndex;
 use agent_knights_thoughts::ThoughtService;
 use agent_knights_wire::{CreateGameRequest, NarrationSettingsDto, TableTalkModeRequest, resolve_page_limit};
 use axum::{
@@ -32,7 +33,6 @@ use tower_http::cors::{Any, CorsLayer};
 
 use crate::{
     auth::{ADMIN_SESSION_TTL_SECONDS, AdminAuth},
-    cards::CardIndex,
     cookies::{ADMIN_SESSION_COOKIE, CookieConfig, VIEWER_TOKEN_COOKIE, cookie_value},
     dto::*,
     tts::{TtsError, TtsOverrides, TtsService},

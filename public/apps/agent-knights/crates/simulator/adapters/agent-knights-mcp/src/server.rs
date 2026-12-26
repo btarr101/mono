@@ -6,6 +6,7 @@ use agent_knights_core::{
     ThoughtId, ThoughtPageRequest, Token, UpdateBatch, UpdateCursor, UpdateEvent,
 };
 use agent_knights_game::{GameError, GameHandle, GameService, SeatHandle};
+use agent_knights_mtg::{CARD_SEARCH_DEFAULT_LIMIT, CARD_SEARCH_MAX_LIMIT, CardIndex, CardSearchQuery};
 use agent_knights_thoughts::ThoughtService;
 use agent_knights_wire::{bearer_token, ensure_no_token_leak, resolve_page_limit, resolve_updates_timeout};
 use rmcp::{
@@ -23,11 +24,35 @@ use crate::{auth::AdminAuthContext, dto::*, error::ToolError};
 const SERVER_INSTRUCTIONS: &str = include_str!("../prompts/server-instructions.md");
 const SUBMIT_GAME_ACTION_DESCRIPTION: &str = include_str!("../prompts/submit-game-action.md");
 const SEAT_AGENT_PROMPT: &str = include_str!("../prompts/seat-agent-prompt.md");
+const CARD_SEARCH_FORMATS: &[&str] = &[
+    "standard",
+    "future",
+    "historic",
+    "timeless",
+    "gladiator",
+    "pioneer",
+    "explorer",
+    "modern",
+    "legacy",
+    "pauper",
+    "vintage",
+    "penny",
+    "commander",
+    "oathbreaker",
+    "standardbrawl",
+    "brawl",
+    "alchemy",
+    "paupercommander",
+    "duel",
+    "oldschool",
+    "premodern",
+];
 
 #[derive(Clone)]
 pub struct AgentKnightsMcpServer {
     games: GameService,
     thoughts: ThoughtService,
+    cards: CardIndex,
     narrator: Option<Arc<dyn MessageNarrator>>,
     admin_api_key: Option<Arc<str>>,
     /// Only the in-process/stdio server instance created by `new` may treat a
@@ -152,6 +177,97 @@ fn interpolate_template(template: &str, replacements: &[(&str, Option<&str>)]) -
     rendered
 }
 
+fn clean_search_text(value: Option<String>) -> Option<String> {
+    value.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty())
+}
+
+fn resolve_search_colors(field: &str, colors: Option<Vec<String>>) -> Result<Vec<String>, ToolError> {
+    let Some(colors) = colors else {
+        return Ok(Vec::new());
+    };
+    let mut normalized = Vec::new();
+    for color in colors {
+        let color = color.trim().to_ascii_uppercase();
+        if color.is_empty() {
+            continue;
+        }
+        if !matches!(color.as_str(), "W" | "U" | "B" | "R" | "G") {
+            return Err(ToolError::invalid(format!(
+                "invalid {field} color `{color}`; expected one of W, U, B, R, G"
+            )));
+        }
+        if !normalized.contains(&color) {
+            normalized.push(color);
+        }
+    }
+    Ok(normalized)
+}
+
+fn resolve_card_search(request: SearchCardsRequest) -> Result<CardSearchQuery, ToolError> {
+    let query = clean_search_text(request.query);
+    let name = clean_search_text(request.name);
+    let oracle_text = clean_search_text(request.oracle_text);
+    let type_line = clean_search_text(request.type_line);
+    let colors = resolve_search_colors("colors", request.colors)?;
+    let color_identity = resolve_search_colors("color_identity", request.color_identity)?;
+    let format = clean_search_text(request.format).map(|value| value.to_ascii_lowercase());
+    if let Some(format) = &format
+        && !CARD_SEARCH_FORMATS.contains(&format.as_str())
+    {
+        return Err(ToolError::invalid(format!(
+            "unknown format `{format}`; expected a Scryfall legality key such as commander, standard, modern, legacy, or pauper"
+        )));
+    }
+    for (label, value) in [
+        ("mana_value_min", request.mana_value_min),
+        ("mana_value_max", request.mana_value_max),
+    ] {
+        if let Some(value) = value
+            && (!value.is_finite() || value < 0.0)
+        {
+            return Err(ToolError::invalid(format!("{label} must be a non-negative finite number")));
+        }
+    }
+    if let (Some(min), Some(max)) = (request.mana_value_min, request.mana_value_max)
+        && min > max
+    {
+        return Err(ToolError::invalid(
+            "mana_value_min must be less than or equal to mana_value_max",
+        ));
+    }
+    if query.is_none()
+        && name.is_none()
+        && oracle_text.is_none()
+        && type_line.is_none()
+        && colors.is_empty()
+        && color_identity.is_empty()
+        && request.mana_value_min.is_none()
+        && request.mana_value_max.is_none()
+        && format.is_none()
+    {
+        return Err(ToolError::invalid(
+            "search_cards requires at least one filter: query, name, oracle_text, type_line, colors, color_identity, mana_value_min, mana_value_max, or format",
+        ));
+    }
+    let limit = request.limit.unwrap_or(CARD_SEARCH_DEFAULT_LIMIT);
+    if limit == 0 {
+        return Err(ToolError::invalid("limit must be greater than 0"));
+    }
+    Ok(CardSearchQuery {
+        query,
+        name,
+        oracle_text,
+        type_line,
+        colors,
+        color_identity,
+        mana_value_min: request.mana_value_min,
+        mana_value_max: request.mana_value_max,
+        format,
+        limit: limit.min(CARD_SEARCH_MAX_LIMIT),
+        offset: request.offset.unwrap_or(0),
+    })
+}
+
 fn event_triggers_seat_state(event: &UpdateEvent) -> bool {
     match event {
         UpdateEvent::GameActionPending(_) => true,
@@ -166,9 +282,11 @@ fn event_triggers_seat_state(event: &UpdateEvent) -> bool {
 #[tool_router]
 impl AgentKnightsMcpServer {
     pub fn new(games: GameService, thoughts: ThoughtService) -> Self {
+        let cards = CardIndex::new(games.catalog().cards_json_path().to_path_buf());
         Self {
             games,
             thoughts,
+            cards,
             narrator: None,
             admin_api_key: None,
             trust_local_missing_context: true,
@@ -371,6 +489,18 @@ impl AgentKnightsMcpServer {
         let page = MessagePageRequest::new(request.after.map(MessageId::from_raw), resolve_page_limit(request.limit)?)?;
         let messages = viewer.messages(page)?;
         to_toon(&MessagePageDto::from(&messages))
+    }
+
+    #[tool(
+        description = "Search the server's local Scryfall oracle card data (the same cards.json the engine uses) for oracle text, card identity, and card lookup. Read-only and public: no seat token or game_id required. Provide at least one filter: query (contains match across name, oracle text, and type line), name, oracle_text, type_line (case-insensitive contains), colors and color_identity (cards whose colors are within these letters: W, U, B, R, G; colorless counts as within any list), mana_value_min and mana_value_max (inclusive), and format (Scryfall legality key such as commander). Paginated: limit defaults to 20 and is capped at 50; use offset and next_offset to page. Results omit image URIs."
+    )]
+    pub async fn search_cards(&self, Parameters(request): Parameters<SearchCardsRequest>) -> Result<String, ToolError> {
+        let query = resolve_card_search(request)?;
+        let cards = self.cards.clone();
+        let response = tokio::task::spawn_blocking(move || cards.search(&query))
+            .await
+            .map_err(|error| ToolError::CardSearch(format!("card search task failed: {error}")))??;
+        to_toon(&response)
     }
 
     #[tool(

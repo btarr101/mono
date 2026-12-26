@@ -2,7 +2,7 @@
 
 > Magic: The Gathering domain support for Agent Knights.
 
-Owns the card catalog/sync, deck import/validation, typed decision mapping, and the engine-driver boundary around Ironsmith.
+Owns the card catalog/sync, shared oracle card index/search, deck import/validation, typed decision mapping, and the engine-driver boundary around Ironsmith.
 
 ## Status
 
@@ -10,17 +10,18 @@ P2 implemented: card catalog caching, Scryfall bulk sync, deck parsing/import/va
 
 ## Modules
 
-| Module     | Contents                                                                                                                                                                                |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `catalog`  | Shared cached `CardCatalog`, lazy streaming card loading, on-demand parallel compilation, alias lookup, `CardDeckRules` from oracle text, borrowed `with_card` access                   |
-| `sync`     | Scryfall bulk oracle-cards download and conversion to JSON array                                                                                                                        |
-| `deck`     | Decklist parsing, Commander validation (`CopyLimit`, MDFC faces), resolved decks, prepared `EngineSetup` (one batched catalog load per setup), shared canonical decklist formatter      |
-| `import`   | Deck input resolution for raw text, files, Moxfield, and Archidekt URLs (local file reads require a known deck extension and a 1 MB cap)                                                |
-| `decision` | Ironsmith decision contexts -> core `GameActionChoices`; core payloads -> typed `EngineReply` (`to_engine_reply_accepted` for proof-carrying live replies)                              |
-| `state`    | Raw `EngineSnapshot` extraction (public + hidden zones), stack (including ability wording), combat, attachments, buffs, and command tax; missing objects are omitted                    |
-| `event`    | Incremental raw game-event extraction with a cursor; stable `event_kind_label`, `RawGameEvent::default_visibility`, `amount` on life/damage events, and resulting `life` on life events |
-| `error`    | Typed `MtgError` payloads for catalog/sync, deck parse/validation/import, setup, engine launch, replay divergence, and I/O (with wrapped source errors and preserved display text)      |
-| `engine`   | `EngineDriver`, `EngineSession`, `EngineEvent`, `IronsmithEngine`, `FakeEngineDriver`; split into `engine/mod.rs`, `engine/bridge.rs`, `engine/fake.rs`, and `engine/validation.rs`     |
+| Module     | Contents                                                                                                                                                                                                                                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `cards`    | Shared Scryfall oracle index: exact-name lookup (`CardIndex::lookup`) for the web card endpoint and filtered, paginated card search (`CardIndex::search`) for agents (contains filters, colors-within, mana range, format legality, face-aware text); lazily built from `cards.json` with retryable failures |
+| `catalog`  | Shared cached `CardCatalog`, lazy streaming card loading, on-demand parallel compilation, alias lookup, `CardDeckRules` from oracle text, borrowed `with_card` access                                                                                                                                        |
+| `sync`     | Scryfall bulk oracle-cards download and conversion to JSON array                                                                                                                                                                                                                                             |
+| `deck`     | Decklist parsing, Commander validation (`CopyLimit`, MDFC faces), resolved decks, prepared `EngineSetup` (one batched catalog load per setup), shared canonical decklist formatter                                                                                                                           |
+| `import`   | Deck input resolution for raw text, files, Moxfield, and Archidekt URLs (local file reads require a known deck extension and a 1 MB cap)                                                                                                                                                                     |
+| `decision` | Ironsmith decision contexts -> core `GameActionChoices`; core payloads -> typed `EngineReply` (`to_engine_reply_accepted` for proof-carrying live replies)                                                                                                                                                   |
+| `state`    | Raw `EngineSnapshot` extraction (public + hidden zones), stack (including ability wording), combat, attachments, buffs, and command tax; missing objects are omitted                                                                                                                                         |
+| `event`    | Incremental raw game-event extraction with a cursor; stable `event_kind_label`, `RawGameEvent::default_visibility`, `amount` on life/damage events, and resulting `life` on life events                                                                                                                      |
+| `error`    | Typed `MtgError` payloads for catalog/sync, deck parse/validation/import, setup, engine launch, replay divergence, and I/O (with wrapped source errors and preserved display text)                                                                                                                           |
+| `engine`   | `EngineDriver`, `EngineSession`, `EngineEvent`, `IronsmithEngine`, `FakeEngineDriver`; split into `engine/mod.rs`, `engine/bridge.rs`, `engine/fake.rs`, and `engine/validation.rs`                                                                                                                          |
 
 ## Engine boundary
 

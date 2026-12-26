@@ -13,14 +13,16 @@ Identity is explicit per call: seat tools require `seat_token` (a full seat JWT 
 
 ## Boundaries
 
-- Depends on `agent-knights-core`, `agent-knights-game`, `agent-knights-thoughts`, and `agent-knights-wire`.
+- Depends on `agent-knights-core`, `agent-knights-game`, `agent-knights-mtg`, `agent-knights-thoughts`, and `agent-knights-wire`.
 - Never depends on the concrete store or simulator facade; the CLI composes services and passes them in.
 - Contains no game rules or transport-neutral domain logic; shared response DTOs, agent hints, pagination/timeout policy, bearer parsing, and token-leak detection live in `agent-knights-wire`.
 - Request schemas mark required fields (`game_id`, `seat_token`, etc.) as required and use dedicated request types per tool; admin HTTP auth denies missing transport context unless the server is explicitly in local-stdio mode.
 
 ## Tools (v1)
 
-`create_game`, `get_create_status`, `list_games`, `get_game`, `resume_game`, `get_resume_status`, `get_game_state`, `get_game_history`, `get_game_messages`, `get_game_actions`, `record_thought`, `get_thoughts`, `send_game_message`, `pass_game_message_priority`, `get_game_updates`, `submit_game_action`, `export_game`.
+`create_game`, `get_create_status`, `list_games`, `get_game`, `resume_game`, `get_resume_status`, `get_game_state`, `get_game_history`, `get_game_messages`, `get_game_actions`, `record_thought`, `get_thoughts`, `send_game_message`, `pass_game_message_priority`, `get_game_updates`, `submit_game_action`, `export_game`, `search_cards`.
+
+- `search_cards` searches the local Scryfall oracle snapshot (`cards.json`, the same file the engine/catalog uses) — no network call, no token, and no `game_id` required (read-only and public). It requires at least one filter: `query` (contains across name, oracle text, and type line), `name`, `oracle_text`, `type_line` (case-insensitive contains), `colors`/`color_identity` (cards whose colors are within the listed `W`/`U`/`B`/`R`/`G` letters; colorless counts as within any list), `mana_value_min`/`mana_value_max` (inclusive), or `format` (Scryfall legality key such as `commander`; `legal` and `restricted` both count as playable). Results are paginated (`limit` default 20, max 50; `offset`; `total` and `next_offset`) and include name, mana cost/value, type line, oracle text, faces, colors/color identity, power/toughness, keywords, playable legalities, and oracle id, without image URIs. A bare `name` lookup ranks exact name/face matches first. Invalid colors, unknown formats, empty filters, and `limit=0` return typed tool errors.
 
 - Pending actions include `expires_at` (from `create_game` `action_timeout_ms`, default 120000; `0` disables). When the deadline passes, the server auto-submits the pending action's deterministic safe default (priority pass, decline optional trigger, minimal legal choice) through the normal action path, and `next_step` tells the agent to answer before `expires_at`. `message_timeout_ms` defaults to 60000 per responder. Both deadlines are explained in the embedded `seat-agent` and server instructions.
 
@@ -59,7 +61,7 @@ All three are embedded with `include_str!`, so the binary has no runtime file de
 
 | Module           | Contents                                                                                                                                                       |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server`         | `AgentKnightsMcpServer` with rmcp tool/prompt routers, `streamable_http` service factory, token resolution, single-pass prompt interpolation, and the 17 tools |
+| `server`         | `AgentKnightsMcpServer` with rmcp tool/prompt routers, `streamable_http` service factory, token resolution, single-pass prompt interpolation, and the 18 tools |
 | `auth`           | Default-deny `AdminAuthContext`, shared bearer/constant-time verification, typed `AdminAuthError`                                                              |
 | `error`          | Typed `ToolError` retaining core/game/auth/rejection semantics and mapping to MCP tool error results                                                           |
 | `dto::requests`  | Request DTOs with `serde` + `JsonSchema`, shared create-game request, and action payload parsing                                                               |

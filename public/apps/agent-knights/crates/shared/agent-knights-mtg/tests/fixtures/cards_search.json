@@ -1,0 +1,206 @@
+[
+    {
+        "object": "card",
+        "id": "a0000000-0000-0000-0000-000000000001",
+        "oracle_id": "b0000000-0000-0000-0000-000000000001",
+        "name": "Lightning Bolt",
+        "lang": "en",
+        "layout": "normal",
+        "mana_cost": "{R}",
+        "cmc": 1,
+        "type_line": "Instant",
+        "oracle_text": "Lightning Bolt deals 3 damage to any target.",
+        "colors": ["R"],
+        "color_identity": ["R"],
+        "keywords": [],
+        "legalities": {
+            "commander": "legal",
+            "legacy": "legal",
+            "modern": "legal",
+            "standard": "not_legal",
+            "vintage": "legal"
+        }
+    },
+    {
+        "object": "card",
+        "id": "a0000000-0000-0000-0000-000000000002",
+        "oracle_id": "b0000000-0000-0000-0000-000000000002",
+        "name": "Counterspell",
+        "lang": "en",
+        "layout": "normal",
+        "mana_cost": "{U}{U}",
+        "cmc": 2,
+        "type_line": "Instant",
+        "oracle_text": "Counter target spell.",
+        "colors": ["U"],
+        "color_identity": ["U"],
+        "keywords": [],
+        "legalities": {
+            "commander": "legal",
+            "legacy": "legal",
+            "modern": "legal",
+            "standard": "not_legal"
+        }
+    },
+    {
+        "object": "card",
+        "id": "a0000000-0000-0000-0000-000000000003",
+        "oracle_id": "b0000000-0000-0000-0000-000000000003",
+        "name": "Sol Ring",
+        "lang": "en",
+        "layout": "normal",
+        "mana_cost": "{1}",
+        "cmc": 1,
+        "type_line": "Artifact",
+        "oracle_text": "{T}: Add {C}{C}.",
+        "colors": [],
+        "color_identity": [],
+        "keywords": [],
+        "legalities": {
+            "commander": "legal",
+            "legacy": "not_legal",
+            "standard": "not_legal",
+            "vintage": "restricted"
+        }
+    },
+    {
+        "object": "card",
+        "id": "a0000000-0000-0000-0000-000000000004",
+        "oracle_id": "b0000000-0000-0000-0000-000000000004",
+        "name": "Delver of Secrets // Insectile Aberration",
+        "lang": "en",
+        "layout": "transform",
+        "mana_cost": "{U}",
+        "cmc": 1,
+        "type_line": "Creature — Human Wizard // Creature — Human Insect",
+        "colors": ["U"],
+        "color_identity": ["U"],
+        "keywords": ["Transform"],
+        "card_faces": [
+            {
+                "name": "Delver of Secrets",
+                "mana_cost": "{U}",
+                "type_line": "Creature — Human Wizard",
+                "oracle_text": "At the beginning of your upkeep, look at the top card of your library. You may reveal that card. If an instant or sorcery card is revealed this way, transform Delver of Secrets."
+            },
+            {
+                "name": "Insectile Aberration",
+                "type_line": "Creature — Human Insect",
+                "oracle_text": "Flying",
+                "power": "3",
+                "toughness": "2"
+            }
+        ],
+        "legalities": {
+            "commander": "legal",
+            "modern": "legal",
+            "standard": "not_legal"
+        }
+    },
+    {
+        "object": "card",
+        "id": "a0000000-0000-0000-0000-000000000005",
+        "oracle_id": "b0000000-0000-0000-0000-000000000005",
+        "name": "Rampant Growth",
+        "lang": "en",
+        "layout": "normal",
+        "mana_cost": "{1}{G}",
+        "cmc": 2,
+        "type_line": "Sorcery",
+        "oracle_text": "Search your library for a basic land card, put that card onto the battlefield tapped, then shuffle.",
+        "colors": ["G"],
+        "color_identity": ["G"],
+        "keywords": [],
+        "legalities": {
+            "commander": "legal",
+            "modern": "legal",
+            "pioneer": "legal",
+            "standard": "not_legal"
+        }
+    },
+    {
+        "object": "card",
+        "id": "a0000000-0000-0000-0000-000000000006",
+        "oracle_id": "b0000000-0000-0000-0000-000000000006",
+        "name": "Sphinx's Revelation",
+        "lang": "en",
+        "layout": "normal",
+        "mana_cost": "{X}{W}{U}",
+        "cmc": 3,
+        "type_line": "Instant",
+        "oracle_text": "You gain X life and draw X cards.",
+        "colors": ["W", "U"],
+        "color_identity": ["W", "U"],
+        "keywords": [],
+        "legalities": {
+            "commander": "legal",
+            "modern": "legal",
+            "pioneer": "legal",
+            "standard": "not_legal"
+        }
+    },
+    {
+        "object": "card",
+        "id": "a0000000-0000-0000-0000-000000000007",
+        "oracle_id": "b0000000-0000-0000-0000-000000000007",
+        "name": "Kozilek, Butcher of Truth",
+        "lang": "en",
+        "layout": "normal",
+        "mana_cost": "{10}",
+        "cmc": 10,
+        "type_line": "Legendary Creature — Eldrazi",
+        "oracle_text": "When you cast this spell, draw four cards.\nAnnihilator 4",
+        "colors": [],
+        "color_identity": [],
+        "power": "12",
+        "toughness": "12",
+        "keywords": ["Annihilator"],
+        "legalities": {
+            "commander": "legal",
+            "modern": "legal",
+            "standard": "not_legal"
+        }
+    },
+    {
+        "object": "card",
+        "id": "a0000000-0000-0000-0000-000000000008",
+        "oracle_id": "b0000000-0000-0000-0000-000000000008",
+        "name": "Llanowar Elves",
+        "lang": "en",
+        "layout": "normal",
+        "mana_cost": "{G}",
+        "cmc": 1,
+        "type_line": "Creature — Elf Druid",
+        "oracle_text": "{T}: Add {G}.",
+        "colors": ["G"],
+        "color_identity": ["G"],
+        "power": "1",
+        "toughness": "1",
+        "keywords": [],
+        "legalities": {
+            "commander": "legal",
+            "modern": "legal",
+            "standard": "not_legal"
+        }
+    },
+    {
+        "object": "card",
+        "id": "a0000000-0000-0000-0000-000000000009",
+        "oracle_id": "b0000000-0000-0000-0000-000000000009",
+        "name": "Black Lotus",
+        "lang": "en",
+        "layout": "normal",
+        "mana_cost": "{0}",
+        "cmc": 0,
+        "type_line": "Artifact",
+        "oracle_text": "{T}, Sacrifice Black Lotus: Add three mana of any one color.",
+        "colors": [],
+        "color_identity": [],
+        "keywords": [],
+        "legalities": {
+            "commander": "banned",
+            "legacy": "banned",
+            "vintage": "restricted"
+        }
+    }
+]

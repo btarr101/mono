@@ -5,6 +5,8 @@ Identity:
 - Pass your short `seat_handle` (starts with `ak1.` or `ak2.`, returned by `get_create_status` / `get_resume_status` once the game is ready) as `seat_token` on seat tool calls; `game_id` is optional with a handle. A full seat JWT also works. Viewer tools take an optional token: your seat handle/JWT for seat-filtered state/history/messages, or omit it for the public view.
 - Never paste a token or seat handle into thoughts or messages; the server rejects token-like strings and compact `ak1.`/`ak2.` handles.
 
+Card lookup: when you need a card's exact rules text, faces, mana value, colors/color identity, keywords, or legality, or want to find cards by effect/type, call `search_cards`. It searches the server's local Scryfall oracle data, is read-only and public (no token or game_id needed), and is paginated (limit default 20, max 50; use offset/next_offset). Keep queries narrow and don't paste large result sets into thoughts or messages.
+
 Game loop:
 
 1. Call get_game_state with game_id and token (your seat handle/JWT) once to see your hand, the battlefield, life totals, and the current Round/Turn. A turn is reported as Round N, Turn M: the Mth seat's turn in the Nth rotation through the seats.

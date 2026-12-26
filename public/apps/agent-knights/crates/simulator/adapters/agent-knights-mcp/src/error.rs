@@ -2,6 +2,7 @@ use std::fmt::{self, Display, Formatter};
 
 use agent_knights_core::{ActionRejection, CoreError};
 use agent_knights_game::GameError;
+use agent_knights_mtg::CardIndexError;
 use agent_knights_wire::{CreateGameRequestError, TokenLeakError};
 use rmcp::{
     ErrorData,
@@ -21,6 +22,7 @@ pub enum ToolError {
     Core(CoreError),
     Game(GameError),
     ActionRejected { rejection: ActionRejection, retry: String },
+    CardSearch(String),
     Encode(String),
 }
 
@@ -42,6 +44,7 @@ impl Display for ToolError {
                     "{rejection}; the pending action remains open. Submit a corrected action against: {retry}"
                 )
             }
+            ToolError::CardSearch(message) => formatter.write_str(message),
             ToolError::Encode(message) => formatter.write_str(message),
         }
     }
@@ -67,6 +70,10 @@ impl From<GameError> for ToolError {
 
 impl From<CreateGameRequestError> for ToolError {
     fn from(error: CreateGameRequestError) -> Self { ToolError::InvalidRequest(error.to_string()) }
+}
+
+impl From<CardIndexError> for ToolError {
+    fn from(error: CardIndexError) -> Self { ToolError::CardSearch(error.to_string()) }
 }
 
 impl IntoCallToolResult for ToolError {

@@ -1406,3 +1406,87 @@ async fn send_game_message_prefetches_narration_when_configured() {
         vec![(0, "hello table".to_owned(), NarrationSettings::default())]
     );
 }
+
+#[tokio::test]
+async fn search_cards_is_public_paginated_and_validates_filters() {
+    let (server, _driver) = test_server();
+    let found = parse(
+        server
+            .search_cards(Parameters(SearchCardsRequest {
+                name: Some("isamaru".to_owned()),
+                ..Default::default()
+            }))
+            .await,
+    );
+    assert_eq!(found["total"], 1);
+    assert_eq!(found["offset"], 0);
+    assert_eq!(found["limit"], 20);
+    assert!(found.get("next_offset").is_none());
+    assert_eq!(found["cards"][0]["name"], "Isamaru, Hound of Konda");
+    assert_eq!(found["cards"][0]["type_line"], "Legendary Creature — Dog");
+    assert_eq!(found["cards"][0]["legalities"]["commander"], "legal");
+
+    let by_text = parse(
+        server
+            .search_cards(Parameters(SearchCardsRequest {
+                query: Some("attack alone".to_owned()),
+                ..Default::default()
+            }))
+            .await,
+    );
+    assert_eq!(by_text["total"], 1);
+    assert_eq!(by_text["cards"][0]["name"], "Solitary Warden");
+
+    let clamped = parse(
+        server
+            .search_cards(Parameters(SearchCardsRequest {
+                type_line: Some("creature".to_owned()),
+                limit: Some(500),
+                ..Default::default()
+            }))
+            .await,
+    );
+    assert_eq!(clamped["limit"], 50);
+    assert_eq!(clamped["cards"].as_array().unwrap().len(), 3);
+
+    let empty = expect_error(server.search_cards(Parameters(SearchCardsRequest::default())).await);
+    assert!(empty.contains("at least one filter"), "{empty}");
+    let bad_color = expect_error(
+        server
+            .search_cards(Parameters(SearchCardsRequest {
+                colors: Some(vec!["X".to_owned()]),
+                ..Default::default()
+            }))
+            .await,
+    );
+    assert!(bad_color.contains("invalid colors color"), "{bad_color}");
+    let bad_format = expect_error(
+        server
+            .search_cards(Parameters(SearchCardsRequest {
+                format: Some("not-a-format".to_owned()),
+                ..Default::default()
+            }))
+            .await,
+    );
+    assert!(bad_format.contains("unknown format"), "{bad_format}");
+    let bad_range = expect_error(
+        server
+            .search_cards(Parameters(SearchCardsRequest {
+                mana_value_min: Some(3.0),
+                mana_value_max: Some(1.0),
+                ..Default::default()
+            }))
+            .await,
+    );
+    assert!(bad_range.contains("mana_value_min"), "{bad_range}");
+    let zero_limit = expect_error(
+        server
+            .search_cards(Parameters(SearchCardsRequest {
+                name: Some("plains".to_owned()),
+                limit: Some(0),
+                ..Default::default()
+            }))
+            .await,
+    );
+    assert!(zero_limit.contains("limit must be greater than 0"), "{zero_limit}");
+}
