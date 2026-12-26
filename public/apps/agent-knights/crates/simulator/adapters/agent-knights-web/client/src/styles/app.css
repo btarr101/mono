@@ -334,11 +334,7 @@ a {
 /* ---------- bubbles ---------- */
 
 .thought {
-  --thought-outline: color-mix(
-    in srgb,
-    var(--accent, var(--mantine-color-accent-3)) 55%,
-    transparent
-  );
+  --thought-outline: var(--mantine-color-dark-4);
   position: relative;
   display: block;
   width: 100%;
@@ -347,8 +343,7 @@ a {
   color: var(--mantine-color-dark-9);
   border: 1px solid var(--thought-outline);
   border-radius: 12px;
-  box-shadow: 0 0 0 2px
-    color-mix(in srgb, var(--accent, var(--mantine-color-accent-3)) 10%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mantine-color-dark-4) 22%, transparent);
   padding: 8px 11px;
   font-size: 12px;
   line-height: 1.35;
