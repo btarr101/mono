@@ -1,4 +1,4 @@
-import { ActionIcon } from '@mantine/core'
+import { ActionIcon, Text, UnstyledButton } from '@mantine/core'
 
 interface PanelToggleButtonProps {
   side: 'left' | 'right'
@@ -23,8 +23,11 @@ const Chevron = ({ direction }: { direction: 'left' | 'right' }) => (
   </svg>
 )
 
+const chevronDirection = (side: 'left' | 'right', collapsed: boolean) =>
+  side === 'left' ? (collapsed ? 'right' : 'left') : collapsed ? 'left' : 'right'
+
 export const PanelToggleButton = ({ side, collapsed, label, onToggle }: PanelToggleButtonProps) => {
-  const direction = side === 'left' ? (collapsed ? 'right' : 'left') : collapsed ? 'left' : 'right'
+  const direction = chevronDirection(side, collapsed)
 
   return (
     <ActionIcon
@@ -41,3 +44,38 @@ export const PanelToggleButton = ({ side, collapsed, label, onToggle }: PanelTog
     </ActionIcon>
   )
 }
+
+interface PanelRailToggleButtonProps {
+  side: 'left' | 'right'
+  label: string
+  ariaLabel: string
+  onToggle: () => void
+}
+
+export const PanelRailToggleButton = ({
+  side,
+  label,
+  ariaLabel,
+  onToggle,
+}: PanelRailToggleButtonProps) => (
+  <UnstyledButton
+    aria-expanded={false}
+    aria-label={ariaLabel}
+    className="panel-rail-toggle"
+    title={ariaLabel}
+    type="button"
+    onClick={onToggle}
+  >
+    <Chevron direction={chevronDirection(side, true)} />
+    <Text
+      className="panel-rail-label"
+      component="span"
+      fw={700}
+      fz={11}
+      lts="0.08em"
+      tt="uppercase"
+    >
+      {label}
+    </Text>
+  </UnstyledButton>
+)

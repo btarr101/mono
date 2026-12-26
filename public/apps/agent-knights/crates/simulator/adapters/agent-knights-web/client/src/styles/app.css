@@ -402,13 +402,16 @@ a {
 }
 
 .speech-bubble {
+  --speech-outline: color-mix(in srgb, var(--mantine-color-accent-3) 45%, transparent);
   position: relative;
   display: block;
   width: 100%;
   text-align: left;
   background: var(--mantine-color-dark-6);
   color: var(--mantine-color-dark-0);
+  border: 1px solid var(--speech-outline);
   border-radius: 12px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mantine-color-accent-3) 10%, transparent);
   padding: 8px 11px;
   font-size: 12px;
   line-height: 1.35;
@@ -418,13 +421,14 @@ a {
 .speech-bubble::before {
   content: '';
   position: absolute;
-  left: 24px;
-  top: -8px;
-  width: 0;
-  height: 0;
-  border-left: 7px solid transparent;
-  border-right: 7px solid transparent;
-  border-bottom: 9px solid var(--mantine-color-dark-6);
+  left: 26px;
+  top: -6px;
+  width: 10px;
+  height: 10px;
+  background: var(--mantine-color-dark-6);
+  border-top: 1px solid var(--speech-outline);
+  border-left: 1px solid var(--speech-outline);
+  transform: rotate(45deg);
 }
 .speech-bubble .text {
   display: -webkit-box;
@@ -433,7 +437,7 @@ a {
   overflow: hidden;
 }
 .speech-bubble.speaking {
-  border: 1px solid var(--mantine-color-accent-3);
+  --speech-outline: var(--mantine-color-accent-3);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--mantine-color-accent-3) 30%, transparent);
   animation: bubble-speaking-pulse 1.1s ease-in-out infinite;
 }
@@ -509,11 +513,11 @@ a {
 }
 .mat-bubble-layer {
   position: absolute;
-  top: 76px;
-  left: 52px;
+  top: 56px;
+  left: 8px;
   z-index: 5;
   display: grid;
-  width: min(360px, calc(100% - 52px));
+  width: min(360px, calc(100% - 16px));
   pointer-events: none;
 }
 .mat-bubble-layer > * {
@@ -527,8 +531,9 @@ a {
   transform: translateY(-4px);
   pointer-events: none;
   transition:
-    opacity 300ms ease,
-    transform 300ms ease;
+    opacity 400ms ease,
+    transform 400ms ease,
+    visibility 0s linear 400ms;
 }
 .mat-bubble-layer .thought.visible,
 .mat-bubble-layer .speech-bubble.visible {
@@ -536,6 +541,10 @@ a {
   visibility: visible;
   transform: translateY(0);
   pointer-events: auto;
+  transition:
+    opacity 400ms ease,
+    transform 400ms ease,
+    visibility 0s;
 }
 
 .mat-rail {
@@ -1099,6 +1108,25 @@ a {
 .panel-toggle {
   flex: none;
 }
+.panel-rail-toggle {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 4px;
+  border-radius: 8px;
+  color: var(--mantine-color-dark-3);
+  cursor: pointer;
+}
+.panel-rail-toggle:hover,
+.panel-rail-toggle:focus-visible {
+  background: var(--mantine-color-dark-7);
+  color: var(--mantine-color-dark-0);
+  outline: none;
+}
 .panel-rail-label {
   writing-mode: vertical-rl;
   letter-spacing: 0.12em;
@@ -1301,6 +1329,7 @@ a {
   border: 1px solid var(--mantine-color-dark-5);
   border-radius: 12px;
   padding: 9px 11px;
+  transition: border-color 400ms ease;
 }
 
 .msg-bubble.msg-speaking {
