@@ -20,6 +20,7 @@ import {
   playerDisplayName,
   roundTurnLabel,
 } from './game-format'
+import { ScrollFade } from './ScrollFade'
 
 interface SeatMatProps {
   seat: number
@@ -240,7 +241,7 @@ export const SeatMat = ({
           </div>
         )}
 
-        <div className="board">
+        <ScrollFade className="board">
           {grouped.nonLands.length === 0 ? (
             <div className="empty-slot">
               {player.eliminated ? 'Defeated — board cleared' : 'No permanents'}
@@ -265,11 +266,11 @@ export const SeatMat = ({
               )
             })
           )}
-        </div>
+        </ScrollFade>
 
         <div className="mat-foot">
           {grouped.lands.length > 0 && (
-            <div className="board lands">
+            <ScrollFade className="board lands">
               {grouped.lands.map((group, index) => {
                 const attachments = attachmentsByHost.get(group.card.object_id) ?? []
                 return group.count === 1 && attachments.length > 0 ? (
@@ -288,10 +289,10 @@ export const SeatMat = ({
                   />
                 )
               })}
-            </div>
+            </ScrollFade>
           )}
           {handState === 'cards' && (
-            <div
+            <ScrollFade
               className="hand"
               style={{ '--hand-fan': hand.length > 1 ? handSpread / 42 : 0 } as CSSProperties}
             >
@@ -314,7 +315,7 @@ export const SeatMat = ({
                   <CardArt faceDown={card.face_down} name={card.name} />
                 </button>
               ))}
-            </div>
+            </ScrollFade>
           )}
           {handState === 'hidden' && (
             <div className="hand">

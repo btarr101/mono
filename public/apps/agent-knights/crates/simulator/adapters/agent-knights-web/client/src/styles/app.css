@@ -825,9 +825,6 @@ a {
   overflow-y: hidden;
   scrollbar-width: none;
 }
-.board::-webkit-scrollbar {
-  display: none;
-}
 .mat-foot {
   display: flex;
   flex-direction: column;
@@ -847,6 +844,36 @@ a {
 }
 .hand::-webkit-scrollbar {
   display: none;
+}
+.scroll-fade {
+  --scroll-fade: 28px;
+}
+.board::-webkit-scrollbar {
+  display: none;
+}
+.scroll-fade.fade-left {
+  -webkit-mask-image: linear-gradient(to right, transparent, black var(--scroll-fade));
+  mask-image: linear-gradient(to right, transparent, black var(--scroll-fade));
+}
+.scroll-fade.fade-right {
+  -webkit-mask-image: linear-gradient(to left, transparent, black var(--scroll-fade));
+  mask-image: linear-gradient(to left, transparent, black var(--scroll-fade));
+}
+.scroll-fade.fade-left.fade-right {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--scroll-fade),
+    black calc(100% - var(--scroll-fade)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--scroll-fade),
+    black calc(100% - var(--scroll-fade)),
+    transparent
+  );
 }
 .hand .label {
   font-size: 12px;
