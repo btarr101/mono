@@ -4,10 +4,6 @@ use agent_knights_core::{GameId, SeatId, UpdateCursor, UpdateEvent};
 
 const EPOCH_SHIFT: u32 = 32;
 const COUNTER_MASK: u64 = u32::MAX as u64;
-/// Epochs are capped at 21 bits so a packed cursor stays within JavaScript's
-/// safe integer range (2^53 - 1). Larger epochs get rounded by JSON/float64
-/// clients (LLM tool calls, browsers) and replay stale batches after resume.
-const MAX_EPOCH: u32 = (1 << 21) - 1;
 
 /// Upper bound on retained update entries per game. A client whose cursor is
 /// pruned past `can_resume_from` gets a fresh bootstrap batch instead of a gap.
@@ -27,7 +23,7 @@ pub fn cursor_counter(cursor: UpdateCursor) -> u32 { u32::try_from(cursor.raw() 
 /// previous process incarnation never look current.
 pub fn fresh_update_epoch() -> u32 {
     let bytes = GameId::new().as_uuid().into_bytes();
-    let epoch = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) & MAX_EPOCH;
+    let epoch = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
     match epoch {
         0 => 1,
         epoch => epoch,
@@ -195,17 +191,6 @@ mod tests {
     #[test]
     fn fresh_epoch_is_never_zero() {
         assert_ne!(fresh_update_epoch(), 0);
-    }
-
-    #[test]
-    fn fresh_epoch_keeps_cursors_javascript_safe() {
-        const JS_SAFE_INTEGER: u64 = (1 << 53) - 1;
-        for _ in 0..64 {
-            let epoch = fresh_update_epoch();
-            assert!(epoch >= 1 && epoch <= MAX_EPOCH);
-            let cursor = cursor_from_parts(epoch, u32::MAX);
-            assert!(cursor.raw() <= JS_SAFE_INTEGER);
-        }
     }
 
     #[test]

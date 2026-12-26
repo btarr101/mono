@@ -1825,7 +1825,10 @@ impl Serialize for UpdateBatchDto {
         S: Serializer,
     {
         let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("cursor", &self.cursor)?;
+        // Decimal string: a resumed-game cursor can exceed 2^53 - 1, which JSON
+        // clients that parse numbers as IEEE-754 doubles (JS, LLM tool calls)
+        // would round and then replay stale batches with.
+        map.serialize_entry("cursor", &self.cursor.to_string())?;
         map.serialize_entry("events", &self.events)?;
         map.serialize_entry("metadata", &self.metadata)?;
         // Top-level status/outcome/error stay for wire compatibility but are

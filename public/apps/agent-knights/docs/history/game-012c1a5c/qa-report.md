@@ -43,7 +43,7 @@ upstream issue.
 | A7  | `General's Enforcer` offered as `activate_ability` with no activated ability | **Not a bug** — it has an activated ability                                    |
 | A8  | Life loss paired with Lotho Treasures                                        | **Not a bug** — part of Lotho's text                                           |
 | A9  | Calix combat trigger on stack with `targets: []`                             | **Not a bug** — that trigger has no targets                                    |
-| B1  | `get_game_updates` cursor unchanged / replays stale events                   | **Confirmed** — fixed: fresh epoch capped to 21 bits (cursor ≤ 2^53-1)        |
+| B1  | `get_game_updates` cursor unchanged / replays stale events                   | **Confirmed** — fixed: cursors are decimal strings on the wire                |
 | B2  | Eliminated seat gets `state: waiting` forever                                | **Confirmed as design gap** — fixed: new `Eliminated` actions state            |
 | B3  | Priority prompts sometimes `prompt: null`                                    | **By design** — `Priority.prompt()` is `None`                                  |
 | B4  | Long-poll returns immediately for eliminated seat                            | **Not a separate bug** — bootstrap path + B1 cursor instability                |
@@ -224,10 +224,10 @@ it was a creature card, create a 1/1 white Human Soldier creature token.` The
 
 - **A1** — `submission_template` for `GameActionChoices::Order` now emits
   `{"kind":"objects","object_ids":[...]}`; added a unit test.
-- **B1** — `fresh_update_epoch()` masks the epoch to 21 bits so every packed
-  cursor stays ≤ 2^53 − 1 (the old 32-bit epoch could exceed JavaScript's safe
-  integer range after resume and get rounded by LLM/browser clients). Added a
-  test covering the bound.
+- **B1** — `UpdateBatchDto` now serializes `cursor` as a decimal string so
+  64-bit cursors survive clients that parse JSON numbers as IEEE-754 doubles
+  (JavaScript, LLM tool calls); MCP `get_game_updates` accepts that string and
+  still accepts legacy bare integers. Tests updated to read/send cursor strings.
 - **B2** — `GameActionsView::Eliminated` (and `GameActionsViewDto::Eliminated`)
   is returned for an eliminated seat while the game is still running instead of
   `Waiting`; MCP maps it like the other non-acting states.
