@@ -1,9 +1,9 @@
-import { Box, Tabs, Text } from '@mantine/core'
+import { Box, Tabs } from '@mantine/core'
 
 import type { GameMessage, HistoryEvent, MessageRoundView, PublicPlayerState } from '../api/types'
 import { HistoryList } from '../components/HistoryList'
 import { MessageList } from '../components/MessageList'
-import { PanelToggleButton } from '../components/PanelToggleButton'
+import { PanelRailToggleButton, PanelToggleButton } from '../components/PanelToggleButton'
 import { RoundCard } from '../components/RoundCard'
 
 interface StoryPanelProps {
@@ -47,19 +47,12 @@ export const StoryPanel = ({
     visibleFrom="lg"
   >
     {collapsed ? (
-      <>
-        <div className="panel-head">
-          <PanelToggleButton
-            collapsed
-            label="talk and log panel"
-            side="right"
-            onToggle={onToggleCollapsed}
-          />
-        </div>
-        <Text c="dimmed" className="panel-rail-label" fw={700} fz={11} lts="0.08em" tt="uppercase">
-          Talk & Log
-        </Text>
-      </>
+      <PanelRailToggleButton
+        ariaLabel="Expand talk and log panel"
+        label="Talk & Log"
+        side="right"
+        onToggle={onToggleCollapsed}
+      />
     ) : (
       <Tabs
         className="story-tabs-root"

@@ -68,8 +68,8 @@ export const SeatMat = ({
   const library = hidden?.library ?? []
   const libraryCount = hidden ? library.length : player.library_size
   const thinking = pendingSeat === seat
-  const thoughtVisible = bubble?.visible === true
-  const talkVisible = !thoughtVisible && talkBubble?.visible === true
+  const talkVisible = talkBubble?.visible === true
+  const thoughtVisible = !talkVisible && bubble?.visible === true
   const talkSpeaking = narration.speakingMessageId === talkBubble?.message.message_id
   const handState: 'cards' | 'hidden' | 'empty' =
     hand.length > 0 ? 'cards' : hidden === undefined && player.hand_size > 0 ? 'hidden' : 'empty'
