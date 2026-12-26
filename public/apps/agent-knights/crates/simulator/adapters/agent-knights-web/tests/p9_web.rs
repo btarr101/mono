@@ -1,7 +1,7 @@
 use std::{
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration as StdDuration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -9,7 +9,11 @@ use agent_knights_core::prelude::*;
 use agent_knights_game::SeatHandle;
 use agent_knights_mtg::{EngineOutcome, EnginePlayer, EngineSnapshot, FakeEngineDriver, FakeEngineStep, RawGameEvent};
 use agent_knights_simulator::{Simulator, SimulatorConfig, StoreConfig};
-use agent_knights_web::{AdminAuth, AgentKnightsWeb, AllowedOrigins, CookieConfig, SameSitePolicy, WebConfig};
+use agent_knights_web::{
+    AdminAuth, AgentKnightsWeb, AllowedOrigins, CookieConfig, SameSitePolicy, WebConfig,
+    tts::{TtsAdapter, TtsError, TtsRequest, TtsService, VoiceProfile},
+};
+use async_trait::async_trait;
 use axum::{
     body::Body,
     extract::ConnectInfo,
@@ -57,6 +61,7 @@ fn setup() -> GameSetup {
         message_timeout: None,
         action_timeout: None,
         table_talk: None,
+        tts: None,
         priority_prompt_policy: None,
         simulator_revision: None,
         simulator_revision_segments: None,
@@ -1436,4 +1441,260 @@ async fn default_web_config_is_safe() {
     assert_eq!(config.allowed_origins, AllowedOrigins::SameOrigin);
     assert!(config.public_watch);
     assert!(config.trusted_proxies.contains(&IpAddr::from([127, 0, 0, 1])));
+}
+
+#[tokio::test]
+async fn admin_settings_endpoint_updates_runtime_and_persisted_setup() {
+    let env = web_env(vec![FakeEngineStep::Decision {
+        action: boolean_action(SeatId::from_index(0)),
+        snapshot: Some(snapshot_with_hands(2)),
+    }])
+    .await;
+    let created = env.simulator.game_service().create_game(setup()).await.unwrap();
+    let game_id = created.metadata.game_id.to_string();
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    wait_for_pending(&seat0).await;
+    let admin = created.admin_token.as_str();
+    let settings_uri = format!("/api/games/{game_id}/admin/settings");
+    let other = env.simulator.game_service().create_game(setup()).await.unwrap();
+    let other_admin = other.admin_token.as_str();
+
+    for (token, expected) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some("not-a-token"), StatusCode::UNAUTHORIZED),
+        (Some(created.seat_tokens[0].as_str()), StatusCode::FORBIDDEN),
+        (Some(created.spectator_token.as_str()), StatusCode::FORBIDDEN),
+        (Some(other_admin), StatusCode::FORBIDDEN),
+    ] {
+        let (status, _) = get_json(&env.web, get(&settings_uri, token)).await;
+        assert_eq!(status, expected, "GET {settings_uri} {token:?}");
+
+        let mut post_request = post_json(&settings_uri, json!({"tts": {"state": "disabled"}}));
+        if let Some(token) = token {
+            post_request = with_header(post_request, "authorization", &format!("Bearer {token}"));
+        }
+        let (status, _) = get_json(&env.web, post_request).await;
+        assert_eq!(status, expected, "POST {settings_uri} {token:?}");
+    }
+
+    let (status, initial) = get_json(&env.web, get(&settings_uri, Some(admin))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(initial["table_talk"], "off");
+    assert_eq!(initial["message_timeout_ms"], 30_000);
+    assert_eq!(initial["action_timeout_ms"], 120_000);
+    assert_eq!(initial["tts"]["enabled"], true);
+    assert_eq!(initial["tts"]["available"], false);
+    assert_eq!(initial["tts"]["speed"].as_f64(), Some(1.6));
+    assert!(initial["tts"]["instructions"].is_string());
+    assert_eq!(initial["tts"]["default_speed"].as_f64(), Some(1.6));
+    assert!(initial["tts"]["default_instructions"].is_string());
+
+    let updated = json!({
+        "table_talk": "turn_start",
+        "message_timeout_ms": 9000,
+        "action_timeout_ms": 0,
+        "tts": { "state": "enabled", "speed": 1.25, "instructions": "  calm delivery  " }
+    });
+    let (status, body) = get_json(
+        &env.web,
+        with_header(post_json(&settings_uri, updated), "authorization", &format!("Bearer {admin}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["table_talk"], "turn_start");
+    assert_eq!(body["message_timeout_ms"], 9000);
+    assert_eq!(body["action_timeout_ms"], 0);
+    assert_eq!(body["tts"]["enabled"], true);
+    assert_eq!(body["tts"]["speed"], 1.25);
+    assert_eq!(body["tts"]["instructions"], "calm delivery");
+
+    let (status, detail) = get_json(&env.web, get(&format!("/api/games/{game_id}"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["setup"]["table_talk"], "turn_start");
+    assert_eq!(detail["setup"]["message_timeout_ms"], 9000);
+    assert_eq!(detail["setup"]["action_timeout_ms"], 0);
+    assert_eq!(detail["setup"]["tts"]["state"], "enabled");
+    assert_eq!(detail["setup"]["tts"]["speed"], 1.25);
+    assert_eq!(detail["setup"]["tts"]["instructions"], "calm delivery");
+
+    let (status, body) = get_json(
+        &env.web,
+        with_header(
+            post_json(&settings_uri, json!({"tts": {"state": "disabled"}})),
+            "authorization",
+            &format!("Bearer {admin}"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["tts"]["enabled"], false);
+    let (status, detail) = get_json(&env.web, get(&format!("/api/games/{game_id}"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["setup"]["tts"], json!({"state": "disabled"}));
+
+    let (status, _) = get_json(
+        &env.web,
+        with_header(
+            post_json(&settings_uri, json!({"tts": {"state": "enabled", "speed": 9.0}})),
+            "authorization",
+            &format!("Bearer {admin}"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = get_json(
+        &env.web,
+        with_header(
+            post_json(&settings_uri, json!({"message_timeout_ms": 0})),
+            "authorization",
+            &format!("Bearer {admin}"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = get_json(&env.web, post(&format!("/api/games/{game_id}/admin/end"), Some(admin))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = get_json(
+        &env.web,
+        with_header(
+            post_json(&settings_uri, json!({"tts": {"state": "enabled"}})),
+            "authorization",
+            &format!("Bearer {admin}"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+struct RecordingTtsAdapter {
+    calls: Mutex<Vec<(f32, Option<String>)>>,
+}
+
+#[async_trait]
+impl TtsAdapter for RecordingTtsAdapter {
+    fn name(&self) -> &'static str { "fake" }
+
+    fn content_type(&self) -> &'static str { "audio/mpeg" }
+
+    fn profile_for_slot(&self, slot: usize) -> VoiceProfile {
+        VoiceProfile {
+            adapter: self.name(),
+            voice_id: format!("voice-{slot}"),
+            model: None,
+        }
+    }
+
+    async fn synthesize(&self, request: &TtsRequest<'_>) -> Result<Vec<u8>, TtsError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((request.speed, request.instructions.map(str::to_owned)));
+        Ok(b"fake-audio".to_vec())
+    }
+}
+
+#[tokio::test]
+async fn game_tts_toggle_and_generation_overrides_affect_messages_audio_and_sse() {
+    let driver = Arc::new(FakeEngineDriver::new(vec![FakeEngineStep::Decision {
+        action: boolean_action(SeatId::from_index(0)),
+        snapshot: Some(snapshot_with_hands(2)),
+    }]));
+    let simulator = Simulator::with_engine_driver(config(StoreConfig::Memory), driver)
+        .await
+        .unwrap();
+    let adapter = Arc::new(RecordingTtsAdapter {
+        calls: Mutex::new(Vec::new()),
+    });
+    let tts = Arc::new(TtsService::new(
+        adapter.clone(),
+        None,
+        None,
+        Some("service default".to_owned()),
+        1.5,
+    ));
+    let web = AgentKnightsWeb::new(simulator.game_service().clone(), simulator.thought_service().clone()).with_tts(Some(tts));
+    let created = simulator.game_service().create_game(setup()).await.unwrap();
+    let game_id = created.metadata.game_id.to_string();
+    let admin = created.admin_token.as_str();
+    let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
+    wait_for_pending(&seat0).await;
+    let message = seat0.send_message("hello table".to_owned()).await.unwrap();
+    let audio_uri = format!("/api/games/{game_id}/messages/{}/audio", message.message_id.raw());
+
+    let (status, page) = get_json(&web, get(&format!("/api/games/{game_id}/messages"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["tts_enabled"], true);
+
+    let response = send(&web, get(&audio_uri, None)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let settings_uri = format!("/api/games/{game_id}/admin/settings");
+    let (status, updated) = get_json(
+        &web,
+        with_header(
+            post_json(&settings_uri, json!({"tts": {"state": "disabled"}})),
+            "authorization",
+            &format!("Bearer {admin}"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["tts"]["enabled"], false);
+
+    let (status, page) = get_json(&web, get(&format!("/api/games/{game_id}/messages"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["tts_enabled"], false);
+    let response = send(&web, get(&audio_uri, None)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let response = send(
+        &web,
+        get(
+            &format!("/api/games/{game_id}/events"),
+            Some(created.spectator_token.as_str()),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    let first = next_sse_update(&mut stream).await;
+    assert_eq!(first["messages"]["tts_enabled"], false);
+
+    let (status, updated) = get_json(
+        &web,
+        with_header(
+            post_json(
+                &settings_uri,
+                json!({
+                    "tts": {
+                        "state": "enabled",
+                        "speed": 2.0,
+                        "instructions": "custom delivery"
+                    }
+                }),
+            ),
+            "authorization",
+            &format!("Bearer {admin}"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["tts"]["enabled"], true);
+    assert_eq!(updated["tts"]["speed"], 2.0);
+
+    let next = next_sse_update(&mut stream).await;
+    assert_eq!(next["messages"]["tts_enabled"], true);
+
+    let response = send(&web, get(&audio_uri, None)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let calls = adapter.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls,
+        vec![
+            (1.5, Some("service default".to_owned())),
+            (2.0, Some("custom delivery".to_owned())),
+        ]
+    );
 }

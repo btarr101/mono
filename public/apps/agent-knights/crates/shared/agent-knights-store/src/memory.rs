@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
 use agent_knights_core::{
-    CachedMessageAudio, CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameStore,
-    GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, InMemoryGameTimeline, ListGamesRequest, MessageAudioStore,
-    MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, SeatId, SeatScope, Thought, ThoughtId, ThoughtPage,
-    ThoughtPageRequest, ThoughtRecordOutcome, ThoughtStore, ViewerRole, pagination::next_offset,
+    CachedMessageAudio, CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameSetup,
+    GameStore, GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, InMemoryGameTimeline, ListGamesRequest,
+    MessageAudioStore, MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, SeatId, SeatScope, Thought, ThoughtId,
+    ThoughtPage, ThoughtPageRequest, ThoughtRecordOutcome, ThoughtStore, ViewerRole, pagination::next_offset,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -37,6 +37,15 @@ impl GameStore for MemoryStore {
             return Err(CoreError::GameNotFound(metadata.game_id));
         };
         record.metadata = metadata.clone();
+        Ok(())
+    }
+
+    async fn update_game_setup(&self, game_id: GameId, setup: &GameSetup) -> Result<(), CoreError> {
+        let mut games = self.games.lock();
+        let Some(record) = games.get_mut(&game_id) else {
+            return Err(CoreError::GameNotFound(game_id));
+        };
+        record.setup = setup.clone();
         Ok(())
     }
 

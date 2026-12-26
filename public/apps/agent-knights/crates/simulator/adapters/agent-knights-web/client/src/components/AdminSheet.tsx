@@ -19,6 +19,7 @@ import type { GameMetadata, MessageRoundView } from '../api/types'
 import type { GameDiagnostics } from '../game/GameDiagnostics'
 import { useLogoutMutation } from '../hooks/useAuth'
 import type { LiveConnection } from '../hooks/useGameLive'
+import { GameSettingsPanel } from './GameSettingsPanel'
 import { GameSheet } from './GameSheet'
 import { HandoffPanel } from './HandoffPanel'
 import { ResumePanel } from './ResumePanel'
@@ -201,6 +202,21 @@ export const AdminSheet = ({
             </Stack>
           </>
         )}
+
+        <Divider />
+
+        <Stack gap="xs">
+          <Title order={4} size="h6">
+            Game settings
+          </Title>
+          {running && isLive ? (
+            <GameSettingsPanel gameId={gameId} />
+          ) : (
+            <Text c="dimmed" size="xs">
+              Settings are editable while the game is live and running.
+            </Text>
+          )}
+        </Stack>
 
         <Divider />
 

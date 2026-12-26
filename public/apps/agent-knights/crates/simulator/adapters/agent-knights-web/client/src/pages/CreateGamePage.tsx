@@ -11,6 +11,7 @@ import {
   SegmentedControl,
   Select,
   Stack,
+  Switch,
   Text,
   Textarea,
   TextInput,
@@ -28,7 +29,7 @@ import { seatAvatar, seatNames } from '../brand'
 import { AdminGate } from '../components/AdminGate'
 import { HandoffPanel } from '../components/HandoffPanel'
 import { PhaseProgress, type ProgressPhase } from '../components/PhaseProgress'
-import { createPhaseLabel } from '../game/game-format'
+import { createPhaseLabel, parseTableTalkMode, tableTalkModes } from '../game/game-format'
 
 interface SeatDraft {
   playerName: string
@@ -46,17 +47,6 @@ const initialSeats = (): SeatDraft[] =>
 const createPhases: ReadonlyArray<ProgressPhase<CreatePhase>> = (
   ['resolving_decks', 'loading_cards', 'validating_decks', 'starting_engine', 'ready'] as const
 ).map(phase => ({ phase, label: createPhaseLabel(phase) }))
-
-const tableTalkModes: ReadonlyArray<{ value: TableTalkModeRequest['table_talk']; label: string }> =
-  [
-    { value: 'off', label: 'Off' },
-    { value: 'turn_start', label: 'Turn start' },
-    { value: 'round_boundary', label: 'Round boundary' },
-    { value: 'significant_event', label: 'Significant event' },
-  ]
-
-const parseTableTalkMode = (value: string | null): TableTalkModeRequest['table_talk'] =>
-  tableTalkModes.find(option => option.value === value)?.value ?? 'round_boundary'
 
 const PageHead = ({ description, title }: { description: string; title: string }) => (
   <Box mb="md">
@@ -76,6 +66,8 @@ const CreateGameForm = () => {
   const [seats, setSeats] = useState<SeatDraft[]>(initialSeats)
   const [tableTalk, setTableTalk] = useState<TableTalkModeRequest['table_talk']>('round_boundary')
   const [messageTimeout, setMessageTimeout] = useState('30')
+  const [actionTimeout, setActionTimeout] = useState('120')
+  const [ttsEnabled, setTtsEnabled] = useState(true)
   const [maxTurns, setMaxTurns] = useState('')
   const [baseSeed, setBaseSeed] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -115,6 +107,11 @@ const CreateGameForm = () => {
       setError('Message timeout must be a positive number of seconds.')
       return
     }
+    const actionTimeoutSeconds = actionTimeout.trim() === '' ? Number.NaN : Number(actionTimeout)
+    if (!Number.isFinite(actionTimeoutSeconds) || actionTimeoutSeconds < 0) {
+      setError('Action timeout must be zero or a positive number of seconds.')
+      return
+    }
     const maxTurnsNumber = maxTurns.trim() === '' ? undefined : Number(maxTurns)
     const seedNumber = baseSeed.trim() === '' ? undefined : Number(baseSeed)
     if (
@@ -141,6 +138,8 @@ const CreateGameForm = () => {
         deck_names: haveDeckNames ? deckNames : undefined,
         table_talk: tableTalk,
         message_timeout_ms: Math.round(timeoutSeconds * 1000),
+        action_timeout_ms: Math.round(actionTimeoutSeconds * 1000),
+        tts: ttsEnabled ? { state: 'enabled' } : { state: 'disabled' },
         max_turns: maxTurnsNumber,
         base_seed: seedNumber,
       })
@@ -319,6 +318,16 @@ const CreateGameForm = () => {
               <Grid.Col span={6}>
                 <NumberInput
                   clampBehavior="none"
+                  id="action-timeout"
+                  label="Action timeout (seconds, 0 disables)"
+                  min={0}
+                  value={actionTimeout}
+                  onChange={value => setActionTimeout(String(value))}
+                />
+              </Grid.Col>
+              <Grid.Col span={6}>
+                <NumberInput
+                  clampBehavior="none"
                   id="max-turns"
                   label="Max turns (optional)"
                   min={1}
@@ -327,7 +336,7 @@ const CreateGameForm = () => {
                   onChange={value => setMaxTurns(String(value))}
                 />
               </Grid.Col>
-              <Grid.Col span={12}>
+              <Grid.Col span={6}>
                 <NumberInput
                   clampBehavior="none"
                   id="base-seed"
@@ -336,6 +345,15 @@ const CreateGameForm = () => {
                   placeholder="random"
                   value={baseSeed}
                   onChange={value => setBaseSeed(String(value))}
+                />
+              </Grid.Col>
+              <Grid.Col span={12}>
+                <Switch
+                  checked={ttsEnabled}
+                  description="Generate and play voiced table talk with the server text-to-speech voice."
+                  id="tts-enabled"
+                  label="Text to speech"
+                  onChange={event => setTtsEnabled(event.currentTarget.checked)}
                 />
               </Grid.Col>
             </Grid>

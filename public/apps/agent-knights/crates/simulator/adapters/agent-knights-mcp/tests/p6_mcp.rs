@@ -2,8 +2,8 @@ use std::{path::PathBuf, sync::Arc, time::Duration as StdDuration};
 
 use agent_knights_core::{
     ActionRejection, GameActionChoices, GameActionId, GameActionPayload, GameOutcome, GameStore, InMemoryGameTimeline,
-    InvalidAttackersReason, MessageNarrator, OptionView, PassUntil, PendingGameAction, PriorityActionView, PublicPlayerState,
-    SeatId, TokenConfig, TokenSigner,
+    InvalidAttackersReason, MessageNarrator, NarrationSettings, OptionView, PassUntil, PendingGameAction, PriorityActionView,
+    PublicPlayerState, SeatId, TokenConfig, TokenSigner,
 };
 use agent_knights_game::{GameService, GameServiceConfig};
 use agent_knights_mcp::{AdminAuthContext, AgentKnightsMcpServer, ToolError, dto::*};
@@ -148,6 +148,7 @@ fn create_request(
         greetings: None,
         silent_seats: None,
         table_talk,
+        tts: None,
         lazy_priority_seats: None,
     }
 }
@@ -715,6 +716,7 @@ async fn get_game_sanitizes_file_deck_sources() {
             greetings: None,
             silent_seats: None,
             table_talk: Some(TableTalkModeRequest::Off),
+            tts: None,
             lazy_priority_seats: None,
         },
     )
@@ -1333,6 +1335,7 @@ async fn create_failure_reports_failed_without_tokens() {
                     greetings: None,
                     silent_seats: None,
                     table_talk: None,
+                    tts: None,
                     lazy_priority_seats: None,
                 }),
             )
@@ -1360,7 +1363,7 @@ async fn create_failure_reports_failed_without_tokens() {
 }
 
 struct RecordingNarrator {
-    calls: std::sync::Mutex<Vec<(usize, String)>>,
+    calls: std::sync::Mutex<Vec<(usize, String, NarrationSettings)>>,
 }
 
 impl RecordingNarrator {
@@ -1373,7 +1376,12 @@ impl RecordingNarrator {
 
 #[async_trait::async_trait]
 impl MessageNarrator for RecordingNarrator {
-    async fn prefetch(&self, seat: SeatId, text: &str) { self.calls.lock().unwrap().push((seat.index(), text.to_owned())); }
+    async fn prefetch(&self, seat: SeatId, text: &str, settings: &NarrationSettings) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((seat.index(), text.to_owned(), settings.clone()));
+    }
 }
 
 #[tokio::test]
@@ -1393,5 +1401,8 @@ async fn send_game_message_prefetches_narration_when_configured() {
             }))
             .await,
     );
-    assert_eq!(*narrator.calls.lock().unwrap(), vec![(0, "hello table".to_owned())]);
+    assert_eq!(
+        *narrator.calls.lock().unwrap(),
+        vec![(0, "hello table".to_owned(), NarrationSettings::default())]
+    );
 }

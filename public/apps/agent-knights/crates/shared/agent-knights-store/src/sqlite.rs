@@ -124,6 +124,22 @@ impl SqliteInner {
         Ok(())
     }
 
+    fn update_game_setup(&self, game_id: GameId, setup: &GameSetup) -> Result<(), CoreError> {
+        let setup_json =
+            serde_json::to_string(&GameSetupDto::from(setup)).map_err(|error| storage_error("serialize game setup", error))?;
+        let conn = self.conn.lock();
+        let changed = conn
+            .execute(
+                "UPDATE games SET setup_json = ?1 WHERE game_id = ?2",
+                params![setup_json, game_id.to_string()],
+            )
+            .map_err(|error| storage_error("update game setup", error))?;
+        if changed == 0 {
+            return Err(CoreError::GameNotFound(game_id));
+        }
+        Ok(())
+    }
+
     fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError> {
         let payload_json = serde_json::to_string(&GameActionPayloadDto::from(&action.payload))
             .map_err(|error| storage_error("serialize game action payload", error))?;
@@ -732,6 +748,11 @@ impl GameStore for SqliteStore {
     async fn update_game_metadata(&self, metadata: &GameMetadata) -> Result<(), CoreError> {
         let metadata = metadata.clone();
         self.run(move |inner| inner.update_game_metadata(&metadata)).await
+    }
+
+    async fn update_game_setup(&self, game_id: GameId, setup: &GameSetup) -> Result<(), CoreError> {
+        let setup = setup.clone();
+        self.run(move |inner| inner.update_game_setup(game_id, &setup)).await
     }
 
     async fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError> {

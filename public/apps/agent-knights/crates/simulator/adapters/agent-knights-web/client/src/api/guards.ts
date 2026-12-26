@@ -1,4 +1,6 @@
 import type {
+  AdminGameSettings,
+  AdminTtsSettings,
   AuthMe,
   CardDetails,
   CardFace,
@@ -28,6 +30,7 @@ import type {
   ResumeStatus,
   SeatLife,
   SeatMetadata,
+  TableTalkModeRequest,
 } from './types'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -304,6 +307,28 @@ export const isAuthMe = (value: unknown): value is AuthMe =>
 
 export const isOkResponse = (value: unknown): value is { ok: boolean } =>
   isRecord(value) && typeof value.ok === 'boolean'
+
+const isTableTalkMode = (value: unknown): value is TableTalkModeRequest['table_talk'] =>
+  value === 'off' ||
+  value === 'turn_start' ||
+  value === 'round_boundary' ||
+  value === 'significant_event'
+
+const isAdminTtsSettings = (value: unknown): value is AdminTtsSettings =>
+  isRecord(value) &&
+  typeof value.enabled === 'boolean' &&
+  typeof value.available === 'boolean' &&
+  isNumber(value.speed) &&
+  isString(value.instructions) &&
+  isNumber(value.default_speed) &&
+  isString(value.default_instructions)
+
+export const isAdminGameSettings = (value: unknown): value is AdminGameSettings =>
+  isRecord(value) &&
+  isTableTalkMode(value.table_talk) &&
+  isNumber(value.message_timeout_ms) &&
+  isNumber(value.action_timeout_ms) &&
+  isAdminTtsSettings(value.tts)
 
 export const isClearMessageRoundResponse = (
   value: unknown,

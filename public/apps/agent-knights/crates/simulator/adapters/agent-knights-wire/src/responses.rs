@@ -3,9 +3,12 @@ use std::collections::BTreeMap;
 use agent_knights_core::*;
 use agent_knights_game::{CreatePhase, CreateState, CreateStatus, CreatedGame, ResumePhase, ResumeState, ResumeStatus};
 use chrono::{DateTime, Utc};
-use serde::{Serialize, Serializer, ser::SerializeMap};
+use serde::{ser::SerializeMap, Serialize, Serializer};
 
-use crate::agent::{message_priority_next_step, message_priority_template, pending_action_hints, submission_template};
+use crate::{
+    agent::{message_priority_next_step, message_priority_template, pending_action_hints, submission_template},
+    requests::NarrationSettingsDto,
+};
 
 fn seat_index(seat: SeatId) -> usize { seat.index() }
 
@@ -432,6 +435,7 @@ impl From<SimulatorRevision> for SimulatorRevisionDto {
 #[derive(Serialize)]
 pub struct GameSetupSummaryDto {
     pub table_talk: Option<TableTalkModeDto>,
+    pub tts: Option<NarrationSettingsDto>,
     pub message_timeout_ms: Option<i64>,
     pub action_timeout_ms: Option<i64>,
     pub silent_seats: Vec<usize>,
@@ -453,6 +457,7 @@ impl From<&GameSetup> for GameSetupSummaryDto {
         };
         Self {
             table_talk: setup.table_talk.map(TableTalkModeDto::from),
+            tts: setup.tts.as_ref().map(NarrationSettingsDto::from),
             message_timeout_ms: setup.message_timeout.map(|timeout| timeout.num_milliseconds()),
             action_timeout_ms: setup.action_timeout.map(|timeout| timeout.num_milliseconds()),
             silent_seats: seats
@@ -1862,9 +1867,9 @@ mod tests {
 
     use agent_knights_core::{
         GameId, GameMetadata, GameTimeline, InMemoryGameTimeline, PriorityPromptPolicy, SeatId, SeatMetadata, SimulatorRevision,
-        TableTalkMode, TokenSigner,
+        TokenSigner,
     };
-    use agent_knights_game::{Game, GameConfig, GameHandle};
+    use agent_knights_game::{Game, GameConfig, GameHandle, GameRuntimeSettings};
 
     use super::*;
 
@@ -1904,10 +1909,12 @@ mod tests {
             message_store: None,
             metadata: metadata.clone(),
             seed: 1,
-            message_timeout: chrono::Duration::seconds(60),
-            action_timeout: chrono::Duration::seconds(120),
+            settings: GameRuntimeSettings {
+                message_timeout: chrono::Duration::seconds(60),
+                action_timeout: chrono::Duration::seconds(120),
+                ..GameRuntimeSettings::default()
+            },
             silent_seats: Default::default(),
-            table_talk: TableTalkMode::Off,
             simulator_revision: SimulatorRevision::CURRENT,
             priority_prompt_policy: PriorityPromptPolicy::CURRENT,
             replay_progress: None,

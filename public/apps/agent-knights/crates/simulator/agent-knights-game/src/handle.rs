@@ -8,7 +8,7 @@ use agent_knights_core::{
 
 use crate::{
     error::GameResult,
-    game::{Game, UpdateStream},
+    game::{Game, GameRuntimeSettings, GameSettingsPatch, UpdateStream},
 };
 
 #[derive(Clone)]
@@ -22,6 +22,10 @@ impl GameHandle {
     pub fn game_id(&self) -> agent_knights_core::GameId { self.game.id }
 
     pub fn metadata(&self) -> GameMetadata { self.game.metadata() }
+
+    pub fn runtime_settings(&self) -> GameRuntimeSettings { self.game.runtime_settings() }
+
+    pub fn tts_enabled(&self) -> bool { self.game.tts_enabled() }
 
     pub fn viewer(&self, token: Option<&Token>) -> GameResult<Viewer> {
         match token {
@@ -113,6 +117,12 @@ pub struct AdminHandle {
 
 impl AdminHandle {
     pub fn state(&self) -> GameStateView { self.game.game.full_state_view() }
+
+    pub fn settings(&self) -> GameRuntimeSettings { self.game.runtime_settings() }
+
+    pub async fn update_settings(&self, patch: GameSettingsPatch) -> GameResult<GameRuntimeSettings> {
+        self.game.game.admin_update_settings(patch).await
+    }
 
     pub async fn end_game(&self) -> GameResult<()> { self.game.game.admin_end_game().await }
 

@@ -5,8 +5,9 @@ use std::{
 
 use agent_knights_core::{
     AdminToken, CommittedGameAction, CoreError, GameId, GameListPage, GameMetadata, GameRecord, GameSetup, GameStore,
-    GameTerminal, GameTimeline, ListGamesRequest, MessageStore, PriorityPromptPolicy, SeatHandleToken, SeatId, SeatMetadata,
-    SeatScope, SeatSetup, SeatToken, SimulatorRevision, SpectatorToken, TableTalkMode, Token, TokenClaims, TokenSigner,
+    GameTerminal, GameTimeline, ListGamesRequest, MessageStore, NarrationSettings, PriorityPromptPolicy, SeatHandleToken, SeatId,
+    SeatMetadata, SeatScope, SeatSetup, SeatToken, SimulatorRevision, SpectatorToken, TableTalkMode, Token, TokenClaims,
+    TokenSigner,
     pagination::{MAX_PAGE_LIMIT, next_offset},
 };
 use agent_knights_mtg::{
@@ -18,7 +19,7 @@ use parking_lot::RwLock;
 use crate::{
     create::{CreateJob, CreateStatus},
     error::{GameError, GameResult},
-    game::{Game, GameConfig, ReplayProgressCallback},
+    game::{Game, GameConfig, GameRuntimeSettings, ReplayProgressCallback},
     handle::GameHandle,
     resume::{ResumeJob, ResumeStatus},
     updates::fresh_update_epoch,
@@ -79,6 +80,7 @@ struct RuntimeSettings {
     message_timeout: Duration,
     action_timeout: Duration,
     table_talk: TableTalkMode,
+    tts: NarrationSettings,
 }
 
 impl RuntimeSettings {
@@ -88,6 +90,7 @@ impl RuntimeSettings {
             message_timeout: setup.message_timeout.unwrap_or(config.default_message_timeout),
             action_timeout: setup.action_timeout.unwrap_or(config.default_action_timeout),
             table_talk: setup.table_talk.unwrap_or(TableTalkMode::Off),
+            tts: setup.tts.clone().unwrap_or_default(),
         }
     }
 }
@@ -243,10 +246,13 @@ impl GameService {
             message_store: self.inner.config.message_store.clone(),
             metadata,
             seed,
-            message_timeout: runtime.message_timeout,
-            action_timeout: runtime.action_timeout,
+            settings: GameRuntimeSettings {
+                table_talk: runtime.table_talk,
+                message_timeout: runtime.message_timeout,
+                action_timeout: runtime.action_timeout,
+                tts: runtime.tts.clone(),
+            },
             silent_seats,
-            table_talk: runtime.table_talk,
             simulator_revision: SimulatorRevision::CURRENT,
             priority_prompt_policy,
             replay_progress,
@@ -698,6 +704,7 @@ fn resolved_setup(setup: &GameSetup, engine_setup: &EngineSetup, runtime: &Runti
         message_timeout: Some(runtime.message_timeout),
         action_timeout: Some(runtime.action_timeout),
         table_talk: Some(runtime.table_talk),
+        tts: Some(runtime.tts.clone()),
         priority_prompt_policy: Some(engine_setup.priority_prompt_policy),
         simulator_revision: Some(setup.resolved_simulator_revision()),
         simulator_revision_segments: setup.simulator_revision_segments.clone(),

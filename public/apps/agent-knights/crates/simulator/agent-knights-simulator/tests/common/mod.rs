@@ -53,6 +53,7 @@ pub fn setup(decks: Vec<String>) -> GameSetup {
         message_timeout: None,
         action_timeout: None,
         table_talk: None,
+        tts: None,
         priority_prompt_policy: None,
         simulator_revision: None,
         simulator_revision_segments: None,

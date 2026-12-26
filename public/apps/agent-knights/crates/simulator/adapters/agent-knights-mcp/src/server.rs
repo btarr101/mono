@@ -406,11 +406,12 @@ impl AgentKnightsMcpServer {
 
     #[tool(description = "Post a message to the game's public message board when this seat may post; tokens are rejected")]
     pub async fn send_game_message(&self, Parameters(request): Parameters<SendGameMessageRequest>) -> Result<String, ToolError> {
-        let (token, _, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
+        let (token, game, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
         self.ensure_no_token_leak(&request.text, &[token.as_str()])?;
         let message = seat.send_message(request.text).await?;
         if let Some(narrator) = &self.narrator {
-            narrator.prefetch(message.seat, &message.text).await;
+            let settings = game.runtime_settings();
+            narrator.prefetch(message.seat, &message.text, &settings.tts).await;
         }
         to_toon(&GameMessageDto::from(&message))
     }

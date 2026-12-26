@@ -27,7 +27,7 @@ pub struct CommittedGameAction {
     pub priority_prompt_policy: Option<PriorityPromptPolicy>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GameRecord {
     pub metadata: GameMetadata,
     pub setup: GameSetup,
@@ -38,6 +38,8 @@ pub trait GameStore: Send + Sync {
     async fn save_game(&self, record: &GameRecord) -> Result<(), CoreError>;
 
     async fn update_game_metadata(&self, metadata: &GameMetadata) -> Result<(), CoreError>;
+
+    async fn update_game_setup(&self, game_id: GameId, setup: &GameSetup) -> Result<(), CoreError>;
 
     async fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError>;
 

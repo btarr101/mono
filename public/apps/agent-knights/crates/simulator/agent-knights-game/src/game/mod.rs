@@ -10,9 +10,9 @@ use agent_knights_core::{
     CommittedGameAction, CoreError, FullGameState, GameActionId, GameActionPayload, GameActionsView, GameHistoryEvent, GameId,
     GameMessage, GameMetadata, GameStateView, GameStore, GameTerminal, GameTimeline, HistoryPage, HistoryPageRequest,
     HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundTrigger, MessageRoundView,
-    MessageStore, NewHistoryEvent, PendingGameAction, PriorityPromptPolicy, SeatGameState, SeatId, SeatMetadata, SeatToken,
-    SimulatorRevision, SubmissionOutcome, TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner, UpdateBatch, UpdateCursor,
-    UpdateEvent, ViewerRole, turn_position,
+    MessageStore, NarrationSettings, NewHistoryEvent, PendingGameAction, PriorityPromptPolicy, SeatGameState, SeatId,
+    SeatMetadata, SeatToken, SimulatorRevision, SubmissionOutcome, TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner,
+    UpdateBatch, UpdateCursor, UpdateEvent, ViewerRole, turn_position,
 };
 use agent_knights_mtg::{
     DecisionVerdict, EngineDecisionRequest, EngineEvent, EngineOutcome, EngineSession, EngineSnapshot, MtgError, RawGameEvent,
@@ -46,13 +46,72 @@ pub struct GameConfig {
     pub message_store: Option<Arc<dyn MessageStore>>,
     pub metadata: GameMetadata,
     pub seed: u64,
-    pub message_timeout: Duration,
-    pub action_timeout: Duration,
+    pub settings: GameRuntimeSettings,
     pub silent_seats: BTreeSet<SeatId>,
-    pub table_talk: TableTalkMode,
     pub simulator_revision: SimulatorRevision,
     pub priority_prompt_policy: PriorityPromptPolicy,
     pub replay_progress: Option<ReplayProgressCallback>,
+}
+
+/// Settings an admin can adjust while a game is running. TTS overrides inside
+/// `tts` fall back to the server defaults when unset.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameRuntimeSettings {
+    pub table_talk: TableTalkMode,
+    pub message_timeout: Duration,
+    pub action_timeout: Duration,
+    pub tts: NarrationSettings,
+}
+
+impl Default for GameRuntimeSettings {
+    fn default() -> Self {
+        Self {
+            table_talk: TableTalkMode::Off,
+            message_timeout: Duration::zero(),
+            action_timeout: Duration::zero(),
+            tts: NarrationSettings::default(),
+        }
+    }
+}
+
+/// Partial update for [`GameRuntimeSettings`].
+#[derive(Clone, Debug, Default)]
+pub struct GameSettingsPatch {
+    pub table_talk: Option<TableTalkMode>,
+    pub message_timeout: Option<Duration>,
+    pub action_timeout: Option<Duration>,
+    /// Replaces the whole per-game narration configuration when present.
+    pub tts: Option<NarrationSettings>,
+}
+
+impl GameSettingsPatch {
+    fn apply(self, mut settings: GameRuntimeSettings) -> GameResult<GameRuntimeSettings> {
+        if let Some(table_talk) = self.table_talk {
+            settings.table_talk = table_talk;
+        }
+        if let Some(message_timeout) = self.message_timeout {
+            if message_timeout <= Duration::zero() {
+                return Err(CoreError::InvalidGameSetup {
+                    reason: "message_timeout must be positive".to_owned(),
+                }
+                .into());
+            }
+            settings.message_timeout = message_timeout;
+        }
+        if let Some(action_timeout) = self.action_timeout {
+            if action_timeout < Duration::zero() {
+                return Err(CoreError::InvalidGameSetup {
+                    reason: "action_timeout must not be negative".to_owned(),
+                }
+                .into());
+            }
+            settings.action_timeout = action_timeout;
+        }
+        if let Some(tts) = self.tts {
+            settings.tts = tts.normalized()?;
+        }
+        Ok(settings)
+    }
 }
 
 pub struct Game {
@@ -63,13 +122,11 @@ pub struct Game {
     message_store: Option<Arc<dyn MessageStore>>,
     state: Mutex<GameInner>,
     submit_lock: AsyncMutex<()>,
+    settings_lock: AsyncMutex<()>,
     update_notify: watch::Sender<UpdateCursor>,
     resume_ready: watch::Sender<bool>,
     engine_stop: Mutex<Option<Arc<AtomicBool>>>,
-    message_timeout: Duration,
-    action_timeout: Duration,
     silent_seats: BTreeSet<SeatId>,
-    table_talk: TableTalkMode,
     simulator_revision: SimulatorRevision,
     priority_prompt_policy: PriorityPromptPolicy,
     replay_progress: Option<ReplayProgressCallback>,
@@ -83,6 +140,7 @@ struct GameInner {
     round: Option<ActiveMessageRound>,
     updates: UpdateLog,
     seed: u64,
+    settings: GameRuntimeSettings,
     open_table_talk_after_action: bool,
     replay_failure: Option<MtgError>,
     message_timer: Option<JoinHandle<()>>,
@@ -140,10 +198,8 @@ impl Game {
             message_store,
             metadata,
             seed,
-            message_timeout,
-            action_timeout,
+            settings,
             silent_seats,
-            table_talk,
             simulator_revision,
             priority_prompt_policy,
             replay_progress,
@@ -164,6 +220,7 @@ impl Game {
                 round: None,
                 updates: UpdateLog::new(),
                 seed,
+                settings,
                 open_table_talk_after_action: false,
                 replay_failure: None,
                 message_timer: None,
@@ -171,17 +228,54 @@ impl Game {
                 recent_committed_actions: HashMap::new(),
             }),
             submit_lock: AsyncMutex::new(()),
+            settings_lock: AsyncMutex::new(()),
             update_notify,
             resume_ready,
             engine_stop: Mutex::new(None),
-            message_timeout,
-            action_timeout,
             silent_seats,
-            table_talk,
             simulator_revision,
             priority_prompt_policy,
             replay_progress,
         }
+    }
+
+    pub fn runtime_settings(&self) -> GameRuntimeSettings { self.state.lock().settings.clone() }
+
+    pub fn tts_enabled(&self) -> bool { self.state.lock().settings.tts.is_enabled() }
+
+    /// Apply an admin settings patch to a running game and persist it into the
+    /// stored setup so resume and detail views see the same values.
+    pub async fn admin_update_settings(&self, patch: GameSettingsPatch) -> GameResult<GameRuntimeSettings> {
+        let _guard = self.settings_lock.lock().await;
+        let settings = {
+            let inner = self.state.lock();
+            if inner.metadata.is_terminal() {
+                return Err(CoreError::GameFinished.into());
+            }
+            patch.apply(inner.settings.clone())?
+        };
+        self.persist_runtime_settings(&settings).await?;
+        let mut inner = self.state.lock();
+        if inner.metadata.is_terminal() {
+            return Err(CoreError::GameFinished.into());
+        }
+        inner.settings = settings.clone();
+        Ok(settings)
+    }
+
+    async fn persist_runtime_settings(&self, settings: &GameRuntimeSettings) -> GameResult<()> {
+        let Some(store) = &self.game_store else {
+            return Ok(());
+        };
+        let Some(mut setup) = store.game_record(self.id).await?.map(|record| record.setup) else {
+            return Ok(());
+        };
+        setup.table_talk = Some(settings.table_talk);
+        setup.message_timeout = Some(settings.message_timeout);
+        setup.action_timeout = Some(settings.action_timeout);
+        setup.tts = Some(settings.tts.clone());
+        store.update_game_setup(self.id, &setup).await?;
+        Ok(())
     }
 
     pub async fn seed_greetings(&self, greetings: &[String]) -> GameResult<()> {
@@ -511,7 +605,7 @@ impl Game {
             let pending = Self::verified_pending(&inner, seat, action_id)?;
             pending.action().submission_is_significant(&committed.payload)
         };
-        if significant && self.table_talk == TableTalkMode::SignificantEvent {
+        if significant && inner.settings.table_talk == TableTalkMode::SignificantEvent {
             inner.open_table_talk_after_action = true;
         }
         inner.remember_committed_action(seat, action_id, committed.payload);
@@ -586,7 +680,7 @@ impl Game {
             if !sender_eliminated {
                 match next {
                     Some(next) => {
-                        let expires_at = now + self.message_timeout;
+                        let expires_at = now + inner.settings.message_timeout;
                         let advanced = inner
                             .round
                             .as_mut()
@@ -648,7 +742,7 @@ impl Game {
                 .last()
                 .map(|message| message.message_id)
                 .unwrap_or(MessageId::from_raw(0));
-            let expires_at = now + self.message_timeout;
+            let expires_at = now + inner.settings.message_timeout;
             let round = ActiveMessageRound::new(MessageRoundId::new(), first, last_message_id, expires_at, trigger);
             let advance = round.first_advance();
             inner.round = Some(round);
@@ -673,6 +767,7 @@ impl Game {
             let eliminated = eliminated_seats(inner.snapshot.as_ref());
             let seat_count = active_seat_count(&inner.metadata.seats, &self.silent_seats, &eliminated);
             let next = next_responder(&inner.metadata.seats, seat, &self.silent_seats, &eliminated);
+            let message_timeout = inner.settings.message_timeout;
             let transition = {
                 let Some(round) = inner.round.as_mut() else {
                     return Err(CoreError::NotYourMessagePriority { seat }.into());
@@ -683,7 +778,7 @@ impl Game {
                 if round.current_responder() != seat {
                     return Err(CoreError::NotYourMessagePriority { seat }.into());
                 }
-                round.pass(seat_count, next, now, self.message_timeout)
+                round.pass(seat_count, next, now, message_timeout)
             };
             let next_view = match &transition {
                 RoundTransition::Closed => None,
@@ -782,11 +877,12 @@ impl Game {
                     expires_at,
                 },
             );
+            let message_timeout = inner.settings.message_timeout;
             let transition = {
                 let Some(round) = inner.round.as_mut() else {
                     return;
                 };
-                round.expire(seat, seat_count, next, now, self.message_timeout)
+                round.expire(seat, seat_count, next, now, message_timeout)
             };
             inner.message_timer = None;
             match transition {
@@ -927,7 +1023,7 @@ impl Game {
     }
 
     async fn accept_decision(self: &Arc<Self>, request: EngineDecisionRequest) -> bool {
-        let (cursor, open_table_talk_for, metadata) = {
+        let (cursor, open_table_talk_for, metadata, action_timeout) = {
             let mut inner = self.state.lock();
             if inner.metadata.is_terminal() {
                 return false;
@@ -940,7 +1036,7 @@ impl Game {
             apply_snapshot_metadata(&mut inner.metadata, &snapshot);
             inner.metadata.pending_seat = Some(action.seat);
             let open_table_talk_for = if std::mem::take(&mut inner.open_table_talk_after_action)
-                && self.table_talk == TableTalkMode::SignificantEvent
+                && inner.settings.table_talk == TableTalkMode::SignificantEvent
             {
                 snapshot.active_seat.or(Some(action.seat))
             } else {
@@ -948,11 +1044,12 @@ impl Game {
             };
             let now = Utc::now();
             let round_open = inner.round.is_some() || open_table_talk_for.is_some();
-            let deadline = if self.action_timeout > Duration::zero() {
+            let action_timeout = inner.settings.action_timeout;
+            let deadline = if action_timeout > Duration::zero() {
                 if round_open {
-                    Some(ActionDeadline::Paused(self.action_timeout))
+                    Some(ActionDeadline::Paused(action_timeout))
                 } else {
-                    Some(ActionDeadline::Active(now + self.action_timeout))
+                    Some(ActionDeadline::Active(now + action_timeout))
                 }
             } else {
                 None
@@ -971,7 +1068,12 @@ impl Game {
                 Some(timer) => self.schedule_action_timer_locked(&mut inner, timer),
                 None => Self::abort_action_timer(&mut inner),
             }
-            (inner.updates.latest(), open_table_talk_for, inner.metadata.clone())
+            (
+                inner.updates.latest(),
+                open_table_talk_for,
+                inner.metadata.clone(),
+                action_timeout,
+            )
         };
         self.update_notify.send_replace(cursor);
         self.persist_metadata(&metadata).await;
@@ -980,7 +1082,7 @@ impl Game {
             && !self
                 .open_message_round(Some(seat), MessageRoundTrigger::SignificantEvent)
                 .await
-            && self.action_timeout > Duration::zero()
+            && action_timeout > Duration::zero()
         {
             // The optional talk window could not open (for example, only one
             // active seat remains), so restart the action deadline.
@@ -1111,7 +1213,7 @@ impl Game {
                 None
             } else {
                 let next_active = Some(SeatId::from_index(turn as usize % seat_count));
-                match self.table_talk {
+                match inner.settings.table_talk {
                     TableTalkMode::Off | TableTalkMode::SignificantEvent => None,
                     TableTalkMode::TurnStart => next_active.map(|seat| (seat, MessageRoundTrigger::TurnStart)),
                     TableTalkMode::RoundBoundary => {

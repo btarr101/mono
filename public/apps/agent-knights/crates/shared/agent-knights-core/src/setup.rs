@@ -1,6 +1,6 @@
 use chrono::{DateTime, Duration, Utc};
 
-use crate::error::CoreError;
+use crate::{error::CoreError, narration::NarrationSettings};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TableTalkMode {
@@ -317,7 +317,7 @@ impl SeatSetup {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GameSetup {
     pub seats: Vec<SeatSetup>,
     pub base_seed: Option<u64>,
@@ -328,6 +328,9 @@ pub struct GameSetup {
     pub action_timeout: Option<Duration>,
     /// When the server opens message priority windows on its own.
     pub table_talk: Option<TableTalkMode>,
+    /// Per-game text-to-speech narration configuration; `None` uses the server
+    /// default (enabled with server default speed/instructions).
+    pub tts: Option<NarrationSettings>,
     /// Priority prompt policy for this game; `None` on old persisted setups
     /// means `Legacy`.
     pub priority_prompt_policy: Option<PriorityPromptPolicy>,
@@ -384,6 +387,19 @@ impl GameSetup {
             });
         }
         self.revision_provenance()?;
+        if self.message_timeout.is_some_and(|timeout| timeout <= Duration::zero()) {
+            return Err(CoreError::InvalidGameSetup {
+                reason: "message_timeout must be positive".to_owned(),
+            });
+        }
+        if self.action_timeout.is_some_and(|timeout| timeout < Duration::zero()) {
+            return Err(CoreError::InvalidGameSetup {
+                reason: "action_timeout must not be negative".to_owned(),
+            });
+        }
+        if let Some(tts) = &self.tts {
+            tts.validate()?;
+        }
         Ok(())
     }
 
@@ -465,6 +481,7 @@ mod tests {
             message_timeout: None,
             action_timeout: None,
             table_talk: None,
+            tts: None,
             priority_prompt_policy: policy,
             simulator_revision: None,
             simulator_revision_segments: None,

@@ -1,9 +1,9 @@
 use std::fmt::{self, Display, Formatter};
 
-use agent_knights_core::{GameSetup, SeatSetup, TableTalkMode};
+use agent_knights_core::{GameSetup, NarrationSettings, SeatSetup, TTS_SPEED_MAX, TTS_SPEED_MIN, TableTalkMode};
 use chrono::Duration;
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Shared create-game request shape for both adapters. Defaults live here so
 /// web and MCP cannot drift.
@@ -29,6 +29,8 @@ pub struct CreateGameRequest {
     pub silent_seats: Option<Vec<usize>>,
     /// When the server opens message priority windows on its own. Defaults to `round_boundary`.
     pub table_talk: Option<TableTalkModeRequest>,
+    /// Optional per-game narration setting; omit for server defaults (enabled with server speed/instructions).
+    pub tts: Option<NarrationSettingsDto>,
     /// Optional seat indices whose client passes priority except in its own main phase with an empty
     /// stack, or when another player controls the top of the stack. In most other windows the
     /// engine passes for these seats without computing their menus. The game is the same as long
@@ -47,6 +49,41 @@ pub enum TableTalkModeRequest {
     SignificantEvent,
 }
 
+/// Shared narration setting shape for create/update requests and setup
+/// summaries. Disabled carries no generation overrides.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum NarrationSettingsDto {
+    Disabled,
+    Enabled {
+        #[serde(default)]
+        speed: Option<f32>,
+        #[serde(default)]
+        instructions: Option<String>,
+    },
+}
+
+impl From<NarrationSettingsDto> for NarrationSettings {
+    fn from(dto: NarrationSettingsDto) -> Self {
+        match dto {
+            NarrationSettingsDto::Disabled => NarrationSettings::Disabled,
+            NarrationSettingsDto::Enabled { speed, instructions } => NarrationSettings::Enabled { speed, instructions },
+        }
+    }
+}
+
+impl From<&NarrationSettings> for NarrationSettingsDto {
+    fn from(settings: &NarrationSettings) -> Self {
+        match settings {
+            NarrationSettings::Disabled => NarrationSettingsDto::Disabled,
+            NarrationSettings::Enabled { speed, instructions } => NarrationSettingsDto::Enabled {
+                speed: *speed,
+                instructions: instructions.clone(),
+            },
+        }
+    }
+}
+
 impl From<TableTalkModeRequest> for TableTalkMode {
     fn from(mode: TableTalkModeRequest) -> Self {
         match mode {
@@ -62,6 +99,7 @@ impl From<TableTalkModeRequest> for TableTalkMode {
 pub enum CreateGameRequestError {
     MessageTimeoutTooLarge,
     ActionTimeoutTooLarge,
+    TtsSpeedOutOfRange,
     SeatFieldLengthMismatch {
         field: &'static str,
         expected: usize,
@@ -78,6 +116,9 @@ impl Display for CreateGameRequestError {
         match self {
             CreateGameRequestError::MessageTimeoutTooLarge => formatter.write_str("message_timeout_ms is too large"),
             CreateGameRequestError::ActionTimeoutTooLarge => formatter.write_str("action_timeout_ms is too large"),
+            CreateGameRequestError::TtsSpeedOutOfRange => {
+                write!(formatter, "tts_speed must be between {TTS_SPEED_MIN} and {TTS_SPEED_MAX}")
+            }
             CreateGameRequestError::SeatFieldLengthMismatch { field, expected, got } => {
                 write!(formatter, "{field} must have one entry per seat ({expected}), got {got}")
             }
@@ -102,6 +143,14 @@ impl CreateGameRequest {
             .map(milliseconds)
             .transpose()
             .map_err(|_| CreateGameRequestError::ActionTimeoutTooLarge)?;
+        let tts = match self.tts {
+            None => None,
+            Some(tts) => Some(
+                NarrationSettings::from(tts)
+                    .normalized()
+                    .map_err(|_| CreateGameRequestError::TtsSpeedOutOfRange)?,
+            ),
+        };
         let seat_count = self.decks.len();
         let per_seat =
             |field: &'static str, values: Option<Vec<String>>| -> Result<Vec<Option<String>>, CreateGameRequestError> {
@@ -154,6 +203,7 @@ impl CreateGameRequest {
                     .map(TableTalkMode::from)
                     .unwrap_or(TableTalkMode::RoundBoundary),
             ),
+            tts,
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
@@ -190,6 +240,37 @@ mod tests {
         assert_eq!(setup.table_talk, Some(TableTalkMode::Off));
         assert_eq!(setup.message_timeout, Some(Duration::milliseconds(1500)));
         assert_eq!(setup.action_timeout, Some(Duration::zero()));
+    }
+
+    #[test]
+    fn tts_settings_are_algebraic_and_speed_is_validated() {
+        let request: CreateGameRequest = serde_json::from_value(json!({
+            "decks": ["a", "b"],
+            "tts": { "state": "enabled", "speed": 1.25, "instructions": "  deliver calmly  " }
+        }))
+        .unwrap();
+        let setup = request.into_setup().unwrap();
+        assert_eq!(
+            setup.tts,
+            Some(NarrationSettings::Enabled {
+                speed: Some(1.25),
+                instructions: Some("deliver calmly".to_owned()),
+            })
+        );
+
+        let request: CreateGameRequest = serde_json::from_value(json!({
+            "decks": ["a", "b"],
+            "tts": { "state": "disabled" }
+        }))
+        .unwrap();
+        assert_eq!(request.into_setup().unwrap().tts, Some(NarrationSettings::Disabled));
+
+        let request: CreateGameRequest = serde_json::from_value(json!({
+            "decks": ["a", "b"],
+            "tts": { "state": "enabled", "speed": 9.0 }
+        }))
+        .unwrap();
+        assert_eq!(request.into_setup().unwrap_err(), CreateGameRequestError::TtsSpeedOutOfRange);
     }
 
     #[test]
