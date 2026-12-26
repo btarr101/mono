@@ -81,7 +81,13 @@ class TalkBubbleStore {
     // starts talking, then linger briefly after the clip finishes.
     if (speakingMessageId !== null) {
       const message = messages.find(candidate => candidate.message_id === speakingMessageId)
-      if (!message || this.speakingId === speakingMessageId) return
+      if (!message) {
+        this.clearTimer()
+        this.speakingId = null
+        if (Object.keys(this.snapshot).length > 0) this.publish({})
+        return
+      }
+      if (this.speakingId === speakingMessageId) return
       this.clearTimer()
       this.speakingId = speakingMessageId
       this.publish({

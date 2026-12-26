@@ -8,7 +8,6 @@ import { advanceWatermark, type NarrationItem, NarrationQueue, normalizeSpeechTe
 
 const STORAGE_KEYS = {
   enabled: 'ak.voice.enabled',
-  autoplay: 'ak.voice.autoplay',
   rate: 'ak.voice.rate',
   volume: 'ak.voice.volume',
 } as const
@@ -98,7 +97,6 @@ export const NarrationProvider = ({
   children,
 }: NarrationProviderProps) => {
   const [enabled, setEnabledState] = useState(() => readFlag(STORAGE_KEYS.enabled, false))
-  const [autoplay, setAutoplayState] = useState(() => readFlag(STORAGE_KEYS.autoplay, true))
   const [rate, setRateState] = useState(() =>
     readNumber(STORAGE_KEYS.rate, DEFAULT_RATE, MIN_RATE, MAX_RATE),
   )
@@ -118,7 +116,6 @@ export const NarrationProvider = ({
   const rateRef = useRef(rate)
   const volumeRef = useRef(volume)
   const enabledRef = useRef(enabled)
-  const autoplayRef = useRef(autoplay)
   const supportedRef = useRef(supported)
   const speakNextRef = useRef<() => void>(() => {})
 
@@ -135,14 +132,10 @@ export const NarrationProvider = ({
   }, [enabled])
 
   useEffect(() => {
-    autoplayRef.current = autoplay
-  }, [autoplay])
-
-  useEffect(() => {
     supportedRef.current = supported
   }, [supported])
 
-  // Autoplay is only allowed after the first user gesture.
+  // Browser playback requires a user gesture.
   useEffect(() => {
     const unlock = () => {
       gestureUnlockedRef.current = true
@@ -238,7 +231,6 @@ export const NarrationProvider = ({
     if (previous === null || fresh.length === 0) return
     if (
       !enabledRef.current ||
-      !autoplayRef.current ||
       !hasUserGesture(gestureUnlockedRef.current) ||
       !supportedRef.current
     ) {
@@ -262,12 +254,6 @@ export const NarrationProvider = ({
     [stop],
   )
 
-  const setAutoplay = useCallback((value: boolean) => {
-    if (value) gestureUnlockedRef.current = true
-    setAutoplayState(value)
-    writeSetting(STORAGE_KEYS.autoplay, value)
-  }, [])
-
   const setRate = useCallback((value: number) => {
     const next = clamp(value, MIN_RATE, MAX_RATE)
     setRateState(next)
@@ -284,27 +270,14 @@ export const NarrationProvider = ({
     () => ({
       supported,
       enabled,
-      autoplay,
       rate,
       volume,
       speakingMessageId,
       setEnabled,
-      setAutoplay,
       setRate,
       setVolume,
     }),
-    [
-      supported,
-      enabled,
-      autoplay,
-      rate,
-      volume,
-      speakingMessageId,
-      setEnabled,
-      setAutoplay,
-      setRate,
-      setVolume,
-    ],
+    [supported, enabled, rate, volume, speakingMessageId, setEnabled, setRate, setVolume],
   )
 
   return <NarrationContext.Provider value={api}>{children}</NarrationContext.Provider>
