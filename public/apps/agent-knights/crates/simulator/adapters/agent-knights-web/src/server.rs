@@ -8,12 +8,15 @@ use std::{
 use agent_knights_core::{
     CoreError, GameId, GameMetadata, GameOutcome, GameStateView, GameStatus, HistoryPageRequest,
     ListGamesRequest as CoreListGamesRequest, MessageId, MessagePage, MessagePageRequest, MessageRoundTrigger, NarrationSettings,
-    SeatId, SeatToken, TableTalkMode, ThoughtId, ThoughtPageRequest, Token, TokenRole, pagination::MAX_PAGE_LIMIT,
+    SeatAgentSettings, SeatId, SeatToken, TableTalkMode, ThoughtId, ThoughtPageRequest, Token, TokenRole,
+    pagination::MAX_PAGE_LIMIT,
 };
 use agent_knights_game::{AdminHandle, GameError, GameHandle, GameRuntimeSettings, GameService, GameSettingsPatch, Viewer};
 use agent_knights_mtg::CardIndex;
 use agent_knights_thoughts::ThoughtService;
-use agent_knights_wire::{CreateGameRequest, NarrationSettingsDto, TableTalkModeRequest, resolve_page_limit};
+use agent_knights_wire::{
+    CreateGameRequest, NarrationSettingsDto, SeatAgentSettingsDto, TableTalkModeRequest, resolve_page_limit,
+};
 use axum::{
     Json, Router,
     body::{Body, Bytes},
@@ -167,6 +170,7 @@ struct WebState {
     cards: CardIndex,
     config: WebConfig,
     tts: Option<Arc<TtsService>>,
+    agent_settings_hook: Option<Arc<dyn Fn(GameId, Vec<SeatAgentSettings>) + Send + Sync>>,
 }
 
 #[derive(Clone)]
@@ -193,6 +197,7 @@ impl AgentKnightsWeb {
                 cards,
                 config,
                 tts: None,
+                agent_settings_hook: None,
             },
         }
     }
@@ -201,6 +206,14 @@ impl AgentKnightsWeb {
     /// voice fallback.
     pub fn with_tts(mut self, tts: Option<Arc<TtsService>>) -> Self {
         self.state.tts = tts;
+        self
+    }
+
+    /// Attach the integrated-agent reconcile hook invoked after an admin
+    /// settings update changes per-seat agent mode or prompts. Presence also
+    /// advertises agent availability in admin settings.
+    pub fn with_agent_settings_hook(mut self, hook: Arc<dyn Fn(GameId, Vec<SeatAgentSettings>) + Send + Sync>) -> Self {
+        self.state.agent_settings_hook = Some(hook);
         self
     }
 
@@ -1117,6 +1130,8 @@ fn admin_settings_dto(state: &WebState, settings: GameRuntimeSettings) -> AdminG
             default_speed,
             default_instructions,
         },
+        agents_available: state.agent_settings_hook.is_some(),
+        seat_agents: settings.seat_agents.iter().map(SeatAgentSettingsDto::from).collect(),
     }
 }
 
@@ -1137,6 +1152,7 @@ struct UpdateGameSettingsRequest {
     message_timeout_ms: Option<u64>,
     action_timeout_ms: Option<u64>,
     tts: Option<NarrationSettingsDto>,
+    seat_agents: Option<Vec<SeatAgentSettingsDto>>,
 }
 
 impl UpdateGameSettingsRequest {
@@ -1162,6 +1178,9 @@ impl UpdateGameSettingsRequest {
             message_timeout,
             action_timeout,
             tts: self.tts.map(NarrationSettings::from),
+            seat_agents: self
+                .seat_agents
+                .map(|agents| agents.into_iter().map(SeatAgentSettings::from).collect()),
         })
     }
 }
@@ -1176,6 +1195,9 @@ async fn admin_update_settings(
     let game_id = parse_game_id(&game_id)?;
     let admin = require_admin_handle(&state, game_id, &headers, query.token.as_deref(), true).await?;
     let settings = admin.update_settings(request.into_patch()?).await?;
+    if let Some(hook) = &state.agent_settings_hook {
+        hook(game_id, settings.seat_agents.clone());
+    }
     Ok(Json(admin_settings_dto(&state, settings)))
 }
 

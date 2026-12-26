@@ -1,5 +1,7 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration as StdDuration};
 
+use agent_knights_agent_tools::AgentTools;
+use agent_knights_agents::{AgentSessionConfig, HarnessManager, OpenAiCompatibleConfig, OpenAiCompatibleModel};
 use agent_knights_core::{MessageNarrator, TokenConfig};
 use agent_knights_mcp::{AgentKnightsMcpServer, ResultFormat, set_result_format};
 use agent_knights_mtg::sync_oracle_cards;
@@ -111,6 +113,18 @@ struct Args {
     /// Speech speed multiplier (`0.25..=4.0`).
     #[arg(long, env = "AGENT_KNIGHTS_TTS_SPEED")]
     tts_speed: Option<f32>,
+    /// OpenAI-compatible chat-completions API key for integrated agents (DeepSeek by default; falls back to `DEEPSEEK_API_KEY`).
+    #[arg(long, env = "AGENT_KNIGHTS_AGENT_API_KEY")]
+    agent_api_key: Option<String>,
+    /// Base URL for the integrated-agent model (DeepSeek default: https://api.deepseek.com).
+    #[arg(long, env = "AGENT_KNIGHTS_AGENT_BASE_URL", default_value = "https://api.deepseek.com")]
+    agent_base_url: String,
+    /// Model name for integrated agents (DeepSeek default: deepseek-chat).
+    #[arg(long, env = "AGENT_KNIGHTS_AGENT_MODEL", default_value = "deepseek-chat")]
+    agent_model: String,
+    /// Per-request timeout in seconds for integrated-agent model calls.
+    #[arg(long, env = "AGENT_KNIGHTS_AGENT_TIMEOUT_SECONDS", default_value_t = 90)]
+    agent_timeout_seconds: u64,
 }
 
 fn require_mcp_api_key(args: &Args) -> Result<&str> {
@@ -147,12 +161,18 @@ fn tts_config(args: &Args) -> TtsConfig {
     }
 }
 
-async fn bind_web_service(args: &Args, simulator: &Simulator) -> Result<WebService> {
+async fn bind_web_service(args: &Args, simulator: &Simulator, harness: Option<&HarnessManager>) -> Result<WebService> {
     let games = simulator.game_service().clone();
     let thoughts = simulator.thought_service().clone();
     let tts = TtsService::from_config(tts_config(args), Some(simulator.message_audio_store()));
     let narrator = tts.clone().map(|tts| tts as Arc<dyn MessageNarrator>);
-    let web = AgentKnightsWeb::new(games.clone(), thoughts.clone()).with_tts(tts);
+    let mut web = AgentKnightsWeb::new(games.clone(), thoughts.clone()).with_tts(tts);
+    if let Some(harness) = harness {
+        let hook_harness = harness.clone();
+        web = web.with_agent_settings_hook(Arc::new(move |game_id, seat_agents| {
+            hook_harness.sync_game_settings(game_id, seat_agents);
+        }));
+    }
     let api_key = require_mcp_api_key(args)?;
     let mcp = AgentKnightsMcpServer::new(games, thoughts)
         .with_admin_api_key(api_key)
@@ -162,6 +182,32 @@ async fn bind_web_service(args: &Args, simulator: &Simulator) -> Result<WebServi
         .await
         .with_context(|| format!("bind web adapter at {}", args.web_addr))?;
     Ok(WebService { router, listener, mcp })
+}
+
+fn agent_api_key(args: &Args) -> Option<String> {
+    args.agent_api_key
+        .clone()
+        .or_else(|| std::env::var("DEEPSEEK_API_KEY").ok())
+        .map(|key| key.trim().to_owned())
+        .filter(|key| !key.is_empty())
+}
+
+fn build_harness(args: &Args, simulator: &Simulator) -> Result<Option<HarnessManager>> {
+    let Some(api_key) = agent_api_key(args) else {
+        return Ok(None);
+    };
+    let model_config = OpenAiCompatibleConfig::deepseek(api_key)
+        .with_base_url(args.agent_base_url.clone())
+        .with_model(args.agent_model.clone())
+        .with_timeout(StdDuration::from_secs(args.agent_timeout_seconds.max(1)));
+    let model = Arc::new(OpenAiCompatibleModel::new(model_config)?);
+    let tools = AgentTools::new(simulator.game_service().clone(), simulator.thought_service().clone());
+    let harness = HarnessManager::new(simulator.game_service().clone(), tools, model, AgentSessionConfig::default());
+    let hook_harness = harness.clone();
+    simulator
+        .game_service()
+        .set_game_live_hook(Some(Arc::new(move |game_id| hook_harness.on_game_live(game_id))));
+    Ok(Some(harness))
 }
 
 fn duration_from_millis(value: u64, flag: &str) -> Result<Duration> {
@@ -223,6 +269,7 @@ async fn main() -> Result<()> {
             });
             let config = simulator_config(&args)?;
             let simulator = Simulator::from_config(config).await.context("start simulator")?;
+            let _harness = build_harness(&args, &simulator)?;
             let server = AgentKnightsMcpServer::new(simulator.game_service().clone(), simulator.thought_service().clone());
             let service = server.serve(rmcp::transport::stdio()).await.context("serve MCP over stdio")?;
             let wait_result = service.waiting().await;
@@ -233,7 +280,8 @@ async fn main() -> Result<()> {
         RunMode::Web => {
             let config = simulator_config(&args)?;
             let simulator = Simulator::from_config(config).await.context("start simulator")?;
-            let WebService { router, listener, .. } = bind_web_service(&args, &simulator).await?;
+            let harness = build_harness(&args, &simulator)?;
+            let WebService { router, listener, .. } = bind_web_service(&args, &simulator, harness.as_ref()).await?;
             eprintln!(
                 "agent-knights web listening on http://{} (MCP at http://{}/mcp)",
                 args.web_addr, args.web_addr
@@ -246,7 +294,8 @@ async fn main() -> Result<()> {
         RunMode::All => {
             let config = simulator_config(&args)?;
             let simulator = Simulator::from_config(config).await.context("start simulator")?;
-            let WebService { router, listener, mcp } = bind_web_service(&args, &simulator).await?;
+            let harness = build_harness(&args, &simulator)?;
+            let WebService { router, listener, mcp } = bind_web_service(&args, &simulator, harness.as_ref()).await?;
             eprintln!(
                 "agent-knights combined service: MCP on stdio and http://{}/mcp, web on http://{}",
                 args.web_addr, args.web_addr

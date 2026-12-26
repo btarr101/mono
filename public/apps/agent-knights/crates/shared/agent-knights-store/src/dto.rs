@@ -4,8 +4,8 @@ use agent_knights_core::{
     AttackTargetInput, AttackerInput, BlockerInput, CoreError, CounterAllocationInput, DistributionInput, GameActionPayload,
     GameHistoryEvent, GameId, GameMetadata, GameObjectId, GameOutcome, GameSetup, GameStatus, GameTerminal, HistoryEventCategory,
     HistoryPayload, ManaPaymentAction, ManaPaymentInput, NarrationSettings, PassUntil, PriorityPromptPolicy, ProliferateInput,
-    SeatId, SeatMetadata, SeatSetup, SimulatorRevision, SimulatorRevisionSegment, TableTalkMode, TargetInput, ThoughtId,
-    ThoughtRecorded,
+    SeatAgentKind, SeatAgentSettings, SeatId, SeatMetadata, SeatSetup, SimulatorRevision, SimulatorRevisionSegment,
+    TableTalkMode, TargetInput, ThoughtId, ThoughtRecorded,
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -208,6 +208,60 @@ pub struct GameSetupDto {
     pub simulator_revision_segments: Option<Vec<SimulatorRevisionSegmentDto>>,
     #[serde(default)]
     pub lazy_priority_seats: Option<Vec<usize>>,
+    #[serde(default)]
+    pub seat_agents: Option<Vec<SeatAgentSettingsDto>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeatAgentKindDto {
+    #[default]
+    External,
+    Integrated,
+}
+
+impl From<SeatAgentKind> for SeatAgentKindDto {
+    fn from(kind: SeatAgentKind) -> Self {
+        match kind {
+            SeatAgentKind::External => SeatAgentKindDto::External,
+            SeatAgentKind::Integrated => SeatAgentKindDto::Integrated,
+        }
+    }
+}
+
+impl From<SeatAgentKindDto> for SeatAgentKind {
+    fn from(kind: SeatAgentKindDto) -> Self {
+        match kind {
+            SeatAgentKindDto::External => SeatAgentKind::External,
+            SeatAgentKindDto::Integrated => SeatAgentKind::Integrated,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeatAgentSettingsDto {
+    #[serde(default)]
+    pub kind: SeatAgentKindDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_prompt: Option<String>,
+}
+
+impl From<&SeatAgentSettings> for SeatAgentSettingsDto {
+    fn from(settings: &SeatAgentSettings) -> Self {
+        Self {
+            kind: SeatAgentKindDto::from(settings.kind),
+            startup_prompt: settings.startup_prompt.clone(),
+        }
+    }
+}
+
+impl From<SeatAgentSettingsDto> for SeatAgentSettings {
+    fn from(settings: SeatAgentSettingsDto) -> Self {
+        Self {
+            kind: SeatAgentKind::from(settings.kind),
+            startup_prompt: settings.startup_prompt,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -400,6 +454,13 @@ impl From<&GameSetup> for GameSetupDto {
                 .as_ref()
                 .map(|segments| segments.iter().map(SimulatorRevisionSegmentDto::from).collect()),
             lazy_priority_seats: setup.lazy_priority_seats.clone(),
+            seat_agents: {
+                let agents: Vec<SeatAgentSettingsDto> = seats.iter().map(|seat| (&seat.agent).into()).collect();
+                agents
+                    .iter()
+                    .any(|agent| agent.kind != SeatAgentKindDto::External || agent.startup_prompt.is_some())
+                    .then_some(agents)
+            },
         }
     }
 }
@@ -422,6 +483,11 @@ impl TryFrom<GameSetupDto> for GameSetup {
         let player_names = per_seat("player_names", setup.player_names, deck_count)?;
         let greetings = per_seat("greetings", setup.greetings, deck_count)?;
         let deck_sources = per_seat("deck_sources", setup.deck_sources, deck_count)?;
+        let seat_agents: Vec<SeatAgentSettings> = per_seat("seat_agents", setup.seat_agents, deck_count)?
+            .unwrap_or_else(|| vec![SeatAgentSettingsDto::default(); deck_count])
+            .into_iter()
+            .map(|agent| SeatAgentSettings::from(agent).normalized())
+            .collect::<Result<Vec<_>, CoreError>>()?;
         let mut silent = vec![false; deck_count];
         if let Some(indices) = setup.silent_seats {
             for index in indices {
@@ -444,6 +510,7 @@ impl TryFrom<GameSetupDto> for GameSetup {
                 greeting: greetings.as_ref().map(|greetings| greetings[index].clone()),
                 silent: silent[index],
                 deck_source: deck_sources.as_ref().and_then(|sources| sources[index].clone()),
+                agent: seat_agents[index].clone(),
             })
             .collect();
         let setup = Self {
@@ -1077,6 +1144,10 @@ mod tests {
                 greeting: Some("hello".to_owned()),
                 silent: true,
                 deck_source: None,
+                agent: SeatAgentSettings {
+                    kind: SeatAgentKind::Integrated,
+                    startup_prompt: Some("play control".to_owned()),
+                },
             }],
             base_seed: Some(7),
             max_turns: Some(20),

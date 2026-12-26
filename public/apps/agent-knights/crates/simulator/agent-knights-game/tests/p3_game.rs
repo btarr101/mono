@@ -1784,6 +1784,7 @@ async fn admin_settings_update_changes_runtime_and_rejects_terminal_games() {
                 speed: Some(1.25),
                 instructions: Some("  calm  ".to_owned()),
             }),
+            ..Default::default()
         })
         .await
         .unwrap();

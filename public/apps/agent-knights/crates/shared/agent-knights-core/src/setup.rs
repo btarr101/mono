@@ -285,6 +285,52 @@ impl RevisionProvenance {
     }
 }
 
+/// Maximum length (in characters) of a per-seat integrated agent startup prompt.
+pub const SEAT_STARTUP_PROMPT_MAX_CHARS: usize = 2000;
+
+/// Who plays a seat: an external client/human (default) or a server-managed
+/// integrated agent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SeatAgentKind {
+    #[default]
+    External,
+    Integrated,
+}
+
+/// Per-seat integrated agent configuration. Only integrated seats use
+/// `startup_prompt`; external seats normalize it away.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SeatAgentSettings {
+    pub kind: SeatAgentKind,
+    pub startup_prompt: Option<String>,
+}
+
+impl SeatAgentSettings {
+    pub fn normalized(self) -> Result<Self, CoreError> {
+        let startup_prompt = self
+            .startup_prompt
+            .map(|prompt| prompt.trim().to_owned())
+            .filter(|prompt| !prompt.is_empty());
+        if self.kind != SeatAgentKind::Integrated {
+            return Ok(Self {
+                kind: self.kind,
+                startup_prompt: None,
+            });
+        }
+        if let Some(prompt) = &startup_prompt
+            && prompt.chars().count() > SEAT_STARTUP_PROMPT_MAX_CHARS
+        {
+            return Err(CoreError::InvalidGameSetup {
+                reason: format!("startup_prompt exceeds {SEAT_STARTUP_PROMPT_MAX_CHARS} characters"),
+            });
+        }
+        Ok(Self {
+            kind: self.kind,
+            startup_prompt,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeatSetup {
     /// Deck input for this seat: raw decklist text, a file path, or a deck URL.
@@ -302,6 +348,9 @@ pub struct SeatSetup {
     /// readable file (`None` for inline decklists). Kept for archive export
     /// because `deck` stores the resolved canonical decklist.
     pub deck_source: Option<String>,
+    /// Whether this seat is played by an external client or a server-managed
+    /// integrated agent, plus the optional integrated startup prompt.
+    pub agent: SeatAgentSettings,
 }
 
 impl SeatSetup {
@@ -313,6 +362,7 @@ impl SeatSetup {
             greeting: None,
             silent: false,
             deck_source: None,
+            agent: SeatAgentSettings::default(),
         }
     }
 }
@@ -399,6 +449,9 @@ impl GameSetup {
         }
         if let Some(tts) = &self.tts {
             tts.validate()?;
+        }
+        for seat in &self.seats {
+            seat.agent.clone().normalized()?;
         }
         Ok(())
     }

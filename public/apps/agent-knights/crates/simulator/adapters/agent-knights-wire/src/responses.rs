@@ -3,11 +3,11 @@ use std::collections::BTreeMap;
 use agent_knights_core::*;
 use agent_knights_game::{CreatePhase, CreateState, CreateStatus, CreatedGame, ResumePhase, ResumeState, ResumeStatus};
 use chrono::{DateTime, Utc};
-use serde::{ser::SerializeMap, Serialize, Serializer};
+use serde::{Serialize, Serializer, ser::SerializeMap};
 
 use crate::{
     agent::{message_priority_next_step, message_priority_template, pending_action_hints, submission_template},
-    requests::NarrationSettingsDto,
+    requests::{NarrationSettingsDto, SeatAgentSettingsDto},
 };
 
 fn seat_index(seat: SeatId) -> usize { seat.index() }
@@ -446,6 +446,7 @@ pub struct GameSetupSummaryDto {
     pub max_turns: Option<u32>,
     pub priority_prompt_policy: Option<PriorityPromptPolicyDto>,
     pub simulator_revision: Option<SimulatorRevisionDto>,
+    pub seat_agents: Vec<SeatAgentSettingsDto>,
 }
 
 impl From<&GameSetup> for GameSetupSummaryDto {
@@ -473,6 +474,7 @@ impl From<&GameSetup> for GameSetupSummaryDto {
             max_turns: setup.max_turns,
             priority_prompt_policy: setup.priority_prompt_policy.map(PriorityPromptPolicyDto::from),
             simulator_revision: setup.simulator_revision.map(SimulatorRevisionDto::from),
+            seat_agents: seats.iter().map(|seat| SeatAgentSettingsDto::from(&seat.agent)).collect(),
         }
     }
 }

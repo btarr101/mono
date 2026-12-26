@@ -149,6 +149,7 @@ fn create_request(
         silent_seats: None,
         table_talk,
         tts: None,
+        seat_agents: None,
         lazy_priority_seats: None,
     }
 }
@@ -717,6 +718,7 @@ async fn get_game_sanitizes_file_deck_sources() {
             silent_seats: None,
             table_talk: Some(TableTalkModeRequest::Off),
             tts: None,
+            seat_agents: None,
             lazy_priority_seats: None,
         },
     )
@@ -1336,6 +1338,7 @@ async fn create_failure_reports_failed_without_tokens() {
                     silent_seats: None,
                     table_talk: None,
                     tts: None,
+                    seat_agents: None,
                     lazy_priority_seats: None,
                 }),
             )

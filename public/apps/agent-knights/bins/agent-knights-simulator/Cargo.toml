@@ -16,6 +16,8 @@ name = "agent-knights-simulator"
 path = "src/main.rs"
 
 [dependencies]
+agent-knights-agent-tools = { path = "../../crates/simulator/agent-knights-agent-tools" }
+agent-knights-agents = { path = "../../crates/simulator/agent-knights-agents" }
 agent-knights-core = { path = "../../crates/shared/agent-knights-core" }
 agent-knights-mcp = { path = "../../crates/simulator/adapters/agent-knights-mcp" }
 agent-knights-mtg = { path = "../../crates/shared/agent-knights-mtg" }

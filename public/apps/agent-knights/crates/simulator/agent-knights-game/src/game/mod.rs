@@ -10,7 +10,7 @@ use agent_knights_core::{
     CommittedGameAction, CoreError, FullGameState, GameActionId, GameActionPayload, GameActionsView, GameHistoryEvent, GameId,
     GameMessage, GameMetadata, GameStateView, GameStore, GameTerminal, GameTimeline, HistoryPage, HistoryPageRequest,
     HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundTrigger, MessageRoundView,
-    MessageStore, NarrationSettings, NewHistoryEvent, PendingGameAction, PriorityPromptPolicy, SeatGameState, SeatId,
+    MessageStore, NarrationSettings, NewHistoryEvent, PendingGameAction, PriorityPromptPolicy, SeatAgentSettings, SeatGameState, SeatId,
     SeatMetadata, SeatToken, SimulatorRevision, SubmissionOutcome, TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner,
     UpdateBatch, UpdateCursor, UpdateEvent, ViewerRole, turn_position,
 };
@@ -61,6 +61,9 @@ pub struct GameRuntimeSettings {
     pub message_timeout: Duration,
     pub action_timeout: Duration,
     pub tts: NarrationSettings,
+    /// One entry per seat: external client vs. server-managed integrated agent,
+    /// plus the optional startup prompt.
+    pub seat_agents: Vec<SeatAgentSettings>,
 }
 
 impl Default for GameRuntimeSettings {
@@ -70,6 +73,7 @@ impl Default for GameRuntimeSettings {
             message_timeout: Duration::zero(),
             action_timeout: Duration::zero(),
             tts: NarrationSettings::default(),
+            seat_agents: Vec::new(),
         }
     }
 }
@@ -82,6 +86,8 @@ pub struct GameSettingsPatch {
     pub action_timeout: Option<Duration>,
     /// Replaces the whole per-game narration configuration when present.
     pub tts: Option<NarrationSettings>,
+    /// Replaces all per-seat agent settings when present (one entry per seat).
+    pub seat_agents: Option<Vec<SeatAgentSettings>>,
 }
 
 impl GameSettingsPatch {
@@ -109,6 +115,23 @@ impl GameSettingsPatch {
         }
         if let Some(tts) = self.tts {
             settings.tts = tts.normalized()?;
+        }
+        if let Some(seat_agents) = self.seat_agents {
+            if seat_agents.len() != settings.seat_agents.len() {
+                return Err(CoreError::InvalidGameSetup {
+                    reason: format!(
+                        "seat_agents must have one entry per seat ({}), got {}",
+                        settings.seat_agents.len(),
+                        seat_agents.len()
+                    ),
+                }
+                .into());
+            }
+            let mut normalized = Vec::with_capacity(seat_agents.len());
+            for agent in seat_agents {
+                normalized.push(agent.normalized()?);
+            }
+            settings.seat_agents = normalized;
         }
         Ok(settings)
     }
@@ -274,6 +297,9 @@ impl Game {
         setup.message_timeout = Some(settings.message_timeout);
         setup.action_timeout = Some(settings.action_timeout);
         setup.tts = Some(settings.tts.clone());
+        for (seat, agent) in setup.seats.iter_mut().zip(&settings.seat_agents) {
+            seat.agent = agent.clone();
+        }
         store.update_game_setup(self.id, &setup).await?;
         Ok(())
     }

@@ -1488,12 +1488,25 @@ async fn admin_settings_endpoint_updates_runtime_and_persisted_setup() {
     assert!(initial["tts"]["instructions"].is_string());
     assert_eq!(initial["tts"]["default_speed"].as_f64(), Some(1.6));
     assert!(initial["tts"]["default_instructions"].is_string());
+    assert_eq!(initial["agents_available"], false);
+    assert_eq!(initial["seat_agents"].as_array().unwrap().len(), 2);
+    assert!(
+        initial["seat_agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|agent| agent["kind"] == "external")
+    );
 
     let updated = json!({
         "table_talk": "turn_start",
         "message_timeout_ms": 9000,
         "action_timeout_ms": 0,
-        "tts": { "state": "enabled", "speed": 1.25, "instructions": "  calm delivery  " }
+        "tts": { "state": "enabled", "speed": 1.25, "instructions": "  calm delivery  " },
+        "seat_agents": [
+            { "kind": "integrated", "startup_prompt": "  play control  " },
+            { "kind": "external", "startup_prompt": "ignored" }
+        ]
     });
     let (status, body) = get_json(
         &env.web,
@@ -1507,9 +1520,15 @@ async fn admin_settings_endpoint_updates_runtime_and_persisted_setup() {
     assert_eq!(body["tts"]["enabled"], true);
     assert_eq!(body["tts"]["speed"], 1.25);
     assert_eq!(body["tts"]["instructions"], "calm delivery");
+    assert_eq!(body["seat_agents"][0]["kind"], "integrated");
+    assert_eq!(body["seat_agents"][0]["startup_prompt"], "play control");
+    assert_eq!(body["seat_agents"][1]["kind"], "external");
+    assert!(body["seat_agents"][1].get("startup_prompt").is_none());
 
     let (status, detail) = get_json(&env.web, get(&format!("/api/games/{game_id}"), None)).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["setup"]["seat_agents"][0]["kind"], "integrated");
+    assert_eq!(detail["setup"]["seat_agents"][0]["startup_prompt"], "play control");
     assert_eq!(detail["setup"]["table_talk"], "turn_start");
     assert_eq!(detail["setup"]["message_timeout_ms"], 9000);
     assert_eq!(detail["setup"]["action_timeout_ms"], 0);
@@ -1547,6 +1566,34 @@ async fn admin_settings_endpoint_updates_runtime_and_persisted_setup() {
         &env.web,
         with_header(
             post_json(&settings_uri, json!({"message_timeout_ms": 0})),
+            "authorization",
+            &format!("Bearer {admin}"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = get_json(
+        &env.web,
+        with_header(
+            post_json(&settings_uri, json!({"seat_agents": [{"kind": "integrated"}]})),
+            "authorization",
+            &format!("Bearer {admin}"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = get_json(
+        &env.web,
+        with_header(
+            post_json(
+                &settings_uri,
+                json!({"seat_agents": [
+                    {"kind": "integrated", "startup_prompt": "x".repeat(2001)},
+                    {"kind": "external"}
+                ]}),
+            ),
             "authorization",
             &format!("Bearer {admin}"),
         ),
