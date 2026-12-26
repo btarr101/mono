@@ -845,6 +845,41 @@ a {
 .hand::-webkit-scrollbar {
   display: none;
 }
+.scroll-frame {
+  position: relative;
+  min-width: 0;
+}
+.scroll-frame-hand {
+  margin-top: auto;
+}
+.scroll-arrow {
+  position: absolute;
+  top: 50%;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--mantine-color-dark-5);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mantine-color-dark-8) 88%, transparent);
+  color: var(--mantine-color-dark-0);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+.scroll-arrow:hover,
+.scroll-arrow:focus-visible {
+  border-color: var(--mantine-color-accent-3);
+  color: var(--mantine-color-accent-3);
+  outline: none;
+}
+.scroll-arrow.left {
+  left: 2px;
+}
+.scroll-arrow.right {
+  right: 2px;
+}
 .scroll-fade {
   --scroll-fade: 28px;
 }

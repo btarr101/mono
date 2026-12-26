@@ -241,7 +241,7 @@ export const SeatMat = ({
           </div>
         )}
 
-        <ScrollFade className="board">
+        <ScrollFade className="board" label="permanents">
           {grouped.nonLands.length === 0 ? (
             <div className="empty-slot">
               {player.eliminated ? 'Defeated — board cleared' : 'No permanents'}
@@ -270,7 +270,7 @@ export const SeatMat = ({
 
         <div className="mat-foot">
           {grouped.lands.length > 0 && (
-            <ScrollFade className="board lands">
+            <ScrollFade className="board lands" label="lands">
               {grouped.lands.map((group, index) => {
                 const attachments = attachmentsByHost.get(group.card.object_id) ?? []
                 return group.count === 1 && attachments.length > 0 ? (
@@ -294,6 +294,8 @@ export const SeatMat = ({
           {handState === 'cards' && (
             <ScrollFade
               className="hand"
+              frameClassName="scroll-frame-hand"
+              label="hand"
               style={{ '--hand-fan': hand.length > 1 ? handSpread / 42 : 0 } as CSSProperties}
             >
               <span className="label">Hand</span>
