@@ -2,7 +2,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration as StdDuration};
 
 use agent_knights_core::{
     ActionRejection, GameActionChoices, GameActionId, GameActionPayload, GameOutcome, GameStore, InMemoryGameTimeline,
-    InvalidAttackersReason, MessageNarrator, NarrationOptions, OptionView, PassUntil, PendingGameAction, PriorityActionView,
+    InvalidAttackersReason, MessageNarrator, NarrationSettings, OptionView, PassUntil, PendingGameAction, PriorityActionView,
     PublicPlayerState, SeatId, TokenConfig, TokenSigner,
 };
 use agent_knights_game::{GameService, GameServiceConfig};
@@ -148,9 +148,7 @@ fn create_request(
         greetings: None,
         silent_seats: None,
         table_talk,
-        tts_enabled: None,
-        tts_speed: None,
-        tts_instructions: None,
+        tts: None,
         lazy_priority_seats: None,
     }
 }
@@ -718,9 +716,7 @@ async fn get_game_sanitizes_file_deck_sources() {
             greetings: None,
             silent_seats: None,
             table_talk: Some(TableTalkModeRequest::Off),
-            tts_enabled: None,
-            tts_speed: None,
-            tts_instructions: None,
+            tts: None,
             lazy_priority_seats: None,
         },
     )
@@ -1339,9 +1335,7 @@ async fn create_failure_reports_failed_without_tokens() {
                     greetings: None,
                     silent_seats: None,
                     table_talk: None,
-                    tts_enabled: None,
-                    tts_speed: None,
-                    tts_instructions: None,
+                    tts: None,
                     lazy_priority_seats: None,
                 }),
             )
@@ -1369,7 +1363,7 @@ async fn create_failure_reports_failed_without_tokens() {
 }
 
 struct RecordingNarrator {
-    calls: std::sync::Mutex<Vec<(usize, String, NarrationOptions)>>,
+    calls: std::sync::Mutex<Vec<(usize, String, NarrationSettings)>>,
 }
 
 impl RecordingNarrator {
@@ -1382,11 +1376,11 @@ impl RecordingNarrator {
 
 #[async_trait::async_trait]
 impl MessageNarrator for RecordingNarrator {
-    async fn prefetch(&self, seat: SeatId, text: &str, options: &NarrationOptions) {
+    async fn prefetch(&self, seat: SeatId, text: &str, settings: &NarrationSettings) {
         self.calls
             .lock()
             .unwrap()
-            .push((seat.index(), text.to_owned(), options.clone()));
+            .push((seat.index(), text.to_owned(), settings.clone()));
     }
 }
 
@@ -1409,14 +1403,6 @@ async fn send_game_message_prefetches_narration_when_configured() {
     );
     assert_eq!(
         *narrator.calls.lock().unwrap(),
-        vec![(
-            0,
-            "hello table".to_owned(),
-            NarrationOptions {
-                enabled: true,
-                speed: None,
-                instructions: None,
-            }
-        )]
+        vec![(0, "hello table".to_owned(), NarrationSettings::default())]
     );
 }

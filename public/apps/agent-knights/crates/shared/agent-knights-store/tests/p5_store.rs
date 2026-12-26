@@ -9,8 +9,9 @@ use agent_knights_core::{
     CommittedGameAction, CoreError, EventVisibility, GameActionId, GameActionPayload, GameHistoryEvent, GameId, GameMessage,
     GameMetadata, GameObjectId, GameOutcome, GameRecord, GameSetup, GameStore, GameTerminal, GameTimeline, HistoryEvent,
     HistoryPageRequest, HistoryPayload, ListGamesRequest, ManaPaymentAction, ManaPaymentInput, MessageId, MessagePageRequest,
-    MessageStore, NewHistoryEvent, PaginationError, PriorityPromptPolicy, SeatId, SeatMetadata, SeatScope, SeatSetup,
-    SimulatorRevision, Thought, ThoughtId, ThoughtPageRequest, ThoughtRecordOutcome, ThoughtRecorded, ThoughtStore, ViewerRole,
+    MessageStore, NarrationSettings, NewHistoryEvent, PaginationError, PriorityPromptPolicy, SeatId, SeatMetadata, SeatScope,
+    SeatSetup, SimulatorRevision, Thought, ThoughtId, ThoughtPageRequest, ThoughtRecordOutcome, ThoughtRecorded, ThoughtStore,
+    ViewerRole,
 };
 use agent_knights_store::{MemoryStore, PostgresStore, SqliteStore};
 use chrono::{DateTime, Duration, Utc};
@@ -81,9 +82,10 @@ fn sample_record(game_id: GameId, created_at: DateTime<Utc>, name: &str, termina
             message_timeout: Some(Duration::milliseconds(1500)),
             action_timeout: Some(Duration::seconds(120)),
             table_talk: None,
-            tts_enabled: Some(true),
-            tts_speed: Some(1.6),
-            tts_instructions: Some("dramatic".to_owned()),
+            tts: Some(NarrationSettings::Enabled {
+                speed: Some(1.6),
+                instructions: Some("dramatic".to_owned()),
+            }),
             priority_prompt_policy: Some(PriorityPromptPolicy::SkipEmptyStackPasses),
             simulator_revision: Some(SimulatorRevision::BoundedMenuV1),
             simulator_revision_segments: None,

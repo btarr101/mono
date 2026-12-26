@@ -61,9 +61,7 @@ fn setup() -> GameSetup {
         message_timeout: None,
         action_timeout: None,
         table_talk: None,
-        tts_enabled: None,
-        tts_speed: None,
-        tts_instructions: None,
+        tts: None,
         priority_prompt_policy: None,
         simulator_revision: None,
         simulator_revision_segments: None,
@@ -1471,7 +1469,7 @@ async fn admin_settings_endpoint_updates_runtime_and_persisted_setup() {
         let (status, _) = get_json(&env.web, get(&settings_uri, token)).await;
         assert_eq!(status, expected, "GET {settings_uri} {token:?}");
 
-        let mut post_request = post_json(&settings_uri, json!({"tts_enabled": false}));
+        let mut post_request = post_json(&settings_uri, json!({"tts": {"state": "disabled"}}));
         if let Some(token) = token {
             post_request = with_header(post_request, "authorization", &format!("Bearer {token}"));
         }
@@ -1484,18 +1482,16 @@ async fn admin_settings_endpoint_updates_runtime_and_persisted_setup() {
     assert_eq!(initial["table_talk"], "off");
     assert_eq!(initial["message_timeout_ms"], 30_000);
     assert_eq!(initial["action_timeout_ms"], 120_000);
-    assert_eq!(initial["tts_enabled"], true);
-    assert_eq!(initial["tts_available"], false);
-    assert_eq!(initial["tts_speed"].as_f64(), Some(1.6));
-    assert!(initial["tts_instructions"].is_string());
+    assert_eq!(initial["tts"]["enabled"], true);
+    assert_eq!(initial["tts"]["available"], false);
+    assert_eq!(initial["tts"]["speed"].as_f64(), Some(1.6));
+    assert!(initial["tts"]["instructions"].is_string());
 
     let updated = json!({
         "table_talk": "turn_start",
         "message_timeout_ms": 9000,
         "action_timeout_ms": 0,
-        "tts_enabled": false,
-        "tts_speed": 1.25,
-        "tts_instructions": "  calm delivery  "
+        "tts": { "state": "enabled", "speed": 1.25, "instructions": "  calm delivery  " }
     });
     let (status, body) = get_json(
         &env.web,
@@ -1506,23 +1502,38 @@ async fn admin_settings_endpoint_updates_runtime_and_persisted_setup() {
     assert_eq!(body["table_talk"], "turn_start");
     assert_eq!(body["message_timeout_ms"], 9000);
     assert_eq!(body["action_timeout_ms"], 0);
-    assert_eq!(body["tts_enabled"], false);
-    assert_eq!(body["tts_speed"], 1.25);
-    assert_eq!(body["tts_instructions"], "calm delivery");
+    assert_eq!(body["tts"]["enabled"], true);
+    assert_eq!(body["tts"]["speed"], 1.25);
+    assert_eq!(body["tts"]["instructions"], "calm delivery");
 
     let (status, detail) = get_json(&env.web, get(&format!("/api/games/{game_id}"), None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["setup"]["table_talk"], "turn_start");
     assert_eq!(detail["setup"]["message_timeout_ms"], 9000);
     assert_eq!(detail["setup"]["action_timeout_ms"], 0);
-    assert_eq!(detail["setup"]["tts_enabled"], false);
-    assert_eq!(detail["setup"]["tts_speed"], 1.25);
-    assert_eq!(detail["setup"]["tts_instructions"], "calm delivery");
+    assert_eq!(detail["setup"]["tts"]["state"], "enabled");
+    assert_eq!(detail["setup"]["tts"]["speed"], 1.25);
+    assert_eq!(detail["setup"]["tts"]["instructions"], "calm delivery");
+
+    let (status, body) = get_json(
+        &env.web,
+        with_header(
+            post_json(&settings_uri, json!({"tts": {"state": "disabled"}})),
+            "authorization",
+            &format!("Bearer {admin}"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["tts"]["enabled"], false);
+    let (status, detail) = get_json(&env.web, get(&format!("/api/games/{game_id}"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["setup"]["tts"], json!({"state": "disabled"}));
 
     let (status, _) = get_json(
         &env.web,
         with_header(
-            post_json(&settings_uri, json!({"tts_speed": 9.0})),
+            post_json(&settings_uri, json!({"tts": {"state": "enabled", "speed": 9.0}})),
             "authorization",
             &format!("Bearer {admin}"),
         ),
@@ -1535,7 +1546,7 @@ async fn admin_settings_endpoint_updates_runtime_and_persisted_setup() {
     let (status, _) = get_json(
         &env.web,
         with_header(
-            post_json(&settings_uri, json!({"tts_enabled": true})),
+            post_json(&settings_uri, json!({"tts": {"state": "enabled"}})),
             "authorization",
             &format!("Bearer {admin}"),
         ),
@@ -1610,14 +1621,14 @@ async fn game_tts_toggle_and_generation_overrides_affect_messages_audio_and_sse(
     let (status, updated) = get_json(
         &web,
         with_header(
-            post_json(&settings_uri, json!({"tts_enabled": false})),
+            post_json(&settings_uri, json!({"tts": {"state": "disabled"}})),
             "authorization",
             &format!("Bearer {admin}"),
         ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(updated["tts_enabled"], false);
+    assert_eq!(updated["tts"]["enabled"], false);
 
     let (status, page) = get_json(&web, get(&format!("/api/games/{game_id}/messages"), None)).await;
     assert_eq!(status, StatusCode::OK);
@@ -1644,9 +1655,11 @@ async fn game_tts_toggle_and_generation_overrides_affect_messages_audio_and_sse(
             post_json(
                 &settings_uri,
                 json!({
-                    "tts_enabled": true,
-                    "tts_speed": 2.0,
-                    "tts_instructions": "custom delivery"
+                    "tts": {
+                        "state": "enabled",
+                        "speed": 2.0,
+                        "instructions": "custom delivery"
+                    }
                 }),
             ),
             "authorization",
@@ -1655,8 +1668,8 @@ async fn game_tts_toggle_and_generation_overrides_affect_messages_audio_and_sse(
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(updated["tts_enabled"], true);
-    assert_eq!(updated["tts_speed"], 2.0);
+    assert_eq!(updated["tts"]["enabled"], true);
+    assert_eq!(updated["tts"]["speed"], 2.0);
 
     let next = next_sse_update(&mut stream).await;
     assert_eq!(next["messages"]["tts_enabled"], true);

@@ -10,9 +10,9 @@ use agent_knights_core::{
     CommittedGameAction, CoreError, FullGameState, GameActionId, GameActionPayload, GameActionsView, GameHistoryEvent, GameId,
     GameMessage, GameMetadata, GameStateView, GameStore, GameTerminal, GameTimeline, HistoryPage, HistoryPageRequest,
     HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundTrigger, MessageRoundView,
-    MessageStore, NewHistoryEvent, PendingGameAction, PriorityPromptPolicy, SeatGameState, SeatId, SeatMetadata, SeatToken,
-    SimulatorRevision, SubmissionOutcome, TTS_SPEED_MAX, TTS_SPEED_MIN, TableTalkMode, Token, TokenClaims, TokenRole,
-    TokenSigner, UpdateBatch, UpdateCursor, UpdateEvent, ViewerRole, turn_position,
+    MessageStore, NarrationSettings, NewHistoryEvent, PendingGameAction, PriorityPromptPolicy, SeatGameState, SeatId,
+    SeatMetadata, SeatToken, SimulatorRevision, SubmissionOutcome, TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner,
+    UpdateBatch, UpdateCursor, UpdateEvent, ViewerRole, turn_position,
 };
 use agent_knights_mtg::{
     DecisionVerdict, EngineDecisionRequest, EngineEvent, EngineOutcome, EngineSession, EngineSnapshot, MtgError, RawGameEvent,
@@ -53,16 +53,14 @@ pub struct GameConfig {
     pub replay_progress: Option<ReplayProgressCallback>,
 }
 
-/// Settings an admin can adjust while a game is running. `None` TTS overrides
-/// fall back to the server defaults.
+/// Settings an admin can adjust while a game is running. TTS overrides inside
+/// `tts` fall back to the server defaults when unset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameRuntimeSettings {
     pub table_talk: TableTalkMode,
     pub message_timeout: Duration,
     pub action_timeout: Duration,
-    pub tts_enabled: bool,
-    pub tts_speed: Option<f32>,
-    pub tts_instructions: Option<String>,
+    pub tts: NarrationSettings,
 }
 
 impl Default for GameRuntimeSettings {
@@ -71,23 +69,19 @@ impl Default for GameRuntimeSettings {
             table_talk: TableTalkMode::Off,
             message_timeout: Duration::zero(),
             action_timeout: Duration::zero(),
-            tts_enabled: true,
-            tts_speed: None,
-            tts_instructions: None,
+            tts: NarrationSettings::default(),
         }
     }
 }
 
-/// Partial update for [`GameRuntimeSettings`]. `tts_instructions` distinguishes
-/// an omitted field (`None`) from an explicit clear (`Some(None)`).
+/// Partial update for [`GameRuntimeSettings`].
 #[derive(Clone, Debug, Default)]
 pub struct GameSettingsPatch {
     pub table_talk: Option<TableTalkMode>,
     pub message_timeout: Option<Duration>,
     pub action_timeout: Option<Duration>,
-    pub tts_enabled: Option<bool>,
-    pub tts_speed: Option<f32>,
-    pub tts_instructions: Option<Option<String>>,
+    /// Replaces the whole per-game narration configuration when present.
+    pub tts: Option<NarrationSettings>,
 }
 
 impl GameSettingsPatch {
@@ -101,22 +95,8 @@ impl GameSettingsPatch {
         if let Some(action_timeout) = self.action_timeout {
             settings.action_timeout = action_timeout;
         }
-        if let Some(tts_enabled) = self.tts_enabled {
-            settings.tts_enabled = tts_enabled;
-        }
-        if let Some(speed) = self.tts_speed {
-            if !speed.is_finite() || !(TTS_SPEED_MIN..=TTS_SPEED_MAX).contains(&speed) {
-                return Err(CoreError::InvalidGameSetup {
-                    reason: format!("tts_speed must be between {TTS_SPEED_MIN} and {TTS_SPEED_MAX}"),
-                }
-                .into());
-            }
-            settings.tts_speed = Some(speed);
-        }
-        if let Some(instructions) = self.tts_instructions {
-            settings.tts_instructions = instructions
-                .map(|text| text.trim().to_owned())
-                .filter(|text| !text.is_empty());
+        if let Some(tts) = self.tts {
+            settings.tts = tts.normalized()?;
         }
         Ok(settings)
     }
@@ -247,7 +227,7 @@ impl Game {
 
     pub fn runtime_settings(&self) -> GameRuntimeSettings { self.state.lock().settings.clone() }
 
-    pub fn tts_enabled(&self) -> bool { self.state.lock().settings.tts_enabled }
+    pub fn tts_enabled(&self) -> bool { self.state.lock().settings.tts.is_enabled() }
 
     /// Apply an admin settings patch to a running game and persist it into the
     /// stored setup so resume and detail views see the same values.
@@ -281,9 +261,7 @@ impl Game {
         record.setup.table_talk = Some(settings.table_talk);
         record.setup.message_timeout = Some(settings.message_timeout);
         record.setup.action_timeout = Some(settings.action_timeout);
-        record.setup.tts_enabled = Some(settings.tts_enabled);
-        record.setup.tts_speed = settings.tts_speed;
-        record.setup.tts_instructions = settings.tts_instructions.clone();
+        record.setup.tts = Some(settings.tts.clone());
         if let Err(error) = store.save_game(&record).await {
             eprintln!("warning: persist settings for {}: {error}", self.id);
         }

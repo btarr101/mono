@@ -69,9 +69,7 @@ async fn create_game(service: &GameService, message_timeout: Option<Duration>) -
             message_timeout,
             action_timeout: None,
             table_talk: None,
-            tts_enabled: None,
-            tts_speed: None,
-            tts_instructions: None,
+            tts: None,
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
@@ -1156,9 +1154,7 @@ async fn greetings_seed_the_board_and_silent_seats_are_skipped_in_message_rounds
             message_timeout: None,
             action_timeout: None,
             table_talk: None,
-            tts_enabled: None,
-            tts_speed: None,
-            tts_instructions: None,
+            tts: None,
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
@@ -1272,9 +1268,7 @@ async fn table_talk_round_boundary_opens_a_message_window_with_message_pending_s
             message_timeout: None,
             action_timeout: None,
             table_talk: Some(TableTalkMode::RoundBoundary),
-            tts_enabled: None,
-            tts_speed: None,
-            tts_instructions: None,
+            tts: None,
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
@@ -1335,9 +1329,7 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
             message_timeout: None,
             action_timeout: None,
             table_talk: Some(TableTalkMode::SignificantEvent),
-            tts_enabled: None,
-            tts_speed: None,
-            tts_instructions: None,
+            tts: None,
             priority_prompt_policy: None,
             simulator_revision: None,
             simulator_revision_segments: None,
@@ -1546,9 +1538,7 @@ fn setup_two_seats() -> GameSetup {
         message_timeout: None,
         action_timeout: None,
         table_talk: None,
-        tts_enabled: None,
-        tts_speed: None,
-        tts_instructions: None,
+        tts: None,
         priority_prompt_policy: None,
         simulator_revision: None,
         simulator_revision_segments: None,
@@ -1788,18 +1778,23 @@ async fn admin_settings_update_changes_runtime_and_rejects_terminal_games() {
             table_talk: Some(TableTalkMode::TurnStart),
             message_timeout: Some(Duration::seconds(7)),
             action_timeout: Some(Duration::zero()),
-            tts_enabled: Some(false),
-            tts_speed: Some(1.25),
-            tts_instructions: Some(Some("calm".to_owned())),
+            tts: Some(NarrationSettings::Enabled {
+                speed: Some(1.25),
+                instructions: Some("  calm  ".to_owned()),
+            }),
         })
         .await
         .unwrap();
     assert_eq!(updated.table_talk, TableTalkMode::TurnStart);
     assert_eq!(updated.message_timeout, Duration::seconds(7));
     assert_eq!(updated.action_timeout, Duration::zero());
-    assert!(!updated.tts_enabled);
-    assert_eq!(updated.tts_speed, Some(1.25));
-    assert_eq!(updated.tts_instructions.as_deref(), Some("calm"));
+    assert_eq!(
+        updated.tts,
+        NarrationSettings::Enabled {
+            speed: Some(1.25),
+            instructions: Some("calm".to_owned()),
+        }
+    );
     assert_eq!(created.game.runtime_settings(), updated);
 
     let seat0 = created.game.seat(&created.seat_tokens[0]).unwrap();
@@ -1810,7 +1805,10 @@ async fn admin_settings_update_changes_runtime_and_rejects_terminal_games() {
 
     let bad_speed = admin
         .update_settings(GameSettingsPatch {
-            tts_speed: Some(9.0),
+            tts: Some(NarrationSettings::Enabled {
+                speed: Some(9.0),
+                instructions: None,
+            }),
             ..Default::default()
         })
         .await
@@ -1820,7 +1818,7 @@ async fn admin_settings_update_changes_runtime_and_rejects_terminal_games() {
     admin.end_game().await.unwrap();
     let finished = admin
         .update_settings(GameSettingsPatch {
-            tts_enabled: Some(true),
+            tts: Some(NarrationSettings::Disabled),
             ..Default::default()
         })
         .await

@@ -7,12 +7,12 @@ use std::{
 
 use agent_knights_core::{
     CoreError, GameId, GameMetadata, GameOutcome, GameStateView, GameStatus, HistoryPageRequest,
-    ListGamesRequest as CoreListGamesRequest, MessageId, MessagePage, MessagePageRequest, MessageRoundTrigger, SeatId, SeatToken,
-    TableTalkMode, ThoughtId, ThoughtPageRequest, Token, TokenRole, pagination::MAX_PAGE_LIMIT,
+    ListGamesRequest as CoreListGamesRequest, MessageId, MessagePage, MessagePageRequest, MessageRoundTrigger, NarrationSettings,
+    SeatId, SeatToken, TableTalkMode, ThoughtId, ThoughtPageRequest, Token, TokenRole, pagination::MAX_PAGE_LIMIT,
 };
 use agent_knights_game::{AdminHandle, GameError, GameHandle, GameRuntimeSettings, GameService, GameSettingsPatch, Viewer};
 use agent_knights_thoughts::ThoughtService;
-use agent_knights_wire::{CreateGameRequest, TableTalkModeRequest, resolve_page_limit};
+use agent_knights_wire::{CreateGameRequest, NarrationSettingsDto, TableTalkModeRequest, resolve_page_limit};
 use axum::{
     Json, Router,
     body::{Body, Bytes},
@@ -855,13 +855,13 @@ async fn get_message_audio(
     let Some(tts) = state.tts.as_ref() else {
         return Err(ApiError::unavailable("tts is not configured"));
     };
-    if !game.tts_enabled() {
-        return Err(ApiError::not_found("text-to-speech is disabled for this game"));
-    }
     let settings = game.runtime_settings();
-    let overrides = TtsOverrides {
-        speed: settings.tts_speed,
-        instructions: settings.tts_instructions.as_deref(),
+    let overrides = match &settings.tts {
+        NarrationSettings::Disabled => return Err(ApiError::not_found("text-to-speech is disabled for this game")),
+        NarrationSettings::Enabled { speed, instructions } => TtsOverrides {
+            speed: *speed,
+            instructions: instructions.as_deref(),
+        },
     };
     let audio = tts
         .clip_for_with(message.seat.index(), &message.text, overrides)
@@ -1100,16 +1100,20 @@ fn admin_settings_dto(state: &WebState, settings: GameRuntimeSettings) -> AdminG
         Some(tts) => (tts.default_speed(), tts.default_instructions()),
         None => (crate::tts::DEFAULT_SPEED, Some(crate::tts::DEFAULT_INSTRUCTIONS)),
     };
+    let (tts_enabled, speed_override, instructions_override) = match settings.tts {
+        NarrationSettings::Disabled => (false, None, None),
+        NarrationSettings::Enabled { speed, instructions } => (true, speed, instructions),
+    };
     AdminGameSettingsDto {
         table_talk: TableTalkModeDto::from(settings.table_talk),
         message_timeout_ms: settings.message_timeout.num_milliseconds(),
         action_timeout_ms: settings.action_timeout.num_milliseconds(),
-        tts_enabled: settings.tts_enabled,
-        tts_available: state.tts.is_some(),
-        tts_speed: settings.tts_speed.unwrap_or(default_speed),
-        tts_instructions: settings
-            .tts_instructions
-            .unwrap_or_else(|| default_instructions.unwrap_or_default().to_owned()),
+        tts: AdminTtsSettingsDto {
+            enabled: tts_enabled,
+            available: state.tts.is_some(),
+            speed: speed_override.unwrap_or(default_speed),
+            instructions: instructions_override.unwrap_or_else(|| default_instructions.unwrap_or_default().to_owned()),
+        },
     }
 }
 
@@ -1129,9 +1133,7 @@ struct UpdateGameSettingsRequest {
     table_talk: Option<TableTalkModeRequest>,
     message_timeout_ms: Option<u64>,
     action_timeout_ms: Option<u64>,
-    tts_enabled: Option<bool>,
-    tts_speed: Option<f32>,
-    tts_instructions: Option<String>,
+    tts: Option<NarrationSettingsDto>,
 }
 
 impl UpdateGameSettingsRequest {
@@ -1157,9 +1159,7 @@ impl UpdateGameSettingsRequest {
             table_talk: self.table_talk.map(TableTalkMode::from),
             message_timeout,
             action_timeout,
-            tts_enabled: self.tts_enabled,
-            tts_speed: self.tts_speed,
-            tts_instructions: self.tts_instructions.map(Some),
+            tts: self.tts.map(NarrationSettings::from),
         })
     }
 }

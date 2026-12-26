@@ -35,9 +35,9 @@ const GameSettingsForm = ({ gameId, initial }: GameSettingsFormProps) => {
   const [tableTalk, setTableTalk] = useState<TableTalkModeRequest['table_talk']>(initial.table_talk)
   const [messageTimeout, setMessageTimeout] = useState(String(initial.message_timeout_ms / 1000))
   const [actionTimeout, setActionTimeout] = useState(String(initial.action_timeout_ms / 1000))
-  const [ttsEnabled, setTtsEnabled] = useState(initial.tts_enabled)
-  const [ttsSpeed, setTtsSpeed] = useState(String(initial.tts_speed))
-  const [ttsInstructions, setTtsInstructions] = useState(initial.tts_instructions)
+  const [ttsEnabled, setTtsEnabled] = useState(initial.tts.enabled)
+  const [ttsSpeed, setTtsSpeed] = useState(String(initial.tts.speed))
+  const [ttsInstructions, setTtsInstructions] = useState(initial.tts.instructions)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
 
@@ -70,7 +70,7 @@ const GameSettingsForm = ({ gameId, initial }: GameSettingsFormProps) => {
       return
     }
     const speed = Number(ttsSpeed)
-    if (!Number.isFinite(speed) || speed < MIN_TTS_SPEED || speed > MAX_TTS_SPEED) {
+    if (ttsEnabled && (!Number.isFinite(speed) || speed < MIN_TTS_SPEED || speed > MAX_TTS_SPEED)) {
       setError(`Voice speed must be between ${MIN_TTS_SPEED} and ${MAX_TTS_SPEED}.`)
       return
     }
@@ -78,13 +78,13 @@ const GameSettingsForm = ({ gameId, initial }: GameSettingsFormProps) => {
       table_talk: tableTalk,
       message_timeout_ms: messageMs,
       action_timeout_ms: Math.round(actionSeconds * 1000),
-      tts_enabled: ttsEnabled,
-      tts_speed: speed,
-      tts_instructions: ttsInstructions,
+      tts: ttsEnabled
+        ? { state: 'enabled', speed, instructions: ttsInstructions }
+        : { state: 'disabled' },
     })
   }
 
-  const ttsUnavailable = !initial.tts_available
+  const ttsUnavailable = !initial.tts.available
 
   return (
     <form onSubmit={submit}>
@@ -143,7 +143,7 @@ const GameSettingsForm = ({ gameId, initial }: GameSettingsFormProps) => {
           <NumberInput
             clampBehavior="none"
             decimalScale={2}
-            disabled={ttsUnavailable}
+            disabled={ttsUnavailable || !ttsEnabled}
             id="admin-tts-speed"
             label="Voice speed"
             max={MAX_TTS_SPEED}
@@ -158,7 +158,7 @@ const GameSettingsForm = ({ gameId, initial }: GameSettingsFormProps) => {
         </Group>
         <Textarea
           autosize
-          disabled={ttsUnavailable}
+          disabled={ttsUnavailable || !ttsEnabled}
           id="admin-tts-instructions"
           label="Voice instructions"
           maxRows={5}

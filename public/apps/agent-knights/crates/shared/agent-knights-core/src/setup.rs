@@ -1,6 +1,6 @@
 use chrono::{DateTime, Duration, Utc};
 
-use crate::error::CoreError;
+use crate::{error::CoreError, narration::NarrationSettings};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TableTalkMode {
@@ -328,13 +328,9 @@ pub struct GameSetup {
     pub action_timeout: Option<Duration>,
     /// When the server opens message priority windows on its own.
     pub table_talk: Option<TableTalkMode>,
-    /// Whether server text-to-speech narration is enabled for this game;
-    /// `None` uses the server default (enabled).
-    pub tts_enabled: Option<bool>,
-    /// Per-game text-to-speech speed multiplier; `None` uses the server default.
-    pub tts_speed: Option<f32>,
-    /// Per-game text-to-speech delivery instructions; `None` uses the server default.
-    pub tts_instructions: Option<String>,
+    /// Per-game text-to-speech narration configuration; `None` uses the server
+    /// default (enabled with server default speed/instructions).
+    pub tts: Option<NarrationSettings>,
     /// Priority prompt policy for this game; `None` on old persisted setups
     /// means `Legacy`.
     pub priority_prompt_policy: Option<PriorityPromptPolicy>,
@@ -391,6 +387,9 @@ impl GameSetup {
             });
         }
         self.revision_provenance()?;
+        if let Some(tts) = &self.tts {
+            tts.validate()?;
+        }
         Ok(())
     }
 
@@ -472,9 +471,7 @@ mod tests {
             message_timeout: None,
             action_timeout: None,
             table_talk: None,
-            tts_enabled: None,
-            tts_speed: None,
-            tts_instructions: None,
+            tts: None,
             priority_prompt_policy: policy,
             simulator_revision: None,
             simulator_revision_segments: None,

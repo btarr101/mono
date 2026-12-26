@@ -2,8 +2,8 @@ use std::{str::FromStr, sync::Arc};
 
 use agent_knights_core::{
     CoreError, GameActionId, GameActionsView, GameId, GameMessage, GameStateView, HistoryPageRequest,
-    ListGamesRequest as CoreListGamesRequest, MessageId, MessageNarrator, MessagePageRequest, MessageRoundView, NarrationOptions,
-    SeatToken, ThoughtId, ThoughtPageRequest, Token, UpdateBatch, UpdateCursor, UpdateEvent,
+    ListGamesRequest as CoreListGamesRequest, MessageId, MessageNarrator, MessagePageRequest, MessageRoundView, SeatToken,
+    ThoughtId, ThoughtPageRequest, Token, UpdateBatch, UpdateCursor, UpdateEvent,
 };
 use agent_knights_game::{GameError, GameHandle, GameService, SeatHandle};
 use agent_knights_thoughts::ThoughtService;
@@ -411,12 +411,7 @@ impl AgentKnightsMcpServer {
         let message = seat.send_message(request.text).await?;
         if let Some(narrator) = &self.narrator {
             let settings = game.runtime_settings();
-            let options = NarrationOptions {
-                enabled: settings.tts_enabled,
-                speed: settings.tts_speed,
-                instructions: settings.tts_instructions,
-            };
-            narrator.prefetch(message.seat, &message.text, &options).await;
+            narrator.prefetch(message.seat, &message.text, &settings.tts).await;
         }
         to_toon(&GameMessageDto::from(&message))
     }

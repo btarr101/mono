@@ -10,7 +10,7 @@ mod openai;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use agent_knights_core::{
-    CachedMessageAudio, MessageAudioStore, MessageNarrator, NarrationOptions, SeatId, TTS_SPEED_MAX, TTS_SPEED_MIN,
+    CachedMessageAudio, MessageAudioStore, MessageNarrator, NarrationSettings, SeatId, TTS_SPEED_MAX, TTS_SPEED_MIN,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -429,13 +429,13 @@ impl TtsService {
 
 #[async_trait]
 impl MessageNarrator for TtsService {
-    async fn prefetch(&self, seat: SeatId, text: &str, options: &NarrationOptions) {
-        if !options.enabled {
-            return;
-        }
-        let overrides = TtsOverrides {
-            speed: options.speed,
-            instructions: options.instructions.as_deref(),
+    async fn prefetch(&self, seat: SeatId, text: &str, settings: &NarrationSettings) {
+        let overrides = match settings {
+            NarrationSettings::Disabled => return,
+            NarrationSettings::Enabled { speed, instructions } => TtsOverrides {
+                speed: *speed,
+                instructions: instructions.as_deref(),
+            },
         };
         if let Err(error) = self.clip_for_with(seat.index(), text, overrides).await {
             eprintln!("warning: failed to pre-generate message audio: {error}");
@@ -680,12 +680,8 @@ mod tests {
         });
         let store = Arc::new(MemoryAudioStore::default());
         let service = TtsService::new(adapter.clone(), Some(store.clone()), None, None, 1.0);
-        let options = NarrationOptions {
-            enabled: true,
-            speed: None,
-            instructions: None,
-        };
-        service.prefetch(SeatId::from_index(1), "hello table", &options).await;
+        let settings = NarrationSettings::default();
+        service.prefetch(SeatId::from_index(1), "hello table", &settings).await;
         assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(store.clips.lock().len(), 1);
         let cached = service.clip_for(1, "hello table").await.unwrap();
@@ -701,25 +697,23 @@ mod tests {
         });
         let store = Arc::new(MemoryAudioStore::default());
         let service = TtsService::new(adapter.clone(), Some(store.clone()), None, None, 1.0);
-        let disabled = NarrationOptions {
-            enabled: false,
-            speed: None,
-            instructions: None,
-        };
+        let disabled = NarrationSettings::Disabled;
         service.prefetch(SeatId::from_index(0), "hello table", &disabled).await;
         assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert!(store.clips.lock().is_empty());
 
-        let tuned = NarrationOptions {
-            enabled: true,
+        let tuned = NarrationSettings::Enabled {
             speed: Some(1.25),
             instructions: Some("calm".to_owned()),
         };
         service.prefetch(SeatId::from_index(0), "hello table", &tuned).await;
         assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-        let overrides = TtsOverrides {
-            speed: tuned.speed,
-            instructions: tuned.instructions.as_deref(),
+        let overrides = match &tuned {
+            NarrationSettings::Disabled => TtsOverrides::default(),
+            NarrationSettings::Enabled { speed, instructions } => TtsOverrides {
+                speed: *speed,
+                instructions: instructions.as_deref(),
+            },
         };
         service.clip_for_with(0, "hello table", overrides).await.unwrap();
         assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 1);

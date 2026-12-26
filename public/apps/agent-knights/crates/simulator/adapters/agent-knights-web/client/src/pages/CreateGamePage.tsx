@@ -139,7 +139,7 @@ const CreateGameForm = () => {
         table_talk: tableTalk,
         message_timeout_ms: Math.round(timeoutSeconds * 1000),
         action_timeout_ms: Math.round(actionTimeoutSeconds * 1000),
-        tts_enabled: ttsEnabled,
+        tts: ttsEnabled ? { state: 'enabled' } : { state: 'disabled' },
         max_turns: maxTurnsNumber,
         base_seed: seedNumber,
       })

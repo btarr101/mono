@@ -3,8 +3,9 @@ use std::str::FromStr;
 use agent_knights_core::{
     AttackTargetInput, AttackerInput, BlockerInput, CoreError, CounterAllocationInput, DistributionInput, GameActionPayload,
     GameHistoryEvent, GameId, GameMetadata, GameObjectId, GameOutcome, GameSetup, GameStatus, GameTerminal, HistoryEventCategory,
-    HistoryPayload, ManaPaymentAction, ManaPaymentInput, PassUntil, PriorityPromptPolicy, ProliferateInput, SeatId, SeatMetadata,
-    SeatSetup, SimulatorRevision, SimulatorRevisionSegment, TableTalkMode, TargetInput, ThoughtId, ThoughtRecorded,
+    HistoryPayload, ManaPaymentAction, ManaPaymentInput, NarrationSettings, PassUntil, PriorityPromptPolicy, ProliferateInput,
+    SeatId, SeatMetadata, SeatSetup, SimulatorRevision, SimulatorRevisionSegment, TableTalkMode, TargetInput, ThoughtId,
+    ThoughtRecorded,
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -196,11 +197,7 @@ pub struct GameSetupDto {
     #[serde(default)]
     pub table_talk: Option<TableTalkModeDto>,
     #[serde(default)]
-    pub tts_enabled: Option<bool>,
-    #[serde(default)]
-    pub tts_speed: Option<f32>,
-    #[serde(default)]
-    pub tts_instructions: Option<String>,
+    pub tts: Option<NarrationSettingsDto>,
     #[serde(default)]
     pub priority_prompt_policy: Option<PriorityPromptPolicyDto>,
     #[serde(default)]
@@ -211,6 +208,39 @@ pub struct GameSetupDto {
     pub simulator_revision_segments: Option<Vec<SimulatorRevisionSegmentDto>>,
     #[serde(default)]
     pub lazy_priority_seats: Option<Vec<usize>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum NarrationSettingsDto {
+    Disabled,
+    Enabled {
+        #[serde(default)]
+        speed: Option<f32>,
+        #[serde(default)]
+        instructions: Option<String>,
+    },
+}
+
+impl From<&NarrationSettings> for NarrationSettingsDto {
+    fn from(settings: &NarrationSettings) -> Self {
+        match settings {
+            NarrationSettings::Disabled => NarrationSettingsDto::Disabled,
+            NarrationSettings::Enabled { speed, instructions } => NarrationSettingsDto::Enabled {
+                speed: *speed,
+                instructions: instructions.clone(),
+            },
+        }
+    }
+}
+
+impl From<NarrationSettingsDto> for NarrationSettings {
+    fn from(dto: NarrationSettingsDto) -> Self {
+        match dto {
+            NarrationSettingsDto::Disabled => NarrationSettings::Disabled,
+            NarrationSettingsDto::Enabled { speed, instructions } => NarrationSettings::Enabled { speed, instructions },
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -361,9 +391,7 @@ impl From<&GameSetup> for GameSetupDto {
             greetings: uniform(|seat| seat.greeting.clone()),
             silent_seats: (!silent_seats.is_empty()).then_some(silent_seats),
             table_talk: setup.table_talk.map(TableTalkModeDto::from),
-            tts_enabled: setup.tts_enabled,
-            tts_speed: setup.tts_speed,
-            tts_instructions: setup.tts_instructions.clone(),
+            tts: setup.tts.as_ref().map(NarrationSettingsDto::from),
             priority_prompt_policy: setup.priority_prompt_policy.map(PriorityPromptPolicyDto::from),
             simulator_revision: setup.simulator_revision.map(SimulatorRevisionDto::from),
             deck_sources: Some(seats.iter().map(|seat| seat.deck_source.clone()).collect()),
@@ -425,9 +453,7 @@ impl TryFrom<GameSetupDto> for GameSetup {
             message_timeout: setup.message_timeout_ms.map(Duration::milliseconds),
             action_timeout: setup.action_timeout_ms.map(Duration::milliseconds),
             table_talk: setup.table_talk.map(TableTalkMode::from),
-            tts_enabled: setup.tts_enabled,
-            tts_speed: setup.tts_speed,
-            tts_instructions: setup.tts_instructions,
+            tts: setup.tts.map(NarrationSettings::from),
             priority_prompt_policy: setup.priority_prompt_policy.map(PriorityPromptPolicy::from),
             simulator_revision: setup.simulator_revision.map(SimulatorRevision::from),
             simulator_revision_segments: setup
@@ -1057,9 +1083,10 @@ mod tests {
             message_timeout: Some(Duration::milliseconds(1500)),
             action_timeout: Some(Duration::seconds(120)),
             table_talk: Some(TableTalkMode::RoundBoundary),
-            tts_enabled: Some(true),
-            tts_speed: Some(1.25),
-            tts_instructions: Some("measured".to_owned()),
+            tts: Some(NarrationSettings::Enabled {
+                speed: Some(1.25),
+                instructions: Some("measured".to_owned()),
+            }),
             priority_prompt_policy: Some(PriorityPromptPolicy::SkipEmptyStackPasses),
             simulator_revision: Some(SimulatorRevision::BoundedMenuV1),
             simulator_revision_segments: None,
