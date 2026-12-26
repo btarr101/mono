@@ -8,7 +8,6 @@ import {
   Popover,
   Slider,
   Stack,
-  Switch,
   Text,
 } from '@mantine/core'
 import { Link } from 'react-router'
@@ -156,12 +155,6 @@ export const GameHeader = ({
               </Popover.Target>
               <Popover.Dropdown>
                 <Stack gap="xs" miw={220}>
-                  <Switch
-                    checked={narration.autoplay}
-                    label="Auto-play new messages"
-                    size="sm"
-                    onChange={event => narration.setAutoplay(event.currentTarget.checked)}
-                  />
                   <Box>
                     <Text fw={600} fz="xs">
                       Rate {narration.rate.toFixed(2)}×

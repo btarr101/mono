@@ -31,7 +31,6 @@ import { StoryPanel, type StoryTab } from '../game/StoryPanel'
 import { useAuthMe } from '../hooks/useAuth'
 import { useGameHistory } from '../hooks/useGameHistory'
 import { useGameLive } from '../hooks/useGameLive'
-import { useTalkBubbles } from '../hooks/useTalkBubbles'
 import { thoughtsFromHistory, useThoughtBubbles } from '../hooks/useThoughts'
 
 export const GamePage = () => {
@@ -92,11 +91,6 @@ export const GamePage = () => {
 
   const thoughts = useMemo(() => thoughtsFromHistory(history.events), [history.events])
   const { bubbles, pause } = useThoughtBubbles(thoughts, thoughtsVisible && enabledLive, gameId)
-  const { bubbles: talkBubbles, pause: pauseTalkBubble } = useTalkBubbles(
-    messages,
-    enabledLive,
-    gameId,
-  )
 
   const hiddenBySeat = useMemo(() => buildHiddenBySeat(fullState), [fullState])
   const objectsById = useMemo(
@@ -432,11 +426,13 @@ export const GamePage = () => {
               bubbles={bubbles}
               events={history.events}
               hiddenBySeat={hiddenBySeat}
+              messages={messages}
               metadataPendingSeat={metadata.pending_seat}
               objectNames={objectNames}
               pendingAction={pendingAction}
               publicState={publicState}
-              talkBubbles={talkBubbles}
+              talkEnabled={enabledLive}
+              talkResetKey={gameId}
               onBubblePause={pause}
               onOpenCard={openCard}
               onOpenPending={() => setSheet({ kind: 'pending' })}
@@ -447,7 +443,6 @@ export const GamePage = () => {
               }}
               onOpenThoughts={openThoughts}
               onOpenZone={openZone}
-              onTalkBubblePause={pauseTalkBubble}
             />
           </section>
 

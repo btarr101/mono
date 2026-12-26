@@ -2,8 +2,8 @@ use std::{str::FromStr, sync::Arc};
 
 use agent_knights_core::{
     CoreError, GameActionId, GameActionsView, GameId, GameMessage, GameStateView, HistoryPageRequest,
-    ListGamesRequest as CoreListGamesRequest, MessageId, MessagePageRequest, MessageRoundView, SeatToken, ThoughtId,
-    ThoughtPageRequest, Token, UpdateBatch, UpdateCursor, UpdateEvent,
+    ListGamesRequest as CoreListGamesRequest, MessageId, MessageNarrator, MessagePageRequest, MessageRoundView, SeatToken,
+    ThoughtId, ThoughtPageRequest, Token, UpdateBatch, UpdateCursor, UpdateEvent,
 };
 use agent_knights_game::{GameError, GameHandle, GameService, SeatHandle};
 use agent_knights_thoughts::ThoughtService;
@@ -28,6 +28,7 @@ const SEAT_AGENT_PROMPT: &str = include_str!("../prompts/seat-agent-prompt.md");
 pub struct AgentKnightsMcpServer {
     games: GameService,
     thoughts: ThoughtService,
+    narrator: Option<Arc<dyn MessageNarrator>>,
     admin_api_key: Option<Arc<str>>,
     /// Only the in-process/stdio server instance created by `new` may treat a
     /// missing request context as trusted local. HTTP services turn this off.
@@ -168,6 +169,7 @@ impl AgentKnightsMcpServer {
         Self {
             games,
             thoughts,
+            narrator: None,
             admin_api_key: None,
             trust_local_missing_context: true,
             prompt_router: Self::prompt_router(),
@@ -177,6 +179,13 @@ impl AgentKnightsMcpServer {
     pub fn with_admin_api_key(mut self, admin_api_key: impl Into<Arc<str>>) -> Self {
         self.admin_api_key = Some(admin_api_key.into());
         self.trust_local_missing_context = false;
+        self
+    }
+
+    /// Attach the optional TTS narrator that pre-caches table-talk clips when
+    /// a seat submits a message.
+    pub fn with_message_narrator(mut self, narrator: Option<Arc<dyn MessageNarrator>>) -> Self {
+        self.narrator = narrator;
         self
     }
 
@@ -400,6 +409,9 @@ impl AgentKnightsMcpServer {
         let (token, _, seat) = self.resolve_seat(request.game_id, request.seat_token)?;
         self.ensure_no_token_leak(&request.text, &[token.as_str()])?;
         let message = seat.send_message(request.text).await?;
+        if let Some(narrator) = &self.narrator {
+            narrator.prefetch(message.seat, &message.text).await;
+        }
         to_toon(&GameMessageDto::from(&message))
     }
 

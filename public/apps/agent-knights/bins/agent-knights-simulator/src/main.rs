@@ -1,6 +1,6 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
-use agent_knights_core::TokenConfig;
+use agent_knights_core::{MessageNarrator, TokenConfig};
 use agent_knights_mcp::{AgentKnightsMcpServer, ResultFormat, set_result_format};
 use agent_knights_mtg::sync_oracle_cards;
 use agent_knights_simulator::{
@@ -151,9 +151,12 @@ async fn bind_web_service(args: &Args, simulator: &Simulator) -> Result<WebServi
     let games = simulator.game_service().clone();
     let thoughts = simulator.thought_service().clone();
     let tts = TtsService::from_config(tts_config(args), Some(simulator.message_audio_store()));
+    let narrator = tts.clone().map(|tts| tts as Arc<dyn MessageNarrator>);
     let web = AgentKnightsWeb::new(games.clone(), thoughts.clone()).with_tts(tts);
     let api_key = require_mcp_api_key(args)?;
-    let mcp = AgentKnightsMcpServer::new(games, thoughts).with_admin_api_key(api_key);
+    let mcp = AgentKnightsMcpServer::new(games, thoughts)
+        .with_admin_api_key(api_key)
+        .with_message_narrator(narrator);
     let router = http_router(&web, &mcp, args);
     let listener = tokio::net::TcpListener::bind(&args.web_addr)
         .await

@@ -1,4 +1,4 @@
-import { ActionIcon, Avatar, Box, Group, Paper, Stack, Text } from '@mantine/core'
+import { Avatar, Box, Group, Paper, Stack, Text } from '@mantine/core'
 
 import type { GameMessage, PublicPlayerState } from '../api/types'
 import { useNarration } from '../audio/narration-context'
@@ -11,18 +11,6 @@ interface MessageListProps {
   players: PublicPlayerState[]
   emptyText?: string
 }
-
-const PlayIcon = () => (
-  <svg aria-hidden fill="currentColor" height="14" viewBox="0 0 24 24" width="14">
-    <path d="M8 5v14l11-7z" />
-  </svg>
-)
-
-const StopIcon = () => (
-  <svg aria-hidden fill="currentColor" height="12" viewBox="0 0 24 24" width="12">
-    <rect height="14" rx="2" width="14" x="5" y="5" />
-  </svg>
-)
 
 export const MessageList = ({
   messages,
@@ -39,7 +27,6 @@ export const MessageList = ({
   }
 
   const ordered = messages.slice().sort((left, right) => right.message_id - left.message_id)
-  const showVoice = narration.supported && narration.enabled
 
   return (
     <Stack aria-live="polite" aria-relevant="additions" gap="md">
@@ -57,26 +44,6 @@ export const MessageList = ({
                   Round {message.round} · Turn {message.turn} · {phaseLabel(message.phase)} ·{' '}
                   {formatClock(message.created_at)}
                 </Text>
-                {showVoice && (
-                  <ActionIcon
-                    aria-label={
-                      isSpeaking
-                        ? `Stop voice for ${message.player_name}`
-                        : `Play ${message.player_name}'s message in voice`
-                    }
-                    aria-pressed={isSpeaking}
-                    className={`msg-voice-button${isSpeaking ? ' speaking' : ''}`}
-                    size="sm"
-                    title={isSpeaking ? 'Stop voice' : 'Play in voice'}
-                    variant="subtle"
-                    onClick={() => {
-                      if (isSpeaking) narration.stop()
-                      else narration.play(message)
-                    }}
-                  >
-                    {isSpeaking ? <StopIcon /> : <PlayIcon />}
-                  </ActionIcon>
-                )}
               </Group>
               <Paper className={`msg-bubble${isSpeaking ? ' msg-speaking' : ''}`} mt={5}>
                 <Text lh={1.5} size="sm">

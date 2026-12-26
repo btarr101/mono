@@ -11,6 +11,7 @@ pub mod history;
 pub mod ids;
 pub mod messaging;
 pub mod metadata;
+pub mod narration;
 pub mod pagination;
 pub mod roles;
 pub mod scope;
@@ -22,8 +23,8 @@ pub mod tokens;
 
 pub mod prelude {
     pub use crate::{
-        actions::*, error::*, history::*, ids::*, messaging::*, metadata::*, pagination::*, roles::*, scope::*, setup::*,
-        state::*, storage::*, timeline::*, tokens::*,
+        actions::*, error::*, history::*, ids::*, messaging::*, metadata::*, narration::*, pagination::*, roles::*, scope::*,
+        setup::*, state::*, storage::*, timeline::*, tokens::*,
     };
 }
 
