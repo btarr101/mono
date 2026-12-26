@@ -1,10 +1,10 @@
 use std::{path::Path, sync::Arc};
 
 use agent_knights_core::{
-    CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameSetup, GameStore,
-    GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest, MessagePage,
-    MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope, SimulatorRevision, Thought,
-    ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecordOutcome, ThoughtStore, TimelineSeq, ViewerRole,
+    CachedMessageAudio, CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameSetup,
+    GameStore, GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest, MessageAudioStore,
+    MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope, SimulatorRevision,
+    Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecordOutcome, ThoughtStore, TimelineSeq, ViewerRole,
     pagination::next_offset,
 };
 use async_trait::async_trait;
@@ -15,8 +15,8 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use crate::{
     common::{
         RawGameActionRow, RawMessageRow, RawThoughtRow, RawTimelineRow, VisibilityScope, decode_thought_payload,
-        format_timestamp, raw_to_game_action, raw_to_history_event, raw_to_message, raw_to_thought, to_i64, to_u64, to_usize,
-        to_usize_i64, visibility_columns, visibility_scope,
+        format_timestamp, parse_timestamp, raw_to_game_action, raw_to_history_event, raw_to_message, raw_to_thought, to_i64,
+        to_u64, to_usize, to_usize_i64, visibility_columns, visibility_scope,
     },
     dto::{GameActionPayloadDto, GameMetadataDto, GameSetupDto, HistoryPayloadDto},
     error::storage_error,
@@ -827,5 +827,55 @@ impl ThoughtStore for SqliteStore {
 
     async fn thought_page(&self, scope: SeatScope, page: ThoughtPageRequest) -> Result<ThoughtPage, CoreError> {
         self.run(move |inner| inner.thought_page(scope, page)).await
+    }
+}
+
+impl SqliteInner {
+    fn message_audio(&self, cache_key: &str) -> Result<Option<CachedMessageAudio>, CoreError> {
+        let conn = self.conn.lock();
+        let raw: Option<(String, String, Vec<u8>, String)> = conn
+            .query_row(
+                "SELECT cache_key, content_type, bytes, created_at FROM message_audio WHERE cache_key = ?1",
+                params![cache_key],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()
+            .map_err(|error| storage_error("load message audio", error))?;
+        let Some((cache_key, content_type, bytes, created_at)) = raw else {
+            return Ok(None);
+        };
+        Ok(Some(CachedMessageAudio {
+            cache_key,
+            content_type,
+            bytes,
+            created_at: parse_timestamp(&created_at, "message audio created_at")?,
+        }))
+    }
+
+    fn store_message_audio(&self, audio: &CachedMessageAudio) -> Result<(), CoreError> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO message_audio (cache_key, content_type, bytes, created_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(cache_key) DO UPDATE SET
+                 content_type = excluded.content_type,
+                 bytes = excluded.bytes,
+                 created_at = excluded.created_at",
+            params![audio.cache_key, audio.content_type, audio.bytes, format_timestamp(audio.created_at)],
+        )
+        .map_err(|error| storage_error("store message audio", error))?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl MessageAudioStore for SqliteStore {
+    async fn message_audio(&self, cache_key: &str) -> Result<Option<CachedMessageAudio>, CoreError> {
+        let cache_key = cache_key.to_owned();
+        self.run(move |inner| inner.message_audio(&cache_key)).await
+    }
+
+    async fn store_message_audio(&self, audio: &CachedMessageAudio) -> Result<(), CoreError> {
+        let audio = audio.clone();
+        self.run(move |inner| inner.store_message_audio(&audio)).await
     }
 }

@@ -7,7 +7,10 @@ use agent_knights_simulator::{
     DEFAULT_ACTION_TIMEOUT_SECONDS, DEFAULT_DECK_IMPORTER_USER_AGENT, DEFAULT_MAX_TURNS, DEFAULT_MESSAGE_TIMEOUT_SECONDS,
     Simulator, SimulatorConfig, StoreConfig,
 };
-use agent_knights_web::AgentKnightsWeb;
+use agent_knights_web::{
+    AgentKnightsWeb,
+    tts::{TtsConfig, TtsService},
+};
 use anyhow::{Context, Result};
 use axum::Router;
 use chrono::Duration;
@@ -81,6 +84,33 @@ struct Args {
     /// Tool result encoding: `toon` for LLM agents, `json` for scripted clients.
     #[arg(long, env = "AGENT_KNIGHTS_RESULT_FORMAT", value_enum, default_value_t = ResultFormatArg::default())]
     result_format: ResultFormatArg,
+    /// Server TTS adapter id: `openai` or `elevenlabs` (unset/`off` disables narration).
+    #[arg(long, env = "AGENT_KNIGHTS_TTS_ADAPTER")]
+    tts_adapter: Option<String>,
+    /// Provider API key for the configured TTS adapter.
+    #[arg(long, env = "AGENT_KNIGHTS_TTS_API_KEY")]
+    tts_api_key: Option<String>,
+    /// TTS provider model (defaults: `gpt-4o-mini-tts` / `eleven_v4`).
+    #[arg(long, env = "AGENT_KNIGHTS_TTS_MODEL")]
+    tts_model: Option<String>,
+    /// Comma-separated voice ids assigned to seats in slot order (`slot % len`).
+    #[arg(long, env = "AGENT_KNIGHTS_TTS_VOICES", value_delimiter = ',')]
+    tts_voices: Vec<String>,
+    /// Optional voice id for the admin slot.
+    #[arg(long, env = "AGENT_KNIGHTS_TTS_ADMIN_VOICE")]
+    tts_admin_voice: Option<String>,
+    /// Synthesis request timeout in milliseconds.
+    #[arg(long, env = "AGENT_KNIGHTS_TTS_TIMEOUT_MS")]
+    tts_timeout_ms: Option<u64>,
+    /// Clip cache lifetime in minutes (`0` keeps clips forever).
+    #[arg(long, env = "AGENT_KNIGHTS_TTS_CACHE_TTL_MINUTES")]
+    tts_cache_ttl_minutes: Option<u64>,
+    /// Delivery prompt for expressive adapters (`off`/empty clears it).
+    #[arg(long, env = "AGENT_KNIGHTS_TTS_INSTRUCTIONS")]
+    tts_instructions: Option<String>,
+    /// Speech speed multiplier (`0.25..=4.0`).
+    #[arg(long, env = "AGENT_KNIGHTS_TTS_SPEED")]
+    tts_speed: Option<f32>,
 }
 
 fn require_mcp_api_key(args: &Args) -> Result<&str> {
@@ -103,10 +133,25 @@ struct WebService {
     mcp: AgentKnightsMcpServer,
 }
 
+fn tts_config(args: &Args) -> TtsConfig {
+    TtsConfig {
+        adapter: args.tts_adapter.clone(),
+        api_key: args.tts_api_key.clone(),
+        model: args.tts_model.clone(),
+        voices: args.tts_voices.clone(),
+        admin_voice: args.tts_admin_voice.clone(),
+        timeout_ms: args.tts_timeout_ms,
+        cache_ttl_minutes: args.tts_cache_ttl_minutes,
+        instructions: args.tts_instructions.clone(),
+        speed: args.tts_speed,
+    }
+}
+
 async fn bind_web_service(args: &Args, simulator: &Simulator) -> Result<WebService> {
     let games = simulator.game_service().clone();
     let thoughts = simulator.thought_service().clone();
-    let web = AgentKnightsWeb::new(games.clone(), thoughts.clone());
+    let tts = TtsService::from_config(tts_config(args), Some(simulator.message_audio_store()));
+    let web = AgentKnightsWeb::new(games.clone(), thoughts.clone()).with_tts(tts);
     let api_key = require_mcp_api_key(args)?;
     let mcp = AgentKnightsMcpServer::new(games, thoughts).with_admin_api_key(api_key);
     let router = http_router(&web, &mcp, args);

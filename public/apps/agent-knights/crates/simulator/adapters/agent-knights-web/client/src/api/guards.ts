@@ -187,7 +187,8 @@ export const isMessagePage = (value: unknown): value is MessagePage =>
   Array.isArray(value.messages) &&
   value.messages.every(isGameMessage) &&
   isNullableNumber(value.next) &&
-  (value.round === null || isMessageRoundView(value.round))
+  (value.round === null || isMessageRoundView(value.round)) &&
+  typeof value.tts_enabled === 'boolean'
 
 const isEventVisibility = (value: unknown): value is EventVisibility => {
   if (!isRecord(value)) return false

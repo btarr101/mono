@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use agent_knights_core::{
     GameActionId, GameActionPayload, GameActionsView, GameMessage, GameMetadata, GameStateView, HistoryPage, HistoryPageRequest,
-    MessagePage, MessagePageRequest, MessageRoundId, MessageRoundView, SeatId, SeatToken, SubmissionOutcome, Token, TokenRole,
-    UpdateCursor, ViewerRole,
+    MessageId, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundView, SeatId, SeatToken, SubmissionOutcome, Token,
+    TokenRole, UpdateCursor, ViewerRole,
 };
 
 use crate::{
@@ -174,4 +174,8 @@ impl Viewer {
     }
 
     pub fn messages(&self, page: MessagePageRequest) -> GameResult<MessagePage> { self.game_handle().game.messages_page(&page) }
+
+    pub fn message(&self, message_id: MessageId) -> GameResult<Option<GameMessage>> {
+        self.game_handle().game.message_by_id(message_id)
+    }
 }

@@ -46,11 +46,15 @@ struct AdminAuthInner {
 
 impl AdminAuth {
     pub fn from_env() -> Self {
-        let username = env::var("AK_ADMIN_USERNAME").ok().filter(|value| !value.trim().is_empty());
-        let password_hash = env::var("AK_ADMIN_PASSWORD_HASH")
+        let username = env::var("AGENT_KNIGHTS_ADMIN_USERNAME")
             .ok()
             .filter(|value| !value.trim().is_empty());
-        let plain_password = env::var("AK_ADMIN_PASSWORD").ok().filter(|value| !value.is_empty());
+        let password_hash = env::var("AGENT_KNIGHTS_ADMIN_PASSWORD_HASH")
+            .ok()
+            .filter(|value| !value.trim().is_empty());
+        let plain_password = env::var("AGENT_KNIGHTS_ADMIN_PASSWORD")
+            .ok()
+            .filter(|value| !value.is_empty());
         Self::from_sources(username, password_hash, plain_password)
     }
 
@@ -62,7 +66,9 @@ impl AdminAuth {
             return Self::with_password_hash(username, password_hash);
         }
         if let Some(plain_password) = plain_password {
-            eprintln!("warning: AK_ADMIN_PASSWORD is set; hashing it at startup. Prefer AK_ADMIN_PASSWORD_HASH for regular use.");
+            eprintln!(
+                "warning: AGENT_KNIGHTS_ADMIN_PASSWORD is set; hashing it at startup. Prefer AGENT_KNIGHTS_ADMIN_PASSWORD_HASH for regular use."
+            );
             return Self::from_plain_password(username, &plain_password);
         }
         Self::unconfigured()

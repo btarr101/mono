@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
 use agent_knights_core::{
-    CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameStore, GameTimeline,
-    HistoryEvent, HistoryPage, HistoryPageRequest, InMemoryGameTimeline, ListGamesRequest, MessagePage, MessagePageRequest,
-    MessageStore, NewHistoryEvent, SeatId, SeatScope, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecordOutcome,
-    ThoughtStore, ViewerRole, pagination::next_offset,
+    CachedMessageAudio, CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameStore,
+    GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, InMemoryGameTimeline, ListGamesRequest, MessageAudioStore,
+    MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, SeatId, SeatScope, Thought, ThoughtId, ThoughtPage,
+    ThoughtPageRequest, ThoughtRecordOutcome, ThoughtStore, ViewerRole, pagination::next_offset,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -16,6 +16,7 @@ pub struct MemoryStore {
     game_actions: Mutex<Vec<CommittedGameAction>>,
     timeline: InMemoryGameTimeline,
     messages: Mutex<HashMap<GameId, Vec<GameMessage>>>,
+    message_audio: Mutex<HashMap<String, CachedMessageAudio>>,
     thoughts: Mutex<HashMap<SeatScope, Vec<Thought>>>,
 }
 
@@ -171,6 +172,18 @@ impl MessageStore for MemoryStore {
                 })
             }
         }
+    }
+}
+
+#[async_trait]
+impl MessageAudioStore for MemoryStore {
+    async fn message_audio(&self, cache_key: &str) -> Result<Option<CachedMessageAudio>, CoreError> {
+        Ok(self.message_audio.lock().get(cache_key).cloned())
+    }
+
+    async fn store_message_audio(&self, audio: &CachedMessageAudio) -> Result<(), CoreError> {
+        self.message_audio.lock().insert(audio.cache_key.clone(), audio.clone());
+        Ok(())
     }
 }
 

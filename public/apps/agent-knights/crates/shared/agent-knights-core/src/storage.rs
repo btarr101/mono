@@ -86,3 +86,23 @@ pub trait MessageStore: Send + Sync {
 
     async fn message_page(&self, game_id: GameId, page: MessagePageRequest) -> Result<MessagePage, CoreError>;
 }
+
+/// A synthesized narration clip cached by content + voice. The key derives from
+/// the adapter, voice profile and normalized text, so identical speech is only
+/// synthesized once across messages, games, replays and renders.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CachedMessageAudio {
+    pub cache_key: String,
+    pub content_type: String,
+    pub bytes: Vec<u8>,
+    /// When this clip was synthesized; the TTS service uses it to expire and
+    /// re-synthesize cold requests once the configured cache TTL elapses.
+    pub created_at: DateTime<Utc>,
+}
+
+#[async_trait]
+pub trait MessageAudioStore: Send + Sync {
+    async fn message_audio(&self, cache_key: &str) -> Result<Option<CachedMessageAudio>, CoreError>;
+
+    async fn store_message_audio(&self, audio: &CachedMessageAudio) -> Result<(), CoreError>;
+}

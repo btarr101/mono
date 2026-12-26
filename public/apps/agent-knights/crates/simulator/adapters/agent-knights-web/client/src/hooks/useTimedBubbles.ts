@@ -24,6 +24,7 @@ class TimedBubbleStore<T> {
   private seen = new Map<number, number>()
   private timers = new Map<number, number>()
   private enabled = false
+  private primed = false
   private resetKey: string | number | undefined
 
   subscribe = (listener: () => void) => {
@@ -64,11 +65,13 @@ class TimedBubbleStore<T> {
       this.seen.clear()
       this.clearTimers()
       this.enabled = false
+      this.primed = false
       this.snapshot = {}
       if (hadSnapshot) this.publish({})
     }
 
     if (!enabled) {
+      this.primed = false
       if (!this.enabled && Object.keys(this.snapshot).length === 0) return
       this.enabled = false
       this.clearTimers()
@@ -84,11 +87,25 @@ class TimedBubbleStore<T> {
       if (!existing || id(item) > id(existing)) latestBySeat.set(seatId, item)
     }
 
+    // Existing history at page open (or when a live feed/toggle first turns on)
+    // only sets the baseline: bubbles pop for what arrives afterwards, never for
+    // the most recent old thoughts/messages.
+    if (!this.primed) {
+      this.primed = true
+      for (const [seatId, item] of latestBySeat) this.seen.set(seatId, id(item))
+      if (Object.keys(this.snapshot).length > 0) {
+        this.clearTimers()
+        this.publish({})
+      }
+      return
+    }
+
     let changed = false
     const next = { ...this.snapshot }
     for (const [seatId, item] of latestBySeat) {
       const itemId = id(item)
-      if (this.seen.get(seatId) === itemId) continue
+      const seenId = this.seen.get(seatId)
+      if (seenId !== undefined && itemId <= seenId) continue
       this.seen.set(seatId, itemId)
       const existing = this.snapshot[seatId]
       next[seatId] = {

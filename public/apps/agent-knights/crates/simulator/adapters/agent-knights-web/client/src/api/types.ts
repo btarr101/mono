@@ -407,6 +407,7 @@ export interface MessagePage {
   messages: GameMessage[]
   next: number | null
   round: MessageRoundView | null
+  tts_enabled: boolean
 }
 
 export type HistoryEventCategory =

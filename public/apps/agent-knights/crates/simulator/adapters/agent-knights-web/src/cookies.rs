@@ -37,7 +37,7 @@ pub struct CookieConfig {
 
 impl Default for CookieConfig {
     /// Safe default: `Secure` + `SameSite=Lax`. Plain-HTTP local dev can opt
-    /// out with `AK_WEB_COOKIE_SECURE=false`.
+    /// out with `AGENT_KNIGHTS_WEB_COOKIE_SECURE=false`.
     fn default() -> Self {
         Self {
             secure: true,
@@ -49,16 +49,18 @@ impl Default for CookieConfig {
 impl CookieConfig {
     pub fn from_env() -> Self {
         let mut config = Self::default();
-        if let Ok(raw) = env::var("AK_WEB_COOKIE_SECURE") {
+        if let Ok(raw) = env::var("AGENT_KNIGHTS_WEB_COOKIE_SECURE") {
             match parse_bool(&raw) {
                 Some(secure) => config.secure = secure,
-                None => eprintln!("warning: ignoring invalid AK_WEB_COOKIE_SECURE={raw:?} (expected true/false)"),
+                None => eprintln!("warning: ignoring invalid AGENT_KNIGHTS_WEB_COOKIE_SECURE={raw:?} (expected true/false)"),
             }
         }
-        if let Ok(raw) = env::var("AK_WEB_COOKIE_SAME_SITE") {
+        if let Ok(raw) = env::var("AGENT_KNIGHTS_WEB_COOKIE_SAME_SITE") {
             match SameSitePolicy::parse(&raw) {
                 Some(same_site) => config.same_site = same_site,
-                None => eprintln!("warning: ignoring invalid AK_WEB_COOKIE_SAME_SITE={raw:?} (expected lax/strict/none)"),
+                None => {
+                    eprintln!("warning: ignoring invalid AGENT_KNIGHTS_WEB_COOKIE_SAME_SITE={raw:?} (expected lax/strict/none)")
+                }
             }
         }
         config

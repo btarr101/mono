@@ -2,7 +2,7 @@
 
 > Concrete persistence implementations for Agent Knights.
 
-Implements the core `GameStore`, `GameTimeline`, `MessageStore`, and `ThoughtStore` traits with an in-memory store for local/test use, a SQLite store for durable single-host persistence, and a Postgres store for the hosted deployment.
+Implements the core `GameStore`, `GameTimeline`, `MessageStore`, `MessageAudioStore`, and `ThoughtStore` traits with an in-memory store for local/test use, a SQLite store for durable single-host persistence, and a Postgres store for the hosted deployment.
 
 ## Boundaries
 
@@ -32,7 +32,7 @@ A single `SqliteStore`, `PostgresStore`, or `MemoryStore` can be shared as `Arc`
 
 ## Migrations
 
-SQLite migrations live in `migrations/*.sql` and are embedded via `include_str!` and applied transactionally in order when `PRAGMA user_version` is below `migrations.rs::SCHEMA_VERSION` (currently 4); `migrations.rs::MIGRATIONS` is the shared version list for both dialects. Migration 0002 adds the `round` column to `messages`; migration 0003 adds nullable `simulator_revision` and `priority_prompt_policy` columns to `game_actions`; migration 0004 adds `timeline_sequences` seeded from existing timeline rows. Older game metadata/history JSON defaults missing `round` to 0. A database with a newer schema version fails with a typed storage error.
+SQLite migrations live in `migrations/*.sql` and are embedded via `include_str!` and applied transactionally in order when `PRAGMA user_version` is below `migrations.rs::SCHEMA_VERSION` (currently 5); `migrations.rs::MIGRATIONS` is the shared version list for both dialects. Migration 0002 adds the `round` column to `messages`; migration 0003 adds nullable `simulator_revision` and `priority_prompt_policy` columns to `game_actions`; migration 0004 adds `timeline_sequences` seeded from existing timeline rows; migration 0005 adds the content-addressed `message_audio` clip cache. Older game metadata/history JSON defaults missing `round` to 0. A database with a newer schema version fails with a typed storage error.
 
 Postgres migrations live in `migrations/postgres/*.sql` with the same numbered versions. The runner takes a session advisory lock, records applied versions in `schema_migrations`, and applies each pending migration in its own transaction, so concurrent process startup is safe and reconnecting is idempotent. A database with a newer schema version fails with a typed storage error.
 

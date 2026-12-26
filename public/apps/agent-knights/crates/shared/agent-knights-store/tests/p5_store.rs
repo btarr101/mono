@@ -733,7 +733,7 @@ async fn sqlite_file_persists_across_reopen_and_migrates_once() {
 
     let raw = Connection::open(&path).unwrap();
     let version: u32 = raw.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     drop(raw);
     drop(reopened);
     cleanup_db(&path);
@@ -881,6 +881,36 @@ async fn postgres_store_migrations_are_idempotent_and_data_persists_across_recon
         .await
         .unwrap();
     assert!(history.events.iter().any(|event| event.seq.raw() >= 1));
+}
+
+#[tokio::test]
+async fn message_audio_cache_round_trips_in_memory_and_sqlite() {
+    use agent_knights_core::{CachedMessageAudio, MessageAudioStore};
+
+    let audio = CachedMessageAudio {
+        cache_key: "audio-key-1".to_owned(),
+        content_type: "audio/mpeg".to_owned(),
+        bytes: vec![1, 2, 3, 4],
+        created_at: timestamp(1_700_000_000, 0),
+    };
+    let memory = MemoryStore::new();
+    assert_eq!(memory.message_audio("audio-key-1").await.unwrap(), None);
+    memory.store_message_audio(&audio).await.unwrap();
+    assert_eq!(memory.message_audio("audio-key-1").await.unwrap(), Some(audio.clone()));
+
+    let store = SqliteStore::open_in_memory().unwrap();
+    assert_eq!(store.message_audio("audio-key-1").await.unwrap(), None);
+    store.store_message_audio(&audio).await.unwrap();
+    assert_eq!(store.message_audio("audio-key-1").await.unwrap(), Some(audio.clone()));
+    let mut replacement = audio.clone();
+    replacement.bytes = vec![9];
+    replacement.created_at = timestamp(1_700_000_100, 0);
+    store.store_message_audio(&replacement).await.unwrap();
+    assert_eq!(
+        store.message_audio("audio-key-1").await.unwrap(),
+        Some(replacement),
+        "storing the same key again replaces the expired clip"
+    );
 }
 
 #[tokio::test]

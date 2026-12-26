@@ -1,8 +1,8 @@
 use agent_knights_core::{
-    CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameSetup, GameStore,
-    GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest, MessagePage,
-    MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope, SimulatorRevision, Thought,
-    ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecordOutcome, ThoughtStore, TimelineSeq, ViewerRole,
+    CachedMessageAudio, CommittedGameAction, CoreError, GameId, GameListPage, GameMessage, GameMetadata, GameRecord, GameSetup,
+    GameStore, GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest, HistoryPayload, ListGamesRequest, MessageAudioStore,
+    MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, PriorityPromptPolicy, SeatId, SeatScope, SimulatorRevision,
+    Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecordOutcome, ThoughtStore, TimelineSeq, ViewerRole,
     pagination::next_offset,
 };
 use async_trait::async_trait;
@@ -15,8 +15,8 @@ use sqlx::{
 use crate::{
     common::{
         RawGameActionRow, RawMessageRow, RawThoughtRow, RawTimelineRow, VisibilityScope, decode_thought_payload,
-        format_timestamp, raw_to_game_action, raw_to_history_event, raw_to_message, raw_to_thought, to_i64, to_u64, to_usize,
-        to_usize_i64, visibility_columns, visibility_scope,
+        format_timestamp, parse_timestamp, raw_to_game_action, raw_to_history_event, raw_to_message, raw_to_thought, to_i64,
+        to_u64, to_usize, to_usize_i64, visibility_columns, visibility_scope,
     },
     dto::{GameActionPayloadDto, GameMetadataDto, GameSetupDto, HistoryPayloadDto},
     error::storage_error,
@@ -782,5 +782,46 @@ impl ThoughtStore for PostgresStore {
             None
         };
         Ok(ThoughtPage { thoughts, next })
+    }
+}
+
+#[async_trait]
+impl MessageAudioStore for PostgresStore {
+    async fn message_audio(&self, cache_key: &str) -> Result<Option<CachedMessageAudio>, CoreError> {
+        let mut conn = self.connection().await?;
+        let row = sqlx::query("SELECT cache_key, content_type, bytes, created_at FROM message_audio WHERE cache_key = $1")
+            .bind(cache_key)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|error| storage_error("load message audio", error))?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let created_at: String = row.get(3);
+        Ok(Some(CachedMessageAudio {
+            cache_key: row.get(0),
+            content_type: row.get(1),
+            bytes: row.get(2),
+            created_at: parse_timestamp(&created_at, "message audio created_at")?,
+        }))
+    }
+
+    async fn store_message_audio(&self, audio: &CachedMessageAudio) -> Result<(), CoreError> {
+        let mut conn = self.connection().await?;
+        sqlx::query(
+            "INSERT INTO message_audio (cache_key, content_type, bytes, created_at) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (cache_key) DO UPDATE SET
+                 content_type = EXCLUDED.content_type,
+                 bytes = EXCLUDED.bytes,
+                 created_at = EXCLUDED.created_at",
+        )
+        .bind(&audio.cache_key)
+        .bind(&audio.content_type)
+        .bind(&audio.bytes)
+        .bind(format_timestamp(audio.created_at))
+        .execute(&mut *conn)
+        .await
+        .map_err(|error| storage_error("store message audio", error))?;
+        Ok(())
     }
 }

@@ -1,6 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
-use agent_knights_core::{GameStore, GameTimeline, MessageStore, ThoughtStore, TokenConfig, TokenSigner};
+use agent_knights_core::{GameStore, GameTimeline, MessageAudioStore, MessageStore, ThoughtStore, TokenConfig, TokenSigner};
 use agent_knights_game::{GameService, GameServiceConfig};
 use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, IronsmithEngine};
 use agent_knights_store::{MemoryStore, PostgresStore, SqliteStore};
@@ -80,6 +80,7 @@ impl SimulatorConfig {
 pub struct Simulator {
     games: GameService,
     thoughts: ThoughtService,
+    message_audio_store: Arc<dyn MessageAudioStore>,
 }
 
 impl Simulator {
@@ -119,14 +120,15 @@ impl Simulator {
         store: Arc<S>,
     ) -> SimulatorResult<Self>
     where
-        S: GameStore + GameTimeline + MessageStore + ThoughtStore + 'static,
+        S: GameStore + GameTimeline + MessageAudioStore + MessageStore + ThoughtStore + 'static,
     {
         let importer = DeckImporter::new(&config.deck_importer_user_agent)?;
         let token_signer = TokenSigner::new(config.token_config);
         let timeline: Arc<dyn GameTimeline> = store.clone();
         let game_store: Arc<dyn GameStore> = store.clone();
         let message_store: Arc<dyn MessageStore> = store.clone();
-        let thought_store: Arc<dyn ThoughtStore> = store;
+        let thought_store: Arc<dyn ThoughtStore> = store.clone();
+        let message_audio_store: Arc<dyn MessageAudioStore> = store;
 
         let games = GameService::new(GameServiceConfig {
             token_signer: token_signer.clone(),
@@ -145,12 +147,18 @@ impl Simulator {
             timeline,
             thought_store: Some(thought_store),
         });
-        Ok(Self { games, thoughts })
+        Ok(Self {
+            games,
+            thoughts,
+            message_audio_store,
+        })
     }
 
     pub fn game_service(&self) -> &GameService { &self.games }
 
     pub fn thought_service(&self) -> &ThoughtService { &self.thoughts }
+
+    pub fn message_audio_store(&self) -> Arc<dyn MessageAudioStore> { self.message_audio_store.clone() }
 
     pub fn shutdown(&self) { self.games.shutdown(); }
 }
