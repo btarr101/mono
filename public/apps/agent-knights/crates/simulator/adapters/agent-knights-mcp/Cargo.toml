@@ -8,9 +8,9 @@ publish = false
 description = "MCP adapter exposing simulator services as tools over stdio and Streamable HTTP"
 
 [dependencies]
+agent-knights-agent-tools = { path = "../../agent-knights-agent-tools" }
 agent-knights-core = { path = "../../../shared/agent-knights-core" }
 agent-knights-game = { path = "../../agent-knights-game" }
-agent-knights-mtg = { path = "../../../shared/agent-knights-mtg" }
 agent-knights-thoughts = { path = "../../agent-knights-thoughts" }
 agent-knights-wire = { path = "../agent-knights-wire" }
 chrono.workspace = true
@@ -23,6 +23,7 @@ tokio.workspace = true
 toon-format.workspace = true
 
 [dev-dependencies]
+agent-knights-mtg = { path = "../../../shared/agent-knights-mtg" }
 agent-knights-store = { path = "../../../shared/agent-knights-store" }
 async-trait.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

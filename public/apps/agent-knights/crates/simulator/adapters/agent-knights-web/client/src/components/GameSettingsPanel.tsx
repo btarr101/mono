@@ -1,8 +1,11 @@
 import {
   Alert,
   Button,
+  Divider,
   Group,
   NumberInput,
+  Paper,
+  SegmentedControl,
   Select,
   Stack,
   Switch,
@@ -17,6 +20,7 @@ import { apiErrorMessage } from '../api/client'
 import { fetchAdminGameSettings, updateAdminGameSettings } from '../api/games'
 import type {
   AdminGameSettings,
+  SeatAgentSettings,
   TableTalkModeRequest,
   UpdateGameSettingsRequest,
 } from '../api/types'
@@ -24,6 +28,7 @@ import { parseTableTalkMode, tableTalkModes } from '../game/game-format'
 
 const MIN_TTS_SPEED = 0.25
 const MAX_TTS_SPEED = 4
+const MAX_STARTUP_PROMPT_CHARS = 2000
 
 interface GameSettingsFormProps {
   gameId: string
@@ -38,8 +43,15 @@ const GameSettingsForm = ({ gameId, initial }: GameSettingsFormProps) => {
   const [ttsEnabled, setTtsEnabled] = useState(initial.tts.enabled)
   const [ttsSpeed, setTtsSpeed] = useState(String(initial.tts.speed))
   const [ttsInstructions, setTtsInstructions] = useState(initial.tts.instructions)
+  const [seatAgents, setSeatAgents] = useState<SeatAgentSettings[]>(initial.seat_agents)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+
+  const updateSeatAgent = (index: number, patch: Partial<SeatAgentSettings>) => {
+    setSeatAgents(previous =>
+      previous.map((agent, agentIndex) => (agentIndex === index ? { ...agent, ...patch } : agent)),
+    )
+  }
 
   const mutation = useMutation({
     mutationFn: (body: UpdateGameSettingsRequest) => updateAdminGameSettings(gameId, body),
@@ -83,11 +95,16 @@ const GameSettingsForm = ({ gameId, initial }: GameSettingsFormProps) => {
             : { instructions: ttsInstructions }),
         }
       : { state: 'disabled' as const }
+    const seatAgentsPayload = seatAgents.map(agent => {
+      const prompt = agent.kind === 'integrated' ? (agent.startup_prompt ?? '').trim() : ''
+      return prompt ? { kind: agent.kind, startup_prompt: prompt } : { kind: agent.kind }
+    })
     mutation.mutate({
       table_talk: tableTalk,
       message_timeout_ms: messageMs,
       action_timeout_ms: Math.round(actionTimeoutSeconds * 1000),
       tts,
+      seat_agents: seatAgentsPayload,
     })
   }
 
@@ -134,6 +151,59 @@ const GameSettingsForm = ({ gameId, initial }: GameSettingsFormProps) => {
         <Text c="dimmed" fz="xs">
           Timeout changes apply to new message rounds and pending decisions.
         </Text>
+        <Divider my={4} />
+        <Text fw={500} size="sm">
+          Seat agents
+        </Text>
+        <Text c="dimmed" fz="xs">
+          External seats are played by connected clients or humans. Integrated seats are played by
+          the server agent. Changing a seat or its startup prompt restarts the session for that
+          seat.
+          {!initial.agents_available &&
+            ' Server agent model is not configured, so integrated seats will not run.'}
+        </Text>
+        {seatAgents.map((agent, index) => (
+          <Paper withBorder key={index} p="xs" radius="sm">
+            <Stack gap="xs">
+              <Group gap="xs" justify="space-between" wrap="nowrap">
+                <Text size="sm">Seat {index}</Text>
+                <SegmentedControl
+                  data={[
+                    { value: 'external', label: 'External' },
+                    { value: 'integrated', label: 'Integrated' },
+                  ]}
+                  disabled={!initial.agents_available}
+                  id={`admin-seat-agent-kind-${index}`}
+                  size="xs"
+                  value={agent.kind}
+                  onChange={value => {
+                    setSaved(false)
+                    updateSeatAgent(index, { kind: value as SeatAgentSettings['kind'] })
+                  }}
+                />
+              </Group>
+              {agent.kind === 'integrated' && (
+                <Textarea
+                  autosize
+                  description={`${(agent.startup_prompt ?? '').length} / ${MAX_STARTUP_PROMPT_CHARS} characters`}
+                  disabled={!initial.agents_available}
+                  id={`admin-seat-agent-prompt-${index}`}
+                  label="Startup prompt (optional)"
+                  maxLength={MAX_STARTUP_PROMPT_CHARS}
+                  maxRows={6}
+                  minRows={2}
+                  placeholder="Persona or strategy notes for this seat"
+                  value={agent.startup_prompt ?? ''}
+                  onChange={event => {
+                    setSaved(false)
+                    updateSeatAgent(index, { startup_prompt: event.currentTarget.value })
+                  }}
+                />
+              )}
+            </Stack>
+          </Paper>
+        ))}
+        <Divider my={4} />
         <Switch
           checked={ttsEnabled}
           description={

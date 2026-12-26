@@ -67,6 +67,7 @@ Nginx uses the wildcard `*.btarr.xyz` Let's Encrypt certificate. The
     | `AGENT_KNIGHTS_TTS_VOICES`          | `AGENT_KNIGHTS_TTS_VOICES`          |
     | `AGENT_KNIGHTS_TTS_ADMIN_VOICE`     | `AGENT_KNIGHTS_TTS_ADMIN_VOICE`     |
     | `AGENT_KNIGHTS_TTS_API_KEY`         | `AGENT_KNIGHTS_TTS_API_KEY`         |
+    | `DEEPSEEK_API_KEY`                  | `AGENT_KNIGHTS_AGENT_API_KEY`       |
 
     The playbook also sets `DATABASE_URL` (pointing at the local `agent_knights`
     Postgres database), `AGENT_KNIGHTS_CARDS_PATH`, `AGENT_KNIGHTS_WEB_ADDR=127.0.0.1:8787`, and
@@ -75,7 +76,11 @@ Nginx uses the wildcard `*.btarr.xyz` Let's Encrypt certificate. The
     `the_peoples_edh_bracket`. TTS narration is enabled by the `AGENT_KNIGHTS_TTS_*` GitHub
     `prod` environment variables (`AGENT_KNIGHTS_TTS_ADAPTER`, `AGENT_KNIGHTS_TTS_VOICES`,
     `AGENT_KNIGHTS_TTS_ADMIN_VOICE`) plus `AGENT_KNIGHTS_TTS_API_KEY` sourced from the repository
-    `OPENAI_API_KEY` secret.
+    `OPENAI_API_KEY` secret. Integrated seat agents use DeepSeek via the
+    `DEEPSEEK_API_KEY` secret (also in `.env` for local deploys) written to
+    `/opt/agent_knights/.env` as `AGENT_KNIGHTS_AGENT_API_KEY`; which seats are
+    `external` vs `integrated` (and their startup prompts) is chosen per game in
+    the admin game settings / create-game UI.
 
 CI runs `.github/workflows/agent_knights.yml` on `main` when
 `public/apps/agent-knights/**` or that workflow changes: it builds the Vite

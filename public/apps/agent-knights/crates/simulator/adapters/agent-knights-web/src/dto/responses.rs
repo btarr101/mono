@@ -1,4 +1,4 @@
-use agent_knights_wire::{CreateStatusResponse, GameMetadataDto, GameSetupSummaryDto, TableTalkModeDto};
+use agent_knights_wire::{CreateStatusResponse, GameMetadataDto, GameSetupSummaryDto, SeatAgentSettingsDto, TableTalkModeDto};
 use serde::Serialize;
 
 /// Web-only response shapes. Everything transport-neutral lives in
@@ -38,6 +38,8 @@ pub struct AdminGameSettingsDto {
     pub message_timeout_ms: i64,
     pub action_timeout_ms: i64,
     pub tts: AdminTtsSettingsDto,
+    pub agents_available: bool,
+    pub seat_agents: Vec<SeatAgentSettingsDto>,
 }
 
 #[derive(Serialize)]

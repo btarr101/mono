@@ -5,9 +5,9 @@ use std::{
 
 use agent_knights_core::{
     AdminToken, CommittedGameAction, CoreError, GameId, GameListPage, GameMetadata, GameRecord, GameSetup, GameStore,
-    GameTerminal, GameTimeline, ListGamesRequest, MessageStore, NarrationSettings, PriorityPromptPolicy, SeatHandleToken, SeatId,
-    SeatMetadata, SeatScope, SeatSetup, SeatToken, SimulatorRevision, SpectatorToken, TableTalkMode, Token, TokenClaims,
-    TokenSigner,
+    GameTerminal, GameTimeline, ListGamesRequest, MessageStore, NarrationSettings, PriorityPromptPolicy, SeatAgentSettings,
+    SeatHandleToken, SeatId, SeatMetadata, SeatScope, SeatSetup, SeatToken, SimulatorRevision, SpectatorToken, TableTalkMode,
+    Token, TokenClaims, TokenSigner,
     pagination::{MAX_PAGE_LIMIT, next_offset},
 };
 use agent_knights_mtg::{
@@ -73,6 +73,7 @@ struct ServiceInner {
     games: RwLock<HashMap<GameId, Arc<Game>>>,
     creates: RwLock<HashMap<GameId, Arc<CreateJob>>>,
     resumes: RwLock<HashMap<GameId, Arc<ResumeJob>>>,
+    game_live_hook: RwLock<Option<Arc<dyn Fn(GameId) + Send + Sync>>>,
 }
 
 struct RuntimeSettings {
@@ -81,6 +82,7 @@ struct RuntimeSettings {
     action_timeout: Duration,
     table_talk: TableTalkMode,
     tts: NarrationSettings,
+    seat_agents: Vec<SeatAgentSettings>,
 }
 
 impl RuntimeSettings {
@@ -91,6 +93,7 @@ impl RuntimeSettings {
             action_timeout: setup.action_timeout.unwrap_or(config.default_action_timeout),
             table_talk: setup.table_talk.unwrap_or(TableTalkMode::Off),
             tts: setup.tts.clone().unwrap_or_default(),
+            seat_agents: setup.seats.iter().map(|seat| seat.agent.clone()).collect(),
         }
     }
 }
@@ -103,6 +106,7 @@ impl GameService {
                 games: RwLock::new(HashMap::new()),
                 creates: RwLock::new(HashMap::new()),
                 resumes: RwLock::new(HashMap::new()),
+                game_live_hook: RwLock::new(None),
             }),
         }
     }
@@ -217,6 +221,7 @@ impl GameService {
         self.inner.games.write().insert(game_id, game.clone());
         game.attach_engine(session);
         let handle = GameHandle::new(game);
+        self.notify_game_live(game_id);
 
         Ok(CreatedGame {
             game: handle,
@@ -251,6 +256,7 @@ impl GameService {
                 message_timeout: runtime.message_timeout,
                 action_timeout: runtime.action_timeout,
                 tts: runtime.tts.clone(),
+                seat_agents: runtime.seat_agents.clone(),
             },
             silent_seats,
             simulator_revision: SimulatorRevision::CURRENT,
@@ -435,6 +441,7 @@ impl GameService {
             admin_token,
         };
         job.mark_ready(created, total_actions);
+        self.notify_game_live(game_id);
         Ok(())
     }
 
@@ -474,6 +481,19 @@ impl GameService {
     }
 
     pub fn catalog(&self) -> &Arc<CardCatalog> { &self.inner.config.catalog }
+
+    /// Register (or clear) a callback invoked whenever a created or resumed game
+    /// becomes live. Used by server composition to start integrated seat agents.
+    pub fn set_game_live_hook(&self, hook: Option<Arc<dyn Fn(GameId) + Send + Sync>>) {
+        *self.inner.game_live_hook.write() = hook;
+    }
+
+    fn notify_game_live(&self, game_id: GameId) {
+        let hook = self.inner.game_live_hook.read().clone();
+        if let Some(hook) = hook {
+            hook(game_id);
+        }
+    }
 
     /// Issue fresh tokens scoped to an existing game (live or persisted).
     pub async fn game_tokens(&self, game_id: GameId) -> GameResult<GameTokens> {
@@ -694,6 +714,7 @@ fn resolved_setup(setup: &GameSetup, engine_setup: &EngineSetup, runtime: &Runti
                 greeting: requested.and_then(|seat| seat.greeting.clone()),
                 silent: requested.is_some_and(|seat| seat.silent),
                 deck_source: engine_seat.deck.source.clone(),
+                agent: requested.map(|seat| seat.agent.clone()).unwrap_or_default(),
             }
         })
         .collect();

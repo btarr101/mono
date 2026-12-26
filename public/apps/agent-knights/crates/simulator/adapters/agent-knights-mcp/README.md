@@ -13,7 +13,7 @@ Identity is explicit per call: seat tools require `seat_token` (a full seat JWT 
 
 ## Boundaries
 
-- Depends on `agent-knights-core`, `agent-knights-game`, `agent-knights-mtg`, `agent-knights-thoughts`, and `agent-knights-wire`.
+- Depends on `agent-knights-agent-tools` (shared transport-independent seat/viewer/search tool operations and request/response DTOs used by both MCP and integrated agents), `agent-knights-core`, `agent-knights-game`, `agent-knights-thoughts`, and `agent-knights-wire`.
 - Never depends on the concrete store or simulator facade; the CLI composes services and passes them in.
 - Contains no game rules or transport-neutral domain logic; shared response DTOs, agent hints, pagination/timeout policy, bearer parsing, and token-leak detection live in `agent-knights-wire`.
 - Request schemas mark required fields (`game_id`, `seat_token`, etc.) as required and use dedicated request types per tool; admin HTTP auth denies missing transport context unless the server is explicitly in local-stdio mode.
@@ -35,6 +35,7 @@ Identity is explicit per call: seat tools require `seat_token` (a full seat JWT 
 - `get_game_actions` returns `message_pending` when this seat holds an active message window and has no pending game action.
 - `submit_game_action` accepts priority shorthand `{ "action_index": n }` or tagged payloads (`boolean`, `number`, `text`, `objects`, `options`, `order`, `targets`, `attackers`, `blockers`, `distribution`, `colors`, `counters`, `partition`, `proliferate`, `mana_payment` including `auto`, and `pass_until` with `until`: `phase_end | turn_end | next_stack_change`). Payloads are parsed against the pending action's offered choices first into an `AcceptedGameAction` without cloning the payload; invalid plays return a typed tool error without journaling the thought or ending the game (the same pending action stays active for retry). Rules-engine rejections return `ToolError::ActionRejected` with the typed rejection reason plus the unchanged pending action's TOON-encoded retry choices, and the thought is only journaled after the engine accepts the action. If the committed action's thought journal write fails, the response is still a success with `thought_error` explaining the partial failure instead of masking the committed action. Resubmitting an already-committed action with the same seat and payload is idempotent and returns the original `SubmissionOutcome` (so a client can safely retry after a dropped response, even after the game finishes); a different payload against a resolved action still errors. The memo holds the last 32 committed actions per seat and is in-memory only, so a retry that straddles a restart or resume still fails. Significant submissions require a `thought`; `mana_payment`, `pass_priority`, `pass_until`, and mechanical cost steps (hybrid/Phyrexian pip options whose prompt starts "Choose how to pay pip") are not significant and supplied thoughts are ignored. Table talk is posted only through `send_game_message` (there is no `message` field on `submit_game_action`).
 - `create_game` accepts `table_talk` (`off | turn_start | round_boundary | significant_event`; defaults to `round_boundary`) to control server-opened message windows, alongside `greetings` and `silent_seats`; the snapshot carries the assigned `game_id` immediately and tokens once `get_create_status` reports `ready`.
+- `create_game` accepts optional `seat_agents` (one entry per seat: `{ "kind": "external" | "integrated", "startup_prompt"?: string }`; omitted seats default to `external`; startup prompts trim/cap at 2000 characters). Integrated seats are played by the server harness when an agent model is configured; seat mode/prompt can also be changed live from the web admin game settings.
 - `create_game` accepts optional `lazy_priority_seats`: seat indices whose client passes priority except in its own main phase with an empty stack or when another player controls the top of the stack. Builds with the `ironsmith-menu-skip` feature pass for those seats without computing their menus in windows where that can't change later prompts; other builds accept the field and ask as usual. Lazy seats require an auto-pass simulator revision (`AutoResolveV1` or newer); out-of-range indices and setups or replayed action logs on `LegacyV1`/`SkipPolicyV1` fail creation.
 - Tool results are TOON-encoded by default; `set_result_format(ResultFormat::Json)` (the CLI's `--result-format json`) switches every tool result to plain JSON for scripted clients.
 - `record_thought`, `get_thoughts`, and `send_game_message` reject token-like or known-bound-token strings, including compact `ak1.`/`ak2.` seat handles, using shared `agent-knights-wire` detection, so credentials cannot enter journals/messages/history.
@@ -59,13 +60,12 @@ All three are embedded with `include_str!`, so the binary has no runtime file de
 
 ## Modules
 
-| Module           | Contents                                                                                                                                                       |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server`         | `AgentKnightsMcpServer` with rmcp tool/prompt routers, `streamable_http` service factory, token resolution, single-pass prompt interpolation, and the 18 tools |
-| `auth`           | Default-deny `AdminAuthContext`, shared bearer/constant-time verification, typed `AdminAuthError`                                                              |
-| `error`          | Typed `ToolError` retaining core/game/auth/rejection semantics and mapping to MCP tool error results                                                           |
-| `dto::requests`  | Request DTOs with `serde` + `JsonSchema`, shared create-game request, and action payload parsing                                                               |
-| `dto::responses` | Re-exports shared response DTOs/mappings from `agent-knights-wire`                                                                                             |
+| Module   | Contents                                                                                                                                                       |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server` | `AgentKnightsMcpServer` with rmcp tool/prompt routers, `streamable_http` service factory, token resolution, single-pass prompt interpolation, and the 18 tools |
+| `auth`   | Default-deny `AdminAuthContext`, shared bearer/constant-time verification, typed `AdminAuthError`                                                              |
+| `error`  | Typed `ToolError` retaining core/game/auth/rejection semantics and mapping to MCP tool error results                                                           |
+| `dto`    | Re-exports request/response DTOs from `agent-knights-agent-tools` (request schemas, shared create-game request, action payload parsing, response mappings)     |
 
 ## Testing
 

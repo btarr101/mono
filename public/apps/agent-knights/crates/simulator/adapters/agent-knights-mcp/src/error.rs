@@ -1,8 +1,8 @@
 use std::fmt::{self, Display, Formatter};
 
+use agent_knights_agent_tools::AgentToolError;
 use agent_knights_core::{ActionRejection, CoreError};
 use agent_knights_game::GameError;
-use agent_knights_mtg::CardIndexError;
 use agent_knights_wire::{CreateGameRequestError, TokenLeakError};
 use rmcp::{
     ErrorData,
@@ -12,7 +12,7 @@ use rmcp::{
 
 use crate::auth::AdminAuthError;
 
-/// Typed tool error that keeps the core/game distinction for callers and
+/// Typed tool error that keeps the core/game/auth distinction for callers and
 /// Display, instead of flattening everything through `to_string()`.
 #[derive(Debug)]
 pub enum ToolError {
@@ -72,8 +72,17 @@ impl From<CreateGameRequestError> for ToolError {
     fn from(error: CreateGameRequestError) -> Self { ToolError::InvalidRequest(error.to_string()) }
 }
 
-impl From<CardIndexError> for ToolError {
-    fn from(error: CardIndexError) -> Self { ToolError::CardSearch(error.to_string()) }
+impl From<AgentToolError> for ToolError {
+    fn from(error: AgentToolError) -> Self {
+        match error {
+            AgentToolError::TokenLeak(error) => ToolError::TokenLeak(error),
+            AgentToolError::InvalidRequest(message) => ToolError::InvalidRequest(message),
+            AgentToolError::Core(error) => ToolError::Core(error),
+            AgentToolError::Game(error) => ToolError::Game(error),
+            AgentToolError::ActionRejected { rejection, retry } => ToolError::ActionRejected { rejection, retry },
+            AgentToolError::CardSearch(message) => ToolError::CardSearch(message),
+        }
+    }
 }
 
 impl IntoCallToolResult for ToolError {

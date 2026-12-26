@@ -24,7 +24,7 @@ import { Link } from 'react-router'
 
 import { apiErrorMessage } from '../api/client'
 import { createGame, fetchCreateStatus } from '../api/games'
-import type { CreatePhase, TableTalkModeRequest } from '../api/types'
+import type { CreatePhase, SeatAgentKind, TableTalkModeRequest } from '../api/types'
 import { seatAvatar, seatNames } from '../brand'
 import { AdminGate } from '../components/AdminGate'
 import { HandoffPanel } from '../components/HandoffPanel'
@@ -35,13 +35,19 @@ interface SeatDraft {
   playerName: string
   deckInput: string
   deckName: string
+  agentKind: SeatAgentKind
+  startupPrompt: string
 }
+
+const MAX_STARTUP_PROMPT_CHARS = 2000
 
 const initialSeats = (): SeatDraft[] =>
   [0, 1, 2, 3].map(index => ({
     playerName: `Player ${index + 1}`,
     deckInput: '',
     deckName: '',
+    agentKind: 'external',
+    startupPrompt: '',
   }))
 
 const createPhases: ReadonlyArray<ProgressPhase<CreatePhase>> = (
@@ -140,6 +146,12 @@ const CreateGameForm = () => {
         message_timeout_ms: Math.round(timeoutSeconds * 1000),
         action_timeout_ms: Math.round(actionTimeoutSeconds * 1000),
         tts: ttsEnabled ? { state: 'enabled' } : { state: 'disabled' },
+        seat_agents: activeSeats.map(seat => {
+          const prompt = seat.agentKind === 'integrated' ? seat.startupPrompt.trim() : ''
+          return prompt
+            ? { kind: seat.agentKind, startup_prompt: prompt }
+            : { kind: seat.agentKind }
+        }),
         max_turns: maxTurnsNumber,
         base_seed: seedNumber,
       })
@@ -397,6 +409,43 @@ const CreateGameForm = () => {
                     onChange={event => updateSeat(index, { deckInput: event.target.value })}
                   />
                 </Grid.Col>
+                <Grid.Col span={12}>
+                  <Group gap="xs" justify="space-between" wrap="wrap">
+                    <Text fw={500} size="sm">
+                      Seat agent
+                    </Text>
+                    <SegmentedControl
+                      data={[
+                        { value: 'external', label: 'External' },
+                        { value: 'integrated', label: 'Integrated' },
+                      ]}
+                      id={`seat-agent-kind-${index}`}
+                      size="xs"
+                      value={seat.agentKind}
+                      onChange={value => updateSeat(index, { agentKind: value as SeatAgentKind })}
+                    />
+                  </Group>
+                  <Text c="dimmed" fz="xs" mt={4}>
+                    External seats are played by connected clients or humans; integrated seats are
+                    played by the server agent when its model is configured.
+                  </Text>
+                </Grid.Col>
+                {seat.agentKind === 'integrated' && (
+                  <Grid.Col span={12}>
+                    <Textarea
+                      autosize
+                      description={`${seat.startupPrompt.length} / ${MAX_STARTUP_PROMPT_CHARS} characters`}
+                      id={`seat-agent-prompt-${index}`}
+                      label="Startup prompt (optional)"
+                      maxLength={MAX_STARTUP_PROMPT_CHARS}
+                      maxRows={6}
+                      minRows={2}
+                      placeholder="Persona or strategy notes for this seat"
+                      value={seat.startupPrompt}
+                      onChange={event => updateSeat(index, { startupPrompt: event.target.value })}
+                    />
+                  </Grid.Col>
+                )}
               </Grid>
             </Paper>
           ))}

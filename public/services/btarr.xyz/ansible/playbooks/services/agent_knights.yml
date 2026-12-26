@@ -48,6 +48,8 @@
               line: "AGENT_KNIGHTS_TTS_ADMIN_VOICE={{ env.AGENT_KNIGHTS_TTS_ADMIN_VOICE }}"
             - regexp: "^AGENT_KNIGHTS_TTS_API_KEY="
               line: "AGENT_KNIGHTS_TTS_API_KEY={{ env.AGENT_KNIGHTS_TTS_API_KEY }}"
+            - regexp: "^AGENT_KNIGHTS_AGENT_API_KEY="
+              line: "AGENT_KNIGHTS_AGENT_API_KEY={{ env.DEEPSEEK_API_KEY }}"
         notify: Restart agent_knights service
 
       - name: Install agent_knights systemd unit

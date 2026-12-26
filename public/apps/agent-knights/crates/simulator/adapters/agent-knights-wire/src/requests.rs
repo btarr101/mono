@@ -1,6 +1,8 @@
 use std::fmt::{self, Display, Formatter};
 
-use agent_knights_core::{GameSetup, NarrationSettings, SeatSetup, TTS_SPEED_MAX, TTS_SPEED_MIN, TableTalkMode};
+use agent_knights_core::{
+    GameSetup, NarrationSettings, SeatAgentKind, SeatAgentSettings, SeatSetup, TTS_SPEED_MAX, TTS_SPEED_MIN, TableTalkMode,
+};
 use chrono::Duration;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -31,6 +33,8 @@ pub struct CreateGameRequest {
     pub table_talk: Option<TableTalkModeRequest>,
     /// Optional per-game narration setting; omit for server defaults (enabled with server speed/instructions).
     pub tts: Option<NarrationSettingsDto>,
+    /// Optional per-seat agent mode (index matches seat order): omitted entries are external; integrated seats get an optional startup prompt (max 2000 characters).
+    pub seat_agents: Option<Vec<SeatAgentSettingsDto>>,
     /// Optional seat indices whose client passes priority except in its own main phase with an empty
     /// stack, or when another player controls the top of the stack. In most other windows the
     /// engine passes for these seats without computing their menus. The game is the same as long
@@ -72,6 +76,58 @@ impl From<NarrationSettingsDto> for NarrationSettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SeatAgentKindDto {
+    #[default]
+    External,
+    Integrated,
+}
+
+impl From<SeatAgentKindDto> for SeatAgentKind {
+    fn from(kind: SeatAgentKindDto) -> Self {
+        match kind {
+            SeatAgentKindDto::External => SeatAgentKind::External,
+            SeatAgentKindDto::Integrated => SeatAgentKind::Integrated,
+        }
+    }
+}
+
+impl From<SeatAgentKind> for SeatAgentKindDto {
+    fn from(kind: SeatAgentKind) -> Self {
+        match kind {
+            SeatAgentKind::External => SeatAgentKindDto::External,
+            SeatAgentKind::Integrated => SeatAgentKindDto::Integrated,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SeatAgentSettingsDto {
+    #[serde(default)]
+    pub kind: SeatAgentKindDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_prompt: Option<String>,
+}
+
+impl From<&SeatAgentSettings> for SeatAgentSettingsDto {
+    fn from(settings: &SeatAgentSettings) -> Self {
+        Self {
+            kind: SeatAgentKindDto::from(settings.kind),
+            startup_prompt: settings.startup_prompt.clone(),
+        }
+    }
+}
+
+impl From<SeatAgentSettingsDto> for SeatAgentSettings {
+    fn from(settings: SeatAgentSettingsDto) -> Self {
+        Self {
+            kind: SeatAgentKind::from(settings.kind),
+            startup_prompt: settings.startup_prompt,
+        }
+    }
+}
+
 impl From<&NarrationSettings> for NarrationSettingsDto {
     fn from(settings: &NarrationSettings) -> Self {
         match settings {
@@ -95,7 +151,7 @@ impl From<TableTalkModeRequest> for TableTalkMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CreateGameRequestError {
     MessageTimeoutTooLarge,
     ActionTimeoutTooLarge,
@@ -109,6 +165,7 @@ pub enum CreateGameRequestError {
         seat: usize,
         seat_count: usize,
     },
+    InvalidSeatAgent(String),
 }
 
 impl Display for CreateGameRequestError {
@@ -125,6 +182,7 @@ impl Display for CreateGameRequestError {
             CreateGameRequestError::SilentSeatOutOfRange { seat, seat_count } => {
                 write!(formatter, "silent seat {seat} is out of range for {seat_count} seats")
             }
+            CreateGameRequestError::InvalidSeatAgent(message) => formatter.write_str(message),
         }
     }
 }
@@ -167,6 +225,24 @@ impl CreateGameRequest {
         let deck_names = per_seat("deck_names", self.deck_names)?;
         let player_names = per_seat("player_names", self.player_names)?;
         let greetings = per_seat("greetings", self.greetings)?;
+        let seat_agents = match self.seat_agents {
+            None => vec![SeatAgentSettings::default(); seat_count],
+            Some(values) if values.len() == seat_count => values
+                .into_iter()
+                .map(|settings| {
+                    SeatAgentSettings::from(settings)
+                        .normalized()
+                        .map_err(|error| CreateGameRequestError::InvalidSeatAgent(error.to_string()))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            Some(values) => {
+                return Err(CreateGameRequestError::SeatFieldLengthMismatch {
+                    field: "seat_agents",
+                    expected: seat_count,
+                    got: values.len(),
+                });
+            }
+        };
         let mut silent = vec![false; seat_count];
         if let Some(indices) = self.silent_seats {
             for index in indices {
@@ -183,13 +259,15 @@ impl CreateGameRequest {
             .zip(player_names)
             .zip(greetings)
             .zip(silent)
-            .map(|((((deck, deck_name), player_name), greeting), silent)| SeatSetup {
+            .zip(seat_agents)
+            .map(|(((((deck, deck_name), player_name), greeting), silent), agent)| SeatSetup {
                 deck,
                 deck_name,
                 player_name,
                 greeting,
                 silent,
                 deck_source: None,
+                agent,
             })
             .collect();
         Ok(GameSetup {
@@ -219,6 +297,58 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn seat_agents_default_external_and_validate_prompts() {
+        let request: CreateGameRequest = serde_json::from_value(json!({ "decks": ["a", "b"] })).unwrap();
+        let setup = request.into_setup().unwrap();
+        assert!(setup.seats.iter().all(|seat| seat.agent.kind == SeatAgentKind::External));
+
+        let request: CreateGameRequest = serde_json::from_value(json!({
+            "decks": ["a", "b"],
+            "seat_agents": [
+                { "kind": "integrated", "startup_prompt": "  play control  " },
+                { "kind": "external", "startup_prompt": "ignored" }
+            ]
+        }))
+        .unwrap();
+        let setup = request.into_setup().unwrap();
+        assert_eq!(
+            setup.seats[0].agent,
+            SeatAgentSettings {
+                kind: SeatAgentKind::Integrated,
+                startup_prompt: Some("play control".to_owned()),
+            }
+        );
+        assert_eq!(setup.seats[1].agent, SeatAgentSettings::default());
+
+        let too_long: CreateGameRequest = serde_json::from_value(json!({
+            "decks": ["a", "b"],
+            "seat_agents": [
+                { "kind": "integrated", "startup_prompt": "x".repeat(2001) },
+                { "kind": "external" }
+            ]
+        }))
+        .unwrap();
+        assert!(matches!(
+            too_long.into_setup().unwrap_err(),
+            CreateGameRequestError::InvalidSeatAgent(_)
+        ));
+
+        let wrong_len: CreateGameRequest = serde_json::from_value(json!({
+            "decks": ["a", "b"],
+            "seat_agents": [{ "kind": "integrated" }]
+        }))
+        .unwrap();
+        assert_eq!(
+            wrong_len.into_setup().unwrap_err(),
+            CreateGameRequestError::SeatFieldLengthMismatch {
+                field: "seat_agents",
+                expected: 2,
+                got: 1,
+            }
+        );
+    }
 
     #[test]
     fn table_talk_defaults_to_round_boundary_for_all_adapters() {

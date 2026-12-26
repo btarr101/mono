@@ -28,6 +28,7 @@ import type {
   ResumePhase,
   ResumeState,
   ResumeStatus,
+  SeatAgentSettings,
   SeatLife,
   SeatMetadata,
   TableTalkModeRequest,
@@ -323,12 +324,20 @@ const isAdminTtsSettings = (value: unknown): value is AdminTtsSettings =>
   isNumber(value.default_speed) &&
   isString(value.default_instructions)
 
+const isSeatAgentSettings = (value: unknown): value is SeatAgentSettings =>
+  isRecord(value) &&
+  (value.kind === 'external' || value.kind === 'integrated') &&
+  (value.startup_prompt === undefined || isNullableString(value.startup_prompt))
+
 export const isAdminGameSettings = (value: unknown): value is AdminGameSettings =>
   isRecord(value) &&
   isTableTalkMode(value.table_talk) &&
   isNumber(value.message_timeout_ms) &&
   isNumber(value.action_timeout_ms) &&
-  isAdminTtsSettings(value.tts)
+  isAdminTtsSettings(value.tts) &&
+  typeof value.agents_available === 'boolean' &&
+  Array.isArray(value.seat_agents) &&
+  value.seat_agents.every(isSeatAgentSettings)
 
 export const isClearMessageRoundResponse = (
   value: unknown,

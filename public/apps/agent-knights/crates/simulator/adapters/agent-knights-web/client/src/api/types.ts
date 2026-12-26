@@ -46,6 +46,7 @@ export interface GameSetupSummary {
   max_turns: number | null
   priority_prompt_policy: string | null
   simulator_revision: string | null
+  seat_agents: SeatAgentSettings[]
 }
 
 export interface GameDetail extends GameMetadata {
@@ -542,6 +543,13 @@ export type NarrationSettingsRequest =
   | { state: 'disabled' }
   | { state: 'enabled'; speed?: number; instructions?: string }
 
+export type SeatAgentKind = 'external' | 'integrated'
+
+export interface SeatAgentSettings {
+  kind: SeatAgentKind
+  startup_prompt?: string | null
+}
+
 export interface AdminTtsSettings {
   enabled: boolean
   available: boolean
@@ -556,6 +564,8 @@ export interface AdminGameSettings {
   message_timeout_ms: number
   action_timeout_ms: number
   tts: AdminTtsSettings
+  agents_available: boolean
+  seat_agents: SeatAgentSettings[]
 }
 
 export interface UpdateGameSettingsRequest {
@@ -563,6 +573,7 @@ export interface UpdateGameSettingsRequest {
   message_timeout_ms?: number
   action_timeout_ms?: number
   tts?: NarrationSettingsRequest
+  seat_agents?: SeatAgentSettings[]
 }
 
 export interface CreateGameRequest {
@@ -577,6 +588,7 @@ export interface CreateGameRequest {
   silent_seats?: number[]
   table_talk?: TableTalkModeRequest['table_talk']
   tts?: NarrationSettingsRequest
+  seat_agents?: SeatAgentSettings[]
 }
 
 export interface CardFace {

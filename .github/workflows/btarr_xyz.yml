@@ -54,4 +54,5 @@ jobs:
                   AGENT_KNIGHTS_TTS_VOICES: ${{ vars.AGENT_KNIGHTS_TTS_VOICES }}
                   AGENT_KNIGHTS_TTS_ADMIN_VOICE: ${{ vars.AGENT_KNIGHTS_TTS_ADMIN_VOICE }}
                   AGENT_KNIGHTS_TTS_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+                  DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
               run: ./deploy.sh

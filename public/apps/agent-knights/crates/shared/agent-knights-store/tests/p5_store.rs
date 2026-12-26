@@ -76,6 +76,7 @@ fn sample_record(game_id: GameId, created_at: DateTime<Utc>, name: &str, termina
                 greeting: None,
                 silent: false,
                 deck_source: None,
+                agent: Default::default(),
             }],
             base_seed: Some(42),
             max_turns: Some(50),
