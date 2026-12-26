@@ -285,6 +285,13 @@ fn expect_waiting(view: GameActionsView) {
     }
 }
 
+fn expect_eliminated(view: GameActionsView) {
+    match view {
+        GameActionsView::Eliminated => {}
+        other => panic!("expected eliminated actions, got {other:?}"),
+    }
+}
+
 fn expect_pending(view: GameActionsView, action_id: GameActionId) {
     match view {
         GameActionsView::Pending(action) if action.action_id == action_id => {}
@@ -1430,7 +1437,7 @@ async fn eliminated_seats_skip_message_rotation_but_keep_voluntary_talk() {
         SeatId::from_index(2),
         "eliminated seat 1 must be skipped"
     );
-    expect_waiting(seats[1].get_game_actions());
+    expect_eliminated(seats[1].get_game_actions());
 
     seats[1].send_message("dead but talking".to_owned()).await.unwrap();
     let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
@@ -1573,7 +1580,7 @@ async fn eliminated_seat_bootstrap_hides_pending_action() {
     )
     .await;
 
-    expect_waiting(seat1.get_game_actions());
+    expect_eliminated(seat1.get_game_actions());
     let bootstrap = seat1.subscribe_updates(None).unwrap().next().await.unwrap();
     assert!(
         bootstrap.events.iter().all(|event| update_tag(event) != UpdateTag::Pending),

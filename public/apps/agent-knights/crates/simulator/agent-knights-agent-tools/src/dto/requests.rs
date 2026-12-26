@@ -447,3 +447,38 @@ where
             .map_err(|_| <D::Error as serde::de::Error>::custom("cursor must be a decimal integer string")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn update_cursor_accepts_string_null_and_legacy_numbers() {
+        let from_string: GetGameUpdatesRequest =
+            serde_json::from_value(json!({"game_id": "g", "seat_token": "t", "cursor": "9007199254740993"})).unwrap();
+        assert_eq!(from_string.cursor, Some(9_007_199_254_740_993));
+        let from_number: GetGameUpdatesRequest =
+            serde_json::from_value(json!({"game_id": "g", "seat_token": "t", "cursor": 42})).unwrap();
+        assert_eq!(from_number.cursor, Some(42));
+        let from_null: GetGameUpdatesRequest =
+            serde_json::from_value(json!({"game_id": "g", "seat_token": "t", "cursor": null})).unwrap();
+        assert_eq!(from_null.cursor, None);
+        let missing: GetGameUpdatesRequest =
+            serde_json::from_value(json!({"game_id": "g", "seat_token": "t"})).unwrap();
+        assert_eq!(missing.cursor, None);
+        let invalid = serde_json::from_value::<GetGameUpdatesRequest>(
+            json!({"game_id": "g", "seat_token": "t", "cursor": "not-a-number"}),
+        );
+        assert!(invalid.is_err());
+    }
+
+    #[test]
+    fn update_cursor_schema_advertises_a_string() {
+        let schema = serde_json::to_value(schemars::schema_for!(GetGameUpdatesRequest)).unwrap();
+        let cursor = schema["properties"]["cursor"].to_string();
+        assert!(cursor.contains("string"), "{cursor}");
+        assert!(!cursor.contains("integer"), "cursor schema must not advertise an integer: {cursor}");
+    }
+}

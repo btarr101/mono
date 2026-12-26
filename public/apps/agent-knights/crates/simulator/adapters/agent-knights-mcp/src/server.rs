@@ -269,7 +269,7 @@ impl AgentKnightsMcpServer {
     }
 
     #[tool(
-        description = "Read this seat's pending game action (with submission_template/next_step/significant), waiting state, or terminal result. seat_token accepts a full seat JWT or the short seat_handle (ak1./ak2.); game_id is optional with a handle."
+        description = "Read this seat's pending game action (with submission_template/next_step/significant), waiting/eliminated state, or terminal result. seat_token accepts a full seat JWT or the short seat_handle (ak1./ak2.); game_id is optional with a handle."
     )]
     pub async fn get_game_actions(&self, Parameters(request): Parameters<GetGameActionsRequest>) -> Result<String, ToolError> {
         let response = self.tools.get_game_actions(request).await?;

@@ -182,7 +182,7 @@ pub async fn run_seat_agent(
                     "The table is still waiting on your message priority turn. Call send_game_message to reply or pass_game_message_priority to pass."
                         .to_owned(),
                 ),
-                GameActionsViewDto::Waiting | GameActionsViewDto::Terminal { .. } => None,
+                GameActionsViewDto::Waiting | GameActionsViewDto::Eliminated | GameActionsViewDto::Terminal { .. } => None,
             };
             let Some(reminder_text) = reminder_text else {
                 break;

@@ -103,7 +103,10 @@ impl AgentTools {
         let actions = seat.get_game_actions();
         let recent = match &actions {
             GameActionsView::MessagePending(round) => recent_message_context(&game, round),
-            GameActionsView::Pending(_) | GameActionsView::Waiting | GameActionsView::Terminal(_) => Vec::new(),
+            GameActionsView::Pending(_)
+            | GameActionsView::Waiting
+            | GameActionsView::Eliminated
+            | GameActionsView::Terminal(_) => Vec::new(),
         };
         Ok(GameActionsViewDto::from_view_with_messages(&actions, &recent))
     }
@@ -180,7 +183,10 @@ impl AgentTools {
         let payload = request.action.into_core();
         let pending = match seat.get_game_actions() {
             GameActionsView::Pending(action) => Some(action),
-            GameActionsView::MessagePending(_) | GameActionsView::Waiting | GameActionsView::Terminal(_) => None,
+            GameActionsView::MessagePending(_)
+            | GameActionsView::Waiting
+            | GameActionsView::Eliminated
+            | GameActionsView::Terminal(_) => None,
         };
         let thought = request
             .thought
@@ -216,7 +222,10 @@ impl AgentTools {
                 let retry = match seat.get_game_actions() {
                     GameActionsView::Pending(action) => toon_format::encode_default(&PendingGameActionDto::from(&action))
                         .unwrap_or_else(|_| "call get_game_actions to see the unchanged pending action".to_owned()),
-                    GameActionsView::MessagePending(_) | GameActionsView::Waiting | GameActionsView::Terminal(_) => {
+                    GameActionsView::MessagePending(_)
+                    | GameActionsView::Waiting
+                    | GameActionsView::Eliminated
+                    | GameActionsView::Terminal(_) => {
                         "call get_game_actions to see the unchanged pending action".to_owned()
                     }
                 };

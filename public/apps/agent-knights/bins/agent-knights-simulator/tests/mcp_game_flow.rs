@@ -183,6 +183,20 @@ fn mcp_process_plays_a_short_game_and_enforces_token_scopes() {
     assert_eq!(timed_out["cursor"], Value::String(base_cursor.clone()));
     assert!(timed_out["events"].as_array().unwrap().is_empty());
 
+    // Legacy bare-integer cursors are still accepted and answered with the string form.
+    let legacy_cursor: u64 = base_cursor.parse().unwrap();
+    let legacy = client.call(
+        "get_game_updates",
+        json!({
+            "game_id": game_id,
+            "seat_token": watcher_token,
+            "cursor": legacy_cursor,
+            "timeout_ms": 50
+        }),
+    );
+    assert_eq!(legacy["cursor"], Value::String(base_cursor.clone()));
+    assert!(legacy["events"].as_array().unwrap().is_empty());
+
     let message = client.call(
         "send_game_message",
         json!({ "game_id": game_id, "seat_token": seat_zero, "text": "hello table" }),

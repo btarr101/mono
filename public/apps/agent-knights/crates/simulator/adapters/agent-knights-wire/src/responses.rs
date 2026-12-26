@@ -1970,4 +1970,20 @@ mod tests {
         assert!(creating.get("admin_token").is_none(), "{creating}");
         assert!(creating["metadata"].is_null(), "{creating}");
     }
+
+    #[test]
+    fn update_batch_cursor_serializes_as_a_decimal_string() {
+        let now = Utc::now();
+        let metadata = game_metadata(GameId::new(), now);
+        // Above 2^53 - 1: a JSON number here loses precision in JS/LLM clients.
+        let cursor = (1u64 << 53) + 7;
+        let dto = UpdateBatchDto {
+            cursor,
+            events: Vec::new(),
+            metadata: GameMetadataDto::from(&metadata),
+            seat_state: None,
+        };
+        let value = serde_json::to_value(&dto).unwrap();
+        assert_eq!(value["cursor"], serde_json::Value::String(cursor.to_string()));
+    }
 }
