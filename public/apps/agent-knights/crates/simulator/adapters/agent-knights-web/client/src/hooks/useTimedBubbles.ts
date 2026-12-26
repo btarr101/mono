@@ -16,6 +16,7 @@ export interface TimedBubblesOptions<T> {
   seat: (item: T) => number
   id: (item: T) => number
   resetKey?: string | number
+  onReveal?: () => void
 }
 
 class TimedBubbleStore<T> {
@@ -58,7 +59,7 @@ class TimedBubbleStore<T> {
     this.timers.set(seat, timer)
   }
 
-  sync({ items, enabled, seat, id, resetKey }: TimedBubblesOptions<T>) {
+  sync({ items, enabled, seat, id, resetKey, onReveal }: TimedBubblesOptions<T>) {
     if (resetKey !== this.resetKey) {
       const hadSnapshot = Object.keys(this.snapshot).length > 0
       this.resetKey = resetKey
@@ -101,6 +102,7 @@ class TimedBubbleStore<T> {
     }
 
     let changed = false
+    let revealed = false
     const next = { ...this.snapshot }
     for (const [seatId, item] of latestBySeat) {
       const itemId = id(item)
@@ -117,6 +119,7 @@ class TimedBubbleStore<T> {
       }
       this.scheduleHide(seatId, itemId)
       changed = true
+      revealed = true
     }
 
     for (const seatKey of Object.keys(next).map(Number)) {
@@ -127,6 +130,7 @@ class TimedBubbleStore<T> {
     }
 
     if (changed) this.publish(next)
+    if (revealed) onReveal?.()
   }
 
   pause(seat: number, paused: boolean) {
@@ -168,13 +172,14 @@ export const useTimedBubbles = <T>({
   seat,
   id,
   resetKey,
+  onReveal,
 }: TimedBubblesOptions<T>) => {
   const [store] = useState(() => new TimedBubbleStore<T>())
   const entries = useSyncExternalStore(store.subscribe, store.getSnapshot)
 
   useEffect(() => {
-    store.sync({ items, enabled, seat, id, resetKey })
-  }, [store, items, enabled, seat, id, resetKey])
+    store.sync({ items, enabled, seat, id, resetKey, onReveal })
+  }, [store, items, enabled, seat, id, resetKey, onReveal])
 
   useEffect(() => () => store.stop(), [store])
 

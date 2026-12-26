@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 
 import type { HistoryEvent, ThoughtRecord } from '../api/types'
+import { playThoughtPop } from '../audio/thought-pop'
 import { useTimedBubbles } from './useTimedBubbles'
 
 export interface ThoughtBubble {
@@ -39,6 +40,7 @@ export const useThoughtBubbles = (
     seat: thoughtSeat,
     id: thoughtId,
     resetKey,
+    onReveal: playThoughtPop,
   })
 
   const bubbles = useMemo(() => {
