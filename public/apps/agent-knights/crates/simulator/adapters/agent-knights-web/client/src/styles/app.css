@@ -841,6 +841,12 @@ a {
   gap: 0;
   min-height: calc(var(--tile) + 12px);
   padding: 6px 0 calc(var(--tile-w) * 0.18 * var(--hand-fan, 0) + 6px);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.hand::-webkit-scrollbar {
+  display: none;
 }
 .hand .label {
   font-size: 12px;
