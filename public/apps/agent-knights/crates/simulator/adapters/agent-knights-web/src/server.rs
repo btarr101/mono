@@ -1100,6 +1100,7 @@ fn admin_settings_dto(state: &WebState, settings: GameRuntimeSettings) -> AdminG
         Some(tts) => (tts.default_speed(), tts.default_instructions()),
         None => (crate::tts::DEFAULT_SPEED, Some(crate::tts::DEFAULT_INSTRUCTIONS)),
     };
+    let default_instructions = default_instructions.unwrap_or_default().to_owned();
     let (tts_enabled, speed_override, instructions_override) = match settings.tts {
         NarrationSettings::Disabled => (false, None, None),
         NarrationSettings::Enabled { speed, instructions } => (true, speed, instructions),
@@ -1112,7 +1113,9 @@ fn admin_settings_dto(state: &WebState, settings: GameRuntimeSettings) -> AdminG
             enabled: tts_enabled,
             available: state.tts.is_some(),
             speed: speed_override.unwrap_or(default_speed),
-            instructions: instructions_override.unwrap_or_else(|| default_instructions.unwrap_or_default().to_owned()),
+            instructions: instructions_override.unwrap_or_else(|| default_instructions.clone()),
+            default_speed,
+            default_instructions,
         },
     }
 }
@@ -1138,15 +1141,14 @@ struct UpdateGameSettingsRequest {
 
 impl UpdateGameSettingsRequest {
     fn into_patch(self) -> Result<GameSettingsPatch, ApiError> {
-        let message_timeout = match self.message_timeout_ms {
-            None => None,
-            Some(0) => return Err(ApiError::bad_request("message_timeout_ms must be positive")),
-            Some(milliseconds) => Some(
+        let message_timeout = self
+            .message_timeout_ms
+            .map(|milliseconds| {
                 i64::try_from(milliseconds)
                     .map(chrono::Duration::milliseconds)
-                    .map_err(|_| ApiError::bad_request("message_timeout_ms is too large"))?,
-            ),
-        };
+                    .map_err(|_| ApiError::bad_request("message_timeout_ms is too large"))
+            })
+            .transpose()?;
         let action_timeout = self
             .action_timeout_ms
             .map(|milliseconds| {

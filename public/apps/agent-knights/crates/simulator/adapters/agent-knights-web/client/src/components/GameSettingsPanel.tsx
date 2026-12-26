@@ -64,8 +64,8 @@ const GameSettingsForm = ({ gameId, initial }: GameSettingsFormProps) => {
       setError('Message timeout must be a positive number of seconds.')
       return
     }
-    const actionSeconds = Number(actionTimeout)
-    if (!Number.isFinite(actionSeconds) || actionSeconds < 0) {
+    const actionTimeoutSeconds = actionTimeout.trim() === '' ? Number.NaN : Number(actionTimeout)
+    if (!Number.isFinite(actionTimeoutSeconds) || actionTimeoutSeconds < 0) {
       setError('Action timeout must be zero or a positive number of seconds.')
       return
     }
@@ -74,13 +74,20 @@ const GameSettingsForm = ({ gameId, initial }: GameSettingsFormProps) => {
       setError(`Voice speed must be between ${MIN_TTS_SPEED} and ${MAX_TTS_SPEED}.`)
       return
     }
+    const tts = ttsEnabled
+      ? {
+          state: 'enabled' as const,
+          ...(speed === initial.tts.default_speed ? {} : { speed }),
+          ...(ttsInstructions.trim() === initial.tts.default_instructions.trim()
+            ? {}
+            : { instructions: ttsInstructions }),
+        }
+      : { state: 'disabled' as const }
     mutation.mutate({
       table_talk: tableTalk,
       message_timeout_ms: messageMs,
-      action_timeout_ms: Math.round(actionSeconds * 1000),
-      tts: ttsEnabled
-        ? { state: 'enabled', speed, instructions: ttsInstructions }
-        : { state: 'disabled' },
+      action_timeout_ms: Math.round(actionTimeoutSeconds * 1000),
+      tts,
     })
   }
 
@@ -124,6 +131,9 @@ const GameSettingsForm = ({ gameId, initial }: GameSettingsFormProps) => {
             }}
           />
         </Group>
+        <Text c="dimmed" fz="xs">
+          Timeout changes apply to new message rounds and pending decisions.
+        </Text>
         <Switch
           checked={ttsEnabled}
           description={

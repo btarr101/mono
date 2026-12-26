@@ -547,6 +547,8 @@ export interface AdminTtsSettings {
   available: boolean
   speed: number
   instructions: string
+  default_speed: number
+  default_instructions: string
 }
 
 export interface AdminGameSettings {

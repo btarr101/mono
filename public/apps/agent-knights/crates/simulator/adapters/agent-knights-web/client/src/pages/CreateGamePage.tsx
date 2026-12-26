@@ -107,7 +107,7 @@ const CreateGameForm = () => {
       setError('Message timeout must be a positive number of seconds.')
       return
     }
-    const actionTimeoutSeconds = Number(actionTimeout)
+    const actionTimeoutSeconds = actionTimeout.trim() === '' ? Number.NaN : Number(actionTimeout)
     if (!Number.isFinite(actionTimeoutSeconds) || actionTimeoutSeconds < 0) {
       setError('Action timeout must be zero or a positive number of seconds.')
       return

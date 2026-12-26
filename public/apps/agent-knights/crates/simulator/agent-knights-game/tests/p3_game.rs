@@ -327,6 +327,8 @@ impl GameStore for RecordingGameStore {
         Ok(())
     }
 
+    async fn update_game_setup(&self, _game_id: GameId, _setup: &GameSetup) -> Result<(), CoreError> { Ok(()) }
+
     async fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError> {
         self.actions.lock().expect("store lock").push(action.clone());
         Ok(())
@@ -1814,6 +1816,15 @@ async fn admin_settings_update_changes_runtime_and_rejects_terminal_games() {
         .await
         .unwrap_err();
     assert!(matches!(bad_speed, GameError::Core(CoreError::InvalidGameSetup { .. })));
+
+    let bad_timeout = admin
+        .update_settings(GameSettingsPatch {
+            message_timeout: Some(Duration::zero()),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(bad_timeout, GameError::Core(CoreError::InvalidGameSetup { .. })));
 
     admin.end_game().await.unwrap();
     let finished = admin

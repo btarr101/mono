@@ -387,6 +387,16 @@ impl GameSetup {
             });
         }
         self.revision_provenance()?;
+        if self.message_timeout.is_some_and(|timeout| timeout <= Duration::zero()) {
+            return Err(CoreError::InvalidGameSetup {
+                reason: "message_timeout must be positive".to_owned(),
+            });
+        }
+        if self.action_timeout.is_some_and(|timeout| timeout < Duration::zero()) {
+            return Err(CoreError::InvalidGameSetup {
+                reason: "action_timeout must not be negative".to_owned(),
+            });
+        }
         if let Some(tts) = &self.tts {
             tts.validate()?;
         }

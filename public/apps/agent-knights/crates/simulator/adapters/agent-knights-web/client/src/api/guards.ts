@@ -319,7 +319,9 @@ const isAdminTtsSettings = (value: unknown): value is AdminTtsSettings =>
   typeof value.enabled === 'boolean' &&
   typeof value.available === 'boolean' &&
   isNumber(value.speed) &&
-  isString(value.instructions)
+  isString(value.instructions) &&
+  isNumber(value.default_speed) &&
+  isString(value.default_instructions)
 
 export const isAdminGameSettings = (value: unknown): value is AdminGameSettings =>
   isRecord(value) &&

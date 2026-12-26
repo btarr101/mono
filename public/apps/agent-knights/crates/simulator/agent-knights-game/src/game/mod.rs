@@ -90,9 +90,21 @@ impl GameSettingsPatch {
             settings.table_talk = table_talk;
         }
         if let Some(message_timeout) = self.message_timeout {
+            if message_timeout <= Duration::zero() {
+                return Err(CoreError::InvalidGameSetup {
+                    reason: "message_timeout must be positive".to_owned(),
+                }
+                .into());
+            }
             settings.message_timeout = message_timeout;
         }
         if let Some(action_timeout) = self.action_timeout {
+            if action_timeout < Duration::zero() {
+                return Err(CoreError::InvalidGameSetup {
+                    reason: "action_timeout must not be negative".to_owned(),
+                }
+                .into());
+            }
             settings.action_timeout = action_timeout;
         }
         if let Some(tts) = self.tts {
@@ -110,6 +122,7 @@ pub struct Game {
     message_store: Option<Arc<dyn MessageStore>>,
     state: Mutex<GameInner>,
     submit_lock: AsyncMutex<()>,
+    settings_lock: AsyncMutex<()>,
     update_notify: watch::Sender<UpdateCursor>,
     resume_ready: watch::Sender<bool>,
     engine_stop: Mutex<Option<Arc<AtomicBool>>>,
@@ -215,6 +228,7 @@ impl Game {
                 recent_committed_actions: HashMap::new(),
             }),
             submit_lock: AsyncMutex::new(()),
+            settings_lock: AsyncMutex::new(()),
             update_notify,
             resume_ready,
             engine_stop: Mutex::new(None),
@@ -232,39 +246,36 @@ impl Game {
     /// Apply an admin settings patch to a running game and persist it into the
     /// stored setup so resume and detail views see the same values.
     pub async fn admin_update_settings(&self, patch: GameSettingsPatch) -> GameResult<GameRuntimeSettings> {
+        let _guard = self.settings_lock.lock().await;
         let settings = {
-            let mut inner = self.state.lock();
+            let inner = self.state.lock();
             if inner.metadata.is_terminal() {
                 return Err(CoreError::GameFinished.into());
             }
-            let settings = patch.apply(inner.settings.clone())?;
-            inner.settings = settings.clone();
-            settings
+            patch.apply(inner.settings.clone())?
         };
-        self.persist_runtime_settings(&settings).await;
+        self.persist_runtime_settings(&settings).await?;
+        let mut inner = self.state.lock();
+        if inner.metadata.is_terminal() {
+            return Err(CoreError::GameFinished.into());
+        }
+        inner.settings = settings.clone();
         Ok(settings)
     }
 
-    async fn persist_runtime_settings(&self, settings: &GameRuntimeSettings) {
+    async fn persist_runtime_settings(&self, settings: &GameRuntimeSettings) -> GameResult<()> {
         let Some(store) = &self.game_store else {
-            return;
+            return Ok(());
         };
-        let mut record = match store.game_record(self.id).await {
-            Ok(Some(record)) => record,
-            Ok(None) => return,
-            Err(error) => {
-                eprintln!("warning: load record to persist settings for {}: {error}", self.id);
-                return;
-            }
+        let Some(mut setup) = store.game_record(self.id).await?.map(|record| record.setup) else {
+            return Ok(());
         };
-        record.metadata = self.metadata();
-        record.setup.table_talk = Some(settings.table_talk);
-        record.setup.message_timeout = Some(settings.message_timeout);
-        record.setup.action_timeout = Some(settings.action_timeout);
-        record.setup.tts = Some(settings.tts.clone());
-        if let Err(error) = store.save_game(&record).await {
-            eprintln!("warning: persist settings for {}: {error}", self.id);
-        }
+        setup.table_talk = Some(settings.table_talk);
+        setup.message_timeout = Some(settings.message_timeout);
+        setup.action_timeout = Some(settings.action_timeout);
+        setup.tts = Some(settings.tts.clone());
+        store.update_game_setup(self.id, &setup).await?;
+        Ok(())
     }
 
     pub async fn seed_greetings(&self, greetings: &[String]) -> GameResult<()> {

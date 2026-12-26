@@ -28,6 +28,8 @@ pub struct AdminTtsSettingsDto {
     pub available: bool,
     pub speed: f32,
     pub instructions: String,
+    pub default_speed: f32,
+    pub default_instructions: String,
 }
 
 #[derive(Serialize)]

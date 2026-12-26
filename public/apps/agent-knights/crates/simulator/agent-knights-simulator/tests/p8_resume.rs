@@ -9,11 +9,13 @@ use std::{
 use agent_knights_core::{
     CommittedGameAction, CoreError, GameActionId, GameActionPayload, GameListPage, GameMessage, GameMetadata, GameOutcome,
     GameRecord, GameSetup, GameStatus, GameStore, GameTerminal, GameTimeline, HistoryEvent, HistoryPage, HistoryPageRequest,
-    HistoryPayload, ListGamesRequest, MessagePage, MessagePageRequest, MessageStore, NewHistoryEvent, SeatId, SeatMetadata,
-    SeatScope, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecorded, ThoughtStore, TokenSigner, UpdateCursor,
-    ViewerRole,
+    HistoryPayload, ListGamesRequest, MessagePage, MessagePageRequest, MessageStore, NarrationSettings, NewHistoryEvent, SeatId,
+    SeatMetadata, SeatScope, Thought, ThoughtId, ThoughtPage, ThoughtPageRequest, ThoughtRecorded, ThoughtStore, TokenSigner,
+    UpdateCursor, ViewerRole,
 };
-use agent_knights_game::{CreatedGame, GameError, GameService, GameServiceConfig, ResumePhase, ResumeState};
+use agent_knights_game::{
+    CreatedGame, GameError, GameService, GameServiceConfig, GameSettingsPatch, ResumePhase, ResumeState, Viewer,
+};
 use agent_knights_mtg::{CardCatalog, DeckImporter, EngineDriver, EngineOutcome, FakeEngineDriver, FakeEngineStep};
 use agent_knights_simulator::{Simulator, SimulatorConfig, StoreConfig};
 use agent_knights_store::SqliteStore;
@@ -144,6 +146,23 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
     );
     assert_eq!(history_before.total, 4, "three game events plus one thought");
 
+    let admin = match created.game.viewer(Some(created.admin_token.as_token())).unwrap() {
+        Viewer::Admin(admin) => admin,
+        Viewer::Public(_) | Viewer::Seat(_) | Viewer::Spectator(_) => panic!("expected admin handle"),
+    };
+    admin
+        .update_settings(GameSettingsPatch {
+            message_timeout: Some(Duration::seconds(11)),
+            action_timeout: Some(Duration::seconds(22)),
+            tts: Some(NarrationSettings::Enabled {
+                speed: Some(1.25),
+                instructions: Some("calm".to_owned()),
+            }),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
     first.shutdown();
     drop(first);
 
@@ -170,6 +189,16 @@ async fn resume_restores_state_history_messages_thoughts_and_pending_action() {
     assert_eq!(resumed.metadata.status(), GameStatus::Running);
     assert_eq!(resumed.metadata.pending_seat, Some(SeatId::from_index(1)));
     assert_eq!(resumed.seat_tokens.len(), 2);
+    let resumed_settings = resumed.game.runtime_settings();
+    assert_eq!(resumed_settings.message_timeout, Duration::seconds(11));
+    assert_eq!(resumed_settings.action_timeout, Duration::seconds(22));
+    assert_eq!(
+        resumed_settings.tts,
+        NarrationSettings::Enabled {
+            speed: Some(1.25),
+            instructions: Some("calm".to_owned()),
+        }
+    );
 
     let resumed_seat0 = resumed.game.seat(&created.seat_tokens[0]).unwrap();
     let resumed_seat1 = resumed.game.seat(&created.seat_tokens[1]).unwrap();
@@ -318,6 +347,7 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
         .await
         .unwrap();
     wait_for_terminal(&finished.game).await;
+    let finished_id = finished.metadata.game_id;
     first.shutdown();
     drop(first);
 
@@ -327,7 +357,15 @@ async fn resume_rejects_finished_unknown_and_persists_replay_failures() {
     )
     .await
     .unwrap();
-    let finished_id = finished.metadata.game_id;
+    let deadline = Instant::now() + StdDuration::from_secs(2);
+    loop {
+        let persisted = second.game_service().game_metadata(finished_id).await.unwrap();
+        if persisted.status() == GameStatus::Finished {
+            break;
+        }
+        assert!(Instant::now() < deadline, "terminal metadata was not persisted");
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+    }
     match second.game_service().resume_game(finished_id).await {
         Err(GameError::Core(CoreError::GameNotResumable(id))) if id == finished_id => {}
         other => panic!("expected finished game to be non-resumable, got {other:?}"),
@@ -572,6 +610,10 @@ impl GameStore for GatedStore {
             }
         }
         self.inner.update_game_metadata(metadata).await
+    }
+
+    async fn update_game_setup(&self, game_id: agent_knights_core::GameId, setup: &GameSetup) -> Result<(), CoreError> {
+        self.inner.update_game_setup(game_id, setup).await
     }
 
     async fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError> {

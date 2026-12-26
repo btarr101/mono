@@ -39,6 +39,8 @@ pub trait GameStore: Send + Sync {
 
     async fn update_game_metadata(&self, metadata: &GameMetadata) -> Result<(), CoreError>;
 
+    async fn update_game_setup(&self, game_id: GameId, setup: &GameSetup) -> Result<(), CoreError>;
+
     async fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError>;
 
     async fn game_actions(&self, game_id: GameId) -> Result<Vec<CommittedGameAction>, CoreError>;

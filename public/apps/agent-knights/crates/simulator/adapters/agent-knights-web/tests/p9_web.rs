@@ -1486,6 +1486,8 @@ async fn admin_settings_endpoint_updates_runtime_and_persisted_setup() {
     assert_eq!(initial["tts"]["available"], false);
     assert_eq!(initial["tts"]["speed"].as_f64(), Some(1.6));
     assert!(initial["tts"]["instructions"].is_string());
+    assert_eq!(initial["tts"]["default_speed"].as_f64(), Some(1.6));
+    assert!(initial["tts"]["default_instructions"].is_string());
 
     let updated = json!({
         "table_talk": "turn_start",
@@ -1534,6 +1536,17 @@ async fn admin_settings_endpoint_updates_runtime_and_persisted_setup() {
         &env.web,
         with_header(
             post_json(&settings_uri, json!({"tts": {"state": "enabled", "speed": 9.0}})),
+            "authorization",
+            &format!("Bearer {admin}"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = get_json(
+        &env.web,
+        with_header(
+            post_json(&settings_uri, json!({"message_timeout_ms": 0})),
             "authorization",
             &format!("Bearer {admin}"),
         ),

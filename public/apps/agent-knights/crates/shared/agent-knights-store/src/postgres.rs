@@ -208,6 +208,22 @@ impl GameStore for PostgresStore {
         Ok(())
     }
 
+    async fn update_game_setup(&self, game_id: GameId, setup: &GameSetup) -> Result<(), CoreError> {
+        let setup_json =
+            serde_json::to_string(&GameSetupDto::from(setup)).map_err(|error| storage_error("serialize game setup", error))?;
+        let mut conn = self.connection().await?;
+        let result = sqlx::query("UPDATE games SET setup_json = $1 WHERE game_id = $2")
+            .bind(setup_json)
+            .bind(game_id.to_string())
+            .execute(&mut *conn)
+            .await
+            .map_err(|error| storage_error("update game setup", error))?;
+        if result.rows_affected() == 0 {
+            return Err(CoreError::GameNotFound(game_id));
+        }
+        Ok(())
+    }
+
     async fn append_game_action(&self, action: &CommittedGameAction) -> Result<(), CoreError> {
         let payload_json = serde_json::to_string(&GameActionPayloadDto::from(&action.payload))
             .map_err(|error| storage_error("serialize game action payload", error))?;
