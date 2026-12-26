@@ -36,13 +36,9 @@ impl ElevenLabsAdapter {
 
 #[async_trait]
 impl TtsAdapter for ElevenLabsAdapter {
-    fn name(&self) -> &'static str {
-        "elevenlabs"
-    }
+    fn name(&self) -> &'static str { "elevenlabs" }
 
-    fn content_type(&self) -> &'static str {
-        "audio/mpeg"
-    }
+    fn content_type(&self) -> &'static str { "audio/mpeg" }
 
     fn profile_for_slot(&self, slot: usize) -> VoiceProfile {
         VoiceProfile {

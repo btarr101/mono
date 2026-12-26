@@ -18,7 +18,7 @@ Build the client first so its Vite output is embedded (see Frontend below), then
 ```bash
 cd crates/simulator/adapters/agent-knights-web/client && pnpm install && pnpm build
 cd -
-AK_ADMIN_USERNAME=admin AK_ADMIN_PASSWORD_HASH='$argon2id$...' \
+AGENT_KNIGHTS_ADMIN_USERNAME=admin AGENT_KNIGHTS_ADMIN_PASSWORD_HASH='$argon2id$...' \
   cargo run -p agent-knights-simulator-cli -- web
 ```
 
@@ -27,7 +27,7 @@ Binds `--web-addr` / `AGENT_KNIGHTS_WEB_ADDR` (default `127.0.0.1:8787`). Use `-
 For the combined service (browser + MCP seat agents over the same live `GameService`/Ironsmith state and thought timeline), run the CLI in `all` mode instead of `web`:
 
 ```bash
-AK_ADMIN_USERNAME=admin AK_ADMIN_PASSWORD=secret \
+AGENT_KNIGHTS_ADMIN_USERNAME=admin AGENT_KNIGHTS_ADMIN_PASSWORD=secret \
   cargo run -p agent-knights-simulator-cli -- all
 ```
 
@@ -35,39 +35,39 @@ MCP stdio and the HTTP adapter then share one simulator instance: games created 
 
 Admin/creation/handoff/resume JSON responses include `seat_handles` per seat alongside the full `seat_tokens`, matching the MCP adapter's compact `ak1.`/`ak2.` seat credentials. Admin login is configured from env:
 
-- `AK_ADMIN_USERNAME` — admin username.
-- `AK_ADMIN_PASSWORD_HASH` — Argon2id PHC string (preferred).
-- `AK_ADMIN_PASSWORD` — plain text fallback for local/dev; hashed at startup with a warning.
+- `AGENT_KNIGHTS_ADMIN_USERNAME` — admin username.
+- `AGENT_KNIGHTS_ADMIN_PASSWORD_HASH` — Argon2id PHC string (preferred).
+- `AGENT_KNIGHTS_ADMIN_PASSWORD` — plain text fallback for local/dev; hashed at startup with a warning.
 
 If neither password form is set (or the username is missing), admin login is disabled (`503` on login) and the UI stays spectator-only. Without login the adapter still allows admin JWT routes for token-based tests/automation.
 
 Web adapter configuration (all optional):
 
-- `AK_WEB_COOKIE_SECURE` — `true` (default) sets `Secure` on session/watch cookies; set `false` for plain-HTTP local dev.
-- `AK_WEB_COOKIE_SAME_SITE` — `lax` (default), `strict`, or `none`.
-- `AK_WEB_TRUSTED_PROXIES` — comma-separated proxy IPs allowed to supply `X-Forwarded-For`, default `127.0.0.1,::1`; `none` disables proxy trust.
-- `AK_WEB_ALLOWED_ORIGINS` — `*` for any origin, or a comma-separated origin list; default unset means same-origin only (no CORS headers).
-- `AK_WEB_PUBLIC_WATCH` — `true` (default) keeps anonymous `POST /watch` as the documented public-spectator behavior; `false` requires an admin session plus `X-AK-Admin: 1` for watch.
+- `AGENT_KNIGHTS_WEB_COOKIE_SECURE` — `true` (default) sets `Secure` on session/watch cookies; set `false` for plain-HTTP local dev.
+- `AGENT_KNIGHTS_WEB_COOKIE_SAME_SITE` — `lax` (default), `strict`, or `none`.
+- `AGENT_KNIGHTS_WEB_TRUSTED_PROXIES` — comma-separated proxy IPs allowed to supply `X-Forwarded-For`, default `127.0.0.1,::1`; `none` disables proxy trust.
+- `AGENT_KNIGHTS_WEB_ALLOWED_ORIGINS` — `*` for any origin, or a comma-separated origin list; default unset means same-origin only (no CORS headers).
+- `AGENT_KNIGHTS_WEB_PUBLIC_WATCH` — `true` (default) keeps anonymous `POST /watch` as the documented public-spectator behavior; `false` requires an admin session plus `X-AK-Admin: 1` for watch.
 
-Table-talk voices use a server TTS adapter; without one, narration controls are hidden (browser Web Speech is no longer used):
+Table-talk voices use a server TTS adapter; without one, narration controls are hidden (browser Web Speech is no longer used). The simulator CLI exposes these as `--tts-*` flags with the env names below:
 
-- `AK_TTS_ADAPTER` — adapter id: `openai` or `elevenlabs` (unset or `off` disables server TTS).
-- `AK_TTS_API_KEY` — provider API key (sent as OpenAI `Authorization: Bearer` or ElevenLabs `xi-api-key`).
-- `AK_TTS_VOICES` — comma-separated voice ids assigned to seats in order (`slot % voices.length`); required.
-- `AK_TTS_ADMIN_VOICE` — optional voice id for the admin slot.
-- `AK_TTS_MODEL` — provider model, default `gpt-4o-mini-tts` (OpenAI, supports delivery instructions) or `eleven_v4` (ElevenLabs).
-- `AK_TTS_SPEED` — speech speed multiplier, `0.25..=4.0`, default `1.6`.
-- `AK_TTS_INSTRUCTIONS` — delivery prompt passed through to expressive adapters (OpenAI `instructions`); defaults to a theatrical, wildly animated performer direction; `off`/empty clears it. Message text itself is never altered.
-- `AK_TTS_TIMEOUT_MS` — synthesis request timeout, default `30000`.
-- `AK_TTS_CACHE_TTL_MINUTES` — clip cache lifetime, default `10` (10 minutes); `0` keeps clips forever. Cached audio has no provider-side expiry: the bytes are returned by the API and stored locally.
+- `AGENT_KNIGHTS_TTS_ADAPTER` — adapter id: `openai` or `elevenlabs` (unset or `off` disables server TTS).
+- `AGENT_KNIGHTS_TTS_API_KEY` — provider API key (sent as OpenAI `Authorization: Bearer` or ElevenLabs `xi-api-key`).
+- `AGENT_KNIGHTS_TTS_VOICES` — comma-separated voice ids assigned to seats in order (`slot % voices.length`); required.
+- `AGENT_KNIGHTS_TTS_ADMIN_VOICE` — optional voice id for the admin slot.
+- `AGENT_KNIGHTS_TTS_MODEL` — provider model, default `gpt-4o-mini-tts` (OpenAI, supports delivery instructions) or `eleven_v4` (ElevenLabs).
+- `AGENT_KNIGHTS_TTS_SPEED` — speech speed multiplier, `0.25..=4.0`, default `1.6`.
+- `AGENT_KNIGHTS_TTS_INSTRUCTIONS` — delivery prompt passed through to expressive adapters (OpenAI `instructions`); defaults to a theatrical, wildly animated performer direction; `off`/empty clears it. Message text itself is never altered.
+- `AGENT_KNIGHTS_TTS_TIMEOUT_MS` — synthesis request timeout, default `30000`.
+- `AGENT_KNIGHTS_TTS_CACHE_TTL_MINUTES` — clip cache lifetime, default `10` (10 minutes); `0` keeps clips forever. Cached audio has no provider-side expiry: the bytes are returned by the API and stored locally.
 
-Clips are cached content-addressed by adapter + voice + model + normalized text (600 chars max, cut at a word boundary) + instructions + speed in the `message_audio` table (migration 0005), so identical speech is synthesized (and billed) once per cache TTL window across messages, games, replays and renders; concurrent misses for the same key are coalesced, and expired rows are overwritten on their next cold request. Add an adapter by implementing `tts::TtsAdapter` and adding a `TtsAdapterKind` variant. Message pages and SSE payloads carry `tts_enabled` so the client uses server clips when available.
+Clips are cached content-addressed by adapter + voice + model + normalized text (600 chars max, cut at a word boundary) + instructions + speed in the `message_audio` table (migration 0005), so identical speech is synthesized (and billed) once per cache TTL window across messages, games, replays and renders; concurrent misses for the same key are coalesced, and expired rows are overwritten on their next cold request. Responses carry an ETag that includes the clip's synthesis time, so a re-synthesized clip is served to clients after the TTL, and `Cache-Control` max-age follows the TTL (`86400` when the cache never expires). Add an adapter by implementing `tts::TtsAdapter` and adding a `TtsAdapterKind` variant. Message pages and SSE payloads carry `tts_enabled` so the client uses server clips when available.
 
 Peer-aware login rate limiting needs the socket peer address. `AgentKnightsWeb::serve` wires `axum` connect info; if the router is mounted directly, serve it via `into_make_service_with_connect_info::<SocketAddr>()`, otherwise all peers share the `unknown-peer` key.
 
 ## Production deployment
 
-`btarr.xyz` serves this adapter at `https://agentknights.btarr.xyz` through nginx (`proxy_buffering off`, `proxy_read_timeout 1h` for SSE) to `127.0.0.1:8787`. The `agent_knights` systemd unit runs `/opt/agent_knights/bin/agent_knights web` from `/opt/agent_knights` as user `svc`; `/opt/agent_knights/.env` sets `AGENT_KNIGHTS_SIGNING_SECRET`, `AK_ADMIN_USERNAME`, `AK_ADMIN_PASSWORD_HASH`, the SQLite store path, cards path, web address, and MCP allowed hosts. CLI `web` mode also mounts the MCP Streamable HTTP endpoint at `https://agentknights.btarr.xyz/mcp`; remote seat agents connect there over HTTPS with per-call tokens. CI builds the client and embeds it via the `agent_knights.yml` workflow; see `public/services/btarr.xyz/README.md` for infra details.
+`btarr.xyz` serves this adapter at `https://agentknights.btarr.xyz` through nginx (`proxy_buffering off`, `proxy_read_timeout 1h` for SSE) to `127.0.0.1:8787`. The `agent_knights` systemd unit runs `/opt/agent_knights/bin/agent_knights web` from `/opt/agent_knights` as user `svc`; `/opt/agent_knights/.env` sets `AGENT_KNIGHTS_SIGNING_SECRET`, `AGENT_KNIGHTS_ADMIN_USERNAME`, `AGENT_KNIGHTS_ADMIN_PASSWORD_HASH`, `DATABASE_URL`, the `AGENT_KNIGHTS_TTS_*` narration settings, cards path, web address, and MCP allowed hosts. CLI `web` mode also mounts the MCP Streamable HTTP endpoint at `https://agentknights.btarr.xyz/mcp`; remote seat agents connect there over HTTPS with per-call tokens. CI builds the client and embeds it via the `agent_knights.yml` workflow; see `public/services/btarr.xyz/README.md` for infra details.
 
 ## Routes
 
@@ -82,12 +82,12 @@ Peer-aware login rate limiting needs the socket peer address. `AgentKnightsWeb::
 | POST   | `/api/games`                                                 | admin session + CSRF                                            | Start creating a game in the background (optional `table_talk`, default `round_boundary`; `message_timeout_ms`, default 60000; `action_timeout_ms`, default 120000 and `0` disables); returns `game_id` plus creation progress (`state`, `phase`, `progress_percent`, `message`; tokens/metadata once `ready`) |
 | GET    | `/api/games/{game_id}/creation`                              | admin session                                                   | Poll creation progress for `game_id`; once `ready`, includes metadata and `seat_tokens`/`seat_handles` (never spectator/admin tokens)                                                                                                                                                                          |
 | GET    | `/api/games/{game_id}`                                       | none                                                            | Game metadata, `live`, `seat_lives`, and sanitized creation `setup` (URL deck sources only)                                                                                                                                                                                                                    |
-| POST   | `/api/games/{game_id}/watch`                                 | none (or admin session + CSRF when `AK_WEB_PUBLIC_WATCH=false`) | Issue a game spectator token as an HttpOnly `ak_token` cookie (public by default; gate via config)                                                                                                                                                                                                             |
+| POST   | `/api/games/{game_id}/watch`                                 | none (or admin session + CSRF when `AGENT_KNIGHTS_WEB_PUBLIC_WATCH=false`) | Issue a game spectator token as an HttpOnly `ak_token` cookie (public by default; gate via config)                                                                                                                                                                                                             |
 | GET    | `/api/games/{game_id}/viewer?token=`                         | optional                                                        | Inferred role (`public`, `seat`, `spectator`, `admin`) and seat                                                                                                                                                                                                                                                |
 | GET    | `/api/games/{game_id}/state?token=`                          | optional                                                        | Role-filtered `GameStateView` (public, seat, or full)                                                                                                                                                                                                                                                          |
 | GET    | `/api/games/{game_id}/history?offset=&limit=&token=`         | optional                                                        | Role-filtered history page                                                                                                                                                                                                                                                                                     |
 | GET    | `/api/games/{game_id}/messages?after=&latest=&limit=&token=` | optional                                                        | Message page plus active message round and `tts_enabled`; `after` pages forward from a cursor, `latest=true` returns the newest page oldest-to-newest, and combining them is rejected with `400`                                                                                                               |
-| GET    | `/api/games/{game_id}/messages/{message_id}/audio?token=`    | optional                                                        | Cached TTS clip for a stored message (same visibility as the message); `audio/mpeg` with ETag/304, `503` when TTS is not configured                                                                                                                                                                          |
+| GET    | `/api/games/{game_id}/messages/{message_id}/audio?token=`    | optional                                                        | Cached TTS clip for a stored message (same visibility as the message); `audio/mpeg` with an ETag/304 that changes when re-synthesized, `Cache-Control` max-age following the cache TTL, `503` when TTS is not configured                                                                                       |
 | GET    | `/api/games/{game_id}/actions?token=`                        | seat token                                                      | Seat `get_game_actions` view (pending/waiting/message/terminal)                                                                                                                                                                                                                                                |
 | GET    | `/api/games/{game_id}/events?token=`                         | optional                                                        | SSE stream polling state/messages every 500 ms                                                                                                                                                                                                                                                                 |
 | GET    | `/api/games/{game_id}/resume?token=`                         | admin token or session                                          | Resume status and progress percent                                                                                                                                                                                                                                                                             |
@@ -128,7 +128,7 @@ Peer-aware login rate limiting needs the socket peer address. `AgentKnightsWeb::
   `limit=0` (`400`), and clamps values above `MAX_PAGE_LIMIT`. Message queries
   use `latest=true` for the newest page; `after` and `latest=true` are mutually
   exclusive.
-- CORS is same-origin by default; `AK_WEB_ALLOWED_ORIGINS` adds explicit origins
+- CORS is same-origin by default; `AGENT_KNIGHTS_WEB_ALLOWED_ORIGINS` adds explicit origins
   or `*`, and allows the `Authorization`/`Content-Type`/`X-AK-Admin` headers for
   `GET`/`POST`.
 

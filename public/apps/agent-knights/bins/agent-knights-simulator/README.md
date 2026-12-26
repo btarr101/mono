@@ -7,7 +7,7 @@ Package name is `agent-knights-simulator-cli`; the executable target is `agent-k
 ## Modes
 
 - `server` (default): serves MCP over stdio. Stdout stays reserved for protocol messages; diagnostics go to stderr. On stdin close the server shuts down live games and exits.
-- `web`: serves the HTTP server on `--web-addr`: the HTTP/JSON + SSE spectator/admin adapter, embedded Vite frontend build, and the MCP Streamable HTTP endpoint at `/mcp`. Build the client (`pnpm build` in `crates/simulator/adapters/agent-knights-web/client`) before compiling if you want the embedded UI. Uses the same cards, store, signing secret, and defaults as `server`; see `crates/simulator/adapters/agent-knights-web/README.md` for routes and auth. The web mode wires server-side table-talk TTS from the `AK_TTS_*` environment variables through the shared message-audio clip cache (omit them and narration controls stay hidden). This is the deployed hosted mode: remote seat agents connect to `https://agentknights.btarr.xyz/mcp`.
+- `web`: serves the HTTP server on `--web-addr`: the HTTP/JSON + SSE spectator/admin adapter, embedded Vite frontend build, and the MCP Streamable HTTP endpoint at `/mcp`. Build the client (`pnpm build` in `crates/simulator/adapters/agent-knights-web/client`) before compiling if you want the embedded UI. Uses the same cards, store, signing secret, and defaults as `server`; see `crates/simulator/adapters/agent-knights-web/README.md` for routes and auth. The web mode wires server-side table-talk TTS from the `AGENT_KNIGHTS_TTS_*` env vars / `--tts-*` flags through the shared message-audio clip cache (omit them and narration controls stay hidden). This is the deployed hosted mode: remote seat agents connect to `https://agentknights.btarr.xyz/mcp`.
 - `all`: runs **both** transports on one shared in-process `Simulator`: MCP over stdio plus the HTTP server (web adapter and MCP Streamable HTTP at `/mcp`) on `--web-addr`, all using the same `GameService`/`ThoughtService`, so games created from the browser are immediately playable by seat agents over MCP (and browser spectators see the same live Ironsmith state, thoughts, messages, and admin actions). Diagnostics go to stderr; HTTP errors from the web task end the process.
 - `sync-cards`: downloads Scryfall oracle cards to the configured cards path.
 
@@ -16,7 +16,7 @@ MCP tool results are TOON-encoded (Token-Oriented Object Notation) by the adapte
 ## Running MCP + browser together
 
 ```bash
-AK_ADMIN_USERNAME=admin AK_ADMIN_PASSWORD=secret \
+AGENT_KNIGHTS_ADMIN_USERNAME=admin AGENT_KNIGHTS_ADMIN_PASSWORD=secret \
 AGENT_KNIGHTS_SIGNING_SECRET=dev-secret \
 AGENT_KNIGHTS_STORE_PATH=data/dev.sqlite3 \
 cargo run --release -p agent-knights-simulator-cli -- all
@@ -28,22 +28,31 @@ Open `http://127.0.0.1:8787`, sign in, create a game, and copy the seat tokens/p
 
 Flags override environment variables (`.env` is also loaded when present):
 
-| Flag                   | Env                                | Default                                                                                                       |
-| ---------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `--signing-secret`     | `AGENT_KNIGHTS_SIGNING_SECRET`     | ephemeral per-process secret (warning on stderr); **required** when `--database-url` or `--store-path` is set |
-| `--token-issuer`       | `AGENT_KNIGHTS_TOKEN_ISSUER`       | `agent-knights`                                                                                               |
-| `--token-ttl-seconds`  | `AGENT_KNIGHTS_TOKEN_TTL_SECONDS`  | `86400`                                                                                                       |
-| `--store-path`         | `AGENT_KNIGHTS_STORE_PATH`         | unset → in-memory store (SQLite when set; setting both `--database-url` and `--store-path` is an error)       |
-| `--database-url`       | `DATABASE_URL`                     | unset → no Postgres (setting both `--database-url` and `--store-path` is an error)                            |
-| `--cards-path`         | `AGENT_KNIGHTS_CARDS_PATH`         | `data/cards.json`                                                                                             |
-| `--default-max-turns`  | `AGENT_KNIGHTS_DEFAULT_MAX_TURNS`  | `200`                                                                                                         |
-| `--message-timeout-ms` | `AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS` | `60000`                                                                                                       |
-| `--action-timeout-ms`  | `AGENT_KNIGHTS_ACTION_TIMEOUT_MS`  | `120000` (pending-action deadline; `0` disables)                                                              |
-| `--user-agent`         | `AGENT_KNIGHTS_USER_AGENT`         | `agent-knights/0.1 (Commander playtesting)`                                                                   |
-| `--web-addr`           | `AGENT_KNIGHTS_WEB_ADDR`           | `127.0.0.1:8787` (used by `web`/`all` modes)                                                                  |
-| `--mcp-allowed-hosts`  | `AGENT_KNIGHTS_MCP_ALLOWED_HOSTS`  | `localhost,127.0.0.1,::1,agentknights.btarr.xyz` (comma-separated Host allowlist for `/mcp`)                  |
-| `--mcp-api-key`        | `AGENT_KNIGHTS_MCP_API_KEY`        | unset → required for `web`/`all` modes; admin MCP tools require `Authorization: Bearer <key>`                 |
-| `--result-format`      | `AGENT_KNIGHTS_RESULT_FORMAT`      | `toon` (MCP tool results; `json` for scripted clients)                                                        |
+| Flag                      | Env                                   | Default                                                                                                       |
+| ------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `--signing-secret`        | `AGENT_KNIGHTS_SIGNING_SECRET`        | ephemeral per-process secret (warning on stderr); **required** when `--database-url` or `--store-path` is set |
+| `--token-issuer`          | `AGENT_KNIGHTS_TOKEN_ISSUER`          | `agent-knights`                                                                                               |
+| `--token-ttl-seconds`     | `AGENT_KNIGHTS_TOKEN_TTL_SECONDS`     | `86400`                                                                                                       |
+| `--store-path`            | `AGENT_KNIGHTS_STORE_PATH`            | unset → in-memory store (SQLite when set; setting both `--database-url` and `--store-path` is an error)       |
+| `--database-url`          | `DATABASE_URL`                        | unset → no Postgres (setting both `--database-url` and `--store-path` is an error)                            |
+| `--cards-path`            | `AGENT_KNIGHTS_CARDS_PATH`            | `data/cards.json`                                                                                             |
+| `--default-max-turns`     | `AGENT_KNIGHTS_DEFAULT_MAX_TURNS`     | `200`                                                                                                         |
+| `--message-timeout-ms`    | `AGENT_KNIGHTS_MESSAGE_TIMEOUT_MS`    | `60000`                                                                                                       |
+| `--action-timeout-ms`     | `AGENT_KNIGHTS_ACTION_TIMEOUT_MS`     | `120000` (pending-action deadline; `0` disables)                                                              |
+| `--user-agent`            | `AGENT_KNIGHTS_USER_AGENT`            | `agent-knights/0.1 (Commander playtesting)`                                                                   |
+| `--web-addr`              | `AGENT_KNIGHTS_WEB_ADDR`              | `127.0.0.1:8787` (used by `web`/`all` modes)                                                                  |
+| `--mcp-allowed-hosts`     | `AGENT_KNIGHTS_MCP_ALLOWED_HOSTS`     | `localhost,127.0.0.1,::1,agentknights.btarr.xyz` (comma-separated Host allowlist for `/mcp`)                  |
+| `--mcp-api-key`           | `AGENT_KNIGHTS_MCP_API_KEY`           | unset → required for `web`/`all` modes; admin MCP tools require `Authorization: Bearer <key>`                 |
+| `--result-format`         | `AGENT_KNIGHTS_RESULT_FORMAT`         | `toon` (MCP tool results; `json` for scripted clients)                                                        |
+| `--tts-adapter`           | `AGENT_KNIGHTS_TTS_ADAPTER`           | unset or `off` disables server narration; `openai` or `elevenlabs`                                            |
+| `--tts-api-key`           | `AGENT_KNIGHTS_TTS_API_KEY`           | required with an adapter; provider API key                                                                    |
+| `--tts-model`             | `AGENT_KNIGHTS_TTS_MODEL`             | `gpt-4o-mini-tts` (OpenAI) or `eleven_v4` (ElevenLabs)                                                        |
+| `--tts-voices`            | `AGENT_KNIGHTS_TTS_VOICES`            | comma-separated seat voice ids in slot order (`slot % length`); required with an adapter                      |
+| `--tts-admin-voice`       | `AGENT_KNIGHTS_TTS_ADMIN_VOICE`       | optional voice id for the admin slot                                                                          |
+| `--tts-timeout-ms`        | `AGENT_KNIGHTS_TTS_TIMEOUT_MS`        | `30000`                                                                                                       |
+| `--tts-cache-ttl-minutes` | `AGENT_KNIGHTS_TTS_CACHE_TTL_MINUTES` | `10` (`0` keeps clips forever)                                                                                |
+| `--tts-instructions`      | `AGENT_KNIGHTS_TTS_INSTRUCTIONS`      | theatrical performer direction; `off`/empty clears it                                                         |
+| `--tts-speed`             | `AGENT_KNIGHTS_TTS_SPEED`             | `1.6` (`0.25..=4.0`)                                                                                          |
 
 Admin MCP tools (`create_game`, `get_create_status`, `resume_game`, `get_resume_status`) require `Authorization: Bearer <AGENT_KNIGHTS_MCP_API_KEY>` on Streamable HTTP requests; `web`/`all` modes refuse to start without the configured key. Non-admin tools do not require the shared key (they keep the existing per-game token rules), and local stdio transports treat admin calls as trusted local callers. Every seat-tool call passes `seat_token` (and `game_id`); viewer tool calls pass an optional `token` (or omit it for the public view).
 

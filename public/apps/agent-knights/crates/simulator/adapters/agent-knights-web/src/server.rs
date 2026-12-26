@@ -76,16 +76,16 @@ impl WebConfig {
     pub fn from_env() -> Self {
         let mut config = Self::default();
         config.cookies = CookieConfig::from_env();
-        if let Ok(raw) = std::env::var("AK_WEB_TRUSTED_PROXIES") {
+        if let Ok(raw) = std::env::var("AGENT_KNIGHTS_WEB_TRUSTED_PROXIES") {
             config.trusted_proxies = parse_trusted_proxies(&raw);
         }
-        if let Ok(raw) = std::env::var("AK_WEB_ALLOWED_ORIGINS") {
+        if let Ok(raw) = std::env::var("AGENT_KNIGHTS_WEB_ALLOWED_ORIGINS") {
             config.allowed_origins = parse_allowed_origins(&raw);
         }
-        if let Ok(raw) = std::env::var("AK_WEB_PUBLIC_WATCH") {
+        if let Ok(raw) = std::env::var("AGENT_KNIGHTS_WEB_PUBLIC_WATCH") {
             match parse_bool(&raw) {
                 Some(value) => config.public_watch = value,
-                None => eprintln!("warning: ignoring invalid AK_WEB_PUBLIC_WATCH={raw:?} (expected true/false)"),
+                None => eprintln!("warning: ignoring invalid AGENT_KNIGHTS_WEB_PUBLIC_WATCH={raw:?} (expected true/false)"),
             }
         }
         config
@@ -567,7 +567,7 @@ async fn auth_login(
     }
     if !state.auth.is_configured() {
         return Err(ApiError::unavailable(
-            "admin login is not configured (set AK_ADMIN_USERNAME and AK_ADMIN_PASSWORD_HASH)",
+            "admin login is not configured (set AGENT_KNIGHTS_ADMIN_USERNAME and AGENT_KNIGHTS_ADMIN_PASSWORD_HASH)",
         ));
     }
     let username = request.username.trim();
@@ -850,12 +850,19 @@ async fn get_message_audio(
     let Some(tts) = state.tts.as_ref() else {
         return Err(ApiError::unavailable("tts is not configured"));
     };
-    let audio = tts.clip_for(message.seat.index(), &message.text).await.map_err(|error| match error {
-        TtsError::EmptyText => ApiError::not_found("message has no speakable text"),
-        TtsError::RateLimited => ApiError::new(StatusCode::TOO_MANY_REQUESTS, "tts_rate_limited", "text-to-speech is rate limited"),
-        TtsError::Failed => ApiError::unavailable("text-to-speech is unavailable"),
-    })?;
-    let etag = format!("\"{}\"", audio.cache_key);
+    let audio = tts
+        .clip_for(message.seat.index(), &message.text)
+        .await
+        .map_err(|error| match error {
+            TtsError::EmptyText => ApiError::not_found("message has no speakable text"),
+            TtsError::RateLimited => ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "tts_rate_limited",
+                "text-to-speech is rate limited",
+            ),
+            TtsError::Failed => ApiError::unavailable("text-to-speech is unavailable"),
+        })?;
+    let etag = audio.etag();
     let not_modified = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|value| value.to_str().ok())
@@ -873,11 +880,14 @@ async fn get_message_audio(
     let response_headers = response.headers_mut();
     response_headers.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_str(&audio.content_type)
-            .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+        HeaderValue::from_str(&audio.content_type).unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
     );
     response_headers.insert(header::ETAG, HeaderValue::from_str(&etag).map_err(|_| ApiError::internal())?);
-    response_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=86400"));
+    let cache_control = format!("private, max-age={}", tts.cache_max_age_seconds());
+    response_headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_str(&cache_control).map_err(|_| ApiError::internal())?,
+    );
     response_headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     Ok(response)
 }

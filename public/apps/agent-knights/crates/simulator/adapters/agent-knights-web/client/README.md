@@ -46,11 +46,11 @@ pnpm dev
 Vite proxies `/api` and `/mcp` to the simulator web adapter at `http://127.0.0.1:8787` by default. Point it at the hosted server with `VITE_API_PROXY_TARGET=https://agentknights.btarr.xyz pnpm dev`. Run the backend with admin credentials so sign-in/create work:
 
 ```bash
-AK_ADMIN_USERNAME=admin AK_ADMIN_PASSWORD=secret \
+AGENT_KNIGHTS_ADMIN_USERNAME=admin AGENT_KNIGHTS_ADMIN_PASSWORD=secret \
   cargo run -p agent-knights-simulator-cli -- web
 ```
 
-(`AK_ADMIN_PASSWORD_HASH` is preferred over the plain-text dev fallback.)
+(`AGENT_KNIGHTS_ADMIN_PASSWORD_HASH` is preferred over the plain-text dev fallback.)
 
 ## Build
 

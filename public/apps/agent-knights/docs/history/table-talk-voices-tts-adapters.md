@@ -7,20 +7,20 @@ table-talk voices plan (`docs/history/table-talk-admin-voices-and-action-log.md`
 
 - **Adapter-based synthesis.** `crates/simulator/adapters/agent-knights-web/src/tts/`
   owns a `TtsAdapter` trait (`name`, `content_type`, `profile_for_slot`,
-  `synthesize`) and a closed `TtsAdapterKind` selected by `AK_TTS_ADAPTER`:
+  `synthesize`) and a closed `TtsAdapterKind` selected by `AGENT_KNIGHTS_TTS_ADAPTER`:
   `openai` (`gpt-4o-mini-tts`, supports delivery `instructions`) and `elevenlabs`
   (`eleven_v4`, voice settings only). Adding a provider = new adapter module +
   one enum variant; the cache, route, and client stay untouched.
 - **Instructions, never text edits.** `TtsRequest` carries `{ profile, text,
   instructions, speed }`. `instructions` defaults to a wildly animated,
-  scenery-chewing direction (`AK_TTS_INSTRUCTIONS` overrides or `off` clears);
-  speed defaults to 1.6× (`AK_TTS_SPEED`, 0.25–4.0). The message text itself is
+  scenery-chewing direction (`AGENT_KNIGHTS_TTS_INSTRUCTIONS` overrides or `off` clears);
+  speed defaults to 1.6× (`AGENT_KNIGHTS_TTS_SPEED`, 0.25–4.0). The message text itself is
   normalized (whitespace collapse, 600-char word-boundary cut) but never
   reworded or re-punctuated.
 - **Cache is content-addressed and expiring.** `MessageAudioStore` (memory,
   SQLite, Postgres; migration 0005) stores clips keyed by
   `sha256(adapter, voice_id, model, instructions, speed, normalized_text)`.
-  TTL defaults to 10 minutes (`AK_TTS_CACHE_TTL_MINUTES`, `0` = forever):
+  TTL defaults to 10 minutes (`AGENT_KNIGHTS_TTS_CACHE_TTL_MINUTES`, `0` = forever):
   expired clips are re-synthesized cold and overwrite the row. Concurrent misses
   for the same key are coalesced. Store failures degrade to a warning.
 - **Route.** `GET /api/games/{game_id}/messages/{message_id}/audio` uses the
@@ -44,6 +44,6 @@ table-talk voices plan (`docs/history/table-talk-admin-voices-and-action-log.md`
 - Hosted voice cloning of real public figures (consent/deepfake concerns) and
   small CPU narrators (Piper/Kokoro — not enough emotion for character play).
 - Per-seat `voice` / `persona` overrides stored on game setup/metadata: the
-  current adapter maps seats to `AK_TTS_VOICES` in order; a per-seat voice +
+  current adapter maps seats to `AGENT_KNIGHTS_TTS_VOICES` in order; a per-seat voice +
   instructions field is the natural follow-up once games want mixed casts.
 - Renderer audio artifacts (B3).

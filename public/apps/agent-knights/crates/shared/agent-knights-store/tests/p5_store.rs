@@ -733,7 +733,7 @@ async fn sqlite_file_persists_across_reopen_and_migrates_once() {
 
     let raw = Connection::open(&path).unwrap();
     let version: u32 = raw.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     drop(raw);
     drop(reopened);
     cleanup_db(&path);

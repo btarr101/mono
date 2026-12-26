@@ -36,10 +36,18 @@
               line: "AGENT_KNIGHTS_WEB_ADDR=127.0.0.1:8787"
             - regexp: "^AGENT_KNIGHTS_MCP_ALLOWED_HOSTS="
               line: "AGENT_KNIGHTS_MCP_ALLOWED_HOSTS=agentknights.btarr.xyz,localhost,127.0.0.1"
-            - regexp: "^AK_ADMIN_USERNAME="
-              line: "AK_ADMIN_USERNAME={{ env.AGENT_KNIGHTS_ADMIN_USERNAME }}"
-            - regexp: "^AK_ADMIN_PASSWORD_HASH="
-              line: "AK_ADMIN_PASSWORD_HASH={{ env.AGENT_KNIGHTS_ADMIN_PASSWORD_HASH }}"
+            - regexp: "^AGENT_KNIGHTS_ADMIN_USERNAME="
+              line: "AGENT_KNIGHTS_ADMIN_USERNAME={{ env.AGENT_KNIGHTS_ADMIN_USERNAME }}"
+            - regexp: "^AGENT_KNIGHTS_ADMIN_PASSWORD_HASH="
+              line: "AGENT_KNIGHTS_ADMIN_PASSWORD_HASH={{ env.AGENT_KNIGHTS_ADMIN_PASSWORD_HASH }}"
+            - regexp: "^AGENT_KNIGHTS_TTS_ADAPTER="
+              line: "AGENT_KNIGHTS_TTS_ADAPTER={{ env.AGENT_KNIGHTS_TTS_ADAPTER }}"
+            - regexp: "^AGENT_KNIGHTS_TTS_VOICES="
+              line: "AGENT_KNIGHTS_TTS_VOICES={{ env.AGENT_KNIGHTS_TTS_VOICES }}"
+            - regexp: "^AGENT_KNIGHTS_TTS_ADMIN_VOICE="
+              line: "AGENT_KNIGHTS_TTS_ADMIN_VOICE={{ env.AGENT_KNIGHTS_TTS_ADMIN_VOICE }}"
+            - regexp: "^AGENT_KNIGHTS_TTS_API_KEY="
+              line: "AGENT_KNIGHTS_TTS_API_KEY={{ env.AGENT_KNIGHTS_TTS_API_KEY }}"
         notify: Restart agent_knights service
 
       - name: Install agent_knights systemd unit

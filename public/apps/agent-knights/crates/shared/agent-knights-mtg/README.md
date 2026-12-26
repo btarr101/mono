@@ -61,7 +61,7 @@ P2 implemented: card catalog caching, Scryfall bulk sync, deck parsing/import/va
 cargo run --release -p agent-knights-mtg --example bench_game -- <cards.json> 300 820001 <deck1> <deck2> <deck3> <deck4>
 ```
 
-`BENCH_DUMP=1` prints every decision; `AK_BENCH_LEGACY_PROMPTS=1` uses the `Legacy` prompt policy.
+`BENCH_DUMP=1` prints every decision; `AGENT_KNIGHTS_BENCH_LEGACY_PROMPTS=1` uses the `Legacy` prompt policy.
 
 ## Boundaries
 

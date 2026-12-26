@@ -50,4 +50,8 @@ jobs:
                   AGENT_KNIGHTS_MCP_API_KEY: ${{ secrets.AGENT_KNIGHTS_MCP_API_KEY }}
                   AGENT_KNIGHTS_ADMIN_USERNAME: ${{ secrets.AGENT_KNIGHTS_ADMIN_USERNAME }}
                   AGENT_KNIGHTS_ADMIN_PASSWORD_HASH: ${{ secrets.AGENT_KNIGHTS_ADMIN_PASSWORD_HASH }}
+                  AGENT_KNIGHTS_TTS_ADAPTER: ${{ vars.AGENT_KNIGHTS_TTS_ADAPTER }}
+                  AGENT_KNIGHTS_TTS_VOICES: ${{ vars.AGENT_KNIGHTS_TTS_VOICES }}
+                  AGENT_KNIGHTS_TTS_ADMIN_VOICE: ${{ vars.AGENT_KNIGHTS_TTS_ADMIN_VOICE }}
+                  AGENT_KNIGHTS_TTS_API_KEY: ${{ secrets.OPENAI_API_KEY }}
               run: ./deploy.sh

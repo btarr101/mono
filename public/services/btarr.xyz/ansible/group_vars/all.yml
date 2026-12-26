@@ -12,6 +12,10 @@ env:
     AGENT_KNIGHTS_MCP_API_KEY: "{{ lookup('dotenv', 'AGENT_KNIGHTS_MCP_API_KEY', file=root ~ '/.env') }}"
     AGENT_KNIGHTS_ADMIN_USERNAME: "{{ lookup('dotenv', 'AGENT_KNIGHTS_ADMIN_USERNAME', file=root ~ '/.env') }}"
     AGENT_KNIGHTS_ADMIN_PASSWORD_HASH: "{{ lookup('dotenv', 'AGENT_KNIGHTS_ADMIN_PASSWORD_HASH', file=root ~ '/.env') }}"
+    AGENT_KNIGHTS_TTS_ADAPTER: "{{ lookup('dotenv', 'AGENT_KNIGHTS_TTS_ADAPTER', file=root ~ '/.env') }}"
+    AGENT_KNIGHTS_TTS_VOICES: "{{ lookup('dotenv', 'AGENT_KNIGHTS_TTS_VOICES', file=root ~ '/.env') }}"
+    AGENT_KNIGHTS_TTS_ADMIN_VOICE: "{{ lookup('dotenv', 'AGENT_KNIGHTS_TTS_ADMIN_VOICE', file=root ~ '/.env') }}"
+    AGENT_KNIGHTS_TTS_API_KEY: "{{ lookup('dotenv', 'AGENT_KNIGHTS_TTS_API_KEY', file=root ~ '/.env') }}"
 
 ansible_user: ansible
 ansible_ssh_private_key_file: "{{ lookup('env', 'ANSIBLE_PRIVATE_KEY_FILE') | default('~/.ssh/ansible', true) }}"

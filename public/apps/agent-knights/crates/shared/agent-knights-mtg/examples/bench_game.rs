@@ -128,8 +128,8 @@ async fn main() {
         seats,
         seed,
         max_turns: 200,
-        // New games use the current policy; set AK_BENCH_LEGACY_PROMPTS to ask on every window.
-        priority_prompt_policy: if std::env::var_os("AK_BENCH_LEGACY_PROMPTS").is_some() {
+        // New games use the current policy; set AGENT_KNIGHTS_BENCH_LEGACY_PROMPTS to ask on every window.
+        priority_prompt_policy: if std::env::var_os("AGENT_KNIGHTS_BENCH_LEGACY_PROMPTS").is_some() {
             PriorityPromptPolicy::Legacy
         } else {
             PriorityPromptPolicy::CURRENT

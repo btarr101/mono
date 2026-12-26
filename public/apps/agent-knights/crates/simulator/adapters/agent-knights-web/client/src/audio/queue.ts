@@ -31,7 +31,7 @@ export const advanceWatermark = <T extends { message_id: number }>(
   }
 }
 
-/** Plain text sent for the cache key/request: collapse whitespace, cut at a word boundary. */
+/** Plain text for local narration: collapse whitespace, cut at a word boundary. Clips are fetched by message id. */
 export const normalizeSpeechText = (text: string, maxChars = MAX_SPEAK_CHARS): string => {
   const collapsed = text.replace(/\s+/g, ' ').trim()
   if (collapsed.length <= maxChars) return collapsed
