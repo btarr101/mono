@@ -10,7 +10,8 @@ export interface TalkBubble {
   speaking: boolean
 }
 
-const LINGER_MS = 5000
+const LINGER_MS = 1500
+const FADE_MS = 400
 
 interface TalkBubbleSync {
   messages: GameMessage[]
@@ -63,6 +64,15 @@ export class TalkBubbleStore {
         ...this.snapshot,
         [seat]: { ...bubble, visible: false, speaking: false },
       })
+      const remove = window.setTimeout(() => {
+        this.timers.delete(seat)
+        const current = this.snapshot[seat]
+        if (!current || current.message.message_id !== messageId || current.visible) return
+        const next = { ...this.snapshot }
+        delete next[seat]
+        this.publish(next)
+      }, FADE_MS)
+      this.timers.set(seat, remove)
     }, LINGER_MS)
     this.timers.set(seat, timer)
   }
@@ -150,6 +160,14 @@ export class TalkBubbleStore {
     }
   }
 
+  dismiss(seat: number) {
+    this.clearTimer(seat)
+    if (!this.snapshot[seat]) return
+    const next = { ...this.snapshot }
+    delete next[seat]
+    this.publish(next)
+  }
+
   stop() {
     this.clearTimers()
   }
@@ -178,6 +196,7 @@ export const useTalkBubbles = (
   useEffect(() => () => store.reset(), [])
 
   const pause = useCallback((seat: number, paused: boolean) => store.pause(seat, paused), [])
+  const dismiss = useCallback((seat: number) => store.dismiss(seat), [])
 
-  return { bubbles, pause }
+  return { bubbles, pause, dismiss }
 }

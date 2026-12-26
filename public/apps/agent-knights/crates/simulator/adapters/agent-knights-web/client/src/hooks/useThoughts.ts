@@ -33,7 +33,7 @@ export const useThoughtBubbles = (
   enabled: boolean,
   resetKey?: string | number,
 ) => {
-  const { entries, pause } = useTimedBubbles({
+  const { entries, pause, dismiss } = useTimedBubbles({
     items: thoughts,
     enabled,
     seat: thoughtSeat,
@@ -54,5 +54,5 @@ export const useThoughtBubbles = (
     return next
   }, [entries])
 
-  return { bubbles, pause }
+  return { bubbles, pause, dismiss }
 }

@@ -28,9 +28,12 @@ describe('TalkBubbleStore', () => {
     expect(store.getSnapshot()[0]).toMatchObject({ visible: true, speaking: false })
     expect(store.getSnapshot()[1]).toMatchObject({ visible: true, speaking: true })
 
-    vi.advanceTimersByTime(4_999)
+    vi.advanceTimersByTime(1_499)
     expect(store.getSnapshot()[0]?.visible).toBe(true)
     vi.advanceTimersByTime(1)
     expect(store.getSnapshot()[0]?.visible).toBe(false)
+    vi.advanceTimersByTime(400)
+    expect(store.getSnapshot()[0]).toBeUndefined()
+    expect(store.getSnapshot()[1]).toMatchObject({ visible: true, speaking: true })
   })
 })

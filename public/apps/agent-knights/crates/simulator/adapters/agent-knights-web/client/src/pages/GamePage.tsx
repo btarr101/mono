@@ -92,7 +92,11 @@ export const GamePage = () => {
   }, [history.events, publicState])
 
   const thoughts = useMemo(() => thoughtsFromHistory(history.events), [history.events])
-  const { bubbles, pause } = useThoughtBubbles(thoughts, thoughtsVisible && enabledLive, gameId)
+  const {
+    bubbles,
+    pause,
+    dismiss: dismissThoughtBubble,
+  } = useThoughtBubbles(thoughts, thoughtsVisible && enabledLive, gameId)
 
   const hiddenBySeat = useMemo(() => buildHiddenBySeat(fullState), [fullState])
   const objectsById = useMemo(
@@ -446,6 +450,7 @@ export const GamePage = () => {
               talkEnabled={enabledLive}
               talkResetKey={gameId}
               onBubblePause={pause}
+              onDismissThought={dismissThoughtBubble}
               onOpenCard={openCard}
               onOpenPending={() => setSheet({ kind: 'pending' })}
               onOpenStack={() => setSheet({ kind: 'stack' })}

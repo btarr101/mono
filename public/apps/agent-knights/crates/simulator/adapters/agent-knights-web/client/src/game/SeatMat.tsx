@@ -5,6 +5,7 @@ import { useMemo } from 'react'
 import type { FullPlayerHiddenState, GameObjectView, PublicPlayerState } from '../api/types'
 import { useNarration } from '../audio/narration-context'
 import { seatAvatar, seatColorVar } from '../brand'
+import { BubbleCloseButton } from '../components/BubbleCloseButton'
 import { CardArt } from '../components/CardArt'
 import { CardTile } from '../components/CardTile'
 import { ProseText } from '../components/ProseText'
@@ -38,6 +39,8 @@ interface SeatMatProps {
   onOpenTalk: () => void
   onBubblePause: (seat: number, paused: boolean) => void
   onTalkBubblePause: (seat: number, paused: boolean) => void
+  onDismissThought: (seat: number) => void
+  onDismissTalk: (seat: number) => void
 }
 
 export const SeatMat = ({
@@ -58,6 +61,8 @@ export const SeatMat = ({
   onOpenTalk,
   onBubblePause,
   onTalkBubblePause,
+  onDismissThought,
+  onDismissTalk,
 }: SeatMatProps) => {
   const narration = useNarration()
   const grouped = useMemo(() => groupBoard(cards), [cards])
@@ -69,7 +74,7 @@ export const SeatMat = ({
   const libraryCount = hidden ? library.length : player.library_size
   const thinking = pendingSeat === seat
   const talkVisible = talkBubble?.visible === true
-  const thoughtVisible = !talkVisible && bubble?.visible === true
+  const thoughtVisible = bubble?.visible === true
   const talkSpeaking = narration.speakingMessageId === talkBubble?.message.message_id
   const handState: 'cards' | 'hidden' | 'empty' =
     hand.length > 0 ? 'cards' : hidden === undefined && player.hand_size > 0 ? 'hidden' : 'empty'
@@ -167,52 +172,70 @@ export const SeatMat = ({
 
         {(bubble || talkBubble) && (
           <div className="mat-bubble-layer">
-            {bubble && (
-              <button
-                aria-hidden={!thoughtVisible}
-                className={`thought${thoughtVisible ? ' visible' : ''}`}
-                inert={!thoughtVisible}
-                tabIndex={thoughtVisible ? 0 : -1}
-                type="button"
-                onBlur={() => onBubblePause(seat, false)}
-                onClick={() => onOpenThoughts(seat)}
-                onFocus={() => onBubblePause(seat, true)}
-                onMouseEnter={() => onBubblePause(seat, true)}
-                onMouseLeave={() => onBubblePause(seat, false)}
-              >
-                <span className="trail-dot" />
-                <span className="text">
-                  {bubble.count > 1 && <span className="new-count">{bubble.count} new</span>}
-                  <ProseText players={players} text={bubble.thought.text} />
-                </span>
-                <span className="bubble-stamp">{bubbleStamp}</span>
-              </button>
-            )}
-
             {talkBubble && (
-              <button
+              <div
                 aria-hidden={!talkVisible}
                 className={`speech-bubble${talkVisible ? ' visible' : ''}${
                   talkSpeaking ? ' speaking' : ''
                 }`}
                 inert={!talkVisible}
-                tabIndex={talkVisible ? 0 : -1}
-                type="button"
-                onBlur={() => onTalkBubblePause(seat, false)}
-                onClick={onOpenTalk}
-                onFocus={() => onTalkBubblePause(seat, true)}
                 onMouseEnter={() => onTalkBubblePause(seat, true)}
                 onMouseLeave={() => onTalkBubblePause(seat, false)}
               >
-                <span className="text">
-                  <ProseText players={players} text={talkBubble.message.text} />
-                </span>
-                <span className="bubble-stamp">
-                  {talkSpeaking && <span className="speaking-flag">Speaking now</span>}
-                  {roundTurnLabel(talkBubble.message)} · {phaseLabel(talkBubble.message.phase)} ·{' '}
-                  {formatClock(talkBubble.message.created_at)}
-                </span>
-              </button>
+                <button
+                  aria-label={`View ${talkBubble.message.player_name}'s table talk`}
+                  className="bubble-open"
+                  tabIndex={talkVisible ? 0 : -1}
+                  type="button"
+                  onBlur={() => onTalkBubblePause(seat, false)}
+                  onClick={onOpenTalk}
+                  onFocus={() => onTalkBubblePause(seat, true)}
+                >
+                  <span className="text">
+                    <ProseText players={players} text={talkBubble.message.text} />
+                  </span>
+                  <span className="bubble-stamp">
+                    {talkSpeaking && <span className="speaking-flag">Speaking now</span>}
+                    {roundTurnLabel(talkBubble.message)} · {phaseLabel(talkBubble.message.phase)} ·{' '}
+                    {formatClock(talkBubble.message.created_at)}
+                  </span>
+                </button>
+                <BubbleCloseButton
+                  label={`Dismiss ${talkBubble.message.player_name}'s message`}
+                  onClick={() => onDismissTalk(seat)}
+                />
+              </div>
+            )}
+
+            {bubble && (
+              <div
+                aria-hidden={!thoughtVisible}
+                className={`thought${thoughtVisible ? ' visible' : ''}`}
+                inert={!thoughtVisible}
+                onMouseEnter={() => onBubblePause(seat, true)}
+                onMouseLeave={() => onBubblePause(seat, false)}
+              >
+                <span className="trail-dot" />
+                <button
+                  aria-label={`View ${player.player_name}'s thoughts`}
+                  className="bubble-open"
+                  tabIndex={thoughtVisible ? 0 : -1}
+                  type="button"
+                  onBlur={() => onBubblePause(seat, false)}
+                  onClick={() => onOpenThoughts(seat)}
+                  onFocus={() => onBubblePause(seat, true)}
+                >
+                  <span className="text">
+                    {bubble.count > 1 && <span className="new-count">{bubble.count} new</span>}
+                    <ProseText players={players} text={bubble.thought.text} />
+                  </span>
+                  <span className="bubble-stamp">{bubbleStamp}</span>
+                </button>
+                <BubbleCloseButton
+                  label={`Dismiss ${player.player_name}'s thought`}
+                  onClick={() => onDismissThought(seat)}
+                />
+              </div>
             )}
           </div>
         )}

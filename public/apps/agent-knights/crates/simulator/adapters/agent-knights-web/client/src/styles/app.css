@@ -376,6 +376,48 @@ a {
   border-radius: 50%;
   background: var(--mantine-color-dark-0);
 }
+.bubble-open {
+  display: block;
+  width: 100%;
+  padding: 0 16px 0 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bubble-open:focus-visible {
+  outline: none;
+}
+.bubble-close {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.65;
+  cursor: pointer;
+}
+.bubble-close:hover,
+.bubble-close:focus-visible {
+  background: color-mix(in srgb, currentColor 15%, transparent);
+  opacity: 1;
+  outline: none;
+}
+.thought:focus-within,
+.speech-bubble:focus-within {
+  outline: 2px solid var(--mantine-color-accent-3);
+  outline-offset: 2px;
+}
 .thought .text {
   font-style: italic;
   display: -webkit-box;
@@ -516,12 +558,12 @@ a {
   top: 56px;
   left: 8px;
   z-index: 5;
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 28px;
   width: min(360px, calc(100% - 16px));
   pointer-events: none;
-}
-.mat-bubble-layer > * {
-  grid-area: 1 / 1;
 }
 .mat-bubble-layer .thought,
 .mat-bubble-layer .speech-bubble {

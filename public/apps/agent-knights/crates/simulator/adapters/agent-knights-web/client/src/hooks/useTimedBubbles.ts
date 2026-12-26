@@ -145,6 +145,18 @@ class TimedBubbleStore<T> {
     this.publish({ ...this.snapshot, [seat]: { ...bubble, paused } })
   }
 
+  dismiss(seat: number) {
+    const timer = this.timers.get(seat)
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+      this.timers.delete(seat)
+    }
+    if (!this.snapshot[seat]) return
+    const next = { ...this.snapshot }
+    delete next[seat]
+    this.publish(next)
+  }
+
   stop() {
     this.clearTimers()
   }
@@ -170,6 +182,7 @@ export const useTimedBubbles = <T>({
     (seatId: number, paused: boolean) => store.pause(seatId, paused),
     [store],
   )
+  const dismiss = useCallback((seatId: number) => store.dismiss(seatId), [store])
 
-  return { entries, pause }
+  return { entries, pause, dismiss }
 }
