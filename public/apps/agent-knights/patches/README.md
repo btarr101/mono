@@ -1,10 +1,15 @@
-# Ironsmith patches
+# Ironsmith fork and patches
 
-Agent Knights builds against the Ironsmith revision pinned in the workspace `Cargo.toml`. A normal build uses that revision unchanged. The patch here is optional. It speeds up the engine a lot, but it only applies to a local Ironsmith checkout, so you have to opt in.
+Agent Knights builds against the [`btarr101/ironsmith`](https://github.com/btarr101/ironsmith) fork of `Chiplis/ironsmith`. The fork is pinned in the workspace `Cargo.toml` and vendored as the git submodule at `public/apps/agent-knights/ironsmith`.
+
+The fork's `main` branch is upstream `main` plus two commits:
+
+1. **Agent Knights payment speedups** — the contents of `ironsmith-payment-speedups.patch`, applied as a normal commit so every build gets them.
+2. **Resolution-time token-copy source choice** — fixes A5 (Calix, Guided by Fate): a non-target copy source such as "a nonlegendary enchantment you control" now chooses one legal source when the instruction resolves instead of resolving no source.
 
 ## `ironsmith-payment-speedups.patch`
 
-This patch touches 7 files in `ironsmith-engine`:
+The patch is kept here as a standalone copy for upstreaming. Its changes touch 7 files in `ironsmith-engine`:
 
 - **Payment answer cache.** Menus ask "can this player pay for this?" many times while nothing relevant has changed. Definite answers are cached by a fingerprint of everything the payment depends on. `IRONSMITH_MEMO_AUDIT=1` re-plans every cache hit and reports any disagreement.
 - **Quick "can't pay" bound.** A count of the most mana each untapped source could add, net of that ability's mana cost, rejects plainly unpayable costs before the full search. It only ever says no, and anything it can't read goes to the full search. `IRONSMITH_BOUND_AUDIT=1` re-checks every rejection with the full search.
@@ -13,35 +18,17 @@ This patch touches 7 files in `ironsmith-engine`:
 
 On a fixed four-player Commander benchmark (`crates/shared/agent-knights-mtg/examples/bench_game.rs`, 300 decisions, seed 820001, Ryzen 7 2700), stock Ironsmith takes 2,275 s and the patched build takes 43 s. The games match decision for decision until decision 45. There, stock still lists four spells it ran out of budget to prove unpayable, and the patched build has proven them unpayable and drops them. With both audit variables set, the patched run confirmed all 129 bound rejections and found 0 cache disagreements.
 
-The patch was made against the pinned revision (`63a6297`). It also applies unchanged to Ironsmith `main` as of `0dbe06e`.
+The patch was made against upstream `63a6297` and applies unchanged to Ironsmith `main` as of `272a931`.
 
-## Building with the patch
+## Building
 
-1. Check out the pinned Ironsmith revision next to this repository and apply the patch:
+Initialize the submodule (or clone the fork) and build from `public/apps/agent-knights`:
 
-   ```sh
-   git clone https://github.com/Chiplis/ironsmith.git
-   git -C ironsmith checkout 63a6297fb717e5f2516fe165aa4188d402482c3a
-   git -C ironsmith apply /path/to/agent-knights/patches/ironsmith-payment-speedups.patch
-   ```
+```sh
+git submodule update --init public/apps/agent-knights/ironsmith
+cargo build --release -p agent-knights-simulator-cli --features ironsmith-menu-skip
+```
 
-   On Windows the checkout fails: the pinned revision has a few file names with `:` (for example `legacy_readings.rs:674:38`) that Windows can't create. Export the tree with `git -c core.protectNTFS=false archive 63a6297fb717e5f2516fe165aa4188d402482c3a`, skip those files when unpacking, and apply the patch to the export. The build doesn't need them.
+`ironsmith-menu-skip` works because the fork includes `game_loop::set_priority_menu_skip`. Without the feature, `lazy_priority_seats` is accepted and ignored: seats are asked as usual, and since the client passes in those windows anyway, the game is the same, only slower. Either way, lazy seats require an auto-pass simulator revision (`AutoResolveV1` or newer).
 
-2. Write a config file, for example `ironsmith-local.toml`, that points the three Ironsmith crates at that checkout. Absolute paths are safest:
-
-   ```toml
-   [patch."https://github.com/Chiplis/ironsmith.git"]
-   ironsmith-runtime = { path = "/abs/path/ironsmith/crates/ironsmith-runtime" }
-   ironsmith-card-source = { path = "/abs/path/ironsmith/crates/ironsmith-card-source" }
-   ironsmith-registry = { path = "/abs/path/ironsmith/crates/ironsmith-registry" }
-   ```
-
-3. Build with that config. Add the feature as well if you want `lazy_priority_seats` to skip menus:
-
-   ```sh
-   cargo build --release -p agent-knights-simulator-cli --config ironsmith-local.toml --features ironsmith-menu-skip
-   ```
-
-The override rewrites `Cargo.lock` locally to drop the git source of the Ironsmith crates. Don't commit that change.
-
-Without the feature, `lazy_priority_seats` is accepted and ignored. Seats are asked as usual, and since the client passes in those windows anyway, the game is the same, only slower. Enabling the feature against stock Ironsmith fails to compile, because the hook is missing. Either way, lazy seats require an auto-pass simulator revision (`AutoResolveV1` or newer).
+On Windows, check out the submodule from WSL2. The pinned upstream tree contains file names with `:` that a native Windows checkout cannot create.

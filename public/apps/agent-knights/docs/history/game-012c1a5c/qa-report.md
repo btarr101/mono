@@ -9,10 +9,10 @@ event stream, and the Ironsmith / agent-knights source. Several agent-reported
 "bugs" turned out to be rules-correct behavior or agent misreads; those are
 listed under **Not bugs / retracted**.
 
-Status: **fixed in this PR** — A1 (Order submission template), B1 (update cursors
-serialized as decimal strings on the wire), and B2 (eliminated-seat state). A5 is an upstream Ironsmith
-generated-card engine bug (not in agent-knights code) and is left as a known
-upstream issue.
+Status: **fixed** — A1 (Order submission template), B1 (update cursors
+serialized as decimal strings on the wire), and B2 (eliminated-seat state) in this
+PR; A5 in the `btarr101/ironsmith` fork's `main` branch (pinned and vendored as
+the `public/apps/agent-knights/ironsmith` submodule).
 
 ## Setup
 
@@ -38,7 +38,7 @@ upstream issue.
 | A2  | Calix constellation trigger stuck on stack / missing prompt (stall)          | **Not a bug** — waiting on seat 2's priority response (+ a message round)      |
 | A3  | Duplicate Lotho, Corrupt Shirriff trigger + wrong oracle text                | **Not a bug** — one cast, doubled by Roaming Throne; text matches Scryfall     |
 | A4  | Mirari's Wake +1/+1 applied inconsistently                                   | **Not a bug** — agents used wrong base P/T; damage matches Wake applied to all |
-| A5  | Calix combat-damage "copy nonlegendary enchantment" trigger no-ops           | **Confirmed** — upstream Ironsmith bug (generated card impl); not fixed here  |
+| A5  | Calix combat-damage "copy nonlegendary enchantment" trigger no-ops           | **Confirmed** — fixed in the `btarr101/ironsmith` fork (resolution-time source choice) |
 | A6  | Spurious Calix constellation trigger on player loss                          | **Not a bug** — it was Calix's combat-damage trigger                           |
 | A7  | `General's Enforcer` offered as `activate_ability` with no activated ability | **Not a bug** — it has an activated ability                                    |
 | A8  | Life loss paired with Lotho Treasures                                        | **Not a bug** — part of Lotho's text                                           |
@@ -231,8 +231,12 @@ it was a creature card, create a 1/1 white Human Soldier creature token.` The
 - **B2** — `GameActionsView::Eliminated` (and `GameActionsViewDto::Eliminated`)
   is returned for an eliminated seat while the game is still running instead of
   `Waiting`; MCP maps it like the other non-acting states.
-- **A5** — remains open upstream: the Calix trigger implementation is generated
-  inside the pinned `Chiplis/ironsmith` engine dependency, not agent-knights.
+- **A5** — fixed in the `btarr101/ironsmith` fork: `CreateTokenCopyEffect` now
+  treats a bare non-target `Object` copy source (no target marker or explicit
+  count, as in Calix's "a nonlegendary enchantment you control") as a
+  resolution-time choice and prompts for one legal source. The fork's `main`
+  also carries the Agent Knights payment-speedups patch; Agent Knights pins the
+  fork and vendors it as the `public/apps/agent-knights/ironsmith` submodule.
 
 ## Suggested triage order
 
@@ -240,7 +244,7 @@ it was a creature card, create a 1/1 white Human Soldier creature token.` The
    prevents false "stalled game" reports).
 2. **A1** — `submission_template` kind for `Order` (emit `objects` or add the
    variant).
-3. **A5** — Calix combat-damage trigger's "may create a copy" no-op.
+3. **A5** — resolved in the `btarr101/ironsmith` fork (see Fix status).
 4. **B2** — optional: give eliminated seats a clear terminal state.
 5. Optional: investigate the reported `pending_seat: null` metadata window
    during a message round.
