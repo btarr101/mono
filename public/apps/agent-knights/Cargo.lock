@@ -1571,7 +1571,7 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 [[package]]
 name = "ironsmith-artifact-effect-decoder"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "ironsmith-compiled-artifact",
  "ironsmith-core",
@@ -1582,7 +1582,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-card-source"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "serde_json",
  "sha2 0.11.3",
@@ -1591,7 +1591,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-compiled-artifact"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "ironsmith-core",
  "serde",
@@ -1602,7 +1602,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-compiler"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "ironsmith-compiler-api",
  "ironsmith-compiler-grammar",
@@ -1617,12 +1617,12 @@ dependencies = [
 [[package]]
 name = "ironsmith-compiler-api"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 
 [[package]]
 name = "ironsmith-compiler-ast"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "ironsmith-compiler-api",
  "ironsmith-compiler-source",
@@ -1632,7 +1632,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-compiler-grammar"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "erased-serde",
  "ironsmith-compiler-api",
@@ -1650,7 +1650,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-compiler-lowering"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "ironsmith-artifact-effect-decoder",
  "ironsmith-compiled-artifact",
@@ -1669,7 +1669,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-compiler-resolve"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "ironsmith-compiler-semantic",
  "ironsmith-compiler-source",
@@ -1679,7 +1679,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-compiler-runtime"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "ironsmith-compiled-artifact",
  "ironsmith-compiler",
@@ -1693,7 +1693,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-compiler-semantic"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "erased-serde",
  "ironsmith-compiler-api",
@@ -1706,7 +1706,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-compiler-source"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "ironsmith-compiler-api",
  "ironsmith-compiler-syntax",
@@ -1715,7 +1715,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-compiler-syntax"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "ironsmith-compiler-api",
  "logos",
@@ -1725,7 +1725,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-core"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "ironsmith-tag-walk-derive",
  "serde",
@@ -1735,7 +1735,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-engine"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "im",
  "ironsmith-core",
@@ -1751,7 +1751,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-engine-macros"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "quote",
  "syn 2.0.119",
@@ -1760,7 +1760,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-grammar-common"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "ironsmith-compiler-api",
  "ironsmith-compiler-semantic",
@@ -1772,7 +1772,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-registry"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "ironsmith-card-source",
  "ironsmith-compiler",
@@ -1785,7 +1785,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-runtime"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "ironsmith-engine",
  "ironsmith-runtime-catalog",
@@ -1795,7 +1795,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-runtime-catalog"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "ironsmith-artifact-effect-decoder",
  "ironsmith-compiled-artifact",
@@ -1808,7 +1808,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-tag-walk-derive"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1818,7 +1818,7 @@ dependencies = [
 [[package]]
 name = "ironsmith-text"
 version = "1.0.0"
-source = "git+https://github.com/btarr101/ironsmith.git?rev=c7c02f87c5f99c42af7fed8d71a742e78200fa66#c7c02f87c5f99c42af7fed8d71a742e78200fa66"
+source = "git+https://github.com/btarr101/ironsmith.git?rev=838d918276d2c77169ba43d9b84cf900bbbca437#838d918276d2c77169ba43d9b84cf900bbbca437"
 dependencies = [
  "ironsmith-compiled-artifact",
  "ironsmith-core",

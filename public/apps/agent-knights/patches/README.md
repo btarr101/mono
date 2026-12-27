@@ -2,6 +2,8 @@
 
 Agent Knights builds against the [`btarr101/ironsmith`](https://github.com/btarr101/ironsmith) fork of `Chiplis/ironsmith`. The fork is pinned in the workspace `Cargo.toml` and vendored as the git submodule at `public/apps/agent-knights/ironsmith`.
 
+The fork also has the branch `fix/calix-token-copy-resolution-choice` containing only the A5 fix on top of upstream `main`, ready for an upstream PR.
+
 The fork's `main` branch is upstream `main` plus two commits:
 
 1. **Agent Knights payment speedups** — the contents of `ironsmith-payment-speedups.patch`, applied as a normal commit so every build gets them.
