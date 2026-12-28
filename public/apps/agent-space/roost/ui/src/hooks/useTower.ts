@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 
 import {
+    createAgent,
     fetchState,
     notify,
     removeAgent,
     startAgent,
     stopAgent,
+    type CreateAgentInput,
     type NotifyInput,
     type TowerState,
 } from "../api";
@@ -21,7 +23,9 @@ function errorMessage(error: unknown): string {
 export const useTower = () => {
     const [tower, setTower] = useState<TowerState>(emptyState);
     const [status, setStatus] = useState<Status | null>(null);
+    const [createStatus, setCreateStatus] = useState<Status | null>(null);
     const [sending, setSending] = useState(false);
+    const [creating, setCreating] = useState(false);
     const [busyAgent, setBusyAgent] = useState<string | null>(null);
 
     async function refresh() {
@@ -42,6 +46,22 @@ export const useTower = () => {
             window.clearInterval(timer);
         };
     }, []);
+
+    async function create(input: CreateAgentInput): Promise<boolean> {
+        setCreating(true);
+        setCreateStatus(null);
+        try {
+            await createAgent(input);
+            setCreateStatus({ text: `Created ${input.role}.`, ok: true });
+            await refresh();
+            return true;
+        } catch (error) {
+            setCreateStatus({ text: errorMessage(error), ok: false });
+            return false;
+        } finally {
+            setCreating(false);
+        }
+    }
 
     async function send(input: NotifyInput): Promise<boolean> {
         setSending(true);
@@ -80,5 +100,5 @@ export const useTower = () => {
         }
     }
 
-    return { tower, status, sending, busyAgent, send, runAgentAction };
+    return { tower, status, createStatus, sending, creating, busyAgent, create, send, runAgentAction };
 };
