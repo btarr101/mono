@@ -85,9 +85,8 @@ impl ZedThreadHost {
 
     fn default_discovery(&self) -> PathBuf {
         self.configured_discovery.clone().unwrap_or_else(|| {
-            std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .join(DEFAULT_DISCOVERY_PATH)
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            find_discovery_path(&cwd)
         })
     }
 
@@ -103,7 +102,7 @@ impl ZedThreadHost {
                 .unwrap_or_else(|_| PathBuf::from("."))
                 .join(workspace)
         };
-        root.join(DEFAULT_DISCOVERY_PATH)
+        find_discovery_path(&root)
     }
 
     fn discovery_for_thread(&self, thread_id: &str) -> PathBuf {
@@ -342,6 +341,14 @@ impl ThreadHost for ZedThreadHost {
             events,
         })
     }
+}
+
+fn find_discovery_path(start: &Path) -> PathBuf {
+    start
+        .ancestors()
+        .map(|directory| directory.join(DEFAULT_DISCOVERY_PATH))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| start.join(DEFAULT_DISCOVERY_PATH))
 }
 
 fn trimmed(value: &Option<String>) -> Option<&str> {
@@ -647,6 +654,25 @@ mod tests {
         });
         std::fs::write(&discovery_path, serde_json::to_vec(&discovery).unwrap()).unwrap();
         (state, discovery_path, server)
+    }
+
+    #[test]
+    fn discovers_workspace_file_above_plugin_working_directory() {
+        static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "roost-workspace-discovery-{}-{}",
+            std::process::id(),
+            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let plugin_dir = root.join("public/apps/agent-space");
+        let discovery_path = root.join(DEFAULT_DISCOVERY_PATH);
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        std::fs::create_dir_all(discovery_path.parent().unwrap()).unwrap();
+        std::fs::write(&discovery_path, b"{}").unwrap();
+
+        assert_eq!(find_discovery_path(&plugin_dir), discovery_path);
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
