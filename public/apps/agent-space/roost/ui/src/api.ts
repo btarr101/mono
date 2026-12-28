@@ -27,12 +27,31 @@ export type NotifyInput = {
     body: string;
 };
 
+export type CreateAgentInput = {
+    id: string;
+    display_name?: string;
+    role: string;
+    instructions?: string;
+    workspace?: string;
+};
+
 export async function fetchState(): Promise<TowerState> {
     const response = await fetch("/api/state");
     if (!response.ok) {
         throw new Error(await response.text());
     }
     return response.json();
+}
+
+export async function createAgent(input: CreateAgentInput): Promise<void> {
+    const response = await fetch("/api/agents", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+    });
+    if (!response.ok) {
+        throw new Error(await response.text());
+    }
 }
 
 export async function notify(input: NotifyInput): Promise<void> {
