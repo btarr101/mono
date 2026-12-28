@@ -32,6 +32,14 @@ Services and hostnames:
 | `the_peoples_edh_bracket` | `thepeoplesedhbracket.btarr.xyz` | `127.0.0.1:3001` | `the_peoples_edh_bracket.service` |
 | `agent_knights`           | `agentknights.btarr.xyz`         | `127.0.0.1:8787` | `agent_knights.service`           |
 
+Static sites are uploaded to `/var/www/<domain>` by their own workflows instead
+of running a service:
+
+| Site                  | Workflow         |
+| --------------------- | ---------------- |
+| `stacktask.btarr.xyz` | `stack_task.yml` |
+| `games.btarr.xyz`     | `games.yml`      |
+
 Nginx uses the wildcard `*.btarr.xyz` Let's Encrypt certificate. The
 `agentknights.btarr.xyz` server block disables proxy buffering and raises
 `proxy_read_timeout` to `1h` for the SSE event stream.
