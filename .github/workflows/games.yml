@@ -6,8 +6,8 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  build_frontend:
-    name: 🔨 Build games frontend
+  build:
+    name: 🔨 Build games.btarr.xyz
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -17,29 +17,6 @@ jobs:
             public/pnpm-lock.yaml
             public/pnpm-workspace.yaml
             public/apps/games
-
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: public/package.json
-          run_install: |
-            - cwd: ./public
-              args: [--frozen-lockfile, --filter, games]
-
-      - run: pnpm build
-        working-directory: ./public/apps/games
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: games_dist
-          path: ./public/apps/games/dist
-
-  build_grappl:
-    name: 🔨 Build Grappl web build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          sparse-checkout: |
             public/libs/griddr
             public/libs/sparsr
             public/libs/tuply
@@ -56,6 +33,13 @@ jobs:
           ssh-keyscan github.com >> ~/.ssh/known_hosts
           git submodule update --init private
 
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: public/package.json
+          run_install: |
+            - cwd: ./public
+              args: [--frozen-lockfile, --filter, games]
+
       - uses: dtolnay/rust-toolchain@nightly
         with:
           targets: wasm32-unknown-unknown
@@ -69,13 +53,13 @@ jobs:
           curl -sSfL https://github.com/trunk-rs/trunk/releases/download/v0.22.3/trunk-x86_64-unknown-linux-gnu.tar.gz \
             | sudo tar -xz -C /usr/local/bin trunk
 
-      - run: trunk build --release --public-url /grappl/
-        working-directory: ./private/apps/grappl
+      - run: pnpm build
+        working-directory: ./public/apps/games
 
       - uses: actions/upload-artifact@v4
         with:
-          name: grappl_dist
-          path: ./private/apps/grappl/dist
+          name: games_dist
+          path: ./public/apps/games/dist
 
   deploy:
     name: 🚀 Deploy games.btarr.xyz
@@ -83,26 +67,12 @@ jobs:
     runs-on: ubuntu-latest
     environment: prod
     needs:
-      - build_frontend
-      - build_grappl
+      - build
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: games_dist
-          path: games
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: grappl_dist
-          path: grappl
-
-      - name: Assemble site
-        run: |
-          set -eu
-          mkdir -p site/grappl
-          cp -a games/. site/
-          cp -a grappl/. site/grappl/
-          cp -a grappl/assets site/assets
+          path: dist
 
       - name: Upload new site
         uses: appleboy/scp-action@v0.1.7
@@ -110,7 +80,7 @@ jobs:
           host: btarr.xyz
           username: deployer
           key: ${{ secrets.DEPLOYER_SSH_PRIVATE_KEY }}
-          source: ./site/*
+          source: ./dist/*
           target: /tmp/games.btarr.xyz/
           overwrite: true
           strip_components: 1

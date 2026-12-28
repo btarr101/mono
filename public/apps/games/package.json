@@ -4,8 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "dev": "node scripts/build-games.mjs && vite",
+    "build": "tsc --noEmit && node scripts/build-games.mjs && vite build",
+    "build:games": "node scripts/build-games.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
