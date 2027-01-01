@@ -1120,8 +1120,8 @@ impl Game {
             };
             if inner.playback_from_start {
                 let label = action
-                    .prompt
-                    .clone()
+                    .prompt()
+                    .map(str::to_owned)
                     .unwrap_or_else(|| format!("Seat {} to act", action.seat.index() + 1));
                 let index = inner.playback_frames.len();
                 let frame = frame_from_snapshot(

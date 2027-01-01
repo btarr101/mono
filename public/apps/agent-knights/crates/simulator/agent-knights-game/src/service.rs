@@ -572,8 +572,7 @@ impl GameService {
         let replay = build_replay_actions(&setup, setup_policy, actions.clone());
         let mut session = self.inner.config.engine_driver.spawn_replay(engine_setup, replay)?;
         let mut snapshots = Vec::new();
-        let mut final_snapshot = None;
-        loop {
+        let final_snapshot = loop {
             let Some(event) = session.next_event().await else {
                 session.stop();
                 return Err(GameError::Engine("engine session closed before playback completed".to_owned()));
@@ -581,14 +580,8 @@ impl GameService {
             match event {
                 EngineEvent::ReplaySnapshot { index, snapshot } => snapshots.push((index, snapshot)),
                 EngineEvent::ReplayProgress { replayed, total } => job.set_replayed_progress(replayed, total),
-                EngineEvent::Decision(request) => {
-                    final_snapshot = Some(request.snapshot);
-                    break;
-                }
-                EngineEvent::Finished { snapshot, .. } => {
-                    final_snapshot = Some(snapshot);
-                    break;
-                }
+                EngineEvent::Decision(request) => break Some(request.snapshot),
+                EngineEvent::Finished { snapshot, .. } => break Some(snapshot),
                 EngineEvent::ReplayFailed { error } => {
                     session.stop();
                     return Err(GameError::Mtg(error));
@@ -599,7 +592,7 @@ impl GameService {
                 }
                 EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. } => {}
             }
-        }
+        };
         session.stop();
         drop(session);
 
