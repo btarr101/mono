@@ -97,13 +97,15 @@ impl PendingActionState {
     }
 
     pub fn resume(&mut self, now: DateTime<Utc>) -> Option<ActionTimer> {
-        let remaining = match self.deadline {
-            Some(ActionDeadline::Paused(remaining)) => remaining,
-            Some(ActionDeadline::Active(_)) | None => return None,
+        let expires_at = match self.deadline {
+            Some(ActionDeadline::Paused(remaining)) => {
+                self.generation += 1;
+                now + remaining
+            }
+            Some(ActionDeadline::Active(expires_at)) => expires_at,
+            None => return None,
         };
-        let expires_at = now + remaining;
         self.deadline = Some(ActionDeadline::Active(expires_at));
-        self.generation += 1;
         Some(ActionTimer {
             action_id: self.action.action_id,
             seat: self.action.seat,

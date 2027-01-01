@@ -1,7 +1,7 @@
-import { Button, Container, Group, Paper, Stack, Text, Title, useMatches } from '@mantine/core'
+import { Button, Container, Group, Paper, Progress, Stack, Text, Title, useMatches } from '@mantine/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router'
 
 import { apiErrorMessage } from '../api/client'
 import { fetchGameMetadata, watchGame } from '../api/games'
@@ -24,6 +24,7 @@ import type { GameDiagnostics } from '../game/GameDiagnostics'
 import { GameNotice, GamePageShell } from '../game/GamePageShell'
 import { GameSheets } from '../game/GameSheets'
 import { GameStatusBanner } from '../game/GameStatusBanner'
+import { PlaybackBar } from '../game/PlaybackBar'
 import { GameTable } from '../game/GameTable'
 import { SeatRail } from '../game/SeatRail'
 import { SeatStrip } from '../game/SeatStrip'
@@ -31,10 +32,12 @@ import { StoryPanel, type StoryTab } from '../game/StoryPanel'
 import { useAuthMe } from '../hooks/useAuth'
 import { useGameHistory } from '../hooks/useGameHistory'
 import { useGameLive } from '../hooks/useGameLive'
+import { parsePlaybackTimestamp, useGamePlayback } from '../hooks/useGamePlayback'
 import { thoughtsFromHistory, useThoughtBubbles } from '../hooks/useThoughts'
 
 export const GamePage = () => {
   const { gameId } = useParams()
+  const [searchParams] = useSearchParams()
   const queryClient = useQueryClient()
   const authQuery = useAuthMe()
   const isAdmin = authQuery.data?.admin ?? false
@@ -48,6 +51,11 @@ export const GamePage = () => {
   const [storyTab, setStoryTab] = useState<StoryTab>('talk')
   const [seatRailCollapsed, setSeatRailCollapsed] = useState(false)
   const [storyCollapsed, setStoryCollapsed] = useState(false)
+  const wantPlayback = searchParams.has('playback')
+  const [playbackMode, setPlaybackMode] = useState(wantPlayback)
+  useEffect(() => {
+    setPlaybackMode(wantPlayback)
+  }, [gameId, wantPlayback])
 
   const watchQuery = useQuery({
     queryKey: ['game', gameId, 'watch'],
@@ -71,15 +79,37 @@ export const GamePage = () => {
   const history = useGameHistory(gameId ?? '', enabledLive)
 
   const metadata = live.snapshot?.metadata ?? metadataQuery.data ?? null
-  const resolved = useMemo(() => resolveGameState(live.snapshot?.state), [live.snapshot?.state])
-  const publicState = resolved?.publicState ?? null
-  const fullState = resolved?.fullState ?? null
-  const pendingAction = resolved?.pendingAction ?? null
-  const messages = live.snapshot?.messages.messages ?? []
-  const round = live.snapshot?.messages.round ?? null
+  const liveResolved = useMemo(() => resolveGameState(live.snapshot?.state), [live.snapshot?.state])
+  const livePublicState = liveResolved?.publicState ?? null
+  const liveFullState = liveResolved?.fullState ?? null
+  const livePendingAction = liveResolved?.pendingAction ?? null
+  const liveMessages = live.snapshot?.messages.messages ?? []
+  const liveRound = live.snapshot?.messages.round ?? null
+
+  const notLive = Boolean(metadata) && !metadataLive && !live.snapshot
+  const playbackActive = playbackMode || notLive
+  const playbackEnabled =
+    Boolean(gameId) &&
+    watchReady &&
+    metadataQuery.isSuccess &&
+    (playbackMode || metadataQuery.data?.live === false)
+  const playback = useGamePlayback(gameId, playbackEnabled)
+  const playbackTrackReady = playbackActive && playback.ready
+  const usingPlayback = playbackTrackReady && playback.frameState !== null
+  const publicState = usingPlayback ? playback.frameState?.publicState ?? null : livePublicState
+  const fullState = usingPlayback ? null : liveFullState
+  const pendingAction = usingPlayback ? null : livePendingAction
+  const messages = usingPlayback ? playback.visibleMessages : liveMessages
+  const round = usingPlayback ? null : liveRound
+
+  const events = useMemo(() => {
+    if (!usingPlayback || playback.absoluteTimeMs === null) return history.events
+    const cutoff = playback.absoluteTimeMs
+    return history.events.filter(event => parsePlaybackTimestamp(event.occurred_at) <= cutoff)
+  }, [usingPlayback, playback.absoluteTimeMs, history.events])
 
   const turnStartedAt = useMemo(() => {
-    if (!publicState) return null
+    if (!publicState || usingPlayback) return null
     const first = history.events.find(
       event =>
         event.payload.type === 'game' &&
@@ -89,14 +119,18 @@ export const GamePage = () => {
     if (!first) return null
     const time = Date.parse(first.occurred_at.replace(/(\.\d{3})\d+/, '$1'))
     return Number.isFinite(time) ? time : null
-  }, [history.events, publicState])
+  }, [history.events, publicState, usingPlayback])
 
-  const thoughts = useMemo(() => thoughtsFromHistory(history.events), [history.events])
+  const thoughts = useMemo(() => thoughtsFromHistory(events), [events])
   const {
     bubbles,
     pause,
     dismiss: dismissThoughtBubble,
-  } = useThoughtBubbles(thoughts, thoughtsVisible && enabledLive && history.loaded, gameId)
+  } = useThoughtBubbles(
+    thoughts,
+    thoughtsVisible && enabledLive && history.loaded && !usingPlayback,
+    gameId,
+  )
 
   const hiddenBySeat = useMemo(() => buildHiddenBySeat(fullState), [fullState])
   const objectsById = useMemo(
@@ -157,6 +191,7 @@ export const GamePage = () => {
   }
   const reconnectLive = live.reconnect
   const handleResumed = useCallback(() => {
+    setPlaybackMode(false)
     void queryClient.invalidateQueries({ queryKey: ['game', gameId, 'metadata'] })
     reconnectLive()
   }, [gameId, queryClient, reconnectLive])
@@ -243,7 +278,6 @@ export const GamePage = () => {
     )
   }
 
-  const notLive = !metadataLive && !live.snapshot
   const notLiveOutcome = metadata.outcome
   const notLiveWinnerSeat = notLiveOutcome?.kind === 'winner' ? notLiveOutcome.seat : null
   const notLiveWinnerName =
@@ -256,12 +290,12 @@ export const GamePage = () => {
       ? undefined
       : metadataQuery.data?.seat_lives?.find(entry => entry.seat === notLiveWinnerSeat)?.life
 
-  if (notLive) {
+  if (notLive && !playbackTrackReady) {
     const diagnostics: GameDiagnostics = {
       metadata,
       live: null,
       pending_action_id: null,
-      last_error: live.error ?? history.error ?? null,
+      last_error: playback.errorMessage ?? live.error ?? history.error ?? null,
     }
     return (
       <GamePageShell
@@ -274,34 +308,62 @@ export const GamePage = () => {
           <Paper withBorder maw={520} mt="md" p="lg" radius="lg">
             <Stack gap="sm">
               <Title order={2} size="h4">
-                {metadata.status === 'running'
-                  ? 'This game is not live'
-                  : `Game ${statusLabel(metadata.status).toLowerCase()}`}
+                {playback.building
+                  ? 'Building playback track'
+                  : playback.errorMessage
+                    ? 'Playback unavailable'
+                    : metadata.status === 'running'
+                      ? 'This game is not live'
+                      : `Game ${statusLabel(metadata.status).toLowerCase()}`}
               </Title>
-              {metadata.status === 'running' ? (
-                <Text c="dimmed" size="sm">
-                  The persisted action log can be replayed by an admin to reopen the table.
-                </Text>
-              ) : notLiveOutcome?.kind === 'winner' ? (
-                <Text c="dimmed" size="sm">
-                  <Text c="var(--mantine-color-dark-0)" component="b" fw={700}>
-                    Winner:
-                  </Text>{' '}
-                  {notLiveWinnerName}
-                  {notLiveOutcome.reason ? ` — ${notLiveOutcome.reason}` : ''}
-                  {notLiveWinnerLife !== undefined ? ` · final life ${notLiveWinnerLife}` : ''}
-                </Text>
-              ) : notLiveOutcome?.kind === 'draw' ? (
-                <Text c="dimmed" size="sm">
-                  <Text c="var(--mantine-color-dark-0)" component="b" fw={700}>
-                    Draw
-                  </Text>{' '}
-                  — {notLiveOutcome.reason}
-                </Text>
+              {playback.building ? (
+                <Stack gap="xs">
+                  <Text c="dimmed" size="sm">
+                    Rebuilding the game from its action log snapshot by snapshot.
+                  </Text>
+                  <Progress
+                    aria-label="Playback build progress"
+                    color="accent"
+                    size="sm"
+                    value={playback.status?.progress_percent ?? 0}
+                  />
+                  <Text c="dimmed" size="xs">
+                    {playback.status?.progress_percent ?? 0}%
+                  </Text>
+                </Stack>
               ) : (
-                <Text c="dimmed" size="sm">
-                  {metadata.error ?? 'This game has ended.'}
-                </Text>
+                <>
+                  {playback.errorMessage && (
+                    <Text c="dimmed" size="sm">
+                      {playback.errorMessage}
+                    </Text>
+                  )}
+                  {metadata.status === 'running' ? (
+                    <Text c="dimmed" size="sm">
+                      The persisted action log can be replayed by an admin to reopen the table.
+                    </Text>
+                  ) : notLiveOutcome?.kind === 'winner' ? (
+                    <Text c="dimmed" size="sm">
+                      <Text c="var(--mantine-color-dark-0)" component="b" fw={700}>
+                        Winner:
+                      </Text>{' '}
+                      {notLiveWinnerName}
+                      {notLiveOutcome.reason ? ` — ${notLiveOutcome.reason}` : ''}
+                      {notLiveWinnerLife !== undefined ? ` · final life ${notLiveWinnerLife}` : ''}
+                    </Text>
+                  ) : notLiveOutcome?.kind === 'draw' ? (
+                    <Text c="dimmed" size="sm">
+                      <Text c="var(--mantine-color-dark-0)" component="b" fw={700}>
+                        Draw
+                      </Text>{' '}
+                      — {notLiveOutcome.reason}
+                    </Text>
+                  ) : (
+                    <Text c="dimmed" size="sm">
+                      {metadata.error ?? 'This game has ended.'}
+                    </Text>
+                  )}
+                </>
               )}
               {isAdmin ? (
                 <ResumePanel gameId={gameId} onOpenLive={handleResumed} onReady={handleResumed} />
@@ -351,7 +413,7 @@ export const GamePage = () => {
       >
         <Container pt={24} px={16} size={860}>
           <Text c="dimmed" size="sm">
-            Loading live table…
+            {playbackActive ? 'Loading playback frame…' : 'Loading live table…'}
           </Text>
         </Container>
       </GamePageShell>
@@ -361,17 +423,19 @@ export const GamePage = () => {
   const players = publicState.players
   const activeName = activeSeatName(publicState)
   const priorityName = prioritySeatName(publicState)
-  const pendingSeat = pendingAction?.seat ?? metadata.pending_seat
+  const pendingSeat = usingPlayback ? null : (pendingAction?.seat ?? metadata.pending_seat)
   const diagnostics: GameDiagnostics = {
     metadata,
-    live: {
-      connection: live.connection,
-      viewer: live.snapshot?.state.view ?? null,
-      messages: messages.length,
-      history_events: history.events.length,
-    },
+    live: usingPlayback
+      ? null
+      : {
+          connection: live.connection,
+          viewer: live.snapshot?.state.view ?? null,
+          messages: messages.length,
+          history_events: events.length,
+        },
     pending_action_id: pendingAction?.action_id ?? null,
-    last_error: live.error ?? history.error ?? null,
+    last_error: usingPlayback ? playback.errorMessage : live.error ?? history.error ?? null,
   }
   const outcome = metadata.outcome
   const outcomeSeatName =
@@ -385,7 +449,10 @@ export const GamePage = () => {
       : undefined
 
   const gameStatus: GameStatus = publicState.status
-  const terminal = gameStatus !== 'running' || metadata.status !== 'running'
+  const terminal = usingPlayback
+    ? gameStatus !== 'running'
+    : gameStatus !== 'running' || metadata.status !== 'running'
+  const connection = usingPlayback ? 'live' : live.connection
   const bottomTab = gameTabForSheet(sheet)
 
   return (
@@ -393,7 +460,7 @@ export const GamePage = () => {
       gameId={gameId ?? ''}
       key={gameId ?? ''}
       messages={messages}
-      ttsEnabled={live.snapshot?.messages.tts_enabled ?? false}
+      ttsEnabled={usingPlayback ? false : (live.snapshot?.messages.tts_enabled ?? false)}
     >
       <GamePageShell
         status={gameStatus}
@@ -403,7 +470,7 @@ export const GamePage = () => {
       >
         <GameStatusBanner
           activeName={activeName}
-          connection={live.connection}
+          connection={connection}
           metadata={metadata}
           outcomeSeatLife={outcomeSeatLife}
           outcomeSeatName={outcomeSeatName}
@@ -411,6 +478,13 @@ export const GamePage = () => {
           publicState={publicState}
           terminal={terminal}
           turnStartedAt={turnStartedAt}
+        />
+
+        <PlaybackBar
+          active={playbackActive}
+          canReturnLive={metadataLive || Boolean(live.snapshot)}
+          playback={playback}
+          onToggleMode={() => setPlaybackMode(value => !value)}
         />
 
         <main
@@ -440,15 +514,15 @@ export const GamePage = () => {
 
             <GameTable
               bubbles={bubbles}
-              events={history.events}
+              events={events}
               hiddenBySeat={hiddenBySeat}
               messages={messages}
-              metadataPendingSeat={metadata.pending_seat}
+              metadataPendingSeat={usingPlayback ? null : metadata.pending_seat}
               objectNames={objectNames}
               pendingAction={pendingAction}
               publicState={publicState}
-              talkEnabled={enabledLive}
-              talkResetKey={gameId}
+              talkEnabled={enabledLive && !usingPlayback}
+              talkResetKey={usingPlayback ? `playback-${gameId}` : gameId}
               onBubblePause={pause}
               onDismissThought={dismissThoughtBubble}
               onOpenCard={openCard}
@@ -465,9 +539,9 @@ export const GamePage = () => {
 
           <StoryPanel
             collapsed={storyCollapsed}
-            events={history.events}
-            hasOlder={history.hasOlder}
-            loadingOlder={history.loadingOlder}
+            events={events}
+            hasOlder={usingPlayback ? false : history.hasOlder}
+            loadingOlder={usingPlayback ? false : history.loadingOlder}
             messages={messages}
             players={players}
             round={round}
@@ -481,14 +555,14 @@ export const GamePage = () => {
         <BottomBar active={bottomTab} unreadCount={unreadCount} onSelect={selectTab} />
 
         <GameSheets
-          connection={live.connection}
+          connection={connection}
           diagnostics={diagnostics}
-          events={history.events}
+          events={events}
           fullState={fullState}
           gameId={gameId}
-          hasOlder={history.hasOlder}
-          isLive={metadataLive}
-          lastError={live.error ?? history.error}
+          hasOlder={usingPlayback ? false : history.hasOlder}
+          isLive={metadataLive && !usingPlayback}
+          lastError={usingPlayback ? playback.errorMessage : live.error ?? history.error}
           loadingOlder={history.loadingOlder}
           messages={messages}
           metadata={metadata}

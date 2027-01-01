@@ -611,6 +611,10 @@ impl IronsmithDecisionBridge {
         if self.replaying {
             if let Some(recorded) = self.replay.pop_front() {
                 let index = self.replay_total - self.replay.len() - 1;
+                let _ = self.tx.send(EngineEvent::ReplaySnapshot {
+                    index,
+                    snapshot: snapshot(game),
+                });
                 let expected_seat = SeatId::from_index(player.index());
                 if recorded.seat != expected_seat {
                     self.fail_replay(MtgError::ReplayDivergence {

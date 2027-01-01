@@ -122,6 +122,10 @@ fn run_fake_engine(
                     if let Some(recorded) = replay.pop_front() {
                         let index = consumed;
                         consumed += 1;
+                        let _ = tx.send(EngineEvent::ReplaySnapshot {
+                            index,
+                            snapshot: snapshot.clone().unwrap_or_default(),
+                        });
                         if recorded.seat != action.seat {
                             let _ = tx.send(EngineEvent::ReplayFailed {
                                 error: MtgError::ReplayDivergence {

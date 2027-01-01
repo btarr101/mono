@@ -199,6 +199,13 @@ pub enum EngineEvent {
         replayed: usize,
         total: usize,
     },
+    /// State snapshot at a replayed decision, emitted just before the recorded
+    /// action at `index` is applied. Used to build game playback tracks without
+    /// disturbing live games (which ignore this event).
+    ReplaySnapshot {
+        index: usize,
+        snapshot: EngineSnapshot,
+    },
     ReplayFailed {
         error: MtgError,
     },

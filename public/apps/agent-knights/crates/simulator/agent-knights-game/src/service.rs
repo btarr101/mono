@@ -11,7 +11,8 @@ use agent_knights_core::{
     pagination::{MAX_PAGE_LIMIT, next_offset},
 };
 use agent_knights_mtg::{
-    CardCatalog, DeckImporter, EngineDriver, EngineSetup, ReplayAction, prepare_engine_setup, prepare_engine_setup_with_progress,
+    CardCatalog, DeckImporter, EngineDriver, EngineEvent, EngineSetup, ReplayAction, prepare_engine_setup,
+    prepare_engine_setup_with_progress,
 };
 use chrono::{DateTime, Duration, Utc};
 use parking_lot::RwLock;
@@ -21,6 +22,7 @@ use crate::{
     error::{GameError, GameResult},
     game::{Game, GameConfig, GameRuntimeSettings, ReplayProgressCallback},
     handle::GameHandle,
+    playback::{PlaybackJob, PlaybackStatus, PlaybackTrack, build_track},
     resume::{ResumeJob, ResumeStatus},
     updates::fresh_update_epoch,
 };
@@ -73,6 +75,7 @@ struct ServiceInner {
     games: RwLock<HashMap<GameId, Arc<Game>>>,
     creates: RwLock<HashMap<GameId, Arc<CreateJob>>>,
     resumes: RwLock<HashMap<GameId, Arc<ResumeJob>>>,
+    playbacks: RwLock<HashMap<GameId, Arc<PlaybackJob>>>,
     game_live_hook: RwLock<Option<Arc<dyn Fn(GameId) + Send + Sync>>>,
 }
 
@@ -106,6 +109,7 @@ impl GameService {
                 games: RwLock::new(HashMap::new()),
                 creates: RwLock::new(HashMap::new()),
                 resumes: RwLock::new(HashMap::new()),
+                playbacks: RwLock::new(HashMap::new()),
                 game_live_hook: RwLock::new(None),
             }),
         }
@@ -480,6 +484,127 @@ impl GameService {
         Ok((metadata, committed))
     }
 
+    /// Start (or reuse) a playback-track build for a game. The track is
+    /// reconstructed deterministically from the persisted setup and committed
+    /// action log, so it works for finished games and for live games with a
+    /// store configured. Poll the returned status until `state == Ready`.
+    pub async fn start_playback(&self, game_id: GameId) -> GameResult<PlaybackStatus> {
+        {
+            let mut playbacks = self.inner.playbacks.write();
+            prune_finished_playback_jobs(&mut playbacks, job_cutoff());
+            if let Some(job) = playbacks.get(&game_id) {
+                return Ok(job.snapshot());
+            }
+        }
+        let store = self
+            .inner
+            .config
+            .game_store
+            .as_ref()
+            .ok_or_else(|| CoreError::GameNotReplayable {
+                reason: "game storage is not configured".to_owned(),
+            })?;
+        let exists = store.game_record(game_id).await.map_err(GameError::Core)?;
+        if exists.is_none() {
+            return Err(CoreError::GameNotFound(game_id).into());
+        }
+        let job = Arc::new(PlaybackJob::new(game_id));
+        {
+            let mut playbacks = self.inner.playbacks.write();
+            prune_finished_playback_jobs(&mut playbacks, job_cutoff());
+            if let Some(existing) = playbacks.get(&game_id) {
+                return Ok(existing.snapshot());
+            }
+            playbacks.insert(game_id, job.clone());
+        }
+        let service = self.clone();
+        let job_task = job.clone();
+        tokio::spawn(async move {
+            if let Err(error) = service.run_playback_job(game_id, &job_task).await {
+                job_task.mark_failed(error.to_string());
+            }
+        });
+        Ok(job.snapshot())
+    }
+
+    /// Read the current playback build status, starting the build on first
+    /// request.
+    pub async fn playback_status(&self, game_id: GameId) -> GameResult<PlaybackStatus> {
+        self.start_playback(game_id).await
+    }
+
+    async fn run_playback_job(&self, game_id: GameId, job: &Arc<PlaybackJob>) -> GameResult<()> {
+        let store = self
+            .inner
+            .config
+            .game_store
+            .as_ref()
+            .ok_or_else(|| CoreError::GameNotReplayable {
+                reason: "game storage is not configured".to_owned(),
+            })?;
+        let record = store
+            .game_record(game_id)
+            .await
+            .map_err(GameError::Core)?
+            .ok_or(CoreError::GameNotFound(game_id))?;
+        let GameRecord { metadata, setup } = record;
+        setup.validate()?;
+        let setup_policy = setup.resolved_priority_prompt_policy();
+        job.set_loading_action_log();
+        let actions = store.game_actions(game_id).await.map_err(GameError::Core)?;
+        let total_actions = u32::try_from(actions.len()).unwrap_or(u32::MAX);
+
+        job.set_preparing_setup(total_actions);
+        let runtime = RuntimeSettings::resolve(&self.inner.config, &setup);
+        let mut engine_setup =
+            prepare_engine_setup(self.inner.config.catalog.clone(), &self.inner.config.importer, &setup).await?;
+        engine_setup.max_turns = runtime.max_turns;
+
+        job.set_replaying(total_actions);
+        let replay = build_replay_actions(&setup, setup_policy, actions.clone());
+        let mut session = self.inner.config.engine_driver.spawn_replay(engine_setup, replay)?;
+        let mut snapshots = Vec::new();
+        let mut final_snapshot = None;
+        loop {
+            let Some(event) = session.next_event().await else {
+                session.stop();
+                return Err(GameError::Engine("engine session closed before playback completed".to_owned()));
+            };
+            match event {
+                EngineEvent::ReplaySnapshot { index, snapshot } => snapshots.push((index, snapshot)),
+                EngineEvent::ReplayProgress { replayed, total } => job.set_replayed_progress(replayed, total),
+                EngineEvent::Decision(request) => {
+                    final_snapshot = Some(request.snapshot);
+                    break;
+                }
+                EngineEvent::Finished { snapshot, .. } => {
+                    final_snapshot = Some(snapshot);
+                    break;
+                }
+                EngineEvent::ReplayFailed { error } => {
+                    session.stop();
+                    return Err(GameError::Mtg(error));
+                }
+                EngineEvent::Failed { error } => {
+                    session.stop();
+                    return Err(GameError::Engine(error));
+                }
+                EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. } => {}
+            }
+        }
+        session.stop();
+        drop(session);
+
+        let messages = match &self.inner.config.message_store {
+            Some(store) => store.messages_for_game(game_id).await.unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let track: Arc<PlaybackTrack> =
+            Arc::new(build_track(game_id, &metadata, &actions, snapshots, final_snapshot, messages));
+        job.mark_ready(track);
+        Ok(())
+    }
+
     pub fn catalog(&self) -> &Arc<CardCatalog> { &self.inner.config.catalog }
 
     /// Register (or clear) a callback invoked whenever a created or resumed game
@@ -618,6 +743,10 @@ fn prune_finished_create_jobs(jobs: &mut HashMap<GameId, Arc<CreateJob>>, cutoff
 }
 
 fn prune_finished_resume_jobs(jobs: &mut HashMap<GameId, Arc<ResumeJob>>, cutoff: DateTime<Utc>) {
+    jobs.retain(|_, job| !job.is_finished() || job.updated_at() >= cutoff);
+}
+
+fn prune_finished_playback_jobs(jobs: &mut HashMap<GameId, Arc<PlaybackJob>>, cutoff: DateTime<Utc>) {
     jobs.retain(|_, job| !job.is_finished() || job.updated_at() >= cutoff);
 }
 

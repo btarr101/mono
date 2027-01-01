@@ -24,6 +24,11 @@ import type {
   MessagePage,
   MessageRoundTrigger,
   MessageRoundView,
+  PlaybackFrameSummary,
+  PlaybackPhase,
+  PlaybackState,
+  PlaybackStatus,
+  PlaybackTrack,
   PublicGameState,
   ResumePhase,
   ResumeState,
@@ -299,6 +304,48 @@ export const isResumeStatus = (value: unknown): value is ResumeStatus =>
   isNullableStringArray(value.seat_tokens) &&
   isNullableString(value.spectator_token) &&
   isNullableString(value.admin_token)
+
+const isPlaybackState = (value: unknown): value is PlaybackState =>
+  value === 'building' || value === 'ready' || value === 'failed'
+
+const isPlaybackPhase = (value: unknown): value is PlaybackPhase =>
+  value === 'loading_action_log' ||
+  value === 'preparing_setup' ||
+  value === 'replaying' ||
+  value === 'ready' ||
+  value === 'failed'
+
+const isPlaybackFrameSummary = (value: unknown): value is PlaybackFrameSummary =>
+  isRecord(value) &&
+  isNumber(value.index) &&
+  isString(value.at) &&
+  isString(value.label) &&
+  isNumber(value.round) &&
+  isNumber(value.turn) &&
+  isString(value.phase) &&
+  isNullableNumber(value.active_seat)
+
+const isPlaybackTrack = (value: unknown): value is PlaybackTrack =>
+  isRecord(value) &&
+  isString(value.game_id) &&
+  isNumber(value.total_actions) &&
+  isNumber(value.duration_ms) &&
+  Array.isArray(value.frames) &&
+  value.frames.every(isPlaybackFrameSummary) &&
+  Array.isArray(value.messages) &&
+  value.messages.every(isGameMessage)
+
+export const isPlaybackStatus = (value: unknown): value is PlaybackStatus =>
+  isRecord(value) &&
+  isString(value.game_id) &&
+  isPlaybackState(value.state) &&
+  isPlaybackPhase(value.phase) &&
+  isNumber(value.replayed_actions) &&
+  isNumber(value.total_actions) &&
+  isNumber(value.progress_percent) &&
+  isNullableString(value.message) &&
+  isString(value.updated_at) &&
+  (value.track === null || isPlaybackTrack(value.track))
 
 export const isHandoffResponse = (value: unknown): value is HandoffResponse =>
   isRecord(value) && isString(value.game_id) && isStringArray(value.seat_tokens)

@@ -103,6 +103,7 @@ async fn ironsmith_engine_emits_and_accepts_decisions() {
                 Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
                 Some(EngineEvent::TurnCompleted { .. }) => {}
                 Some(EngineEvent::Finished { .. }) => return true,
+                Some(EngineEvent::ReplaySnapshot { .. }) => {},
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
                 None => return false,
             }
@@ -190,6 +191,7 @@ async fn ironsmith_engine_autopays_mana_and_skips_pass_only_priority() {
                 Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
                 Some(EngineEvent::TurnCompleted { .. }) => {}
                 Some(EngineEvent::Finished { .. }) => return true,
+                Some(EngineEvent::ReplaySnapshot { .. }) => {},
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
                 None => return false,
             }
@@ -264,6 +266,7 @@ async fn ironsmith_engine_emits_events_mid_turn_and_across_turns() {
                 Some(EngineEvent::ReplayProgress { .. }) => {}
                 Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
                 Some(EngineEvent::Finished { .. }) => return true,
+                Some(EngineEvent::ReplaySnapshot { .. }) => {},
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
                 None => return false,
             }
@@ -432,6 +435,7 @@ async fn fake_engine_replay_suppresses_prefix_events_and_stops_at_pending_decisi
             Some(EngineEvent::TurnCompleted { .. }) => panic!("replayed turn completions must be suppressed"),
             Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
             Some(EngineEvent::Finished { .. }) => panic!("replay finished before pending decision"),
+            Some(EngineEvent::ReplaySnapshot { .. }) => {},
             Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
             None => panic!("engine closed"),
         }
@@ -675,6 +679,7 @@ async fn ironsmith_rejects_invalid_attacker_declaration_and_accepts_correction()
                 Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
                 Some(EngineEvent::TurnCompleted { .. }) => {}
                 Some(EngineEvent::Finished { .. }) => return true,
+                Some(EngineEvent::ReplaySnapshot { .. }) => {},
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
                 None => return false,
             }
@@ -703,6 +708,7 @@ fn event_name(event: &Option<EngineEvent>) -> &'static str {
         Some(EngineEvent::Decision(_)) => "decision",
         Some(EngineEvent::TurnCompleted { .. }) => "turn_completed",
         Some(EngineEvent::Finished { .. }) => "finished",
+        Some(EngineEvent::ReplaySnapshot { .. }) => "replay_snapshot",
         Some(EngineEvent::Failed { .. }) => "failed",
         None => "closed",
     }
@@ -751,6 +757,7 @@ async fn play_ironsmith_to_finish(
             Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. } | EngineEvent::ReplayProgress { .. }) => {}
             Some(EngineEvent::ReplayFailed { error }) => panic!("unexpected replay failure: {error}"),
             Some(EngineEvent::Finished { outcome, snapshot, .. }) => return (recorded, outcome, snapshot),
+            Some(EngineEvent::ReplaySnapshot { .. }) => {},
             Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
             None => panic!("engine closed before finishing"),
         }
@@ -789,6 +796,7 @@ async fn ironsmith_replay_reproduces_finished_game_and_rejects_unused_actions() 
                     assert!(events.is_empty(), "replayed events must not be re-emitted");
                     return (outcome, snapshot);
                 }
+                Some(EngineEvent::ReplaySnapshot { .. }) => {},
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
                 None => panic!("engine closed before finishing"),
             }
@@ -808,6 +816,7 @@ async fn ironsmith_replay_reproduces_finished_game_and_rejects_unused_actions() 
                 Some(EngineEvent::ReplayFailed { error }) => return error,
                 Some(EngineEvent::Decision(_)) => panic!("replay log should cover every decision"),
                 Some(EngineEvent::Finished { .. }) => panic!("unused replay action was not detected"),
+                Some(EngineEvent::ReplaySnapshot { .. }) => {},
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
                 Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. } | EngineEvent::ReplayProgress { .. }) => {}
                 None => panic!("engine closed before reporting replay failure"),
@@ -850,6 +859,7 @@ async fn ironsmith_replay_reproduces_pending_decision_and_detects_seat_divergenc
                 Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. } | EngineEvent::ReplayProgress { .. }) => {}
                 Some(EngineEvent::ReplayFailed { error }) => panic!("unexpected replay failure: {error}"),
                 Some(EngineEvent::Finished { .. }) => panic!("game finished before the second decision"),
+                Some(EngineEvent::ReplaySnapshot { .. }) => {},
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
                 None => panic!("engine closed"),
             }
@@ -870,6 +880,7 @@ async fn ironsmith_replay_reproduces_pending_decision_and_detects_seat_divergenc
                 }
                 Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
                 Some(EngineEvent::Finished { .. }) => panic!("replay finished before the pending decision"),
+                Some(EngineEvent::ReplaySnapshot { .. }) => {},
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
                 None => panic!("engine closed before reaching the pending decision"),
             }
@@ -899,6 +910,7 @@ async fn ironsmith_replay_reproduces_pending_decision_and_detects_seat_divergenc
             match session.next_event().await {
                 Some(EngineEvent::ReplayFailed { error }) => return error,
                 Some(EngineEvent::Decision(_)) => panic!("divergent replay should stop at the first decision"),
+                Some(EngineEvent::ReplaySnapshot { .. }) => {},
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
                 Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. } | EngineEvent::ReplayProgress { .. }) => {}
                 None => panic!("engine closed before reporting replay failure"),
@@ -928,6 +940,7 @@ async fn ironsmith_shutdown_does_not_hang_on_a_pending_decision() {
                 Some(EngineEvent::Events { .. } | EngineEvent::TurnCompleted { .. } | EngineEvent::ReplayProgress { .. }) => {}
                 Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
                 Some(EngineEvent::Finished { .. }) => panic!("game finished before the decision"),
+                Some(EngineEvent::ReplaySnapshot { .. }) => {},
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
                 None => panic!("engine closed before presenting a decision"),
             }
@@ -994,6 +1007,7 @@ async fn ironsmith_skip_empty_stack_policy_replays_cleanly() {
                     assert!(events.is_empty());
                     return (outcome, snapshot, progress);
                 }
+                Some(EngineEvent::ReplaySnapshot { .. }) => {},
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
                 None => panic!("engine closed before finishing"),
             }
@@ -1152,6 +1166,7 @@ async fn ironsmith_pregame_mulligan_free_first_and_london_bottoming() {
                 Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
                 Some(EngineEvent::ReplayProgress { .. } | EngineEvent::TurnCompleted { .. }) => {}
                 Some(EngineEvent::Finished { .. }) => return true,
+                Some(EngineEvent::ReplaySnapshot { .. }) => {},
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
                 None => return false,
             }
@@ -1294,6 +1309,7 @@ async fn ironsmith_pregame_mulligan_two_player_first_mulligan_is_not_free() {
                 Some(EngineEvent::ReplayFailed { error }) => panic!("replay failed: {error}"),
                 Some(EngineEvent::ReplayProgress { .. } | EngineEvent::TurnCompleted { .. }) => {}
                 Some(EngineEvent::Finished { .. }) => return true,
+                Some(EngineEvent::ReplaySnapshot { .. }) => {},
                 Some(EngineEvent::Failed { error }) => panic!("engine failed: {error}"),
                 None => return false,
             }
