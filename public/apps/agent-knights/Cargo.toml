@@ -32,12 +32,12 @@ mime_guess = "2"
 percent-encoding = "2"
 
 futures-util = "0.3"
-ironsmith = { package = "ironsmith-runtime", git = "https://github.com/Chiplis/ironsmith.git", rev = "63a6297fb717e5f2516fe165aa4188d402482c3a", default-features = false, features = [
+ironsmith = { package = "ironsmith-runtime", git = "https://github.com/btarr101/ironsmith.git", rev = "838d918276d2c77169ba43d9b84cf900bbbca437", default-features = false, features = [
     "serialization",
     "compiler-bridge",
 ] }
-ironsmith-card-source = { git = "https://github.com/Chiplis/ironsmith.git", rev = "63a6297fb717e5f2516fe165aa4188d402482c3a" }
-ironsmith-registry = { git = "https://github.com/Chiplis/ironsmith.git", rev = "63a6297fb717e5f2516fe165aa4188d402482c3a", default-features = false }
+ironsmith-card-source = { git = "https://github.com/btarr101/ironsmith.git", rev = "838d918276d2c77169ba43d9b84cf900bbbca437" }
+ironsmith-registry = { git = "https://github.com/btarr101/ironsmith.git", rev = "838d918276d2c77169ba43d9b84cf900bbbca437", default-features = false }
 jsonwebtoken = "9.3.1"
 parking_lot = "0.12"
 reqwest = { version = "0.13.4", features = ["json", "stream"] }

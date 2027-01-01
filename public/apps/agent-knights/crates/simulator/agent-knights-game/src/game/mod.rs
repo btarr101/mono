@@ -8,7 +8,8 @@ use std::{
 
 use agent_knights_core::{
     CommittedGameAction, CoreError, FullGameState, GameActionId, GameActionPayload, GameActionsView, GameHistoryEvent, GameId,
-    GameMessage, GameMetadata, GameStateView, GameStore, GameTerminal, GameTimeline, HistoryPage, HistoryPageRequest,
+    GameMessage, GameMetadata, GameStateView, GameStatus, GameStore, GameTerminal, GameTimeline, HistoryPage,
+    HistoryPageRequest,
     HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundTrigger, MessageRoundView,
     MessageStore, NarrationSettings, NewHistoryEvent, PendingGameAction, PriorityPromptPolicy, SeatAgentSettings, SeatGameState, SeatId,
     SeatMetadata, SeatToken, SimulatorRevision, SubmissionOutcome, TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner,
@@ -26,6 +27,7 @@ use tokio::{
 
 use crate::{
     error::{GameError, GameResult},
+    playback::{frame_from_snapshot, track_from_frames, PlaybackFrame, PlaybackTrack},
     state_view::{empty_public_state, full_state, public_state, public_state_for_seat, seat_state},
     updates::{UpdateAudience, UpdateLog},
 };
@@ -169,6 +171,10 @@ struct GameInner {
     message_timer: Option<JoinHandle<()>>,
     action_timer: Option<JoinHandle<()>>,
     recent_committed_actions: HashMap<SeatId, VecDeque<CommittedActionMemo>>,
+    /// Live-recorded public-state frames for games created fresh (not resumed
+    /// from a replayed log); served directly as the live playback track.
+    playback_frames: Vec<PlaybackFrame>,
+    playback_from_start: bool,
 }
 
 /// A recent successful submission, so a client retrying after a dropped
@@ -229,6 +235,7 @@ impl Game {
         } = config;
         let (update_notify, _) = watch::channel(UpdateCursor::from_raw(0));
         let (resume_ready, _) = watch::channel(false);
+        let playback_from_start = replay_progress.is_none();
         Self {
             id,
             token_signer,
@@ -249,6 +256,8 @@ impl Game {
                 message_timer: None,
                 action_timer: None,
                 recent_committed_actions: HashMap::new(),
+                playback_frames: Vec::new(),
+                playback_from_start,
             }),
             submit_lock: AsyncMutex::new(()),
             settings_lock: AsyncMutex::new(()),
@@ -422,9 +431,25 @@ impl Game {
         GameStateView::Public(self.build_public_state(&inner, None))
     }
 
+    /// Live playback track for a game recorded from its start. Returns `None`
+    /// for resumed games, whose full history is rebuilt from the action log.
+    pub fn playback_track(&self) -> Option<PlaybackTrack> {
+        let inner = self.state.lock();
+        if !inner.playback_from_start {
+            return None;
+        }
+        let total_actions = u32::try_from(inner.playback_frames.len()).unwrap_or(u32::MAX);
+        Some(track_from_frames(
+            self.id,
+            inner.playback_frames.clone(),
+            inner.messages.clone(),
+            total_actions,
+        ))
+    }
+
     pub fn seat_state_view(&self, seat: SeatId) -> GameStateView {
         let inner = self.state.lock();
-        let pending = inner.pending_view();
+        let pending = if inner.round.is_none() { inner.pending_view() } else { None };
         let state = match &inner.snapshot {
             Some(snapshot) => seat_state(self.id, inner.metadata.status(), snapshot, seat, pending.as_ref()),
             None => SeatGameState {
@@ -439,7 +464,7 @@ impl Game {
 
     pub fn full_state_view(&self) -> GameStateView {
         let inner = self.state.lock();
-        let pending = inner.pending_view();
+        let pending = if inner.round.is_none() { inner.pending_view() } else { None };
         let state = match &inner.snapshot {
             Some(snapshot) => full_state(self.id, inner.metadata.status(), snapshot, pending.as_ref(), Some(inner.seed)),
             None => FullGameState {
@@ -531,14 +556,22 @@ impl Game {
             return GameActionsView::Terminal(terminal.clone());
         }
         let eliminated = eliminated_seats(inner.snapshot.as_ref());
+        if eliminated.contains(&seat) {
+            return GameActionsView::Eliminated;
+        }
+        // An open table-talk window gates game actions: nobody is offered a
+        // pending action until the round closes, even if the engine already
+        // produced the next decision.
+        if let Some(round) = inner.round.as_ref() {
+            return if round.current_responder() == seat {
+                GameActionsView::MessagePending(round.view())
+            } else {
+                GameActionsView::Waiting
+            };
+        }
         match inner.pending.as_ref() {
-            Some(pending) if pending.seat() == seat && !eliminated.contains(&seat) => GameActionsView::Pending(pending.view()),
-            Some(_) | None => match inner.round.as_ref() {
-                Some(round) if round.current_responder() == seat && !eliminated.contains(&seat) => {
-                    GameActionsView::MessagePending(round.view())
-                }
-                Some(_) | None => GameActionsView::Waiting,
-            },
+            Some(pending) if pending.seat() == seat => GameActionsView::Pending(pending.view()),
+            Some(_) | None => GameActionsView::Waiting,
         }
     }
 
@@ -562,6 +595,9 @@ impl Game {
             let inner = self.state.lock();
             if inner.has_committed_action(seat, action_id, &payload) {
                 return Ok(SubmissionOutcome { action_id, seat });
+            }
+            if inner.round.is_some() {
+                return Err(CoreError::TableTalkInProgress.into());
             }
             let pending = Self::verified_pending(&inner, seat, action_id)?;
             let accepted = pending.action().parse_submission(payload)?;
@@ -965,11 +1001,12 @@ impl Game {
         let mut events = Vec::new();
         let eliminated = eliminated_seats(inner.snapshot.as_ref());
         if !eliminated.contains(&seat) {
-            if let Some(pending) = inner.pending.as_ref().filter(|pending| pending.seat() == seat) {
+            if let Some(round) = inner.round.as_ref() {
+                if round.current_responder() == seat {
+                    events.push(UpdateEvent::MessagePriority(Arc::new(round.view())));
+                }
+            } else if let Some(pending) = inner.pending.as_ref().filter(|pending| pending.seat() == seat) {
                 events.push(UpdateEvent::GameActionPending(Arc::new(pending.view())));
-            }
-            if let Some(round) = inner.round.as_ref().filter(|round| round.current_responder() == seat) {
-                events.push(UpdateEvent::MessagePriority(Arc::new(round.view())));
             }
         }
         events
@@ -1012,6 +1049,7 @@ impl Game {
                         callback(replayed, total);
                     }
                 }
+                EngineEvent::ReplaySnapshot { .. } => {}
                 EngineEvent::ReplayFailed { error } => {
                     self.fail_replay(error).await;
                     return;
@@ -1049,7 +1087,7 @@ impl Game {
     }
 
     async fn accept_decision(self: &Arc<Self>, request: EngineDecisionRequest) -> bool {
-        let (cursor, open_table_talk_for, metadata, action_timeout) = {
+        let (cursor, open_table_talk_for, metadata) = {
             let mut inner = self.state.lock();
             if inner.metadata.is_terminal() {
                 return false;
@@ -1080,26 +1118,46 @@ impl Game {
             } else {
                 None
             };
+            if inner.playback_from_start {
+                let label = action
+                    .prompt()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("Seat {} to act", action.seat.index() + 1));
+                let index = inner.playback_frames.len();
+                let frame = frame_from_snapshot(
+                    self.id,
+                    index,
+                    now,
+                    label,
+                    GameStatus::Running,
+                    &snapshot,
+                );
+                inner.playback_frames.push(frame);
+            }
             let pending = PendingActionState::new(action, responder, deadline);
             let view = pending.view();
             let action_seat = view.seat;
             let action_timer = pending.timer();
             inner.snapshot = Some(snapshot);
-            inner.updates.append(
-                UpdateAudience::Seat(action_seat),
-                UpdateEvent::GameActionPending(Arc::new(view)),
-            );
-            inner.pending = Some(pending);
-            match action_timer {
-                Some(timer) => self.schedule_action_timer_locked(&mut inner, timer),
-                None => Self::abort_action_timer(&mut inner),
+            // When table talk is open the action stays hidden (and its timer
+            // paused) until the round closes, so agents cannot rush ahead of
+            // the conversation.
+            if !round_open {
+                inner.updates.append(
+                    UpdateAudience::Seat(action_seat),
+                    UpdateEvent::GameActionPending(Arc::new(view)),
+                );
             }
-            (
-                inner.updates.latest(),
-                open_table_talk_for,
-                inner.metadata.clone(),
-                action_timeout,
-            )
+            inner.pending = Some(pending);
+            if round_open {
+                Self::abort_action_timer(&mut inner);
+            } else {
+                match action_timer {
+                    Some(timer) => self.schedule_action_timer_locked(&mut inner, timer),
+                    None => Self::abort_action_timer(&mut inner),
+                }
+            }
+            (inner.updates.latest(), open_table_talk_for, inner.metadata.clone())
         };
         self.update_notify.send_replace(cursor);
         self.persist_metadata(&metadata).await;
@@ -1108,10 +1166,10 @@ impl Game {
             && !self
                 .open_message_round(Some(seat), MessageRoundTrigger::SignificantEvent)
                 .await
-            && action_timeout > Duration::zero()
         {
             // The optional talk window could not open (for example, only one
-            // active seat remains), so restart the action deadline.
+            // active seat remains), so reveal the pending action and restart
+            // its deadline.
             let cursor = {
                 let mut inner = self.state.lock();
                 self.resume_pending_action(&mut inner, Utc::now());
@@ -1125,20 +1183,15 @@ impl Game {
     /// Table-talk windows pause pending action deadlines instead of burning
     /// another seat's clock while everyone argues.
     fn pause_pending_action(&self, inner: &mut GameInner, now: DateTime<Utc>) {
-        let action = {
-            let Some(pending) = inner.pending.as_mut() else {
-                return;
-            };
-            if !pending.pause(now) {
-                return;
-            }
-            pending.view()
+        let Some(pending) = inner.pending.as_mut() else {
+            return;
         };
+        if !pending.pause(now) {
+            return;
+        }
         Self::abort_action_timer(inner);
-        inner.updates.append(
-            UpdateAudience::Seat(action.seat),
-            UpdateEvent::GameActionPending(Arc::new(action)),
-        );
+        // Keep the pending action hidden while the talk window is open; it is
+        // announced again when the round closes.
     }
 
     fn resume_pending_action(self: &Arc<Self>, inner: &mut GameInner, now: DateTime<Utc>) {
@@ -1146,16 +1199,17 @@ impl Game {
             let Some(pending) = inner.pending.as_mut() else {
                 return;
             };
-            let Some(timer) = pending.resume(now) else {
-                return;
-            };
+            let timer = pending.resume(now);
             (pending.view(), timer)
         };
         inner.updates.append(
             UpdateAudience::Seat(action.seat),
             UpdateEvent::GameActionPending(Arc::new(action)),
         );
-        self.schedule_action_timer_locked(inner, timer);
+        match timer {
+            Some(timer) => self.schedule_action_timer_locked(inner, timer),
+            None => Self::abort_action_timer(inner),
+        }
     }
 
     fn schedule_action_timer_locked(self: &Arc<Self>, inner: &mut GameInner, timer: ActionTimer) {
@@ -1321,6 +1375,20 @@ impl Game {
         inner.metadata.pending_seat = None;
         inner.metadata.updated_at = Utc::now();
         inner.pending = None;
+        if inner.playback_from_start {
+            let status = inner.metadata.status();
+            let label = match status {
+                GameStatus::Finished => "Game finished",
+                GameStatus::Aborted => "Game aborted",
+                GameStatus::Running => "Current position",
+            };
+            if let Some(snapshot) = inner.snapshot.clone() {
+                let index = inner.playback_frames.len();
+                let at = inner.metadata.updated_at;
+                let frame = frame_from_snapshot(self.id, index, at, label.to_owned(), status, &snapshot);
+                inner.playback_frames.push(frame);
+            }
+        }
         if let Some(round) = inner.round.take() {
             inner.updates.append(
                 UpdateAudience::All,

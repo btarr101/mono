@@ -1355,6 +1355,7 @@ pub enum GameActionsViewDto {
         submission_template: serde_json::Value,
     },
     Waiting,
+    Eliminated,
     Terminal {
         outcome: Option<GameOutcomeDto>,
         error: Option<String>,
@@ -1374,6 +1375,7 @@ impl GameActionsViewDto {
                 submission_template: message_priority_template(),
             },
             GameActionsView::Waiting => GameActionsViewDto::Waiting,
+            GameActionsView::Eliminated => GameActionsViewDto::Eliminated,
             GameActionsView::Terminal(terminal) => GameActionsViewDto::Terminal {
                 outcome: terminal.outcome().map(GameOutcomeDto::from),
                 error: terminal.error().map(str::to_owned),
@@ -1823,7 +1825,10 @@ impl Serialize for UpdateBatchDto {
         S: Serializer,
     {
         let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("cursor", &self.cursor)?;
+        // Decimal string: a resumed-game cursor can exceed 2^53 - 1, which JSON
+        // clients that parse numbers as IEEE-754 doubles (JS, LLM tool calls)
+        // would round and then replay stale batches with.
+        map.serialize_entry("cursor", &self.cursor.to_string())?;
         map.serialize_entry("events", &self.events)?;
         map.serialize_entry("metadata", &self.metadata)?;
         // Top-level status/outcome/error stay for wire compatibility but are
@@ -1964,5 +1969,21 @@ mod tests {
         assert!(creating.get("spectator_token").is_none(), "{creating}");
         assert!(creating.get("admin_token").is_none(), "{creating}");
         assert!(creating["metadata"].is_null(), "{creating}");
+    }
+
+    #[test]
+    fn update_batch_cursor_serializes_as_a_decimal_string() {
+        let now = Utc::now();
+        let metadata = game_metadata(GameId::new(), now);
+        // Above 2^53 - 1: a JSON number here loses precision in JS/LLM clients.
+        let cursor = (1u64 << 53) + 7;
+        let dto = UpdateBatchDto {
+            cursor,
+            events: Vec::new(),
+            metadata: GameMetadataDto::from(&metadata),
+            seat_state: None,
+        };
+        let value = serde_json::to_value(&dto).unwrap();
+        assert_eq!(value["cursor"], serde_json::Value::String(cursor.to_string()));
     }
 }

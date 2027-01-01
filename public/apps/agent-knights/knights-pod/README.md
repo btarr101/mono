@@ -99,7 +99,7 @@ Ironsmith does not implement every card. When a deck is rejected for unsupported
 
 - **Windows build:** the pinned Ironsmith commit contains three file names with `:` (`legacy_readings.rs:674:38` and others), which Windows can't check out. `patches/README.md` describes the workaround.
 - **Double-faced commanders:** color identity is read from the front face only. Ral, Monsoon Mage is rejected, because every blue card counts as outside its identity. Knights-Pod replaces a rejected deck with another deck from the same Moxfield player and records the replacement in `pod.json` and `result.json`.
-- **Order prompts** (seen at PR 78, not rechecked on `main`): the tool docs and `submission_template` say `{"kind":"order"}`, but the server accepts only an ordered `{"kind":"objects","object_ids":[...]}`.
+- **Order prompts** (fixed): `submission_template`, the MCP prompt, and the README now advertise `{"kind":"objects","object_ids":[...]}` for `Order` choices (the server still accepts only the ordered `objects` payload).
 - **`metadata.pending_seat`** (seen at PR 78, not rechecked on `main`) is sometimes empty while a seat holds a decision. Knights-Pod doesn't rely on it: each seat has its own `get_game_updates` long-poll.
 - **Tests on `main` (#87):** `combined_service` reads `seat_tokens` from the web `create_game` reply, which only has them once creation finishes since #86, so it always fails.
 

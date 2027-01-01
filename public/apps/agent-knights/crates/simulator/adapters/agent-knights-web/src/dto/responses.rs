@@ -1,4 +1,8 @@
-use agent_knights_wire::{CreateStatusResponse, GameMetadataDto, GameSetupSummaryDto, SeatAgentSettingsDto, TableTalkModeDto};
+use agent_knights_game::{PlaybackFrame, PlaybackPhase, PlaybackState, PlaybackStatus, PlaybackTrack};
+use agent_knights_wire::{
+    CreateStatusResponse, GameMessageDto, GameMetadataDto, GameSetupSummaryDto, SeatAgentSettingsDto, TableTalkModeDto,
+};
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 /// Web-only response shapes. Everything transport-neutral lives in
@@ -40,6 +44,109 @@ pub struct AdminGameSettingsDto {
     pub tts: AdminTtsSettingsDto,
     pub agents_available: bool,
     pub seat_agents: Vec<SeatAgentSettingsDto>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaybackStateDto {
+    Building,
+    Ready,
+    Failed,
+}
+
+impl From<PlaybackState> for PlaybackStateDto {
+    fn from(state: PlaybackState) -> Self {
+        match state {
+            PlaybackState::Building => PlaybackStateDto::Building,
+            PlaybackState::Ready => PlaybackStateDto::Ready,
+            PlaybackState::Failed => PlaybackStateDto::Failed,
+        }
+    }
+}
+
+fn playback_phase_label(phase: PlaybackPhase) -> &'static str {
+    match phase {
+        PlaybackPhase::LoadingActionLog => "loading_action_log",
+        PlaybackPhase::PreparingSetup => "preparing_setup",
+        PlaybackPhase::Replaying => "replaying",
+        PlaybackPhase::Ready => "ready",
+        PlaybackPhase::Failed => "failed",
+    }
+}
+
+#[derive(Serialize)]
+pub struct PlaybackFrameDto {
+    pub index: usize,
+    pub at: DateTime<Utc>,
+    pub label: String,
+    pub round: u32,
+    pub turn: u32,
+    pub phase: String,
+    pub active_seat: Option<usize>,
+}
+
+impl From<&PlaybackFrame> for PlaybackFrameDto {
+    fn from(frame: &PlaybackFrame) -> Self {
+        Self {
+            index: frame.index,
+            at: frame.at,
+            label: frame.label.clone(),
+            round: frame.round,
+            turn: frame.turn,
+            phase: frame.phase.clone(),
+            active_seat: frame.active_seat.map(|seat| seat.index()),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct PlaybackTrackDto {
+    pub game_id: String,
+    pub total_actions: u32,
+    pub duration_ms: i64,
+    pub frames: Vec<PlaybackFrameDto>,
+    pub messages: Vec<GameMessageDto>,
+}
+
+impl From<&PlaybackTrack> for PlaybackTrackDto {
+    fn from(track: &PlaybackTrack) -> Self {
+        Self {
+            game_id: track.game_id.to_string(),
+            total_actions: track.total_actions,
+            duration_ms: track.duration_ms,
+            frames: track.frames.iter().map(PlaybackFrameDto::from).collect(),
+            messages: track.messages.iter().map(GameMessageDto::from).collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct PlaybackStatusDto {
+    pub game_id: String,
+    pub state: PlaybackStateDto,
+    pub phase: &'static str,
+    pub replayed_actions: u32,
+    pub total_actions: u32,
+    pub progress_percent: u8,
+    pub message: Option<String>,
+    pub updated_at: DateTime<Utc>,
+    pub track: Option<PlaybackTrackDto>,
+}
+
+impl From<&PlaybackStatus> for PlaybackStatusDto {
+    fn from(status: &PlaybackStatus) -> Self {
+        Self {
+            game_id: status.game_id.to_string(),
+            state: PlaybackStateDto::from(status.state),
+            phase: playback_phase_label(status.phase),
+            replayed_actions: status.replayed_actions,
+            total_actions: status.total_actions,
+            progress_percent: status.progress_percent,
+            message: status.message.clone(),
+            updated_at: status.updated_at,
+            track: status.track.as_deref().map(PlaybackTrackDto::from),
+        }
+    }
 }
 
 #[derive(Serialize)]

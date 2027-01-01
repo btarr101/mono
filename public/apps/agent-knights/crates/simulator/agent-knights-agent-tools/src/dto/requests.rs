@@ -4,7 +4,7 @@ use agent_knights_core::{
 };
 pub use agent_knights_wire::requests::{CreateGameRequest, TableTalkModeRequest};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListGamesRequest {
@@ -116,7 +116,9 @@ pub struct GetGameUpdatesRequest {
     pub game_id: Option<String>,
     /// Required: the seat JWT or short ak1./ak2. seat handle for this seat.
     pub seat_token: String,
-    /// Optional update cursor from a previous batch; omit for the initial bootstrap.
+    /// Optional update cursor from a previous batch; pass the cursor string exactly as returned (legacy bare numbers are also accepted). Omit for the initial bootstrap.
+    #[serde(default, deserialize_with = "deserialize_optional_cursor")]
+    #[schemars(with = "Option<String>")]
     pub cursor: Option<u64>,
     /// Maximum time to wait for an update in milliseconds (default 30000, max 120000).
     pub timeout_ms: Option<u64>,
@@ -418,5 +420,65 @@ impl From<ManaPaymentActionRequest> for ManaPaymentAction {
             ManaPaymentActionRequest::Activate => ManaPaymentAction::Activate,
             ManaPaymentActionRequest::Auto => ManaPaymentAction::Auto,
         }
+    }
+}
+
+/// Wire cursors are decimal strings so a 64-bit value never loses precision in
+/// JSON clients that parse numbers as doubles; legacy bare integers still work.
+fn deserialize_optional_cursor<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum RawCursor {
+        Number(u64),
+        String(String),
+    }
+
+    let raw = Option::<RawCursor>::deserialize(deserializer)?;
+    match raw {
+        None => Ok(None),
+        Some(RawCursor::Number(value)) => Ok(Some(value)),
+        Some(RawCursor::String(text)) => text
+            .trim()
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| <D::Error as serde::de::Error>::custom("cursor must be a decimal integer string")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn update_cursor_accepts_string_null_and_legacy_numbers() {
+        let from_string: GetGameUpdatesRequest =
+            serde_json::from_value(json!({"game_id": "g", "seat_token": "t", "cursor": "9007199254740993"})).unwrap();
+        assert_eq!(from_string.cursor, Some(9_007_199_254_740_993));
+        let from_number: GetGameUpdatesRequest =
+            serde_json::from_value(json!({"game_id": "g", "seat_token": "t", "cursor": 42})).unwrap();
+        assert_eq!(from_number.cursor, Some(42));
+        let from_null: GetGameUpdatesRequest =
+            serde_json::from_value(json!({"game_id": "g", "seat_token": "t", "cursor": null})).unwrap();
+        assert_eq!(from_null.cursor, None);
+        let missing: GetGameUpdatesRequest =
+            serde_json::from_value(json!({"game_id": "g", "seat_token": "t"})).unwrap();
+        assert_eq!(missing.cursor, None);
+        let invalid = serde_json::from_value::<GetGameUpdatesRequest>(
+            json!({"game_id": "g", "seat_token": "t", "cursor": "not-a-number"}),
+        );
+        assert!(invalid.is_err());
+    }
+
+    #[test]
+    fn update_cursor_schema_advertises_a_string() {
+        let schema = serde_json::to_value(schemars::schema_for!(GetGameUpdatesRequest)).unwrap();
+        let cursor = schema["properties"]["cursor"].to_string();
+        assert!(cursor.contains("string"), "{cursor}");
+        assert!(!cursor.contains("integer"), "cursor schema must not advertise an integer: {cursor}");
     }
 }

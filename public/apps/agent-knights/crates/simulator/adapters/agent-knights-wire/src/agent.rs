@@ -35,7 +35,7 @@ pub fn submission_template(choices: &GameActionChoices) -> serde_json::Value {
         GameActionChoices::Text { .. } => serde_json::json!({"kind":"text","text":"<string>"}),
         GameActionChoices::Objects { .. } => serde_json::json!({"kind":"objects","object_ids":["<object_id from candidates>"]}),
         GameActionChoices::Options { .. } => serde_json::json!({"kind":"options","indices":["<index from options>"]}),
-        GameActionChoices::Order { .. } => serde_json::json!({"kind":"order","object_ids":["<all item object_ids in order>"]}),
+        GameActionChoices::Order { .. } => serde_json::json!({"kind":"objects","object_ids":["<all item object_ids in order>"]}),
         GameActionChoices::Attackers { .. } => serde_json::json!({
             "kind":"attackers",
             "attackers":[{"creature":"<object_id>","target":{"kind":"player","seat":"<seat>"}}]
@@ -183,5 +183,18 @@ mod tests {
         assert!(significant_hint(&choices));
         let template = submission_template(&choices);
         assert!(template["action_index"].is_string());
+    }
+
+    #[test]
+    fn order_template_advertises_the_objects_payload_the_tools_accept() {
+        let choices = GameActionChoices::Order {
+            description: "Choose trigger order".to_owned(),
+            source: None,
+            items: Vec::new(),
+            private: false,
+        };
+        let template = submission_template(&choices);
+        assert_eq!(template["kind"], "objects");
+        assert!(template["object_ids"].is_array());
     }
 }

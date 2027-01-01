@@ -285,6 +285,13 @@ fn expect_waiting(view: GameActionsView) {
     }
 }
 
+fn expect_eliminated(view: GameActionsView) {
+    match view {
+        GameActionsView::Eliminated => {}
+        other => panic!("expected eliminated actions, got {other:?}"),
+    }
+}
+
 fn expect_pending(view: GameActionsView, action_id: GameActionId) {
     match view {
         GameActionsView::Pending(action) if action.action_id == action_id => {}
@@ -969,7 +976,10 @@ async fn update_stream_filtering_cursors_and_bootstrap() {
 
     let mut both = seat0.subscribe_updates(None).unwrap();
     let both_batch = both.next().await.unwrap();
-    assert!(both_batch.events.iter().any(|event| update_tag(event) == UpdateTag::Pending));
+    assert!(
+        both_batch.events.iter().all(|event| update_tag(event) != UpdateTag::Pending),
+        "pending actions stay hidden while a message round is open"
+    );
     assert!(both_batch.events.iter().any(|event| update_tag(event) == UpdateTag::Priority));
     drop(both);
 
@@ -1346,7 +1356,6 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
         .submit_game_action(action.action_id, GameActionPayload::Priority { action_index: 1 })
         .await
         .unwrap();
-    wait_for_pending(&seat1).await;
 
     wait_until(
         || {
@@ -1366,6 +1375,10 @@ async fn significant_event_table_talk_opens_after_a_significant_submission() {
     let round = page.round.expect("significant action should open a message window");
     assert_eq!(round.current_responder, SeatId::from_index(0));
     expect_message_pending(seat0.get_game_actions());
+    expect_waiting(seat1.get_game_actions());
+    assert!(seat0.pass_message_priority().await.unwrap().is_some());
+    assert!(seat1.pass_message_priority().await.unwrap().is_none());
+    wait_for_pending(&seat1).await;
 }
 
 fn snapshot_three_seats(eliminated: usize) -> EngineSnapshot {
@@ -1430,7 +1443,7 @@ async fn eliminated_seats_skip_message_rotation_but_keep_voluntary_talk() {
         SeatId::from_index(2),
         "eliminated seat 1 must be skipped"
     );
-    expect_waiting(seats[1].get_game_actions());
+    expect_eliminated(seats[1].get_game_actions());
 
     seats[1].send_message("dead but talking".to_owned()).await.unwrap();
     let page = created.game.viewer(None).unwrap().messages(Default::default()).unwrap();
@@ -1499,11 +1512,26 @@ async fn table_talk_window_pauses_pending_action_deadline() {
 
     seat1.send_message("open a long talk window".to_owned()).await.unwrap();
     match seat0.get_game_actions() {
-        GameActionsView::Pending(action) => assert!(action.expires_at.is_none(), "deadline should pause"),
-        other => panic!("expected pending action, got {other:?}"),
+        GameActionsView::MessagePending(round) => {
+            assert_eq!(round.current_responder, SeatId::from_index(0));
+        }
+        other => panic!("expected message priority while table talk blocks actions, got {other:?}"),
     }
     let paused_batch = next_non_empty(&mut stream0).await;
-    assert!(pending_action_in(&paused_batch.events).is_some_and(|action| action.expires_at.is_none()));
+    assert!(
+        pending_action_in(&paused_batch.events).is_none(),
+        "the paused pending action must not be offered while table talk is open"
+    );
+    assert!(paused_batch.events.iter().any(|event| update_tag(event) == UpdateTag::Priority));
+
+    match seat0
+        .submit_game_action(pending.action_id, GameActionPayload::Priority { action_index: 1 })
+        .await
+    {
+        Err(GameError::Core(CoreError::TableTalkInProgress)) => {}
+        Err(other) => panic!("expected TableTalkInProgress, got {other:?}"),
+        Ok(_) => panic!("game actions must be blocked while table talk is open"),
+    }
 
     tokio::time::advance(StdDuration::from_secs(5)).await;
     assert!(driver.replies().is_empty(), "action timed out during table talk");
@@ -1573,7 +1601,7 @@ async fn eliminated_seat_bootstrap_hides_pending_action() {
     )
     .await;
 
-    expect_waiting(seat1.get_game_actions());
+    expect_eliminated(seat1.get_game_actions());
     let bootstrap = seat1.subscribe_updates(None).unwrap().next().await.unwrap();
     assert!(
         bootstrap.events.iter().all(|event| update_tag(event) != UpdateTag::Pending),

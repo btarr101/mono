@@ -9,8 +9,8 @@ description = "Magic: The Gathering domain support: card catalog, sync, deck imp
 
 [features]
 # Lets `lazy_priority_seats` skip building priority menus. Needs an Ironsmith with
-# `game_loop::set_priority_menu_skip`, which stock Ironsmith doesn't have: build against a copy with
-# patches/ironsmith-payment-speedups.patch applied (see patches/README.md). Without this feature,
+# `game_loop::set_priority_menu_skip`, which stock Ironsmith doesn't have but the pinned
+# `btarr101/ironsmith` fork includes (see patches/README.md). Without this feature,
 # `lazy_priority_seats` is accepted and ignored, and the game is the same, only slower.
 ironsmith-menu-skip = []
 

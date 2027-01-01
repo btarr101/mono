@@ -366,7 +366,8 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
             }))
             .await,
     );
-    let cursor = updates["cursor"].as_u64().unwrap();
+    let cursor_text = updates["cursor"].as_str().expect("cursor is a decimal string");
+    let cursor: u64 = cursor_text.parse().unwrap();
     assert!(updates["seat_state"].is_object());
     assert!(
         updates["events"]
@@ -386,7 +387,7 @@ async fn mcp_tools_cover_the_v1_flow_and_role_boundaries() {
             }))
             .await,
     );
-    assert_eq!(timed_out["cursor"], cursor);
+    assert_eq!(timed_out["cursor"], serde_json::Value::String(cursor_text.to_owned()));
     assert!(timed_out["events"].as_array().unwrap().is_empty());
     assert!(timed_out["seat_state"].is_null());
     assert_eq!(timed_out["status"], "running");

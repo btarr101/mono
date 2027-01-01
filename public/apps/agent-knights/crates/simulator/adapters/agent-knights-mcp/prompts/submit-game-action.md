@@ -12,7 +12,7 @@ Payload shapes (`action`):
 - targets: {"kind":"targets","targets":[{"kind":"player","seat":<n>} | {"kind":"object","object_id":<id>}]} — satisfy each requirement's min_targets/max_targets from its legal_targets (or legal_target_sets).
 - objects: {"kind":"objects","object_ids":[<id>...]} — choose from candidates, respecting min/max.
 - options: {"kind":"options","indices":[<index>...]} — choose from options, respecting min/max.
-- order: {"kind":"order","object_ids":[<id>...]} (all items, in order).
+- order: submit as {"kind":"objects","object_ids":[<id>...]} (all items, in order; there is no `order` payload kind — the `submission_template` advertises `objects`).
 - boolean: {"kind":"boolean","value": true|false}.
 - number: {"kind":"number","value":<u32>} (e.g. an X value; pick the value you want, within min/max).
 - text: {"kind":"text","text":"<string>"}.

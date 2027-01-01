@@ -104,7 +104,7 @@ fn mcp_process_resumes_persisted_game_across_restart() {
             "timeout_ms": 50
         }),
     );
-    let old_cursor = updates_before["cursor"].as_u64().unwrap();
+    let old_cursor = updates_before["cursor"].as_str().expect("cursor is a decimal string").to_owned();
     assert!(
         updates_before["events"]
             .as_array()
@@ -186,11 +186,11 @@ fn mcp_process_resumes_persisted_game_across_restart() {
         json!({
             "game_id": game_id,
             "seat_token": tokens[pending_seat as usize],
-            "cursor": old_cursor,
+            "cursor": old_cursor.clone(),
             "timeout_ms": 100
         }),
     );
-    assert_ne!(updates_after["cursor"].as_u64().unwrap(), old_cursor);
+    assert_ne!(updates_after["cursor"].as_str().unwrap(), old_cursor.as_str());
     assert!(
         updates_after["events"]
             .as_array()

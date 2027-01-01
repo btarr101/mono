@@ -205,7 +205,11 @@ async fn main() {
                 turns = turn;
                 blocked.clear();
             }
-            Some(EngineEvent::Events { .. } | EngineEvent::ReplayProgress { .. }) => {}
+            Some(
+                EngineEvent::Events { .. }
+                | EngineEvent::ReplayProgress { .. }
+                | EngineEvent::ReplaySnapshot { .. },
+            ) => {}
             Some(EngineEvent::Finished { outcome, .. }) => {
                 eprintln!("finished: {outcome:?}");
                 break;

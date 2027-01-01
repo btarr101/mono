@@ -169,19 +169,33 @@ fn mcp_process_plays_a_short_game_and_enforces_token_scopes() {
             "timeout_ms": 1000
         }),
     );
-    let base_cursor = bootstrap["cursor"].as_u64().unwrap();
+    let base_cursor = bootstrap["cursor"].as_str().expect("cursor is a decimal string").to_owned();
 
     let timed_out = client.call(
         "get_game_updates",
         json!({
             "game_id": game_id,
             "seat_token": watcher_token,
-            "cursor": base_cursor,
+            "cursor": base_cursor.clone(),
             "timeout_ms": 50
         }),
     );
-    assert_eq!(timed_out["cursor"], base_cursor);
+    assert_eq!(timed_out["cursor"], Value::String(base_cursor.clone()));
     assert!(timed_out["events"].as_array().unwrap().is_empty());
+
+    // Legacy bare-integer cursors are still accepted and answered with the string form.
+    let legacy_cursor: u64 = base_cursor.parse().unwrap();
+    let legacy = client.call(
+        "get_game_updates",
+        json!({
+            "game_id": game_id,
+            "seat_token": watcher_token,
+            "cursor": legacy_cursor,
+            "timeout_ms": 50
+        }),
+    );
+    assert_eq!(legacy["cursor"], Value::String(base_cursor.clone()));
+    assert!(legacy["events"].as_array().unwrap().is_empty());
 
     let message = client.call(
         "send_game_message",
@@ -194,11 +208,14 @@ fn mcp_process_plays_a_short_game_and_enforces_token_scopes() {
         json!({
             "game_id": game_id,
             "seat_token": watcher_token,
-            "cursor": base_cursor,
+            "cursor": base_cursor.clone(),
             "timeout_ms": 1000
         }),
     );
-    assert!(delivered["cursor"].as_u64().unwrap() > base_cursor);
+    assert!(
+        delivered["cursor"].as_str().unwrap().parse::<u64>().unwrap()
+            > base_cursor.parse::<u64>().unwrap()
+    );
     assert!(
         delivered["events"]
             .as_array()
@@ -230,7 +247,7 @@ fn mcp_process_plays_a_short_game_and_enforces_token_scopes() {
     let closed_round = client.call("get_game_messages", json!({ "game_id": game_id, "limit": 1 }));
     assert_eq!(closed_round["round"], Value::Null);
 
-    let mut cursors: Vec<Option<u64>> = vec![None; tokens.len()];
+    let mut cursors: Vec<Option<String>> = vec![None; tokens.len()];
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut submissions = 0usize;
     let terminal = loop {
@@ -250,7 +267,7 @@ fn mcp_process_plays_a_short_game_and_enforces_token_scopes() {
                     "timeout_ms": 50
                 }),
             );
-            cursors[seat_index] = updates["cursor"].as_u64();
+            cursors[seat_index] = updates["cursor"].as_str().map(str::to_owned);
             for event in updates["events"].as_array().unwrap() {
                 match event["kind"].as_str().unwrap_or("") {
                     "game_action_pending" => {

@@ -10,7 +10,10 @@ export interface TalkBubble {
   speaking: boolean
 }
 
+/** How long a bubble stays after its clip finishes. */
 const LINGER_MS = 1500
+/** Unspoken bubbles (TTS off, voice muted, autoplay off, …) linger longer. */
+const NO_SPEECH_DURATION_MS = 10_000
 const FADE_MS = 400
 
 interface TalkBubbleSync {
@@ -26,6 +29,8 @@ export class TalkBubbleStore {
   private timers = new Map<number, number>()
   private speakingId: number | null = null
   private resetKey: string | number | undefined
+  private seen = new Map<number, number>()
+  private primed = false
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -53,7 +58,7 @@ export class TalkBubbleStore {
     this.timers.clear()
   }
 
-  private scheduleHide(seat: number, messageId: number) {
+  private scheduleHide(seat: number, messageId: number, delayMs = LINGER_MS) {
     this.clearTimer(seat)
     const timer = window.setTimeout(() => {
       this.timers.delete(seat)
@@ -73,7 +78,7 @@ export class TalkBubbleStore {
         this.publish(next)
       }, FADE_MS)
       this.timers.set(seat, remove)
-    }, LINGER_MS)
+    }, delayMs)
     this.timers.set(seat, timer)
   }
 
@@ -98,19 +103,58 @@ export class TalkBubbleStore {
       this.resetKey = resetKey
       this.clearTimers()
       this.speakingId = null
+      this.seen.clear()
+      this.primed = false
       if (Object.keys(this.snapshot).length > 0) this.publish({})
     }
 
     if (!enabled) {
       this.clearTimers()
       this.speakingId = null
+      this.seen.clear()
+      this.primed = false
       if (Object.keys(this.snapshot).length === 0) return
       this.publish({})
       return
     }
 
-    // Speech bubbles are tied to the clip actually playing: pop when the seat
-    // starts talking, then linger briefly after the clip finishes.
+    const latestBySeat = new Map<number, GameMessage>()
+    for (const message of messages) {
+      const existing = latestBySeat.get(message.seat)
+      if (!existing || message.message_id > existing.message_id)
+        latestBySeat.set(message.seat, message)
+    }
+
+    // The first live snapshot only sets the baseline: recent history must not
+    // pop bubbles when a page opens; only what arrives afterwards does.
+    if (!this.primed) {
+      this.primed = true
+      for (const [seatId, message] of latestBySeat) this.seen.set(seatId, message.message_id)
+    } else {
+      const next = { ...this.snapshot }
+      let changed = false
+      for (const [seatId, message] of latestBySeat) {
+        const seenId = this.seen.get(seatId)
+        if (seenId !== undefined && message.message_id <= seenId) continue
+        this.seen.set(seatId, message.message_id)
+        const existing = this.snapshot[seatId]
+        const sameMessage = existing?.message.message_id === message.message_id
+        const speaking = this.speakingId === message.message_id
+        const paused = sameMessage ? existing.paused : false
+        next[seatId] = { message, visible: true, paused, speaking }
+        // New arrivals always bubble; when narration is off (or quiet) there is
+        // no clip to end the bubble, so it lingers longer before fading.
+        if (paused) this.clearTimer(seatId)
+        else if (speaking) this.clearTimer(seatId)
+        else this.scheduleHide(seatId, message.message_id, NO_SPEECH_DURATION_MS)
+        changed = true
+      }
+      if (changed) this.publish(next)
+    }
+
+    // Speech drives a bubble when a clip is actually playing (including manual
+    // replay of an older message): show it, keep it up while speaking, then
+    // linger briefly after the clip ends.
     if (speakingMessageId !== null) {
       const message = messages.find(candidate => candidate.message_id === speakingMessageId)
       if (!message) {
@@ -121,7 +165,24 @@ export class TalkBubbleStore {
         }
         return
       }
-      if (this.speakingId === speakingMessageId) return
+      if (this.speakingId === speakingMessageId) {
+        const bubble = this.bubbleForMessage(speakingMessageId)
+        if (bubble) {
+          this.clearTimer(message.seat)
+          if (!bubble.speaking || !bubble.visible) {
+            this.publish({
+              ...this.snapshot,
+              [message.seat]: { ...bubble, visible: true, speaking: true },
+            })
+          }
+        } else {
+          this.publish({
+            ...this.snapshot,
+            [message.seat]: { message, visible: true, paused: false, speaking: true },
+          })
+        }
+        return
+      }
       const previousId = this.speakingId
       this.speakingId = speakingMessageId
       const next = { ...this.snapshot }
@@ -131,7 +192,13 @@ export class TalkBubbleStore {
           next[previous.message.seat] = { ...previous, speaking: false }
         }
       }
-      next[message.seat] = { message, visible: true, paused: false, speaking: true }
+      const existing = next[message.seat]
+      next[message.seat] = {
+        message,
+        visible: true,
+        paused: existing?.message.message_id === message.message_id ? existing.paused : false,
+        speaking: true,
+      }
       this.clearTimer(message.seat)
       this.publish(next)
       if (previousId !== null) {
@@ -156,7 +223,11 @@ export class TalkBubbleStore {
     if (paused) {
       this.clearTimer(seat)
     } else if (bubble.visible && this.speakingId !== bubble.message.message_id) {
-      this.scheduleHide(seat, bubble.message.message_id)
+      this.scheduleHide(
+        seat,
+        bubble.message.message_id,
+        bubble.speaking ? LINGER_MS : NO_SPEECH_DURATION_MS,
+      )
     }
   }
 
@@ -175,6 +246,8 @@ export class TalkBubbleStore {
   reset() {
     this.clearTimers()
     this.speakingId = null
+    this.seen.clear()
+    this.primed = false
     if (Object.keys(this.snapshot).length > 0) this.publish({})
   }
 }
