@@ -8,7 +8,8 @@ use std::{
 
 use agent_knights_core::{
     CommittedGameAction, CoreError, FullGameState, GameActionId, GameActionPayload, GameActionsView, GameHistoryEvent, GameId,
-    GameMessage, GameMetadata, GameStateView, GameStore, GameTerminal, GameTimeline, HistoryPage, HistoryPageRequest,
+    GameMessage, GameMetadata, GameStateView, GameStatus, GameStore, GameTerminal, GameTimeline, HistoryPage,
+    HistoryPageRequest,
     HistoryPayload, MessageId, MessagePage, MessagePageRequest, MessageRoundId, MessageRoundTrigger, MessageRoundView,
     MessageStore, NarrationSettings, NewHistoryEvent, PendingGameAction, PriorityPromptPolicy, SeatAgentSettings, SeatGameState, SeatId,
     SeatMetadata, SeatToken, SimulatorRevision, SubmissionOutcome, TableTalkMode, Token, TokenClaims, TokenRole, TokenSigner,
@@ -26,6 +27,7 @@ use tokio::{
 
 use crate::{
     error::{GameError, GameResult},
+    playback::{frame_from_snapshot, track_from_frames, PlaybackFrame, PlaybackTrack},
     state_view::{empty_public_state, full_state, public_state, public_state_for_seat, seat_state},
     updates::{UpdateAudience, UpdateLog},
 };
@@ -169,6 +171,10 @@ struct GameInner {
     message_timer: Option<JoinHandle<()>>,
     action_timer: Option<JoinHandle<()>>,
     recent_committed_actions: HashMap<SeatId, VecDeque<CommittedActionMemo>>,
+    /// Live-recorded public-state frames for games created fresh (not resumed
+    /// from a replayed log); served directly as the live playback track.
+    playback_frames: Vec<PlaybackFrame>,
+    playback_from_start: bool,
 }
 
 /// A recent successful submission, so a client retrying after a dropped
@@ -229,6 +235,7 @@ impl Game {
         } = config;
         let (update_notify, _) = watch::channel(UpdateCursor::from_raw(0));
         let (resume_ready, _) = watch::channel(false);
+        let playback_from_start = replay_progress.is_none();
         Self {
             id,
             token_signer,
@@ -249,6 +256,8 @@ impl Game {
                 message_timer: None,
                 action_timer: None,
                 recent_committed_actions: HashMap::new(),
+                playback_frames: Vec::new(),
+                playback_from_start,
             }),
             submit_lock: AsyncMutex::new(()),
             settings_lock: AsyncMutex::new(()),
@@ -420,6 +429,22 @@ impl Game {
     pub fn public_state_view(&self) -> GameStateView {
         let inner = self.state.lock();
         GameStateView::Public(self.build_public_state(&inner, None))
+    }
+
+    /// Live playback track for a game recorded from its start. Returns `None`
+    /// for resumed games, whose full history is rebuilt from the action log.
+    pub fn playback_track(&self) -> Option<PlaybackTrack> {
+        let inner = self.state.lock();
+        if !inner.playback_from_start {
+            return None;
+        }
+        let total_actions = u32::try_from(inner.playback_frames.len()).unwrap_or(u32::MAX);
+        Some(track_from_frames(
+            self.id,
+            inner.playback_frames.clone(),
+            inner.messages.clone(),
+            total_actions,
+        ))
     }
 
     pub fn seat_state_view(&self, seat: SeatId) -> GameStateView {
@@ -1093,6 +1118,22 @@ impl Game {
             } else {
                 None
             };
+            if inner.playback_from_start {
+                let label = action
+                    .prompt
+                    .clone()
+                    .unwrap_or_else(|| format!("Seat {} to act", action.seat.index() + 1));
+                let index = inner.playback_frames.len();
+                let frame = frame_from_snapshot(
+                    self.id,
+                    index,
+                    now,
+                    label,
+                    GameStatus::Running,
+                    &snapshot,
+                );
+                inner.playback_frames.push(frame);
+            }
             let pending = PendingActionState::new(action, responder, deadline);
             let view = pending.view();
             let action_seat = view.seat;
@@ -1334,6 +1375,20 @@ impl Game {
         inner.metadata.pending_seat = None;
         inner.metadata.updated_at = Utc::now();
         inner.pending = None;
+        if inner.playback_from_start {
+            let status = inner.metadata.status();
+            let label = match status {
+                GameStatus::Finished => "Game finished",
+                GameStatus::Aborted => "Game aborted",
+                GameStatus::Running => "Current position",
+            };
+            if let Some(snapshot) = inner.snapshot.clone() {
+                let index = inner.playback_frames.len();
+                let at = inner.metadata.updated_at;
+                let frame = frame_from_snapshot(self.id, index, at, label.to_owned(), status, &snapshot);
+                inner.playback_frames.push(frame);
+            }
+        }
         if let Some(round) = inner.round.take() {
             inner.updates.append(
                 UpdateAudience::All,

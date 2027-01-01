@@ -99,6 +99,24 @@ pub struct PlaybackStatus {
     pub track: Option<Arc<PlaybackTrack>>,
 }
 
+impl PlaybackStatus {
+    /// Ready status for a track served directly from a live game's recorded
+    /// frames (no replay job required).
+    pub fn ready(game_id: GameId, track: Arc<PlaybackTrack>) -> Self {
+        Self {
+            game_id,
+            state: PlaybackState::Ready,
+            phase: PlaybackPhase::Ready,
+            replayed_actions: track.total_actions,
+            total_actions: track.total_actions,
+            progress_percent: READY_PERCENT,
+            message: None,
+            updated_at: Utc::now(),
+            track: Some(track),
+        }
+    }
+}
+
 impl Debug for PlaybackStatus {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("PlaybackStatus")
@@ -217,6 +235,52 @@ impl PlaybackJob {
     }
 }
 
+/// Build one frame from an engine snapshot (live recording or replay).
+pub fn frame_from_snapshot(
+    game_id: GameId,
+    index: usize,
+    at: DateTime<Utc>,
+    label: String,
+    status: GameStatus,
+    snapshot: &EngineSnapshot,
+) -> PlaybackFrame {
+    let state = public_state(game_id, status, snapshot);
+    let round = state.round;
+    let turn = state.turn;
+    let phase = state.phase.clone();
+    let active_seat = state.active_seat;
+    PlaybackFrame {
+        index,
+        at,
+        label,
+        round,
+        turn,
+        phase,
+        active_seat,
+        state,
+    }
+}
+
+/// Assemble a track from already-ordered frames.
+pub fn track_from_frames(
+    game_id: GameId,
+    frames: Vec<PlaybackFrame>,
+    messages: Vec<GameMessage>,
+    total_actions: u32,
+) -> PlaybackTrack {
+    let duration_ms = match (frames.first(), frames.last()) {
+        (Some(first), Some(last)) => (last.at - first.at).num_milliseconds().max(0),
+        _ => 0,
+    };
+    PlaybackTrack {
+        game_id,
+        total_actions,
+        duration_ms,
+        frames,
+        messages,
+    }
+}
+
 /// Turn replayed snapshots plus the final engine snapshot into a playback
 /// track. `snapshots` maps a replay decision index to the state *before* the
 /// recorded action at that index.
@@ -302,18 +366,8 @@ pub fn build_track(
         }
     }
 
-    let duration_ms = match (frames.first(), frames.last()) {
-        (Some(first), Some(last)) => (last.at - first.at).num_milliseconds().max(0),
-        _ => 0,
-    };
     let total_actions = u32::try_from(actions.len()).unwrap_or(u32::MAX);
-    PlaybackTrack {
-        game_id,
-        total_actions,
-        duration_ms,
-        frames,
-        messages,
-    }
+    track_from_frames(game_id, frames, messages, total_actions)
 }
 
 #[allow(clippy::too_many_arguments)]

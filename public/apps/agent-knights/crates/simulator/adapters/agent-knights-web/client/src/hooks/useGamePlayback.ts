@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { apiErrorMessage } from '../api/client'
 import { fetchGamePlayback, fetchPlaybackFrame } from '../api/games'
@@ -19,17 +19,23 @@ export interface PlaybackTimeline {
   ticks: { index: number; at: number }[]
 }
 
-export const useGamePlayback = (gameId: string | undefined, enabled: boolean) => {
+export const useGamePlayback = (
+  gameId: string | undefined,
+  enabled: boolean,
+  isLive = false,
+) => {
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState<number>(4)
   const [positionMs, setPositionMs] = useState(0)
+  const [followingLive, setFollowingLive] = useState(isLive)
 
   const query = useQuery({
     queryKey: ['game', gameId, 'playback'],
     queryFn: () => fetchGamePlayback(gameId ?? ''),
     enabled: Boolean(gameId) && enabled,
     retry: false,
-    refetchInterval: result => (result.state.data?.state === 'building' ? 750 : false),
+    refetchInterval: result =>
+      result.state.data?.state === 'building' ? 750 : isLive ? 2000 : false,
   })
 
   const playback = query.data
@@ -93,11 +99,28 @@ export const useGamePlayback = (gameId: string | undefined, enabled: boolean) =>
     )
   }, [track, timeline, positionMs])
 
-  const trackKey = track ? `${track.game_id}:${track.total_actions}:${track.frames.length}` : null
   useEffect(() => {
     setPositionMs(0)
     setPlaying(false)
-  }, [gameId, trackKey])
+    setFollowingLive(isLive)
+  }, [gameId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    setFollowingLive(isLive)
+  }, [gameId, isLive])
+
+  const wasLiveRef = useRef(isLive)
+  useEffect(() => {
+    if (wasLiveRef.current && !isLive) void query.refetch()
+    wasLiveRef.current = isLive
+  }, [isLive]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const duration = timeline?.duration ?? 0
+  useEffect(() => {
+    if (isLive && followingLive && timeline) {
+      setPositionMs(timeline.duration)
+    }
+  }, [isLive, followingLive, duration]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!playing || !timeline) return
@@ -109,7 +132,12 @@ export const useGamePlayback = (gameId: string | undefined, enabled: boolean) =>
       setPositionMs(previous => {
         const next = previous + delta * speed
         if (next >= timeline.duration) {
-          setPlaying(false)
+          if (isLive) {
+            setPlaying(false)
+            setFollowingLive(true)
+          } else {
+            setPlaying(false)
+          }
           return timeline.duration
         }
         return next
@@ -118,7 +146,7 @@ export const useGamePlayback = (gameId: string | undefined, enabled: boolean) =>
     }
     animationFrame = requestAnimationFrame(step)
     return () => cancelAnimationFrame(animationFrame)
-  }, [playing, speed, timeline])
+  }, [playing, speed, timeline, isLive])
 
   const seekTo = useCallback(
     (value: number) => {
@@ -130,16 +158,52 @@ export const useGamePlayback = (gameId: string | undefined, enabled: boolean) =>
 
   const handleScrub = useCallback(
     (value: number) => {
+      if (!timeline) return
       setPlaying(false)
-      seekTo(value)
+      const clamped = Math.min(timeline.duration, Math.max(0, value))
+      setPositionMs(clamped)
+      if (isLive) {
+        setFollowingLive(clamped >= timeline.duration - 1)
+      }
     },
-    [seekTo],
+    [timeline, isLive],
   )
+
+  const goLive = useCallback(() => {
+    setPlaying(false)
+    setFollowingLive(true)
+    if (timeline) setPositionMs(timeline.duration)
+  }, [timeline])
+
+  const togglePlay = useCallback(() => {
+    if (!timeline) return
+    if (isLive && followingLive) {
+      // Pausing a live stream freezes at the live edge so the user can scrub
+      // back or keep watching from this point as a time-shifted recording.
+      setFollowingLive(false)
+      setPlaying(false)
+      return
+    }
+    if (isLive && positionMs >= timeline.duration - 1) {
+      setFollowingLive(true)
+      setPlaying(false)
+      return
+    }
+    if (playing) {
+      setPlaying(false)
+      return
+    }
+    if (!isLive && positionMs >= timeline.duration - 1) {
+      setPositionMs(0)
+    }
+    setPlaying(true)
+  }, [timeline, isLive, followingLive, positionMs, playing])
 
   const jumpFrame = useCallback(
     (direction: -1 | 1) => {
       if (!timeline) return
       setPlaying(false)
+      if (isLive) setFollowingLive(false)
       let target = activeFrameIndex + direction
       if (direction < 0 && positionMs > (timeline.frameTimes[activeFrameIndex] ?? 0) + 1) {
         target = activeFrameIndex
@@ -147,7 +211,7 @@ export const useGamePlayback = (gameId: string | undefined, enabled: boolean) =>
       target = Math.min(timeline.frameTimes.length - 1, Math.max(0, target))
       setPositionMs(timeline.frameTimes[target] ?? 0)
     },
-    [activeFrameIndex, positionMs, timeline],
+    [activeFrameIndex, positionMs, timeline, isLive],
   )
 
   const building = Boolean(enabled) && (query.isPending || playback?.state === 'building')
@@ -174,9 +238,13 @@ export const useGamePlayback = (gameId: string | undefined, enabled: boolean) =>
     playing,
     speed,
     positionMs,
-    duration: timeline?.duration ?? 0,
+    duration,
     absoluteTimeMs: timeline ? timeline.start + positionMs : null,
     visibleMessages,
+    followingLive,
+    isLive,
+    goLive,
+    togglePlay,
     setPlaying,
     setSpeed,
     seekTo,

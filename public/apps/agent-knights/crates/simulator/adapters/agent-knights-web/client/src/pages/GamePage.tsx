@@ -1,7 +1,7 @@
 import { Button, Container, Group, Paper, Progress, Stack, Text, Title, useMatches } from '@mantine/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router'
+import { useCallback, useMemo, useState } from 'react'
+import { Link, useParams } from 'react-router'
 
 import { apiErrorMessage } from '../api/client'
 import { fetchGameMetadata, watchGame } from '../api/games'
@@ -37,7 +37,6 @@ import { thoughtsFromHistory, useThoughtBubbles } from '../hooks/useThoughts'
 
 export const GamePage = () => {
   const { gameId } = useParams()
-  const [searchParams] = useSearchParams()
   const queryClient = useQueryClient()
   const authQuery = useAuthMe()
   const isAdmin = authQuery.data?.admin ?? false
@@ -51,11 +50,6 @@ export const GamePage = () => {
   const [storyTab, setStoryTab] = useState<StoryTab>('talk')
   const [seatRailCollapsed, setSeatRailCollapsed] = useState(false)
   const [storyCollapsed, setStoryCollapsed] = useState(false)
-  const wantPlayback = searchParams.has('playback')
-  const [playbackMode, setPlaybackMode] = useState(wantPlayback)
-  useEffect(() => {
-    setPlaybackMode(wantPlayback)
-  }, [gameId, wantPlayback])
 
   const watchQuery = useQuery({
     queryKey: ['game', gameId, 'watch'],
@@ -87,15 +81,12 @@ export const GamePage = () => {
   const liveRound = live.snapshot?.messages.round ?? null
 
   const notLive = Boolean(metadata) && !metadataLive && !live.snapshot
-  const playbackActive = playbackMode || notLive
-  const playbackEnabled =
-    Boolean(gameId) &&
-    watchReady &&
-    metadataQuery.isSuccess &&
-    (playbackMode || metadataQuery.data?.live === false)
-  const playback = useGamePlayback(gameId, playbackEnabled)
-  const playbackTrackReady = playbackActive && playback.ready
-  const usingPlayback = playbackTrackReady && playback.frameState !== null
+  const liveGame = metadataLive && metadata?.status === 'running'
+  const playbackEnabled = Boolean(gameId) && watchReady && metadataQuery.isSuccess
+  const playback = useGamePlayback(gameId, playbackEnabled, liveGame)
+  const liveEdge = liveGame && playback.followingLive
+  const playbackTrackReady = playback.ready
+  const usingPlayback = playbackTrackReady && !liveEdge && playback.frameState !== null
   const publicState = usingPlayback ? playback.frameState?.publicState ?? null : livePublicState
   const fullState = usingPlayback ? null : liveFullState
   const pendingAction = usingPlayback ? null : livePendingAction
@@ -191,7 +182,6 @@ export const GamePage = () => {
   }
   const reconnectLive = live.reconnect
   const handleResumed = useCallback(() => {
-    setPlaybackMode(false)
     void queryClient.invalidateQueries({ queryKey: ['game', gameId, 'metadata'] })
     reconnectLive()
   }, [gameId, queryClient, reconnectLive])
@@ -413,7 +403,7 @@ export const GamePage = () => {
       >
         <Container pt={24} px={16} size={860}>
           <Text c="dimmed" size="sm">
-            {playbackActive ? 'Loading playback frame…' : 'Loading live table…'}
+            {usingPlayback || notLive ? 'Loading playback frame…' : 'Loading live table…'}
           </Text>
         </Container>
       </GamePageShell>
@@ -480,12 +470,7 @@ export const GamePage = () => {
           turnStartedAt={turnStartedAt}
         />
 
-        <PlaybackBar
-          active={playbackActive}
-          canReturnLive={metadataLive || Boolean(live.snapshot)}
-          playback={playback}
-          onToggleMode={() => setPlaybackMode(value => !value)}
-        />
+        <PlaybackBar playback={playback} />
 
         <main
           className={`game${seatRailCollapsed ? ' left-collapsed' : ''}${

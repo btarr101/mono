@@ -1,4 +1,4 @@
-import { ActionIcon, Button, Group, Progress, Text } from '@mantine/core'
+import { ActionIcon, Badge, Button, Group, Progress, Text } from '@mantine/core'
 
 import type { PlaybackPhase } from '../api/types'
 import type { GamePlayback } from '../hooks/useGamePlayback'
@@ -8,9 +8,6 @@ const SPEEDS = [1, 4, 16, 64] as const
 
 interface PlaybackBarProps {
   playback: GamePlayback
-  active: boolean
-  canReturnLive: boolean
-  onToggleMode: () => void
 }
 
 const formatPlaybackTime = (milliseconds: number) => {
@@ -39,22 +36,7 @@ const phaseProgressLabel = (phase: PlaybackPhase) => {
   }
 }
 
-export const PlaybackBar = ({
-  playback,
-  active,
-  canReturnLive,
-  onToggleMode,
-}: PlaybackBarProps) => {
-  if (!active) {
-    return (
-      <div className="playback-bar playback-bar-idle">
-        <Button size="compact-xs" variant="default" onClick={onToggleMode}>
-          Playback
-        </Button>
-      </div>
-    )
-  }
-
+export const PlaybackBar = ({ playback }: PlaybackBarProps) => {
   const {
     status,
     timeline,
@@ -68,25 +50,35 @@ export const PlaybackBar = ({
     speed,
     positionMs,
     duration,
+    followingLive,
+    isLive,
+    goLive,
+    togglePlay,
     handleScrub,
     jumpFrame,
-    seekTo,
-    setPlaying,
     setSpeed,
   } = playback
 
+  const atLiveEdge = isLive && followingLive
   const progressPercent =
     timeline && timeline.duration > 0
       ? Math.min(100, Math.max(0, (positionMs / timeline.duration) * 100))
       : 0
 
   return (
-    <section aria-label="Game playback controls" className="playback-bar">
+    <section
+      aria-label={isLive ? 'Live game timeline' : 'Game playback controls'}
+      className={`playback-bar${atLiveEdge ? ' playback-bar-live' : ''}`}
+    >
       <Group className="playback-bar-head" gap="xs" justify="space-between" wrap="wrap">
-        <Group gap="xs" wrap="nowrap">
-          {canReturnLive ? (
-            <Button size="compact-xs" variant="default" onClick={onToggleMode}>
-              ← Live
+        <Group gap="xs" wrap="wrap">
+          {isLive && followingLive ? (
+            <Badge color="live" size="sm" tt="uppercase" variant="dot">
+              Live
+            </Badge>
+          ) : isLive ? (
+            <Button color="accent" size="compact-xs" variant="filled" onClick={goLive}>
+              Go live
             </Button>
           ) : (
             <Text c="dimmed" fw={700} fz={11} lts="0.08em" tt="uppercase">
@@ -143,7 +135,9 @@ export const PlaybackBar = ({
 
       {!building && !errorMessage && !ready && (
         <Text c="dimmed" mt={4} size="xs">
-          No playback frames were recorded for this game yet.
+          {isLive
+            ? 'Waiting for the first action…'
+            : 'No playback frames were recorded for this game yet.'}
         </Text>
       )}
 
@@ -196,16 +190,13 @@ export const PlaybackBar = ({
                 </svg>
               </ActionIcon>
               <ActionIcon
-                aria-label={playing ? 'Pause playback' : 'Play playback'}
+                aria-label={atLiveEdge ? 'Pause live' : playing ? 'Pause playback' : 'Play playback'}
                 color="accent"
-                onClick={() => {
-                  if (!playing && positionMs >= duration) seekTo(0)
-                  setPlaying(value => !value)
-                }}
+                onClick={togglePlay}
                 size="lg"
                 variant="filled"
               >
-                {playing ? (
+                {playing || atLiveEdge ? (
                   <svg aria-hidden fill="currentColor" height="16" viewBox="0 0 24 24" width="16">
                     <path d="M7 5h4v14H7zM13 5h4v14h-4z" />
                   </svg>

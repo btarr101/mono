@@ -489,6 +489,14 @@ impl GameService {
     /// action log, so it works for finished games and for live games with a
     /// store configured. Poll the returned status until `state == Ready`.
     pub async fn start_playback(&self, game_id: GameId) -> GameResult<PlaybackStatus> {
+        // Fresh live games keep an incremental public-state track in memory;
+        // serve it directly so scrubbing works while the game is still live
+        // and grows with new decisions.
+        if let Some(game) = self.inner.games.read().get(&game_id).cloned()
+            && let Some(track) = game.playback_track()
+        {
+            return Ok(PlaybackStatus::ready(game_id, Arc::new(track)));
+        }
         {
             let mut playbacks = self.inner.playbacks.write();
             prune_finished_playback_jobs(&mut playbacks, job_cutoff());

@@ -164,24 +164,14 @@ const GameRow = ({
               {resumePending ? 'Resuming…' : 'Resume'}
             </Button>
           ) : (
-            <>
-              <Button
-                component={Link}
-                size="compact-sm"
-                to={`/games/${game.game_id}`}
-                variant={isLive ? 'filled' : 'default'}
-              >
-                {isLive ? 'Watch table' : 'Open table'}
-              </Button>
-              <Button
-                component={Link}
-                size="compact-sm"
-                to={`/games/${game.game_id}?playback=1`}
-                variant="default"
-              >
-                Playback
-              </Button>
-            </>
+            <Button
+              component={Link}
+              size="compact-sm"
+              to={`/games/${game.game_id}`}
+              variant={isLive ? 'filled' : 'default'}
+            >
+              {isLive ? 'Watch table' : 'Open table'}
+            </Button>
           )}
         </Group>
       </Stack>

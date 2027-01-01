@@ -1816,12 +1816,8 @@ a {
   background: var(--mantine-color-dark-8);
 }
 
-.playback-bar-idle {
-  display: flex;
-  justify-content: flex-end;
-  padding: 0 12px 8px;
-  border: none;
-  background: transparent;
+.playback-bar-live {
+  border-top-color: var(--mantine-color-live-5);
 }
 
 .playback-bar-head {
@@ -1921,9 +1917,6 @@ a {
 @media (min-width: $mantine-breakpoint-lg) {
   .playback-bar {
     padding: 8px 18px 10px;
-  }
-  .playback-bar-idle {
-    padding: 0 18px 8px;
   }
 }
 
