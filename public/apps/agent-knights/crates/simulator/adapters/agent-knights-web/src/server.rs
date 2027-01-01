@@ -11,7 +11,9 @@ use agent_knights_core::{
     SeatAgentSettings, SeatId, SeatToken, TableTalkMode, ThoughtId, ThoughtPageRequest, Token, TokenRole,
     pagination::MAX_PAGE_LIMIT,
 };
-use agent_knights_game::{AdminHandle, GameError, GameHandle, GameRuntimeSettings, GameService, GameSettingsPatch, Viewer};
+use agent_knights_game::{
+    AdminHandle, GameError, GameHandle, GameRuntimeSettings, GameService, GameSettingsPatch, PlaybackState, Viewer,
+};
 use agent_knights_mtg::CardIndex;
 use agent_knights_thoughts::ThoughtService;
 use agent_knights_wire::{
@@ -230,6 +232,8 @@ impl AgentKnightsWeb {
             .route("/api/games/{game_id}/viewer", get(get_viewer))
             .route("/api/games/{game_id}/state", get(get_state))
             .route("/api/games/{game_id}/history", get(get_history))
+            .route("/api/games/{game_id}/playback", get(get_playback))
+            .route("/api/games/{game_id}/playback/frames/{index}", get(get_playback_frame))
             .route("/api/games/{game_id}/messages", get(get_messages))
             .route("/api/games/{game_id}/messages/{message_id}/audio", get(get_message_audio))
             .route("/api/games/{game_id}/actions", get(get_actions))
@@ -343,6 +347,7 @@ impl From<CoreError> for ApiError {
             CoreError::PendingPlayerMismatch { .. } => (StatusCode::CONFLICT, "pending_player_mismatch"),
             CoreError::NotYourMessagePriority { .. } => (StatusCode::CONFLICT, "not_your_message_priority"),
             CoreError::MessageRoundBusy => (StatusCode::CONFLICT, "message_round_busy"),
+            CoreError::TableTalkInProgress => (StatusCode::CONFLICT, "table_talk_in_progress"),
             CoreError::MessagePriorityExpired => (StatusCode::CONFLICT, "message_priority_expired"),
             CoreError::InvalidToken | CoreError::ExpiredToken => (StatusCode::UNAUTHORIZED, "invalid_token"),
             CoreError::WrongTokenScope => (StatusCode::FORBIDDEN, "wrong_token_scope"),
@@ -366,6 +371,7 @@ impl From<CoreError> for ApiError {
             | CoreError::PendingPlayerMismatch { .. }
             | CoreError::NotYourMessagePriority { .. }
             | CoreError::MessageRoundBusy
+            | CoreError::TableTalkInProgress
             | CoreError::MessagePriorityExpired
             | CoreError::InvalidToken
             | CoreError::ExpiredToken
@@ -808,6 +814,44 @@ async fn get_state(
     let viewer = game.viewer(token.as_ref())?;
     let state_view = viewer.state();
     Ok(Json(GameStateViewDto::from(&state_view)))
+}
+
+async fn get_playback(
+    State(state): State<WebState>,
+    Path(game_id): Path<String>,
+) -> Result<Json<PlaybackStatusDto>, ApiError> {
+    let game_id = parse_game_id(&game_id)?;
+    let status = state.games.playback_status(game_id).await?;
+    Ok(Json(PlaybackStatusDto::from(&status)))
+}
+
+async fn get_playback_frame(
+    State(state): State<WebState>,
+    Path((game_id, index)): Path<(String, String)>,
+) -> Result<Json<GameStateViewDto>, ApiError> {
+    let game_id = parse_game_id(&game_id)?;
+    let index = index
+        .parse::<usize>()
+        .map_err(|_| ApiError::bad_request("invalid playback frame index"))?;
+    let status = state.games.playback_status(game_id).await?;
+    match status.state {
+        PlaybackState::Ready => {}
+        PlaybackState::Building => return Err(ApiError::conflict("playback track is still building")),
+        PlaybackState::Failed => {
+            return Err(ApiError::conflict(
+                status.message.unwrap_or_else(|| "playback track failed".to_owned()),
+            ));
+        }
+    }
+    let track = status
+        .track
+        .ok_or_else(|| ApiError::conflict("playback track is not ready"))?;
+    let frame = track
+        .frames
+        .get(index)
+        .ok_or_else(|| ApiError::not_found("playback frame not found"))?;
+    let view = GameStateView::Public(frame.state.clone());
+    Ok(Json(GameStateViewDto::from(&view)))
 }
 
 async fn get_history(

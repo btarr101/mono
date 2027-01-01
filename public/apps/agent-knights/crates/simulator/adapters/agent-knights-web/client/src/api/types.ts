@@ -500,6 +500,44 @@ export interface ResumeStatus {
   admin_token: string | null
 }
 
+export type PlaybackState = 'building' | 'ready' | 'failed'
+export type PlaybackPhase =
+  | 'loading_action_log'
+  | 'preparing_setup'
+  | 'replaying'
+  | 'ready'
+  | 'failed'
+
+export interface PlaybackFrameSummary {
+  index: number
+  at: string
+  label: string
+  round: number
+  turn: number
+  phase: string
+  active_seat: number | null
+}
+
+export interface PlaybackTrack {
+  game_id: string
+  total_actions: number
+  duration_ms: number
+  frames: PlaybackFrameSummary[]
+  messages: GameMessage[]
+}
+
+export interface PlaybackStatus {
+  game_id: string
+  state: PlaybackState
+  phase: PlaybackPhase
+  replayed_actions: number
+  total_actions: number
+  progress_percent: number
+  message: string | null
+  updated_at: string
+  track: PlaybackTrack | null
+}
+
 export type CreateState = 'creating' | 'ready' | 'failed'
 export type CreatePhase =
   | 'resolving_decks'

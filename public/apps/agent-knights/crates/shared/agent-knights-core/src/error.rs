@@ -29,6 +29,8 @@ pub enum CoreError {
     NotYourMessagePriority { seat: SeatId },
     #[error("a message priority round is already in progress")]
     MessageRoundBusy,
+    #[error("table talk is in progress; wait for the message round to close before taking a game action")]
+    TableTalkInProgress,
     #[error("message priority has expired")]
     MessagePriorityExpired,
     #[error("no pending game action")]

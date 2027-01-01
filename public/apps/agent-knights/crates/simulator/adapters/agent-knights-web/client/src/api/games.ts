@@ -10,6 +10,7 @@ import {
   isHistoryPage,
   isMessagePage,
   isOkResponse,
+  isPlaybackStatus,
   isResumeStatus,
 } from './guards'
 import type {
@@ -22,6 +23,7 @@ import type {
   HandoffResponse,
   HistoryPage,
   MessagePage,
+  PlaybackStatus,
   ResumeStatus,
   UpdateGameSettingsRequest,
 } from './types'
@@ -102,6 +104,23 @@ export const clearMessageRound = async (gameId: string) =>
     await api.post(`games/${gameId}/admin/clear-message-round`).json<unknown>(),
     isClearMessageRoundResponse,
     'clear message round response',
+  )
+
+export const fetchGamePlayback = async (gameId: string): Promise<PlaybackStatus> =>
+  parseResponse(
+    await api.get(`games/${gameId}/playback`).json<unknown>(),
+    isPlaybackStatus,
+    'game playback',
+  )
+
+export const fetchPlaybackFrame = async (
+  gameId: string,
+  index: number,
+): Promise<GameStateView> =>
+  parseResponse(
+    await api.get(`games/${gameId}/playback/frames/${index}`).json<unknown>(),
+    isGameStateView,
+    'playback frame',
   )
 
 export const fetchResumeStatus = async (gameId: string): Promise<ResumeStatus> =>
