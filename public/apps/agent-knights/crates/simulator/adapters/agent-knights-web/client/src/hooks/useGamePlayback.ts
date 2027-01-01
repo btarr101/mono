@@ -42,8 +42,9 @@ export const useGamePlayback = (
   const track = playback?.track ?? null
 
   const timeline = useMemo<PlaybackTimeline | null>(() => {
-    if (!track || track.frames.length === 0) return null
-    const start = parsePlaybackTimestamp(track.frames[0].at)
+    const firstFrame = track?.frames[0]
+    if (!track || !firstFrame) return null
+    const start = parsePlaybackTimestamp(firstFrame.at)
     const frameTimes = track.frames.map(frame =>
       Math.max(0, parsePlaybackTimestamp(frame.at) - start),
     )
@@ -73,7 +74,8 @@ export const useGamePlayback = (
     if (!timeline) return 0
     let index = 0
     for (let candidate = 0; candidate < timeline.frameTimes.length; candidate += 1) {
-      if (timeline.frameTimes[candidate] <= positionMs) index = candidate
+      const candidateTime = timeline.frameTimes[candidate] ?? 0
+      if (candidateTime <= positionMs) index = candidate
       else break
     }
     return index
